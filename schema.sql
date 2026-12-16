@@ -66,3 +66,10 @@ CREATE INDEX IF NOT EXISTS idx_knowledge_chat_status
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_memory_retrieval
   ON knowledge_entries(chat_id, status, importance, id);
+
+-- Individually authorized users who may chat with MIB in private messages.
+CREATE TABLE IF NOT EXISTS authorized_users (
+  user_id INTEGER PRIMARY KEY,
+  authorized_by INTEGER NOT NULL,
+  authorized_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
