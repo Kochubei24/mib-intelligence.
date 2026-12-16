@@ -278,7 +278,7 @@ function detectQuestionPeriod(question) {
 
 async function buildAnswer(env, chatId, currentMessageId, question, period) {
   const result = await env.DB.prepare(
-    \`SELECT m.message_date, m.text, u.username, u.first_name, u.last_name
+    `SELECT m.message_date, m.text, u.username, u.first_name, u.last_name
        FROM messages m
        LEFT JOIN users u ON u.user_id = m.user_id
       WHERE m.chat_id = ?
@@ -287,21 +287,21 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
         AND m.text IS NOT NULL AND trim(m.text) <> ''
         AND m.text NOT LIKE '/%'
       ORDER BY m.message_date DESC
-      LIMIT 200\`
+      LIMIT 200`
   ).bind(chatId, currentMessageId, period.from, period.to).all();
 
   const rows = (result.results || []).reverse();
   if (!rows.length) {
-    return \`🖤 <b>MIB Intelligence</b>\nВ переписке \${escapeHtml(period.label)} пока нет подходящих сообщений для ответа.\`;
+    return `🖤 <b>MIB Intelligence</b>\nВ переписке \${escapeHtml(period.label)} пока нет подходящих сообщений для ответа.`;
   }
 
   let transcript = "";
   for (const row of rows) {
     const author = row.username
-      ? \`@\${row.username}\`
+      ? `@\${row.username}`
       : [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник";
     const time = new Date(row.message_date).toISOString().slice(11, 16);
-    const line = \`[\${time} UTC] \${author}: \${String(row.text).replace(/\s+/g, " ").slice(0, 500)}\n\`;
+    const line = `[\${time} UTC] \${author}: \${String(row.text).replace(/\s+/g, " ").slice(0, 500)}\n`;
     if (transcript.length + line.length > 20000) break;
     transcript += line;
   }
@@ -321,7 +321,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
     const aiResult = await env.AI.run(AI_MODEL, {
       messages: [
         { role: "system", content: systemPrompt },
-        { role: "user", content: \`Вопрос участника: \${question}\nПериод анализа: \${period.label}.\n\nСообщения группы:\n\${transcript}\` },
+        { role: "user", content: `Вопрос участника: \${question}\nПериод анализа: \${period.label}.\n\nСообщения группы:\n\${transcript}` },
       ],
       max_tokens: 900,
       temperature: 0.2,
@@ -338,7 +338,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
       console.error("Unexpected Workers AI answer response:", JSON.stringify(aiResult).slice(0, 2000));
       return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
     }
-    return \`🖤 <b>Ответ MIB Intelligence</b>\n\${escapeHtml(period.label)}\n\n\${escapeHtml(answer.trim())}\`;
+    return `🖤 <b>Ответ MIB Intelligence</b>\n\${escapeHtml(period.label)}\n\n\${escapeHtml(answer.trim())}`;
   } catch (error) {
     console.error("Workers AI question failed:", error);
     return "Не удалось подготовить ответ прямо сейчас. Попробуй ещё раз немного позже.";
