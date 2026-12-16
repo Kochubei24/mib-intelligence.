@@ -22,6 +22,8 @@ jobs:
           secrets: |
             TELEGRAM_BOT_TOKEN
             WEBHOOK_SECRET
+            CREATOR_TELEGRAM_ID
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+          CREATOR_TELEGRAM_ID: ${{ secrets.CREATOR_TELEGRAM_ID }}
