@@ -35,3 +35,23 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_chat_date ON messages(chat_id, message_date);
 CREATE INDEX IF NOT EXISTS idx_messages_user_date ON messages(user_id, message_date);
+
+
+-- Curated, chat-scoped knowledge memory.
+-- New entries remain pending until the creator reviews them.
+CREATE TABLE IF NOT EXISTS knowledge_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id INTEGER NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('fact', 'testimony', 'claim')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'disputed', 'archived')),
+  content TEXT NOT NULL,
+  attribution TEXT,
+  source_url TEXT,
+  created_by INTEGER,
+  reviewed_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  reviewed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_chat_status
+  ON knowledge_entries(chat_id, status, created_at);
