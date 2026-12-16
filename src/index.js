@@ -130,8 +130,9 @@ export default {
         await ensureKnowledgeSchema(env.DB);
         await storeMessage(env.DB, message, Boolean(update.edited_message));
 
-        // Extract durable memory candidates in the background; creator approval is always required.
-        if (ctx?.waitUntil && shouldExtractMemory(message)) {
+        // Only non-creator reports can become historical-event candidates.
+        // Creator instructions and bot-policy discussions are not guild-history memories.
+        if (!creator && ctx?.waitUntil && shouldExtractMemory(message)) {
           ctx.waitUntil(extractMemoryCandidates(env, message));
         }
 
