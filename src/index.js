@@ -429,8 +429,8 @@ async function manageKnowledge(db, chatId, userId, rawArgs, creator, sharedChatI
     if (!creator) return "Изменять записи памяти может только Творец.";
     const status = action[1].toLowerCase() === "accept" ? "accepted" : action[1].toLowerCase() === "dispute" ? "disputed" : "archived";
     const result = await db.prepare(
-      "UPDATE knowledge_entries SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND chat_id = ?"
-    ).bind(status, userId, new Date().toISOString(), Number(action[2]), chatId).run();
+      "UPDATE knowledge_entries SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND (chat_id = ? OR (? IS NOT NULL AND chat_id = ?))"
+    ).bind(status, userId, new Date().toISOString(), Number(action[2]), chatId, sharedChatId, sharedChatId).run();
     if (!result.meta?.changes) return "Запись не найдена в памяти этой группы.";
     return status === "accepted"
       ? `Запись #${action[2]} принята в память MIB. Это означает, что она одобрена как запись гильдии, а не автоматически доказана как объективный факт.`
@@ -438,10 +438,10 @@ async function manageKnowledge(db, chatId, userId, rawArgs, creator, sharedChatI
   }
   const rows = await db.prepare(
     `SELECT id, category, status, content, attribution, created_at, origin, confidence, importance, source_message_id
-       FROM knowledge_entries WHERE chat_id = ?
+       FROM knowledge_entries WHERE chat_id = ? OR (? IS NOT NULL AND chat_id = ?)
       ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'disputed' THEN 1 ELSE 2 END,
                importance DESC, id DESC LIMIT 20`
-  ).bind(chatId).all();
+  ).bind(chatId, sharedChatId, sharedChatId).all();
   if (!rows.results?.length) return "В памяти этой группы пока нет записей. Добавить запись может Творец командой /remember.";
   const lines = ["🖤 <b>Память MIB</b>", "Сначала записи, ожидающие проверки:"];
   for (const row of rows.results) {
