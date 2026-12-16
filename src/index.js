@@ -344,7 +344,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
       console.error("Unexpected Workers AI answer response:", JSON.stringify(aiResult).slice(0, 2000));
       return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
     }
-    return `🖤 <b>Ответ MIB Intelligence</b>\n${escapeHtml(period.label)}\n\n${escapeHtml(answer.trim())}`;
+    return escapeHtml(answer.trim());
   } catch (error) {
     console.error("Workers AI question failed:", error);
     return "Не удалось подготовить ответ прямо сейчас. Попробуй ещё раз немного позже.";
