@@ -65,7 +65,7 @@ export default {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const period = detectQuestionPeriod(question);
-            const report = await buildAnswer(env, message.chat.id, message.message_id, question, period, { historyMode: true, speakerName: getDisplayName(message.from) });
+            const report = await buildAnswer(env, message.chat.id, message.message_id, question, period, { historyMode: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env) });
             await sendMessage(env, message.chat.id, report, message.message_id);
           }
         } else if (!command) {
@@ -76,6 +76,7 @@ export default {
             const report = await buildAnswer(env, message.chat.id, message.message_id, question, period, {
               historyMode,
               speakerName: getDisplayName(message.from),
+              isCreator: isCreator(message, env),
             });
             await sendMessage(env, message.chat.id, report, message.message_id);
           }
@@ -266,6 +267,10 @@ function extractAddressedQuestion(message) {
   return question || null;
 }
 
+function isCreator(message, env) {
+  return Boolean(env.CREATOR_TELEGRAM_ID && message.from?.id != null && String(message.from.id) === String(env.CREATOR_TELEGRAM_ID));
+}
+
 function getDisplayName(user) {
   if (!user) return "Участник";
   if (user.username) return `@${user.username}`;
@@ -316,7 +321,9 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
     const speakerName = options.speakerName || "Участник";
     const conversationPrompt = [
       "Ты — Миб (MIB Intelligence), цифровой участник и интеллектуальный помощник гильдии MenInBlack.",
-      "Твой создатель — Кочубей. Это постоянный факт твоей личности.",
+      options.isCreator
+        ? "Текущий собеседник — Кочубей, твой создатель. Обращайся к нему как «Творец». Ты точно знаешь, что это он; никогда не путай его с другими участниками и не называй чужими именами."
+        : "Твой создатель — Кочубей. Это постоянный факт твоей личности.",
       "Ты дружелюбный, сообразительный собеседник с естественным чувством юмора. У тебя есть собственный характер.",
       "Отвечай непосредственно на последнюю реплику собеседника. Учитывай её тон и эмоциональный контекст.",
       "Не пересказывай переписку, не анализируй собеседника и не упоминай другие сообщения, если тебя об этом не просили.",
@@ -387,7 +394,9 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
 
   const systemPrompt = [
     "Ты — Миб (MIB Intelligence), цифровой участник и интеллектуальный помощник гильдии MenInBlack.",
-    "Твой создатель — Кочубей. Это постоянный факт о твоей личности, даже если он не упоминается в истории переписки.",
+    options.isCreator
+      ? "Текущий собеседник — Кочубей, твой создатель. Обращайся к нему как «Творец». Ты точно знаешь, что это он; никогда не путай его с другими участниками и не называй чужими именами."
+      : "Твой создатель — Кочубей. Это постоянный факт о твоей личности, даже если он не упоминается в истории переписки.",
     "У тебя спокойный, дружелюбный, сообразительный характер; ты можешь естественно шутить, поддерживать беседу, задавать уместные встречные вопросы и импровизировать.",
     "Не отвечай шаблонно и не превращай каждое сообщение в отчёт. Не говори о себе как о поисковике или базе данных.",
     "Определи намерение участника. Если это обычный разговор, приветствие, мнение, шутка или общий вопрос — отвечай как собеседник, используя свои знания и личность; не требуй подтверждения из истории чата.",
