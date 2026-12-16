@@ -50,8 +50,19 @@ CREATE TABLE IF NOT EXISTS knowledge_entries (
   created_by INTEGER,
   reviewed_by INTEGER,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  reviewed_at TEXT
+  reviewed_at TEXT,
+  embedding TEXT,
+  importance INTEGER NOT NULL DEFAULT 3,
+  confidence REAL,
+  source_message_id INTEGER,
+  origin TEXT NOT NULL DEFAULT 'manual',
+  tags TEXT,
+  last_accessed_at TEXT,
+  access_count INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_chat_status
   ON knowledge_entries(chat_id, status, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_memory_retrieval
+  ON knowledge_entries(chat_id, status, importance, id);
