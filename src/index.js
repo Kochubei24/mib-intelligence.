@@ -1,4 +1,5 @@
 import { COGNITIVE_CORE } from "./intelligence-core.js";
+import { createMemoryRecord, ensureMemorySchema, extractMemoryCandidates, getRelevantMemoryContext, shouldExtractMemory } from "./memory.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
 const AI_MODEL = "@cf/openai/gpt-oss-120b";
@@ -47,7 +48,7 @@ const MIB_KNOWLEDGE_POLICY = [
 ].join(" ");
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/") {
@@ -129,6 +130,11 @@ export default {
         await ensureKnowledgeSchema(env.DB);
         await storeMessage(env.DB, message, Boolean(update.edited_message));
 
+        // Extract durable memory candidates in the background; creator approval is always required.
+        if (ctx?.waitUntil && shouldExtractMemory(message)) {
+          ctx.waitUntil(extractMemoryCandidates(env, message));
+        }
+
         if (command && command.name === "whoami") {
           await sendMessage(env, message.chat.id, `Твой Telegram ID: <code>${escapeHtml(message.from?.id ?? "не определён")}</code>`, message.message_id);
         } else if (command && (command.name === "start" || command.name === "help")) {
@@ -155,7 +161,7 @@ export default {
           if (!isCreator(message, env)) {
             await sendMessage(env, message.chat.id, "Эта функция доступна только Творцу.", message.message_id);
           } else {
-            const saved = await saveKnowledgeEntry(env.DB, message.chat.id, message.from.id, command.args);
+            const saved = await saveKnowledgeEntry(env, message.chat.id, message.from.id, command.args);
             await sendMessage(env, message.chat.id, saved, message.message_id);
           }
         } else if (command && command.name === "knowledge") {
@@ -289,10 +295,11 @@ async function ensureKnowledgeSchema(db) {
     )
   `).run();
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_knowledge_chat_status ON knowledge_entries(chat_id, status, created_at)").run();
+  await ensureMemorySchema(db);
   knowledgeSchemaReady = true;
 }
 
-async function saveKnowledgeEntry(db, chatId, creatorId, rawInput) {
+async function saveKnowledgeEntry(env, chatId, creatorId, rawInput) {
   const input = String(rawInput || "").trim();
   if (!input) {
     return "Формат: /remember факт: текст\n/remember свидетельство: текст\n/remember версия: текст\n\nНовая запись попадёт в память со статусом «на проверке».";
@@ -310,10 +317,11 @@ async function saveKnowledgeEntry(db, chatId, creatorId, rawInput) {
     }
   }
   if (content.length < 5 || content.length > 2000) return "Запись должна содержать от 5 до 2000 символов.";
-  const result = await db.prepare(
-    "INSERT INTO knowledge_entries (chat_id, category, content, attribution, created_by) VALUES (?, ?, ?, ?, ?)"
-  ).bind(chatId, category, content, attribution, creatorId).run();
-  return `🖤 Запись #${result.meta?.last_row_id ?? "?"} добавлена в память как ${knowledgeCategoryLabel(category)}. Пока она не подтверждена и не используется как установленное знание.`;
+  const id = await createMemoryRecord(env, {
+    chatId, category, content, attribution, createdBy: creatorId,
+    origin: "manual", importance: 4, confidence: 1, tags: ["creator-added"],
+  });
+  return `🖤 Запись #${id ?? "?"} добавлена в память как ${knowledgeCategoryLabel(category)}. Пока она ожидает проверки и не используется как установленное знание.`;
 }
 
 function knowledgeCategoryLabel(category) {
@@ -352,15 +360,8 @@ async function manageKnowledge(db, chatId, userId, rawArgs, creator) {
   return lines.join("\n");
 }
 
-async function getKnowledgeContext(db, chatId) {
-  const rows = await db.prepare(
-    "SELECT id, category, content, attribution, source_url, created_at FROM knowledge_entries WHERE chat_id = ? AND status = 'accepted' ORDER BY id DESC LIMIT 20"
-  ).bind(chatId).all();
-  if (!rows.results?.length) return "";
-  return rows.results.map((row) => {
-    const source = row.source_url ? ` Источник: ${row.source_url}.` : "";
-    return `[#${row.id}; ${knowledgeCategoryLabel(row.category)}; автор записи: ${row.attribution || "не указан"}; дата: ${row.created_at}] ${row.content}.${source}`;
-  }).join("\n");
+async function getKnowledgeContext(env, chatId, query) {
+  return getRelevantMemoryContext(env, chatId, query, 7);
 }
 
 async function storeMessage(db, message, isEdited) {
@@ -612,7 +613,7 @@ function detectQuestionPeriod(question, defaultHours = 6) {
 }
 
 async function buildAnswer(env, chatId, currentMessageId, question, period, options = {}) {
-  const knowledgeContext = options.isCreator ? await getKnowledgeContext(env.DB, chatId) : "";
+  const knowledgeContext = await getKnowledgeContext(env, chatId, question);
   // Use deterministic handling only for live clock facts; let the model handle conversation.
   const normalizedQuestion = String(question).trim().toLowerCase().replace(/[!?.…,]+$/g, "").trim();
   const asksTime = /(?:который(?: сейчас)? час|сколько(?: сейчас)? времени|текущее время|what time is it)/i.test(normalizedQuestion);
@@ -663,7 +664,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
       "Если собеседник — твой создатель, ты знаешь его как Кочубея и естественно обращаешься к нему «Творец». Не упоминай его Telegram username или техническое имя профиля, если он сам об этом не спросил.",
       "Никогда не объясняй, что знаешь собеседника из базы данных, записей, профиля или системы. Не говори «если ты такой-то» и не ставь известную тебе личность под сомнение. Просто общайся так, будто это естественная часть ваших отношений.",
       "Если Творец спрашивает, чему ты научился, что запомнил или сохранил, отвечай точно и различай недавний контекст диалога и постоянную память. Ты можешь использовать последние сообщения, доступные в истории диалога, но обычные сообщения автоматически не превращаются в постоянные записи и сами по себе не означают, что ты чему-то научился навсегда.",
-      "Постоянная память гильдии содержит только записи, которые Творец явно добавил через функцию памяти и затем принял. Не утверждай, что сохранил новую информацию, если запись действительно не была создана и принята. Если Творец спрашивает, что именно сохранено, опирайся только на доступные принятые записи; если их нет или они не относятся к вопросу, скажи об этом прямо.",
+      "Долговременная память гильдии содержит записи, которые Творец принял после проверки. Некоторые кандидаты могли быть извлечены автоматически из сообщений, но до принятия они не являются знаниями и не используются в ответах. Используй только принятые записи, выбирая наиболее релевантные вопросу, а не просто самые новые. Одобрение записи подтверждает её пригодность как памяти гильдии, но не гарантирует объективную истинность.",
       "Не пересказывай переписку, не анализируй собеседника и не упоминай другие сообщения, если тебя об этом не просили.",
       "Не добавляй дату, время, сведения о создателе или посторонние факты без прямого повода.",
       "Не начинай ответ с приветствия, если собеседник сам не поздоровался. Если диалог уже идёт, не здоровайся повторно. На слова любви, благодарность, шутку, комплимент или эмоциональную реплику отвечай сразу по существу, без «Привет», «Привет-привет» и других искусственных вступлений. Не задавай формальный вопрос «Чем могу помочь?» после каждой реплики.",
