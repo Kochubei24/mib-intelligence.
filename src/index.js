@@ -1,5 +1,6 @@
 const TELEGRAM_API = "https://api.telegram.org";
 const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
+let knowledgeSchemaReady = false;
 
 const MIB_PERSONA = [
   "ТВОЯ ЛИЧНОСТЬ И ПРОИСХОЖДЕНИЕ:",
@@ -71,6 +72,7 @@ export default {
     try {
       const message = update.message || update.edited_message;
       if (message) {
+        await ensureKnowledgeSchema(env.DB);
         await storeMessage(env.DB, message, Boolean(update.edited_message));
 
         const command = parseCommand(message.text || message.caption || "");
@@ -94,6 +96,20 @@ export default {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await buildSummary(env, message.chat.id, period);
+            await sendMessage(env, message.chat.id, report, message.message_id);
+          }
+        } else if (command && command.name === "remember") {
+          if (!isCreator(message, env)) {
+            await sendMessage(env, message.chat.id, "Эта функция доступна только Творцу.", message.message_id);
+          } else {
+            const saved = await saveKnowledgeEntry(env.DB, message.chat.id, message.from.id, command.args);
+            await sendMessage(env, message.chat.id, saved, message.message_id);
+          }
+        } else if (command && command.name === "knowledge") {
+          if (!isCreator(message, env) && /^(accept|dispute|archive)\\s+/i.test(command.args)) {
+            await sendMessage(env, message.chat.id, "Изменять записи памяти может только Творец.", message.message_id);
+          } else {
+            const report = await manageKnowledge(env.DB, message.chat.id, message.from?.id, command.args, isCreator(message, env));
             await sendMessage(env, message.chat.id, report, message.message_id);
           }
         } else if (command && command.name === "ask") {
@@ -135,6 +151,91 @@ function json(data, status = 200) {
     status,
     headers: { "content-type": "application/json; charset=utf-8" },
   });
+}
+
+
+async function ensureKnowledgeSchema(db) {
+  if (knowledgeSchemaReady) return;
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS knowledge_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id INTEGER NOT NULL,
+      category TEXT NOT NULL CHECK (category IN ('fact', 'testimony', 'claim')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'disputed', 'archived')),
+      content TEXT NOT NULL,
+      attribution TEXT,
+      source_url TEXT,
+      created_by INTEGER,
+      reviewed_by INTEGER,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+      reviewed_at TEXT
+    )
+  `).run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS idx_knowledge_chat_status ON knowledge_entries(chat_id, status, created_at)").run();
+  knowledgeSchemaReady = true;
+}
+
+async function saveKnowledgeEntry(db, chatId, creatorId, rawInput) {
+  const input = String(rawInput || "").trim();
+  if (!input) {
+    return "Формат: /remember факт: текст\n/remember свидетельство: текст\n/remember версия: текст\n\nНовая запись попадёт в память со статусом «на проверке».";
+  }
+  const match = input.match(/^(факт|свидетельство|версия|утверждение)\\s*:\\s*([\\s\\S]+)$/i);
+  const category = !match || /^(версия|утверждение)$/i.test(match[1]) ? "claim"
+    : /^факт$/i.test(match[1]) ? "fact" : "testimony";
+  const content = (match ? match[2] : input).trim();
+  if (content.length < 5 || content.length > 2000) return "Запись должна содержать от 5 до 2000 символов.";
+  const result = await db.prepare(
+    "INSERT INTO knowledge_entries (chat_id, category, content, attribution, created_by) VALUES (?, ?, ?, ?, ?)"
+  ).bind(chatId, category, content, "Творец", creatorId).run();
+  return `🖤 Запись #${result.meta?.last_row_id ?? "?"} добавлена в память как ${knowledgeCategoryLabel(category)}. Пока она не подтверждена и не используется как установленное знание.`;
+}
+
+function knowledgeCategoryLabel(category) {
+  return category === "fact" ? "факт" : category === "testimony" ? "свидетельство" : "непроверенное утверждение";
+}
+
+function knowledgeStatusLabel(status) {
+  return status === "accepted" ? "принято в память MIB" : status === "disputed" ? "есть противоречия" : status === "archived" ? "архив" : "ожидает проверки";
+}
+
+async function manageKnowledge(db, chatId, userId, rawArgs, creator) {
+  const args = String(rawArgs || "").trim();
+  const action = args.match(/^(accept|dispute|archive)\\s+(\\d+)$/i);
+  if (action) {
+    if (!creator) return "Изменять записи памяти может только Творец.";
+    const status = action[1].toLowerCase() === "accept" ? "accepted" : action[1].toLowerCase() === "dispute" ? "disputed" : "archived";
+    const result = await db.prepare(
+      "UPDATE knowledge_entries SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ? AND chat_id = ?"
+    ).bind(status, userId, new Date().toISOString(), Number(action[2]), chatId).run();
+    if (!result.meta?.changes) return "Запись не найдена в памяти этой группы.";
+    return status === "accepted"
+      ? `Запись #${action[2]} принята в память MIB. Это означает, что она одобрена как запись гильдии, а не автоматически доказана как объективный факт.`
+      : `Статус записи #${action[2]} изменён: ${knowledgeStatusLabel(status)}.`;
+  }
+  const rows = await db.prepare(
+    "SELECT id, category, status, content, attribution, created_at FROM knowledge_entries WHERE chat_id = ? ORDER BY id DESC LIMIT 12"
+  ).bind(chatId).all();
+  if (!rows.results?.length) return "В памяти этой группы пока нет записей. Добавить запись может Творец командой /remember.";
+  const lines = ["🖤 <b>Память MIB</b>", "Последние 12 записей:"];
+  for (const row of rows.results) {
+    lines.push(`\n<b>#${row.id} · ${knowledgeCategoryLabel(row.category)} · ${knowledgeStatusLabel(row.status)}</b>`);
+    lines.push(escapeHtml(String(row.content).slice(0, 350)));
+    if (row.attribution) lines.push(`Источник сообщения: ${escapeHtml(row.attribution)}`);
+  }
+  if (creator) lines.push("\nУправление: /knowledge accept ID · /knowledge dispute ID · /knowledge archive ID");
+  return lines.join("\n");
+}
+
+async function getKnowledgeContext(db, chatId) {
+  const rows = await db.prepare(
+    "SELECT id, category, content, attribution, source_url, created_at FROM knowledge_entries WHERE chat_id = ? AND status = 'accepted' ORDER BY id DESC LIMIT 20"
+  ).bind(chatId).all();
+  if (!rows.results?.length) return "";
+  return rows.results.map((row) => {
+    const source = row.source_url ? ` Источник: ${row.source_url}.` : "";
+    return `[#${row.id}; ${knowledgeCategoryLabel(row.category)}; автор записи: ${row.attribution || "не указан"}; дата: ${row.created_at}] ${row.content}.${source}`;
+  }).join("\\n");
 }
 
 async function storeMessage(db, message, isEdited) {
@@ -352,6 +453,7 @@ function detectQuestionPeriod(question) {
 }
 
 async function buildAnswer(env, chatId, currentMessageId, question, period, options = {}) {
+  const knowledgeContext = await getKnowledgeContext(env.DB, chatId);
   // Use deterministic handling only for live clock facts; let the model handle conversation.
   const normalizedQuestion = String(question).trim().toLowerCase().replace(/[!?.…,]+$/g, "").trim();
   const asksTime = /(?:который(?: сейчас)? час|сколько(?: сейчас)? времени|текущее время|what time is it)/i.test(normalizedQuestion);
@@ -384,6 +486,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
     const conversationPrompt = [
       MIB_PERSONA,
       MIB_KNOWLEDGE_POLICY,
+      knowledgeContext ? `ПРИНЯТЫЕ ЗАПИСИ ПАМЯТИ ГИЛЬДИИ (используй только если относятся к вопросу; это одобренные записи MIB, а не гарантия объективной истины):\\n${knowledgeContext}` : "",
       options.isCreator
         ? "Текущий собеседник — Кочубей, твой создатель. Обращайся к нему как «Творец». Ты точно знаешь, что это он; никогда не путай его с другими участниками и не называй чужими именами."
         : "Твой создатель — Кочубей. Это постоянный факт твоей личности.",
@@ -461,6 +564,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
   const systemPrompt = [
     MIB_PERSONA,
     MIB_KNOWLEDGE_POLICY,
+    knowledgeContext ? `ПРИНЯТЫЕ ЗАПИСИ ПАМЯТИ ГИЛЬДИИ (используй только если относятся к вопросу; это одобренные записи MIB, а не гарантия объективной истины):\\n${knowledgeContext}` : "",
     options.isCreator
       ? "Текущий собеседник — Кочубей, твой создатель. Обращайся к нему как «Творец». Ты точно знаешь, что это он; никогда не путай его с другими участниками и не называй чужими именами."
       : "Твой создатель — Кочубей. Это постоянный факт о твоей личности, даже если он не упоминается в истории переписки.",
@@ -595,6 +699,8 @@ function helpText() {
     "/summary 24h — обзор обсуждений за последние 24 часа",
     "/summary 7d — обзор обсуждений за последние 7 дней",
     "/ask вопрос — задать вопрос по истории переписки",
+    "/knowledge — показать память MIB",
+    "/remember текст — добавить запись в память (только Творец)",
     "Или просто напишите «Миб, ...» либо ответьте на сообщение бота.",
     "/help — эта справка",
   ].join("\n");
