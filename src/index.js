@@ -216,7 +216,7 @@ function knowledgeStatusLabel(status) {
 
 async function manageKnowledge(db, chatId, userId, rawArgs, creator) {
   const args = String(rawArgs || "").trim();
-  const action = args.match(/^(accept|dispute|archive)\s+(\\d+)$/i);
+  const action = args.match(/^(accept|dispute|archive)\s+(\d+)$/i);
   if (action) {
     if (!creator) return "Изменять записи памяти может только Творец.";
     const status = action[1].toLowerCase() === "accept" ? "accepted" : action[1].toLowerCase() === "dispute" ? "disputed" : "archived";
