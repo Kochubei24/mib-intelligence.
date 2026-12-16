@@ -280,7 +280,12 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
   // Keep simple social exchanges natural and free of analysis/report formatting.
   const normalizedQuestion = String(question).trim().toLowerCase().replace(/[!?.…,]+$/g, "").trim();
   if (/^(привет|приветик|здравствуй|здравствуйте|доброе утро|добрый день|добрый вечер)$/.test(normalizedQuestion)) {
-    return "Привет!";
+    return "Привет! Рад тебя видеть. 🖤";
+  }
+
+  // Handle casual conversation directly instead of treating it as a question about chat history.
+  if (/^(как дела|как ты|как поживаешь|как жизнь|что нового)$/.test(normalizedQuestion)) {
+    return "У меня всё отлично! Слежу за жизнью MIB, собираю важное и всегда готов помочь. А у тебя как?";
   }
 
   const result = await env.DB.prepare(
