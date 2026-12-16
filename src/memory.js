@@ -92,15 +92,16 @@ function cosineSimilarity(a, b) {
   return normA && normB ? dot / Math.sqrt(normA * normB) : null;
 }
 
-export async function getRelevantMemoryContext(env, chatId, query, limit = 7) {
+export async function getRelevantMemoryContext(env, chatId, query, limit = 7, sharedChatId = null) {
   const rows = await env.DB.prepare(
     `SELECT id, category, content, attribution, source_url, created_at,
             embedding, importance, confidence, origin, tags
        FROM knowledge_entries
-      WHERE chat_id = ? AND status = 'accepted'
+      WHERE (chat_id = ? OR (? IS NOT NULL AND chat_id = ?))
+        AND status = 'accepted'
       ORDER BY id DESC
       LIMIT 500`
-  ).bind(chatId).all();
+  ).bind(chatId, sharedChatId, sharedChatId).all();
 
   if (!rows.results?.length) return "";
 
@@ -152,7 +153,7 @@ const HISTORICAL_EVENT_SIGNAL = /(?:в\s+истори[июи]\s+(?:mib|мени�
 export function shouldExtractMemory(message) {
   const text = String(message?.text ?? message?.caption ?? "").trim();
   if (!text || text.startsWith("/") || text.length < 24 || text.length > 1800) return false;
-  if (!["group", "supergroup"].includes(message?.chat?.type)) return false;
+  if (!["group", "supergroup", "private"].includes(message?.chat?.type)) return false;
   return HISTORICAL_EVENT_SIGNAL.test(text);
 }
 
@@ -176,16 +177,16 @@ function looksSensitive(text) {
   return /(?:password|парол[ья]|api[_ -]?key|access[_ -]?token|bearer\s+[a-z0-9._-]{12,}|\b\d{16}\b|номер\s+(?:карты|паспорта)|паспортные\s+данные|домашний\s+адрес|диагноз|лечение|медицинск(?:ий|ая)|религиозн(?:ый|ая)\s+взгляд|сексуальн(?:ая|ые)\s+ориентац)/i.test(text);
 }
 
-export async function extractMemoryCandidates(env, message) {
+export async function extractMemoryCandidates(env, message, storageChatId = message?.chat?.id) {
   const text = String(message?.text ?? message?.caption ?? "").trim();
-  if (!shouldExtractMemory(message) || !env.AI || looksSensitive(text)) return 0;
+  if (!shouldExtractMemory(message) || !env.AI || looksSensitive(text) || storageChatId == null) return 0;
 
   const author = message.from?.username
     ? `@${message.from.username}`
     : [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") || "Участник";
 
   const prompt = [
-    "Ты извлекаешь кандидатов в долговременную память из одного сообщения Telegram-группы.",
+    "Ты извлекаешь кандидатов в долговременную память из одного сообщения Telegram от участника MIB. Это может быть сообщение из разрешённой группы или личного чата с Мибом.",
     "Верни только JSON вида {\"memories\":[{\"category\":\"fact\",\"content\":\"...\",\"importance\":3,\"confidence\":0.8,\"tags\":[\"...\"]}]}. Допустимые category: fact, testimony или claim.",
     "Извлекай максимум 2 записи и только о важных событиях в истории гильдии MIB: основание, объединение, значимые достижения, рекорды, важные изменения состава, возвращения/уходы ключевых участников, заметные происшествия и другие события, имеющие историческую ценность.",
     "Не извлекай инструкции боту, системные правила, договорённости о том, как Миб должен работать, команды «запомни», личные предпочтения, обычные планы на будущее, текущие задачи, приветствия, шутки, мимолётные эмоции, риторические вопросы, догадки или спекуляции. Если сообщение не описывает уже произошедшее значимое событие истории MIB, верни пустой список записей.",
@@ -209,7 +210,7 @@ export async function extractMemoryCandidates(env, message) {
 
     const existing = await env.DB.prepare(
       "SELECT content FROM knowledge_entries WHERE chat_id = ? AND status IN ('pending', 'accepted') ORDER BY id DESC LIMIT 150"
-    ).bind(message.chat.id).all();
+    ).bind(storageChatId).all();
     const prior = (existing.results || []).map((row) => normalizeText(row.content));
     let saved = 0;
 
@@ -230,7 +231,7 @@ export async function extractMemoryCandidates(env, message) {
         : [];
 
       await createMemoryRecord(env, {
-        chatId: message.chat.id,
+        chatId: storageChatId,
         category,
         content,
         attribution: author,
@@ -257,7 +258,7 @@ export async function extractMemoryCandidates(env, message) {
 
       if (!isDuplicate) {
         await createMemoryRecord(env, {
-          chatId: message.chat.id,
+          chatId: storageChatId,
           category: "claim",
           content: text,
           attribution: author,
@@ -273,7 +274,7 @@ export async function extractMemoryCandidates(env, message) {
     }
 
     console.log("Automatic memory extraction completed:", {
-      chatId: message.chat.id,
+      chatId: storageChatId,
       sourceMessageId: message.message_id,
       saved,
       modelCandidates: memories.length,
