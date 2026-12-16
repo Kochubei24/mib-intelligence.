@@ -1,5 +1,5 @@
 const TELEGRAM_API = "https://api.telegram.org";
-const AI_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 
 export default {
   async fetch(request, env) {
@@ -329,7 +329,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
         { role: "system", content: systemPrompt },
         { role: "user", content: `Вопрос участника: ${question}\nПериод анализа: ${period.label}.\n\nСообщения группы:\n${transcript}` },
       ],
-      max_tokens: 900,
+      max_tokens: 600,
       temperature: 0.2,
       chat_template_kwargs: { enable_thinking: false },
     });
@@ -397,7 +397,7 @@ async function buildSummary(env, chatId, period) {
         { role: "system", content: systemPrompt },
         { role: "user", content: `Период: ${period.label}. Время указано в UTC.\n\nПереписка:\n${transcript}` },
       ],
-      max_tokens: 850,
+      max_tokens: 600,
       temperature: 0.2,
       chat_template_kwargs: { enable_thinking: false },
     });
