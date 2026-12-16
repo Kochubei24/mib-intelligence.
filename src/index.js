@@ -281,7 +281,12 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
   const normalizedQuestion = String(question).trim().toLowerCase().replace(/[!?.…,]+$/g, "").trim();
 
   // Answer live date/time questions from the clock, not from chat history.
-  const asksTime = /(?:который сейчас час|сколько сейчас времени|текущее время|сколько времени сейчас|what time is it)/i.test(normalizedQuestion);
+  // MIB's identity is stable knowledge, not something that must appear in chat history.
+  if (/(?:кто ты|кто твой создатель|кто тебя создал|кто тебя разработал|кто твой автор)/i.test(normalizedQuestion)) {
+    return "Мой создатель — Кочубей. 🖤";
+  }
+
+  const asksTime = /(?:который(?: сейчас)? час|сколько(?: сейчас)? времени|текущее время|what time is it)/i.test(normalizedQuestion);
   const asksDate = /(?:какое сегодня число|какая сегодня дата|какой сегодня день недели|какой сегодня день|сегодняшн(?:яя|юю) дат|what is today's date)/i.test(normalizedQuestion);
   if (asksTime || asksDate) {
     const now = new Date();
