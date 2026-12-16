@@ -126,13 +126,20 @@ export default {
         } else if (!command) {
           const question = extractAddressedQuestion(message);
           if (question && env.AI) {
-            const historyMode = isGuildHistoryQuestion(question);
-            const period = detectQuestionPeriod(question);
-            const report = await buildAnswer(env, message.chat.id, message.message_id, question, period, {
-              historyMode,
-              speakerName: getDisplayName(message.from),
-              isCreator: isCreator(message, env),
-            });
+            const intent = detectNaturalIntent(question);
+            const period = detectQuestionPeriod(question, intent === "stats" ? 24 : 6);
+            let report;
+            if (intent === "summary") {
+              report = await buildSummary(env, message.chat.id, period);
+            } else if (intent === "stats") {
+              report = await buildStats(env.DB, message.chat.id, period);
+            } else {
+              report = await buildAnswer(env, message.chat.id, message.message_id, question, period, {
+                historyMode: intent === "history",
+                speakerName: getDisplayName(message.from),
+                isCreator: isCreator(message, env),
+              });
+            }
             await sendMessage(env, message.chat.id, report, message.message_id);
           }
         }
@@ -438,12 +445,31 @@ function getDisplayName(user) {
   return [user.first_name, user.last_name].filter(Boolean).join(" ") || "Участник";
 }
 
-function isGuildHistoryQuestion(question) {
+function detectNaturalIntent(question) {
   const value = String(question || "").toLowerCase();
-  return /(?:что|о чём|кто|какие|когда|почему).{0,100}(?:обсуждал|говорил|написал|предложил|решил|сказал|упоминал|происходил)|(?:обсуждал|говорил|предлагал|решал|упоминал).{0,100}(?:в группе|в чате|в переписке|за последние|сегодня|вчера)|(?:в группе|в чате|в переписке|истори[яи] переписк|сообщени[яй] участник|решени[яе] гильдии)/i.test(value);
+
+  if (/(?:статистик|сколько\\s+(?:было\\s+)?сообщени|количеств\\w*\\s+сообщени|кто\\s+(?:был\\s+)?сам\\w*\\s+активн|сам\\w*\\s+активн\\w*\\s+участник|топ[- ]?5|лидер\\w*\\s+по\\s+сообщени)/i.test(value)) {
+    return "stats";
+  }
+
+  if (/(?:что\\s+(?:интересного\\s+)?(?:произошло|обсуждалось|обсуждали|нового)|о\\s+чём\\s+говорили|сделай\\s+(?:кратк\\w*\\s+)?(?:сводк\\w*|обзор\\w*)|сводк\\w*|обзор\\w*\\s+(?:чата|обсуждени)|итоги\\s+(?:обсуждени|дня))/i.test(value)) {
+    return "summary";
+  }
+
+  if (isGuildHistoryQuestion(value) ||
+      /(?:к\\s+чему\\s+(?:мы\\s+)?пришли|помнишь.{0,80}(?:обсуждал|говорил|решал)|что\\s+в\\s+итоге\\s+решили)/i.test(value)) {
+    return "history";
+  }
+
+  return "conversation";
 }
 
-function detectQuestionPeriod(question) {
+function isGuildHistoryQuestion(question) {
+  const value = String(question || "").toLowerCase();
+  return /(?:что|о чём|кто|какие|когда|почему).{0,100}(?:обсуждал|говорил|написал|предложил|решил|сказал|упоминал|происходил)|(?:обсуждал|говорил|предлагал|решал|упоминал).{0,100}(?:в группе|в чате|в переписке|за последние|сегодня|вчера)|(?:в группе|в чате|в переписке|истори[яи] переписк|сообщени[яй] участник|решени[яе] гильдии)|(?:к\\s+чему\\s+(?:мы\\s+)?пришли|помнишь.{0,80}(?:обсуждал|говорил|решал)|что\\s+в\\s+итоге\\s+решили)/i.test(value);
+}
+
+function detectQuestionPeriod(question, defaultHours = 6) {
   const value = String(question).toLowerCase();
   if (/(?:6\s*(?:ч(?:ас(?:а|ов)?)?)|6h|последние шесть часов)/i.test(value)) {
     return parsePeriod("6h");
@@ -457,7 +483,7 @@ function detectQuestionPeriod(question) {
   if (/(?:за месяц|за последние 30 дней|30d)/i.test(value)) {
     return parsePeriod("30d");
   }
-  return parsePeriod("", 6);
+  return parsePeriod("", defaultHours);
 }
 
 async function buildAnswer(env, chatId, currentMessageId, question, period, options = {}) {
