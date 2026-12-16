@@ -632,6 +632,16 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
   if (!options.historyMode) {
     const speakerName = options.isCreator ? "Творец" : (options.speakerName || "Участник");
     const recentDialogue = await getRecentDialogueContext(env.DB, chatId, currentMessageId);
+
+    // Deterministic correction: do not let the model invent motives for an accidental stats response.
+    const challengesPreviousStats =
+      options.isCreator &&
+      recentDialogue.includes("📊 Статистика MIB Intelligence") &&
+      /(?:зачем|почему|что с тобой|хотел\s+показать|отправил\s+(?:это|статистик)|показать\s+что)/i.test(normalizedQuestion);
+    if (challengesPreviousStats) {
+      return "Творец, я неправильно распознал твой вопрос и отправил статистику вместо ответа. Это была ошибка. У меня нет оснований утверждать, что я хотел что-то показать или проверить. Извини. 🖤";
+    }
+
     const conversationPrompt = [
       MIB_PERSONA,
       MIB_KNOWLEDGE_POLICY,
