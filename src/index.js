@@ -83,13 +83,71 @@ export default {
         const isPrivate = chatType === "private";
         const isGroup = chatType === "group" || chatType === "supergroup";
 
-        // Ignore all private chats except the verified creator's DM.
-        // Only groups and supergroups can be explicitly authorized.
-        if ((!isPrivate && !isGroup) || (isPrivate && !creator)) {
+        // Only private chats, groups and supergroups are supported.
+        if (!isPrivate && !isGroup) {
           return json({ ok: true });
         }
 
         const command = parseCommand(message.text || message.caption || "");
+
+        if (isPrivate) {
+          await ensureAccessSchema(env.DB);
+
+          if (creator) {
+            if (command?.name === "allow") {
+              const userId = parseTelegramUserId(command.args);
+              if (!userId) {
+                await sendMessage(env, message.chat.id, "Формат: /allow TELEGRAM_ID\\nУчастник может узнать свой ID командой /whoami в личке со мной.", message.message_id);
+              } else {
+                await env.DB.prepare(
+                  `INSERT INTO authorized_users (user_id, authorized_by)
+                   VALUES (?, ?)
+                   ON CONFLICT(user_id) DO UPDATE SET
+                     authorized_by = excluded.authorized_by,
+                     authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+                ).bind(userId, message.from.id).run();
+                await sendMessage(env, message.chat.id, `🖤 Доступ к личному общению открыт для пользователя <code>${userId}</code>.`, message.message_id);
+              }
+              return json({ ok: true });
+            }
+
+            if (command?.name === "deny") {
+              const userId = parseTelegramUserId(command.args);
+              if (!userId) {
+                await sendMessage(env, message.chat.id, "Формат: /deny TELEGRAM_ID", message.message_id);
+              } else {
+                const result = await env.DB.prepare("DELETE FROM authorized_users WHERE user_id = ?").bind(userId).run();
+                await sendMessage(env, message.chat.id, result.meta?.changes
+                  ? `Доступ для пользователя <code>${userId}</code> отозван.`
+                  : `Пользователь <code>${userId}</code> не найден в списке доступа.`, message.message_id);
+              }
+              return json({ ok: true });
+            }
+
+            if (command?.name === "users") {
+              await sendMessage(env, message.chat.id, await listAuthorizedUsers(env.DB), message.message_id);
+              return json({ ok: true });
+            }
+
+            if (command?.name === "access") {
+              await sendMessage(env, message.chat.id, await listAuthorizedChats(env.DB), message.message_id);
+              return json({ ok: true });
+            }
+          } else {
+            if (command?.name === "whoami" || command?.name === "start" || command?.name === "help") {
+              const allowed = await isUserAuthorized(env.DB, message.from.id);
+              const response = allowed
+                ? `Твой Telegram ID: <code>${escapeHtml(message.from.id)}</code>. Доступ к личному общению открыт. 🖤`
+                : `Привет! Мой Творец управляет доступом к личному общению. Твой Telegram ID: <code>${escapeHtml(message.from.id)}</code>. Передай его Творцу, чтобы он мог открыть тебе доступ. 🖤`;
+              await sendMessage(env, message.chat.id, response, message.message_id);
+              return json({ ok: true });
+            }
+
+            if (!(await isUserAuthorized(env.DB, message.from.id))) {
+              return json({ ok: true });
+            }
+          }
+        }
 
         if (isGroup) {
           await ensureAccessSchema(env.DB);
@@ -119,12 +177,6 @@ export default {
             await sendMessage(env, message.chat.id, "Доступ для этой группы отключён. Новые сообщения больше не будут обрабатываться или сохраняться.", message.message_id);
             return json({ ok: true });
           }
-        } else if (isPrivate && command?.name === "access") {
-          if (creator) {
-            await ensureAccessSchema(env.DB);
-            await sendMessage(env, message.chat.id, await listAuthorizedChats(env.DB), message.message_id);
-          }
-          return json({ ok: true });
         }
 
         await ensureKnowledgeSchema(env.DB);
@@ -236,6 +288,13 @@ async function ensureAccessSchema(db) {
       authorized_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     )
   `).run();
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS authorized_users (
+      user_id INTEGER PRIMARY KEY,
+      authorized_by INTEGER NOT NULL,
+      authorized_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )
+  `).run();
   accessSchemaReady = true;
 }
 
@@ -244,6 +303,35 @@ async function isChatAuthorized(db, chatId) {
     "SELECT chat_id FROM authorized_chats WHERE chat_id = ?"
   ).bind(chatId).first();
   return Boolean(row);
+}
+
+async function isUserAuthorized(db, userId) {
+  const row = await db.prepare(
+    "SELECT user_id FROM authorized_users WHERE user_id = ?"
+  ).bind(userId).first();
+  return Boolean(row);
+}
+
+function parseTelegramUserId(value) {
+  const normalized = String(value || "").trim();
+  if (!/^\\d{5,20}$/.test(normalized)) return null;
+  const id = Number(normalized);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+async function listAuthorizedUsers(db) {
+  const result = await db.prepare(
+    "SELECT user_id, authorized_at FROM authorized_users ORDER BY authorized_at DESC"
+  ).all();
+  if (!result.results?.length) {
+    return "Список личного доступа пока пуст. Чтобы добавить участника, отправь /allow TELEGRAM_ID.";
+  }
+  const lines = ["🖤 <b>Пользователи с доступом к личному общению</b>"];
+  for (const row of result.results) {
+    lines.push(`• <code>${escapeHtml(row.user_id)}</code> — с ${escapeHtml(row.authorized_at)}`);
+  }
+  lines.push("", "Отозвать доступ: /deny TELEGRAM_ID");
+  return lines.join("\\n");
 }
 
 async function listAuthorizedChats(db) {
@@ -464,7 +552,7 @@ function detectContentType(message) {
 }
 
 function parseCommand(text) {
-  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|remember|knowledge|authorize|revoke|access)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
+  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|remember|knowledge|authorize|revoke|access|allow|deny|users)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
   if (!match) return null;
   return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
 }
