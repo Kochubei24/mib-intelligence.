@@ -312,7 +312,7 @@ function detectContentType(message) {
 }
 
 function parseCommand(text) {
-  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
+  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|remember|knowledge)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
   if (!match) return null;
   return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
 }
