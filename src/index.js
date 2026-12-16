@@ -439,7 +439,7 @@ async function getRecentDialogueContext(db, chatId, currentMessageId) {
   `).bind(chatId, currentMessageId, chatId).all();
   return (result.results || []).reverse().map((row) =>
     `[${row.author}; message_id=${row.message_id}] ${String(row.text).slice(0, 1800)}`
-  ).join("\\n");
+  ).join("\n");
 }
 
 function detectContentType(message) {
@@ -673,7 +673,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
 </ЦИТИРУЕМОЕ_СООБЩЕНИЕ>`
               : "",
             `Текущая реплика собеседника (${speakerName}): ${question}`,
-          ].filter(Boolean).join("\\n\\n") },
+          ].filter(Boolean).join("\n\n") },
         ],
         max_tokens: 1200,
         temperature: 0.7,
