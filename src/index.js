@@ -279,9 +279,16 @@ async function buildSummary(env, chatId, period) {
       chat_template_kwargs: { enable_thinking: false },
     });
 
-    const text = typeof result === "string" ? result : result?.response;
+    // Workers AI chat models return OpenAI-compatible choices[0].message.content.
+    // Keep support for the legacy response field and plain-string results too.
+    const text = typeof result === "string"
+      ? result
+      : result?.response
+        ?? result?.choices?.[0]?.message?.content
+        ?? result?.result?.response
+        ?? result?.result?.choices?.[0]?.message?.content;
     if (!text || typeof text !== "string") {
-      console.error("Unexpected Workers AI response:", JSON.stringify(result).slice(0, 1000));
+      console.error("Unexpected Workers AI response:", JSON.stringify(result).slice(0, 2000));
       return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
     }
     return `🖤 <b>Обзор обсуждений</b>\n${escapeHtml(period.label)}\n\n${escapeHtml(text.trim())}`;
