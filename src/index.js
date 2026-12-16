@@ -319,7 +319,7 @@ async function saveKnowledgeEntry(env, chatId, creatorId, rawInput) {
   if (content.length < 5 || content.length > 2000) return "Запись должна содержать от 5 до 2000 символов.";
   const id = await createMemoryRecord(env, {
     chatId, category, content, attribution, createdBy: creatorId,
-    origin: "manual", importance: 4, confidence: 1, tags: ["creator-added"],
+    origin: "manual", importance: 4, confidence: null, tags: ["creator-added"],
   });
   return `🖤 Запись #${id ?? "?"} добавлена в память как ${knowledgeCategoryLabel(category)}. Пока она ожидает проверки и не используется как установленное знание.`;
 }
