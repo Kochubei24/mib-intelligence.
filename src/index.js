@@ -222,7 +222,7 @@ export default {
           if (!isCreator(message, env)) {
             await sendMessage(env, message.chat.id, "Эта функция доступна только Творцу.", message.message_id);
           } else {
-            const report = await manageKnowledge(env.DB, message.chat.id, message.from?.id, command.args, true);
+            const report = await manageKnowledge(env.DB, message.chat.id, message.from?.id, command.args, true, Number(env.CREATOR_TELEGRAM_ID));
             await sendMessage(env, message.chat.id, report, message.message_id);
           }
         } else if (command && command.name === "ask") {
@@ -422,7 +422,7 @@ function knowledgeStatusLabel(status) {
   return status === "accepted" ? "принято в память MIB" : status === "disputed" ? "есть противоречия" : status === "archived" ? "архив" : "ожидает проверки";
 }
 
-async function manageKnowledge(db, chatId, userId, rawArgs, creator) {
+async function manageKnowledge(db, chatId, userId, rawArgs, creator, sharedChatId = null) {
   const args = String(rawArgs || "").trim();
   const action = args.match(/^(accept|dispute|archive)\s+(\d+)$/i);
   if (action) {
@@ -456,7 +456,7 @@ async function manageKnowledge(db, chatId, userId, rawArgs, creator) {
 }
 
 async function getKnowledgeContext(env, chatId, query) {
-  return getRelevantMemoryContext(env, chatId, query, 7);
+  return getRelevantMemoryContext(env, chatId, query, 7, Number(env.CREATOR_TELEGRAM_ID));
 }
 
 async function storeMessage(db, message, isEdited) {
