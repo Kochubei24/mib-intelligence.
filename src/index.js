@@ -836,7 +836,7 @@ async function buildSummary(env, chatId, period) {
       return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
     }
     const checkedSummary = await approveOutgoingAnswer(env, text.trim(), { isCreator: false });
-    return \`🖤 <b>Обзор обсуждений</b>\n\${escapeHtml(period.label)}\n\n\${escapeHtml(checkedSummary)}\`;
+    return `🖤 <b>Обзор обсуждений</b>\n${escapeHtml(period.label)}\n\n${escapeHtml(checkedSummary)}`;
   } catch (error) {
     console.error("Workers AI summary failed:", error);
     return "Не удалось подготовить обзор прямо сейчас. Попробуй ещё раз немного позже.";
