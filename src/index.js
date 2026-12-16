@@ -1,6 +1,7 @@
 const TELEGRAM_API = "https://api.telegram.org";
 const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 let knowledgeSchemaReady = false;
+let accessSchemaReady = false;
 
 const MIB_PERSONA = [
   "ТВОЯ ЛИЧНОСТЬ И ПРОИСХОЖДЕНИЕ:",
@@ -101,12 +102,6 @@ export default {
                  authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
             ).bind(message.chat.id, chatType, message.chat.title || "Без названия", message.from.id).run();
             await sendMessage(env, message.chat.id, "🖤 Эта группа добавлена в список разрешённых. Теперь я могу здесь работать и сохранять историю.", message.message_id);
-            return json({ ok: true });
-          }
-
-          if (command?.name === "access" && creator) {
-            const accessReport = await listAuthorizedChats(env.DB);
-            await sendMessage(env, message.chat.id, accessReport, message.message_id);
             return json({ ok: true });
           }
 
@@ -216,6 +211,7 @@ function json(data, status = 200) {
 
 
 async function ensureAccessSchema(db) {
+  if (accessSchemaReady) return;
   await db.prepare(`
     CREATE TABLE IF NOT EXISTS authorized_chats (
       chat_id INTEGER PRIMARY KEY,
@@ -225,6 +221,7 @@ async function ensureAccessSchema(db) {
       authorized_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     )
   `).run();
+  accessSchemaReady = true;
 }
 
 async function isChatAuthorized(db, chatId) {
