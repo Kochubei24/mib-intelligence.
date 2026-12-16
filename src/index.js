@@ -1,0 +1,278 @@
+const TELEGRAM_API = "https://api.telegram.org";
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (request.method === "GET" && url.pathname === "/") {
+      return json({ ok: true, service: "MIB Intelligence", status: "running" });
+    }
+
+    if (request.method !== "POST" || url.pathname !== "/webhook") {
+      return new Response("Not found", { status: 404 });
+    }
+
+    if (!env.DB || !env.TELEGRAM_BOT_TOKEN || !env.WEBHOOK_SECRET) {
+      return json({ ok: false, error: "Worker is not fully configured" }, 500);
+    }
+
+    const suppliedSecret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
+    if (suppliedSecret !== env.WEBHOOK_SECRET) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+
+    let update;
+    try {
+      update = await request.json();
+    } catch {
+      return json({ ok: false, error: "Invalid JSON" }, 400);
+    }
+
+    try {
+      const message = update.message || update.edited_message;
+      if (message) {
+        await storeMessage(env.DB, message, Boolean(update.edited_message));
+
+        const command = parseCommand(message.text || message.caption || "");
+        if (command && (command.name === "start" || command.name === "help")) {
+          await sendMessage(env, message.chat.id, helpText(), message.message_id);
+        } else if (command && command.name === "stats") {
+          const period = parsePeriod(command.args);
+          if (period.error) {
+            await sendMessage(env, message.chat.id, period.error, message.message_id);
+          } else {
+            const report = await buildStats(env.DB, message.chat.id, period);
+            await sendMessage(env, message.chat.id, report, message.message_id);
+          }
+        }
+      }
+
+      return json({ ok: true });
+    } catch (error) {
+      console.error("Webhook processing failed:", error);
+      return json({ ok: false, error: "Update processing failed" }, 500);
+    }
+  },
+};
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+async function storeMessage(db, message, isEdited) {
+  const chat = message.chat;
+  if (!chat || !["group", "supergroup"].includes(chat.type)) return;
+
+  const now = new Date().toISOString();
+  await db.prepare(
+    `INSERT INTO chats (chat_id, chat_type, title, username, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(chat_id) DO UPDATE SET
+       chat_type = excluded.chat_type,
+       title = excluded.title,
+       username = excluded.username,
+       updated_at = excluded.updated_at`
+  ).bind(
+    chat.id,
+    chat.type,
+    chat.title || null,
+    chat.username || null,
+    now,
+  ).run();
+
+  const user = message.from;
+  if (user?.id != null) {
+    await db.prepare(
+      `INSERT INTO users (user_id, username, first_name, last_name, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         username = excluded.username,
+         first_name = excluded.first_name,
+         last_name = excluded.last_name,
+         updated_at = excluded.updated_at`
+    ).bind(
+      user.id,
+      user.username || null,
+      user.first_name || null,
+      user.last_name || null,
+      now,
+    ).run();
+  }
+
+  const content = message.text ?? message.caption ?? null;
+  const contentType = detectContentType(message);
+  const messageDate = new Date(message.date * 1000).toISOString();
+  const editedAt = isEdited && message.edit_date
+    ? new Date(message.edit_date * 1000).toISOString()
+    : null;
+
+  await db.prepare(
+    `INSERT INTO messages
+       (message_id, chat_id, user_id, message_date, edited_at, text,
+        content_type, reply_to_message_id, is_edited)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(chat_id, message_id) DO UPDATE SET
+       user_id = excluded.user_id,
+       edited_at = excluded.edited_at,
+       text = excluded.text,
+       content_type = excluded.content_type,
+       reply_to_message_id = excluded.reply_to_message_id,
+       is_edited = excluded.is_edited`
+  ).bind(
+    message.message_id,
+    chat.id,
+    user?.id ?? null,
+    messageDate,
+    editedAt,
+    content,
+    contentType,
+    message.reply_to_message?.message_id ?? null,
+    isEdited ? 1 : 0,
+  ).run();
+}
+
+function detectContentType(message) {
+  for (const key of [
+    "text", "photo", "video", "animation", "audio", "voice",
+    "video_note", "document", "sticker", "location", "venue",
+    "contact", "poll", "dice", "new_chat_members", "left_chat_member",
+  ]) {
+    if (message[key] !== undefined) return key;
+  }
+  return "other";
+}
+
+function parseCommand(text) {
+  const match = text.trim().match(/^\/(start|help|stats)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
+  if (!match) return null;
+  return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
+}
+
+function parsePeriod(args) {
+  const now = Date.now();
+  if (!args) return { from: new Date(now - 24 * 60 * 60 * 1000).toISOString(), to: new Date(now).toISOString(), label: "за последние 24 часа" };
+
+  const duration = args.match(/^(6h|24h|7d|30d)$/i);
+  if (duration) {
+    const value = duration[1].toLowerCase();
+    const hours = value === "6h" ? 6 : value === "24h" ? 24 : value === "7d" ? 168 : 720;
+    return {
+      from: new Date(now - hours * 60 * 60 * 1000).toISOString(),
+      to: new Date(now).toISOString(),
+      label: `за последние ${value}`,
+    };
+  }
+
+  const dates = args.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{4}-\d{2}-\d{2})$/);
+  if (dates) {
+    const start = new Date(`${dates[1]}T00:00:00.000Z`);
+    const end = new Date(`${dates[2]}T00:00:00.000Z`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) ||
+        start.toISOString().slice(0, 10) !== dates[1] ||
+        end.toISOString().slice(0, 10) !== dates[2] || end < start) {
+      return { error: "Неверный диапазон дат. Пример: /stats 2026-12-01 2026-12-16" };
+    }
+    end.setUTCDate(end.getUTCDate() + 1);
+    return {
+      from: start.toISOString(),
+      to: end.toISOString(),
+      label: `за период ${dates[1]} — ${dates[2]} (UTC)`,
+    };
+  }
+
+  return {
+    error: "Формат: /stats 6h, /stats 24h, /stats 7d, /stats 30d или /stats YYYY-MM-DD YYYY-MM-DD",
+  };
+}
+
+async function buildStats(db, chatId, period) {
+  const totals = await db.prepare(
+    `SELECT COUNT(*) AS messages,
+            COUNT(DISTINCT user_id) AS authors
+       FROM messages
+      WHERE chat_id = ? AND message_date >= ? AND message_date < ?`
+  ).bind(chatId, period.from, period.to).first();
+
+  const top = await db.prepare(
+    `SELECT m.user_id, u.username, u.first_name, u.last_name, COUNT(*) AS messages
+       FROM messages m
+       LEFT JOIN users u ON u.user_id = m.user_id
+      WHERE m.chat_id = ? AND m.message_date >= ? AND m.message_date < ?
+        AND m.user_id IS NOT NULL
+      GROUP BY m.user_id, u.username, u.first_name, u.last_name
+      ORDER BY messages DESC
+      LIMIT 5`
+  ).bind(chatId, period.from, period.to).all();
+
+  const lines = [
+    `📊 <b>Статистика MIB Intelligence</b>`,
+    escapeHtml(period.label),
+    `Сообщений: <b>${Number(totals?.messages || 0)}</b>`,
+    `Активных участников: <b>${Number(totals?.authors || 0)}</b>`,
+    "",
+    "<b>Топ-5 по сообщениям:</b>",
+  ];
+
+  if (!top.results?.length) {
+    lines.push("Пока нет сообщений за этот период.");
+  } else {
+    top.results.forEach((row, index) => {
+      const name = row.username
+        ? `@${row.username}`
+        : [row.first_name, row.last_name].filter(Boolean).join(" ") || `ID ${row.user_id}`;
+      lines.push(`${index + 1}. ${escapeHtml(name)} — <b>${row.messages}</b>`);
+    });
+  }
+
+  return lines.join("\n");
+}
+
+function helpText() {
+  return [
+    "🖤 <b>MIB Intelligence</b>",
+    "",
+    "Я собираю сообщения этой группы и формирую статистику активности.",
+    "",
+    "<b>Команды:</b>",
+    "/stats — последние 24 часа",
+    "/stats 6h — последние 6 часов",
+    "/stats 24h — последние 24 часа",
+    "/stats 7d — последние 7 дней",
+    "/stats 30d — последние 30 дней",
+    "/stats 2026-12-01 2026-12-16 — произвольный период (UTC)",
+    "/help — эта справка",
+    "",
+    "Для сбора всех сообщений добавьте бота в группу и отключите у него Privacy Mode через BotFather (/setprivacy → Disable), затем пере добавьте бота в группу.",
+  ].join("\n");
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"]/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
+  })[char]);
+}
+
+async function sendMessage(env, chatId, text, replyToMessageId) {
+  const payload = {
+    chat_id: chatId,
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+  };
+  if (replyToMessageId) {
+    payload.reply_parameters = { message_id: replyToMessageId, allow_sending_without_reply: true };
+  }
+
+  const response = await fetch(`${TELEGRAM_API}/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`Telegram sendMessage failed: ${response.status} ${body}`);
+  }
+}
