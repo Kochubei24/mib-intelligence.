@@ -279,6 +279,23 @@ function detectQuestionPeriod(question) {
 async function buildAnswer(env, chatId, currentMessageId, question, period) {
   // Keep simple social exchanges natural and free of analysis/report formatting.
   const normalizedQuestion = String(question).trim().toLowerCase().replace(/[!?.…,]+$/g, "").trim();
+
+  // Answer live date/time questions from the clock, not from chat history.
+  const asksTime = /(?:который сейчас час|сколько сейчас времени|текущее время|сколько времени сейчас|what time is it)/i.test(normalizedQuestion);
+  const asksDate = /(?:какое сегодня число|какая сегодня дата|какой сегодня день недели|какой сегодня день|сегодняшн(?:яя|юю) дат|what is today's date)/i.test(normalizedQuestion);
+  if (asksTime || asksDate) {
+    const now = new Date();
+    const time = new Intl.DateTimeFormat("ru-RU", {
+      timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).format(now);
+    const date = new Intl.DateTimeFormat("ru-RU", {
+      timeZone: "Europe/Kyiv", weekday: "long", day: "numeric", month: "long", year: "numeric",
+    }).format(now);
+    if (asksTime && asksDate) return `Сейчас ${time}, ${date}.`;
+    if (asksTime) return `Сейчас ${time}.`;
+    return `Сегодня ${date}.`;
+  }
+
   if (/^(привет|приветик|здравствуй|здравствуйте|доброе утро|добрый день|добрый вечер)$/.test(normalizedQuestion)) {
     return "Привет! Рад тебя видеть. 🖤";
   }
