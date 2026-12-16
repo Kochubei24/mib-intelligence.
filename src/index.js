@@ -277,6 +277,12 @@ function detectQuestionPeriod(question) {
 }
 
 async function buildAnswer(env, chatId, currentMessageId, question, period) {
+  // Keep simple social exchanges natural and free of analysis/report formatting.
+  const normalizedQuestion = String(question).trim().toLowerCase().replace(/[!?.…,]+$/g, "").trim();
+  if (/^(привет|приветик|здравствуй|здравствуйте|доброе утро|добрый день|добрый вечер)$/.test(normalizedQuestion)) {
+    return "Привет!";
+  }
+
   const result = await env.DB.prepare(
     `SELECT m.message_date, m.text, u.username, u.first_name, u.last_name
        FROM messages m
