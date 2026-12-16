@@ -71,11 +71,65 @@ export default {
 
     try {
       const message = update.message || update.edited_message;
-      if (message) {
+      if (message?.chat && message.from) {
+        const creator = isCreator(message, env);
+        const chatType = message.chat.type;
+        const isPrivate = chatType === "private";
+        const isGroup = chatType === "group" || chatType === "supergroup";
+
+        // Ignore all private chats except the verified creator's DM.
+        // Only groups and supergroups can be explicitly authorized.
+        if ((!isPrivate && !isGroup) || (isPrivate && !creator)) {
+          return json({ ok: true });
+        }
+
+        const command = parseCommand(message.text || message.caption || "");
+
+        if (isGroup) {
+          await ensureAccessSchema(env.DB);
+
+          // Access-management commands are handled before storing any message.
+          if (command?.name === "authorize") {
+            if (!creator) return json({ ok: true });
+            await env.DB.prepare(
+              `INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(chat_id) DO UPDATE SET
+                 chat_type = excluded.chat_type,
+                 title = excluded.title,
+                 authorized_by = excluded.authorized_by,
+                 authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+            ).bind(message.chat.id, chatType, message.chat.title || "Без названия", message.from.id).run();
+            await sendMessage(env, message.chat.id, "🖤 Эта группа добавлена в список разрешённых. Теперь я могу здесь работать и сохранять историю.", message.message_id);
+            return json({ ok: true });
+          }
+
+          if (command?.name === "access" && creator) {
+            const accessReport = await listAuthorizedChats(env.DB);
+            await sendMessage(env, message.chat.id, accessReport, message.message_id);
+            return json({ ok: true });
+          }
+
+          const authorized = await isChatAuthorized(env.DB, message.chat.id);
+          if (!authorized) return json({ ok: true });
+
+          if (command?.name === "revoke") {
+            if (!creator) return json({ ok: true });
+            await env.DB.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(message.chat.id).run();
+            await sendMessage(env, message.chat.id, "Доступ для этой группы отключён. Новые сообщения больше не будут обрабатываться или сохраняться.", message.message_id);
+            return json({ ok: true });
+          }
+        } else if (isPrivate && command?.name === "access") {
+          if (creator) {
+            await ensureAccessSchema(env.DB);
+            await sendMessage(env, message.chat.id, await listAuthorizedChats(env.DB), message.message_id);
+          }
+          return json({ ok: true });
+        }
+
         await ensureKnowledgeSchema(env.DB);
         await storeMessage(env.DB, message, Boolean(update.edited_message));
 
-        const command = parseCommand(message.text || message.caption || "");
         if (command && command.name === "whoami") {
           await sendMessage(env, message.chat.id, `Твой Telegram ID: <code>${escapeHtml(message.from?.id ?? "не определён")}</code>`, message.message_id);
         } else if (command && (command.name === "start" || command.name === "help")) {
@@ -160,6 +214,40 @@ function json(data, status = 200) {
   });
 }
 
+
+async function ensureAccessSchema(db) {
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS authorized_chats (
+      chat_id INTEGER PRIMARY KEY,
+      chat_type TEXT NOT NULL CHECK (chat_type IN ('group', 'supergroup')),
+      title TEXT,
+      authorized_by INTEGER NOT NULL,
+      authorized_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )
+  `).run();
+}
+
+async function isChatAuthorized(db, chatId) {
+  const row = await db.prepare(
+    "SELECT chat_id FROM authorized_chats WHERE chat_id = ?"
+  ).bind(chatId).first();
+  return Boolean(row);
+}
+
+async function listAuthorizedChats(db) {
+  const result = await db.prepare(
+    "SELECT chat_id, title, chat_type, authorized_at FROM authorized_chats ORDER BY authorized_at DESC"
+  ).all();
+  if (!result.results?.length) {
+    return "Сейчас нет ни одной разрешённой группы. Чтобы подключить эту группу, отправь здесь /authorize.";
+  }
+  const lines = ["🖤 <b>Разрешённые группы MIB</b>"];
+  for (const row of result.results) {
+    lines.push(`• ${escapeHtml(row.title || "Без названия")} — <code>${escapeHtml(row.chat_id)}</code>`);
+  }
+  lines.push("", "Чтобы отключить группу, отправь в ней /revoke от имени Творца.");
+  return lines.join("\\n");
+}
 
 async function ensureKnowledgeSchema(db) {
   if (knowledgeSchemaReady) return;
@@ -319,7 +407,7 @@ function detectContentType(message) {
 }
 
 function parseCommand(text) {
-  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|remember|knowledge)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
+  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|remember|knowledge|authorize|revoke|access)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
   if (!match) return null;
   return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
 }
