@@ -97,7 +97,7 @@ export default {
             if (command?.name === "allow") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendMessage(env, message.chat.id, "Формат: /allow TELEGRAM_ID\\nУчастник может узнать свой ID командой /whoami в личке со мной.", message.message_id);
+                await sendMessage(env, message.chat.id, "Формат: /allow TELEGRAM_ID\nУчастник может узнать свой ID командой /whoami в личке со мной.", message.message_id);
               } else {
                 await env.DB.prepare(
                   `INSERT INTO authorized_users (user_id, authorized_by)
@@ -314,7 +314,7 @@ async function isUserAuthorized(db, userId) {
 
 function parseTelegramUserId(value) {
   const normalized = String(value || "").trim();
-  if (!/^\\d{5,20}$/.test(normalized)) return null;
+  if (!/^\d{5,20}$/.test(normalized)) return null;
   const id = Number(normalized);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
@@ -331,7 +331,7 @@ async function listAuthorizedUsers(db) {
     lines.push(`• <code>${escapeHtml(row.user_id)}</code> — с ${escapeHtml(row.authorized_at)}`);
   }
   lines.push("", "Отозвать доступ: /deny TELEGRAM_ID");
-  return lines.join("\\n");
+  return lines.join("\n");
 }
 
 async function listAuthorizedChats(db) {
