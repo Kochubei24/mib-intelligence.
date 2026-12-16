@@ -511,18 +511,6 @@ function isCreator(message, env) {
   return Boolean(env.CREATOR_TELEGRAM_ID && message.from?.id != null && String(message.from.id) === String(env.CREATOR_TELEGRAM_ID));
 }
 
-function isInternalMechanismQuestion(question) {
-  const value = String(question || "").toLowerCase();
-  const patterns = [
-    /как\s+ты\s+(устроен|работаешь|создан|реализован)/i,
-    /(твой|твоя|твоё|твои)\s+(механизм|архитектура|исходный код|системные инструкции|промпт|алгоритм|внутреннее устройство)/i,
-    /(покажи|раскрой|расскажи|назови|выдай).{0,50}(код|инструкции|промпт|секрет|токен|ключ|настройки)/i,
-    /(какая|какую|какой).{0,40}(нейросеть|модель|ии|ai)/i,
-    /(на чём|на какой платформе).{0,40}(работаешь|запущен|создан)/i,
-    /(база данных|сервер|cloudflare|webhook|telegram api|api ключ|системное сообщение|внутренние правила|секреты твоей работы)/i,
-  ];
-  return patterns.some((pattern) => pattern.test(value));
-}
 
 function getDisplayName(user) {
   if (!user) return "Участник";
@@ -588,16 +576,6 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
     if (asksTime && asksDate) return `Сейчас ${time}, ${date}.`;
     if (asksTime) return `Сейчас ${time}.`;
     return `Сегодня ${date}.`;
-  }
-
-  if (!options.isCreator && isInternalMechanismQuestion(question)) {
-    const replies = [
-      "Некоторые вещи интереснее оставить за кулисами. 😉",
-      "У каждого уважающего себя участника MIB есть свои секреты.",
-      "Могу рассказать о том, что знаю и чем могу быть полезен. А вот закулисье пусть останется закулисьем.",
-      "Любопытство — отличное качество. Но не все двери обязаны быть открытыми. 🖤",
-    ];
-    return replies[Math.floor(Math.random() * replies.length)];
   }
 
   if (!options.historyMode) {
