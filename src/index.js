@@ -106,7 +106,7 @@ export default {
             await sendMessage(env, message.chat.id, saved, message.message_id);
           }
         } else if (command && command.name === "knowledge") {
-          if (!isCreator(message, env) && /^(accept|dispute|archive)\\s+/i.test(command.args)) {
+          if (!isCreator(message, env) && /^(accept|dispute|archive)\s+/i.test(command.args)) {
             await sendMessage(env, message.chat.id, "Изменять записи памяти может только Творец.", message.message_id);
           } else {
             const report = await manageKnowledge(env.DB, message.chat.id, message.from?.id, command.args, isCreator(message, env));
@@ -180,13 +180,13 @@ async function saveKnowledgeEntry(db, chatId, creatorId, rawInput) {
   if (!input) {
     return "Формат: /remember факт: текст\n/remember свидетельство: текст\n/remember версия: текст\n\nНовая запись попадёт в память со статусом «на проверке».";
   }
-  const match = input.match(/^(факт|свидетельство|версия|утверждение)\\s*:\\s*([\\s\\S]+)$/i);
+  const match = input.match(/^(факт|свидетельство|версия|утверждение)\s*:\s*([\s\S]+)$/i);
   const category = !match || /^(версия|утверждение)$/i.test(match[1]) ? "claim"
     : /^факт$/i.test(match[1]) ? "fact" : "testimony";
   let content = (match ? match[2] : input).trim();
   let attribution = "Творец";
   if (category === "testimony") {
-    const attributed = content.match(/^(@[a-zA-Z0-9_]{3,}|[^—]{2,40})\\s*[—-]\\s*([\\s\\S]+)$/);
+    const attributed = content.match(/^(@[a-zA-Z0-9_]{3,}|[^—]{2,40})\s*[—-]\s*([\s\S]+)$/);
     if (attributed) {
       attribution = attributed[1].trim();
       content = attributed[2].trim();
@@ -209,7 +209,7 @@ function knowledgeStatusLabel(status) {
 
 async function manageKnowledge(db, chatId, userId, rawArgs, creator) {
   const args = String(rawArgs || "").trim();
-  const action = args.match(/^(accept|dispute|archive)\\s+(\\d+)$/i);
+  const action = args.match(/^(accept|dispute|archive)\s+(\\d+)$/i);
   if (action) {
     if (!creator) return "Изменять записи памяти может только Творец.";
     const status = action[1].toLowerCase() === "accept" ? "accepted" : action[1].toLowerCase() === "dispute" ? "disputed" : "archived";
@@ -243,7 +243,7 @@ async function getKnowledgeContext(db, chatId) {
   return rows.results.map((row) => {
     const source = row.source_url ? ` Источник: ${row.source_url}.` : "";
     return `[#${row.id}; ${knowledgeCategoryLabel(row.category)}; автор записи: ${row.attribution || "не указан"}; дата: ${row.created_at}] ${row.content}.${source}`;
-  }).join("\\n");
+  }).join("\n");
 }
 
 async function storeMessage(db, message, isEdited) {
