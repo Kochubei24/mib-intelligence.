@@ -35,7 +35,9 @@ export default {
         await storeMessage(env.DB, message, Boolean(update.edited_message));
 
         const command = parseCommand(message.text || message.caption || "");
-        if (command && (command.name === "start" || command.name === "help")) {
+        if (command && command.name === "whoami") {
+          await sendMessage(env, message.chat.id, `Твой Telegram ID: <code>${escapeHtml(message.from?.id ?? "не определён")}</code>`, message.message_id);
+        } else if (command && (command.name === "start" || command.name === "help")) {
           await sendMessage(env, message.chat.id, helpText(), message.message_id);
         } else if (command && command.name === "stats") {
           const period = parsePeriod(command.args, 24);
@@ -161,7 +163,7 @@ function detectContentType(message) {
 }
 
 function parseCommand(text) {
-  const match = text.trim().match(/^\/(start|help|stats|summary|ask)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
+  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
   if (!match) return null;
   return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
 }
@@ -503,6 +505,7 @@ function helpText() {
     "Я собираю сообщения этой группы и формирую статистику активности.",
     "",
     "<b>Команды:</b>",
+    "/whoami — показать твой Telegram ID",
     "/stats — статистика за последние 24 часа",
     "/stats 6h — статистика за последние 6 часов",
     "/stats 24h — статистика за последние 24 часа",
