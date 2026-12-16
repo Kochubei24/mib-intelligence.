@@ -206,19 +206,6 @@ export async function extractMemoryCandidates(env, message) {
     const parsed = parseJsonObject(extractModelText(result));
     let memories = Array.isArray(parsed?.memories) ? parsed.memories.slice(0, 2) : [];
 
-    // Explicit durable-signal messages must not disappear silently if the model
-    // returns empty/invalid JSON. Preserve the original wording as a low-confidence
-    // claim so the creator can review it; never auto-accept this fallback.
-    if (!memories.length) {
-      memories = [{
-        category: "claim",
-        content: text,
-        importance: 2,
-        confidence: 0.35,
-        tags: ["fallback", "needs-review"],
-      }];
-    }
-
     const existing = await env.DB.prepare(
       "SELECT content FROM knowledge_entries WHERE chat_id = ? AND status IN ('pending', 'accepted') ORDER BY id DESC LIMIT 150"
     ).bind(message.chat.id).all();
@@ -256,6 +243,40 @@ export async function extractMemoryCandidates(env, message) {
       prior.push(normalized);
       saved++;
     }
+
+    // If extraction produced no usable new record (empty output, invalid items,
+    // or candidates filtered as duplicates), preserve the original durable-signal
+    // message as a low-confidence claim for creator review. Never auto-accept it.
+    if (saved === 0 && text.length >= 24 && text.length <= 1000 && !looksSensitive(text)) {
+      const original = normalizeText(text);
+      const isDuplicate = prior.some((value) =>
+        value === original ||
+        (value.length > 24 && (value.includes(original) || original.includes(value)))
+      );
+
+      if (!isDuplicate) {
+        await createMemoryRecord(env, {
+          chatId: message.chat.id,
+          category: "claim",
+          content: text,
+          attribution: author,
+          createdBy: message.from?.id ?? null,
+          sourceMessageId: message.message_id,
+          origin: "auto",
+          importance: 2,
+          confidence: 0.35,
+          tags: ["fallback", "needs-review"],
+        });
+        saved++;
+      }
+    }
+
+    console.log("Automatic memory extraction completed:", {
+      chatId: message.chat.id,
+      sourceMessageId: message.message_id,
+      saved,
+      modelCandidates: memories.length,
+    });
     return saved;
   } catch (error) {
     console.error("Automatic memory extraction failed:", error);
