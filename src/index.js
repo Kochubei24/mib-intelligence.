@@ -106,10 +106,10 @@ export default {
             await sendMessage(env, message.chat.id, saved, message.message_id);
           }
         } else if (command && command.name === "knowledge") {
-          if (!isCreator(message, env) && /^(accept|dispute|archive)\s+/i.test(command.args)) {
-            await sendMessage(env, message.chat.id, "Изменять записи памяти может только Творец.", message.message_id);
+          if (!isCreator(message, env)) {
+            await sendMessage(env, message.chat.id, "Эта функция доступна только Творцу.", message.message_id);
           } else {
-            const report = await manageKnowledge(env.DB, message.chat.id, message.from?.id, command.args, isCreator(message, env));
+            const report = await manageKnowledge(env.DB, message.chat.id, message.from?.id, command.args, true);
             await sendMessage(env, message.chat.id, report, message.message_id);
           }
         } else if (command && command.name === "ask") {
@@ -707,8 +707,6 @@ function helpText() {
     "/summary 24h — обзор обсуждений за последние 24 часа",
     "/summary 7d — обзор обсуждений за последние 7 дней",
     "/ask вопрос — задать вопрос по истории переписки",
-    "/knowledge — показать память MIB",
-    "/remember текст — добавить запись в память (только Творец)",
     "Или просто напишите «Миб, ...» либо ответьте на сообщение бота.",
     "/help — эта справка",
   ].join("\n");
