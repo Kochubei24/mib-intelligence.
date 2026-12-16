@@ -185,7 +185,8 @@ export default {
         // Only non-creator reports can become historical-event candidates.
         // Creator instructions and bot-policy discussions are not guild-history memories.
         if (!creator && ctx?.waitUntil && shouldExtractMemory(message)) {
-          ctx.waitUntil(extractMemoryCandidates(env, message));
+          const memoryChatId = isPrivate ? Number(env.CREATOR_TELEGRAM_ID) : message.chat.id;
+          ctx.waitUntil(extractMemoryCandidates(env, message, memoryChatId));
         }
 
         if (command && command.name === "whoami") {
