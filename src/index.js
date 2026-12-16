@@ -183,11 +183,19 @@ async function saveKnowledgeEntry(db, chatId, creatorId, rawInput) {
   const match = input.match(/^(факт|свидетельство|версия|утверждение)\\s*:\\s*([\\s\\S]+)$/i);
   const category = !match || /^(версия|утверждение)$/i.test(match[1]) ? "claim"
     : /^факт$/i.test(match[1]) ? "fact" : "testimony";
-  const content = (match ? match[2] : input).trim();
+  let content = (match ? match[2] : input).trim();
+  let attribution = "Творец";
+  if (category === "testimony") {
+    const attributed = content.match(/^(@[a-zA-Z0-9_]{3,}|[^—]{2,40})\\s*[—-]\\s*([\\s\\S]+)$/);
+    if (attributed) {
+      attribution = attributed[1].trim();
+      content = attributed[2].trim();
+    }
+  }
   if (content.length < 5 || content.length > 2000) return "Запись должна содержать от 5 до 2000 символов.";
   const result = await db.prepare(
     "INSERT INTO knowledge_entries (chat_id, category, content, attribution, created_by) VALUES (?, ?, ?, ?, ?)"
-  ).bind(chatId, category, content, "Творец", creatorId).run();
+  ).bind(chatId, category, content, attribution, creatorId).run();
   return `🖤 Запись #${result.meta?.last_row_id ?? "?"} добавлена в память как ${knowledgeCategoryLabel(category)}. Пока она не подтверждена и не используется как установленное знание.`;
 }
 
