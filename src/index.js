@@ -347,14 +347,19 @@ async function manageKnowledge(db, chatId, userId, rawArgs, creator) {
       : `Статус записи #${action[2]} изменён: ${knowledgeStatusLabel(status)}.`;
   }
   const rows = await db.prepare(
-    "SELECT id, category, status, content, attribution, created_at FROM knowledge_entries WHERE chat_id = ? ORDER BY id DESC LIMIT 12"
+    `SELECT id, category, status, content, attribution, created_at, origin, confidence, importance, source_message_id
+       FROM knowledge_entries WHERE chat_id = ?
+      ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'disputed' THEN 1 ELSE 2 END,
+               importance DESC, id DESC LIMIT 20`
   ).bind(chatId).all();
   if (!rows.results?.length) return "В памяти этой группы пока нет записей. Добавить запись может Творец командой /remember.";
-  const lines = ["🖤 <b>Память MIB</b>", "Последние 12 записей:"];
+  const lines = ["🖤 <b>Память MIB</b>", "Сначала записи, ожидающие проверки:"];
   for (const row of rows.results) {
-    lines.push(`\n<b>#${row.id} · ${knowledgeCategoryLabel(row.category)} · ${knowledgeStatusLabel(row.status)}</b>`);
+    const origin = row.origin === "auto" ? " · предложено автоматически" : " · добавлено вручную";
+    const confidence = row.confidence == null ? "" : ` · уверенность извлечения ${Math.round(Number(row.confidence) * 100)}%`;
+    lines.push(`\n<b>#${row.id} · ${knowledgeCategoryLabel(row.category)} · ${knowledgeStatusLabel(row.status)}${origin}</b>`);
     lines.push(escapeHtml(String(row.content).slice(0, 350)));
-    if (row.attribution) lines.push(`Источник сообщения: ${escapeHtml(row.attribution)}`);
+    if (row.attribution) lines.push(`Источник: ${escapeHtml(row.attribution)}${row.source_message_id ? ` · сообщение #${row.source_message_id}` : ""}${confidence}`);
   }
   if (creator) lines.push("\nУправление: /knowledge accept ID · /knowledge dispute ID · /knowledge archive ID");
   return lines.join("\n");
