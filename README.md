@@ -53,7 +53,7 @@ To collect ordinary group messages, use BotFather's `/setprivacy` → `Disable`,
 
 ## Knowledge memory
 
-The Worker creates the `knowledge_entries` table and its index automatically when it receives a group message. The matching SQL is also included in `schema.sql` for fresh installations. New entries are pending by default and are not used in answers until the creator accepts them. Acceptance means the entry is approved as a guild memory record; it does not independently prove an external claim to be objectively true. Accepted entries are scoped to their originating group.
+The Worker creates the `knowledge_entries` table and its index automatically when it receives a group message. The matching SQL is also included in `schema.sql` for fresh installations. New entries are pending by default and are not used in answers until the creator accepts them. Acceptance means the entry is approved as a shared community memory record; it does not independently prove an external claim to be objectively true. Accepted entries are scoped to their originating group, with the creator's private review inbox available as shared memory.
 
 ## Notes
 
