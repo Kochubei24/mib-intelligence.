@@ -1,0 +1,31 @@
+name: Connect Telegram webhook
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/setup-webhook.yml"
+  workflow_dispatch:
+
+jobs:
+  set-webhook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Register Telegram webhook
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$TELEGRAM_BOT_TOKEN"
+          test -n "$WEBHOOK_SECRET"
+          response="$(curl --silent --show-error --fail-with-body \
+            --request POST \
+            --data-urlencode "url=https://dawn-butterfly-cbb3.iloveyoukitsya.workers.dev/webhook" \
+            --data-urlencode "secret_token=$WEBHOOK_SECRET" \
+            --data-urlencode 'allowed_updates=["message","edited_message"]' \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook")"
+          echo "$response"
+          echo "$response" | grep -q '"ok":true'
