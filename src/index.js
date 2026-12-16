@@ -254,7 +254,7 @@ function extractAddressedQuestion(message) {
   if (message.reply_to_message?.from?.is_bot) return text;
 
   // Otherwise, the user can address the assistant by name without a slash command.
-  const match = text.match(/^(?:киця|кицya|mib intelligence|mib|бот)(?=$|[\s,:.!?—-])[\s,:.!?—-]*/i);
+  const match = text.match(/^(?:м[иі]б|mib intelligence|mib)(?=$|[\s,:.!?—-])[\s,:.!?—-]*/i);
   if (!match) return null;
   return text.slice(match[0].length).trim() || null;
 }
@@ -292,16 +292,16 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
 
   const rows = (result.results || []).reverse();
   if (!rows.length) {
-    return `🖤 <b>MIB Intelligence</b>\nВ переписке \${escapeHtml(period.label)} пока нет подходящих сообщений для ответа.`;
+    return `🖤 <b>MIB Intelligence</b>\nВ переписке ${escapeHtml(period.label)} пока нет подходящих сообщений для ответа.`;
   }
 
   let transcript = "";
   for (const row of rows) {
     const author = row.username
-      ? `@\${row.username}`
+      ? `@${row.username}`
       : [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник";
     const time = new Date(row.message_date).toISOString().slice(11, 16);
-    const line = `[\${time} UTC] \${author}: \${String(row.text).replace(/\s+/g, " ").slice(0, 500)}\n`;
+    const line = `[${time} UTC] ${author}: ${String(row.text).replace(/\s+/g, " ").slice(0, 500)}\n`;
     if (transcript.length + line.length > 20000) break;
     transcript += line;
   }
@@ -321,7 +321,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
     const aiResult = await env.AI.run(AI_MODEL, {
       messages: [
         { role: "system", content: systemPrompt },
-        { role: "user", content: `Вопрос участника: \${question}\nПериод анализа: \${period.label}.\n\nСообщения группы:\n\${transcript}` },
+        { role: "user", content: `Вопрос участника: ${question}\nПериод анализа: ${period.label}.\n\nСообщения группы:\n${transcript}` },
       ],
       max_tokens: 900,
       temperature: 0.2,
@@ -338,7 +338,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
       console.error("Unexpected Workers AI answer response:", JSON.stringify(aiResult).slice(0, 2000));
       return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
     }
-    return `🖤 <b>Ответ MIB Intelligence</b>\n\${escapeHtml(period.label)}\n\n\${escapeHtml(answer.trim())}`;
+    return `🖤 <b>Ответ MIB Intelligence</b>\n${escapeHtml(period.label)}\n\n${escapeHtml(answer.trim())}`;
   } catch (error) {
     console.error("Workers AI question failed:", error);
     return "Не удалось подготовить ответ прямо сейчас. Попробуй ещё раз немного позже.";
@@ -431,7 +431,7 @@ function helpText() {
     "/summary 24h — обзор обсуждений за последние 24 часа",
     "/summary 7d — обзор обсуждений за последние 7 дней",
     "/ask вопрос — задать вопрос по истории переписки",
-    "Или просто напишите «Киця, ...» либо ответьте на сообщение бота.",
+    "Или просто напишите «Миб, ...» либо ответьте на сообщение бота.",
     "/help — эта справка",
   ].join("\n");
 }
