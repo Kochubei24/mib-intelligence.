@@ -257,10 +257,11 @@ function extractAddressedQuestion(message) {
   // A direct reply to a bot message is treated as a question for MIB Intelligence.
   if (message.reply_to_message?.from?.is_bot) return text;
 
-  // Otherwise, the user can address the assistant by name without a slash command.
-  const match = text.match(/^(?:м[иі]б|mib intelligence|mib)(?=$|[\s,:.!?—-])[\s,:.!?—-]*/i);
-  if (!match) return null;
-  return text.slice(match[0].length).trim() || null;
+  // The assistant can be addressed by name anywhere in a natural sentence.
+  const mention = /(?:^|\s)(?:м[иі]б|mib intelligence|mib)(?=$|[\s,:.!?—-])/i;
+  if (!mention.test(text)) return null;
+  const question = text.replace(mention, " ").replace(/\s+/g, " ").replace(/^[,\s:]+|[,\s:]+$/g, "").trim();
+  return question || null;
 }
 
 function getDisplayName(user) {
