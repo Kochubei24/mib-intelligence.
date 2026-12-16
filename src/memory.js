@@ -204,8 +204,20 @@ export async function extractMemoryCandidates(env, message) {
       temperature: 0,
     });
     const parsed = parseJsonObject(extractModelText(result));
-    const memories = Array.isArray(parsed?.memories) ? parsed.memories.slice(0, 2) : [];
-    if (!memories.length) return 0;
+    let memories = Array.isArray(parsed?.memories) ? parsed.memories.slice(0, 2) : [];
+
+    // Explicit durable-signal messages must not disappear silently if the model
+    // returns empty/invalid JSON. Preserve the original wording as a low-confidence
+    // claim so the creator can review it; never auto-accept this fallback.
+    if (!memories.length) {
+      memories = [{
+        category: "claim",
+        content: text,
+        importance: 2,
+        confidence: 0.35,
+        tags: ["fallback", "needs-review"],
+      }];
+    }
 
     const existing = await env.DB.prepare(
       "SELECT content FROM knowledge_entries WHERE chat_id = ? AND status IN ('pending', 'accepted') ORDER BY id DESC LIMIT 150"
