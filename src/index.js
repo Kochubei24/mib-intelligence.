@@ -461,7 +461,7 @@ function detectQuestionPeriod(question) {
 }
 
 async function buildAnswer(env, chatId, currentMessageId, question, period, options = {}) {
-  const knowledgeContext = await getKnowledgeContext(env.DB, chatId);
+  const knowledgeContext = options.isCreator ? await getKnowledgeContext(env.DB, chatId) : "";
   // Use deterministic handling only for live clock facts; let the model handle conversation.
   const normalizedQuestion = String(question).trim().toLowerCase().replace(/[!?.…,]+$/g, "").trim();
   const asksTime = /(?:который(?: сейчас)? час|сколько(?: сейчас)? времени|текущее время|what time is it)/i.test(normalizedQuestion);
