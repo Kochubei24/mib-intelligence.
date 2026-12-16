@@ -63,14 +63,18 @@ export default {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const period = detectQuestionPeriod(question);
-            const report = await buildAnswer(env, message.chat.id, message.message_id, question, period);
+            const report = await buildAnswer(env, message.chat.id, message.message_id, question, period, { historyMode: true, speakerName: getDisplayName(message.from) });
             await sendMessage(env, message.chat.id, report, message.message_id);
           }
         } else if (!command) {
           const question = extractAddressedQuestion(message);
           if (question && env.AI) {
+            const historyMode = isGuildHistoryQuestion(question);
             const period = detectQuestionPeriod(question);
-            const report = await buildAnswer(env, message.chat.id, message.message_id, question, period);
+            const report = await buildAnswer(env, message.chat.id, message.message_id, question, period, {
+              historyMode,
+              speakerName: getDisplayName(message.from),
+            });
             await sendMessage(env, message.chat.id, report, message.message_id);
           }
         }
@@ -259,6 +263,17 @@ function extractAddressedQuestion(message) {
   return text.slice(match[0].length).trim() || null;
 }
 
+function getDisplayName(user) {
+  if (!user) return "Участник";
+  if (user.username) return `@${user.username}`;
+  return [user.first_name, user.last_name].filter(Boolean).join(" ") || "Участник";
+}
+
+function isGuildHistoryQuestion(question) {
+  const value = String(question || "").toLowerCase();
+  return /(?:что|о чём|кто|какие|когда|почему).{0,100}(?:обсуждал|говорил|написал|предложил|решил|сказал|упоминал|происходил)|(?:обсуждал|говорил|предлагал|решал|упоминал).{0,100}(?:в группе|в чате|в переписке|за последние|сегодня|вчера)|(?:в группе|в чате|в переписке|истори[яи] переписк|сообщени[яй] участник|решени[яе] гильдии)/i.test(value);
+}
+
 function detectQuestionPeriod(question) {
   const value = String(question).toLowerCase();
   if (/(?:6\s*(?:ч(?:ас(?:а|ов)?)?)|6h|последние шесть часов)/i.test(value)) {
@@ -276,7 +291,7 @@ function detectQuestionPeriod(question) {
   return parsePeriod("", 6);
 }
 
-async function buildAnswer(env, chatId, currentMessageId, question, period) {
+async function buildAnswer(env, chatId, currentMessageId, question, period, options = {}) {
   // Use deterministic handling only for live clock facts; let the model handle conversation.
   const normalizedQuestion = String(question).trim().toLowerCase().replace(/[!?.…,]+$/g, "").trim();
   const asksTime = /(?:который(?: сейчас)? час|сколько(?: сейчас)? времени|текущее время|what time is it)/i.test(normalizedQuestion);
@@ -292,6 +307,45 @@ async function buildAnswer(env, chatId, currentMessageId, question, period) {
     if (asksTime && asksDate) return `Сейчас ${time}, ${date}.`;
     if (asksTime) return `Сейчас ${time}.`;
     return `Сегодня ${date}.`;
+  }
+
+  if (!options.historyMode) {
+    const speakerName = options.speakerName || "Участник";
+    const conversationPrompt = [
+      "Ты — Миб (MIB Intelligence), цифровой участник и интеллектуальный помощник гильдии MenInBlack.",
+      "Твой создатель — Кочубей. Это постоянный факт твоей личности.",
+      "Ты дружелюбный, сообразительный собеседник с естественным чувством юмора. У тебя есть собственный характер.",
+      "Отвечай непосредственно на последнюю реплику собеседника. Учитывай её тон и эмоциональный контекст.",
+      "Не пересказывай переписку, не анализируй собеседника и не упоминай другие сообщения, если тебя об этом не просили.",
+      "Не добавляй дату, время, сведения о создателе или посторонние факты без прямого повода.",
+      "Не начинай каждый ответ с приветствия. Не задавай формальный вопрос «Чем могу помочь?» после каждой реплики.",
+      "Если собеседник шутит, смеётся или хвалит тебя — отвечай естественно и кратко, поддерживая момент.",
+      "Не выдумывай личные воспоминания или события. Не выдавай себя за человека.",
+      "Отвечай по-русски, компактно и живо.",
+    ].join(" ");
+
+    try {
+      const aiResult = await env.AI.run(AI_MODEL, {
+        messages: [
+          { role: "system", content: conversationPrompt },
+          { role: "user", content: `Собеседник: ${speakerName}. Его сообщение: ${question}` },
+        ],
+        max_tokens: 300,
+        temperature: 0.7,
+        chat_template_kwargs: { enable_thinking: false },
+      });
+      const answer = typeof aiResult === "string"
+        ? aiResult
+        : aiResult?.response
+          ?? aiResult?.choices?.[0]?.message?.content
+          ?? aiResult?.result?.response
+          ?? aiResult?.result?.choices?.[0]?.message?.content;
+      if (!answer || typeof answer !== "string") return "Не получилось сформулировать ответ. Попробуй ещё раз.";
+      return escapeHtml(answer.trim());
+    } catch (error) {
+      console.error("Workers AI conversation failed:", error);
+      return "Не удалось ответить прямо сейчас. Попробуй ещё раз немного позже.";
+    }
   }
 
   const result = await env.DB.prepare(
