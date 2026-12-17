@@ -21,8 +21,15 @@ export async function startCloudRunServer(env = process.env) {
       for await (const chunk of incoming) chunks.push(chunk);
       const body = chunks.length ? Buffer.concat(chunks) : undefined;
       const headers = new Headers();
+      const hopByHopHeaders = new Set([
+        "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+        "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length",
+      ]);
       for (let i = 0; i < incoming.rawHeaders.length; i += 2) {
-        headers.append(incoming.rawHeaders[i], incoming.rawHeaders[i + 1]);
+        const name = incoming.rawHeaders[i];
+        if (!hopByHopHeaders.has(name.toLowerCase())) {
+          headers.append(name, incoming.rawHeaders[i + 1]);
+        }
       }
       const request = new Request(`http://${incoming.headers.host || "localhost"}${incoming.url || "/"}`, {
         method: incoming.method,
