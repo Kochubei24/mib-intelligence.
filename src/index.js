@@ -417,10 +417,10 @@ async function getRecentDialogueContext(db, chatId, currentMessageId) {
        WHERE b.chat_id = ? AND b.text IS NOT NULL AND trim(b.text) <> ''
     )
     ORDER BY message_id DESC
-    LIMIT 20
+    LIMIT 12
   `).bind(chatId, currentMessageId, chatId).all();
   return (result.results || []).reverse().map((row) =>
-    `[${row.author}; message_id=${row.message_id}] ${String(row.text).slice(0, 1800)}`
+    `[${row.author}; message_id=${row.message_id}] ${String(row.text).slice(0, 1000)}`
   ).join("\n");
 }
 
