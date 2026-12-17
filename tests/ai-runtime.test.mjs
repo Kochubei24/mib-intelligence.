@@ -131,26 +131,24 @@ test("uses Gemini as the primary model without calling Cloudflare", async () => 
 });
 
 
-test("uses Gemini first and preserves tool definitions on the initial request", async () => {
+test("falls back to Cloudflare when the primary Gemini request fails", async () => {
   const originalFetch = globalThis.fetch;
-  const requests = [];
-  globalThis.fetch = async (url, init) => {
-    requests.push({ url: String(url), body: JSON.parse(init.body) });
-    return new Response(JSON.stringify({
-      choices: [{ message: { content: "Recovered by Gemini" } }],
-    }), { status: 200, headers: { "content-type": "application/json" } });
-  };
+  let cloudflareCalls = 0;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    error: { message: "Gemini overloaded" },
+  }), { status: 503, headers: { "content-type": "application/json" } });
   try {
-    for (const [code, message] of [[8000, "model unavailable"], [5006, "invalid request format"]]) {
-      const env = {
-        GEMINI_API_KEY: "test-gemini-key",
-        AI: { run: async () => { throw new Error("Cloudflare must not be called when Gemini succeeds"); } },
-      };
-      const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
-      assert.equal(result.choices[0].message.content, "Recovered by Gemini");
-    }
-    assert.equal(requests.length, 2);
-    assert.ok(requests.every(request => request.url === "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"));
+    const env = {
+      GEMINI_API_KEY: "test-gemini-key",
+      AI: { run: async model => {
+        cloudflareCalls++;
+        assert.equal(model, "@cf/openai/gpt-oss-120b");
+        return { response: "Recovered by Cloudflare" };
+      } },
+    };
+    const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
+    assert.equal(result.response, "Recovered by Cloudflare");
+    assert.equal(cloudflareCalls, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -166,7 +164,7 @@ test("returns the Gemini failure when the only external fallback is unavailable"
   try {
     const env = {
       GEMINI_API_KEY: "test-gemini-key",
-      AI: { run: async () => { throw new Error("AiError: 4006: daily free allocation used"); } },
+      AI: undefined,
     };
     await assert.rejects(() => runChatModel(env, { messages: [{ role: "user", content: "hello" }] }), /Gemini overloaded/);
     assert.deepEqual(urls, ["https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"]);
