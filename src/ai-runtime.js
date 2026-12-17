@@ -8,11 +8,11 @@ const GEMINI_DIAGNOSTIC_TIMEOUT_MS = 8000;
 
 function safeProviderMessage(value) {
   return String(value || "Unknown provider error")
-    .replace(/Bearer\\s+[^\\s"'<>]+/gi, "Bearer [REDACTED]")
+    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [REDACTED]")
     .replace(/gsk_[A-Za-z0-9_-]+/g, "[REDACTED]")
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED]")
     .replace(/sk-[A-Za-z0-9_-]+/g, "[REDACTED]")
-    .replace(/[\\r\\n\\t]+/g, " ")
+    .replace(/[\r\n\t]+/g, " ")
     .slice(0, 240);
 }
 
@@ -117,7 +117,7 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
       },
       body: JSON.stringify(body),
       // Do not let a stalled provider hold the Telegram webhook indefinitely.
-      // A timeout is treated as a Gemini failure and activates Cloudflare fallback.
+      // A timeout is treated as a Gemini provider failure and activates Z.ai-to-Gemini fallback only.
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (cause) {
@@ -229,7 +229,7 @@ export function extractModelText(result) {
   const output = result.output ?? result.result?.output;
   if (Array.isArray(output)) {
     const parts = output.flatMap(item => item?.type === "message" && Array.isArray(item.content) ? item.content.filter(part => (part?.type === "output_text" || part?.type === "text") && typeof part.text === "string").map(part => part.text) : []);
-    if (parts.length) return parts.join("\\n");
+    if (parts.length) return parts.join("\n");
   }
   return null;
 }
