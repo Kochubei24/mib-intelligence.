@@ -153,6 +153,42 @@ test("topic allowlists select at most three approved publishers and reject every
   assert.ok(selected.every(item => item.sourceType === "approved"));
 });
 
+test("rejects same-game articles that do not address the queried refund claim", () => {
+  const allowedDomains = ["ign.com", "gamesindustry.biz", "gamedeveloper.com"];
+  const question = "А правда, что люди стали массово возвращать деньги за GTA 6?";
+  const unrelated = [
+    article("ign.com", {
+      name: "GTA 6 Finds an Unlikely Fanbase in a French Retirement Home",
+      text: "GTA 6 has found fans in a retirement home. " + text,
+    }),
+    article("gamesindustry.biz", {
+      name: "43 Army Members Reenlisted in Exchange for Paid Time Off to Play GTA 6",
+      text: "Army members reenlisted for paid time off to play GTA 6. " + text,
+    }),
+    article("gamedeveloper.com", {
+      name: "GTA 6 Has Gorgeous Glasses You Can't Buy",
+      text: "Players are seeking glasses in GTA 6. " + text,
+    }),
+  ];
+  assert.deepEqual(selectTrustedSearchSources(unrelated, {
+    nowMs: NOW, maxSources: 3, allowedDomains, question,
+  }), []);
+  const diagnostic = diagnoseSearchResults(unrelated, {
+    nowMs: NOW, allowedDomains, question,
+  });
+  assert.equal(diagnostic.relevanceRejected, 3);
+
+  const relevant = article("ign.com", {
+    name: "GTA 6 refunds: players seek refunds after launch",
+    text: "Players are requesting refunds for GTA 6 after launch. " + text,
+  });
+  const selected = selectTrustedSearchSources([relevant], {
+    nowMs: NOW, maxSources: 3, allowedDomains, question,
+  });
+  assert.equal(selected.length, 1);
+  assert.match(selected[0].title, /refunds/i);
+});
+
 test("topic diagnostics recognize only the supplied category domains", () => {
   const diagnostic = diagnoseSearchResults([
     article("ign.com"),
