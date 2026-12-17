@@ -440,7 +440,7 @@ test("flattens completed tool history before external provider fallbacks", async
         { role: "user", content: "How many levels can heroes reach?" },
         { role: "assistant", content: null, tool_calls: [{
           id: "call_search_1", type: "function",
-          function: { name: "search_public_web", arguments: "{\\"query\\":\\"Archero 2 hero max level\\"}" },
+          function: { name: "search_public_web", arguments: '{"query":"Archero 2 hero max level"}' },
         }] },
         { role: "tool", tool_call_id: "call_search_1", content: "Search result: hero level cap is described here." },
       ],
