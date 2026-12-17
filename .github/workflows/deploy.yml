@@ -76,6 +76,7 @@ jobs:
             --image "$IMAGE" \
             --service-account "$GCP_RUNTIME_SERVICE_ACCOUNT" \
             --port 8080 \
+            --max 3 \
             --allow-unauthenticated \
             --add-cloudsql-instances "$GCP_CLOUD_SQL_INSTANCE" \
             --set-env-vars "NODE_ENV=production,INSTANCE_CONNECTION_NAME=$GCP_CLOUD_SQL_INSTANCE,DB_NAME=$GCP_DB_NAME,DB_USER=$GCP_DB_USER,DB_POOL_MAX=5" \
