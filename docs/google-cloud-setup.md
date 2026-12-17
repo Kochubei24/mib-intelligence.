@@ -160,6 +160,7 @@ for secret in \
 done
 ```
 
+```bash
 # Grant runtime access only to the seven secrets used by this service.
 for secret in \
   mib-telegram-bot-token \
@@ -186,6 +187,7 @@ for secret in \
     --member="serviceAccount:$DEPLOY_SA" \
     --role="roles/secretmanager.secretVersionAdder"
 done
+```
 
 The Cloud Run deploy workflow automatically copies the six existing application credentials from GitHub Actions secrets into new Secret Manager versions. You do not need to retrieve or re-enter those values. Add the PostgreSQL password as the initial version of `mib-postgres-password` locally:
 
