@@ -1,0 +1,7 @@
+name = "mib-d1-one-time-export"
+compatibility_date = "2026-12-16"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mib-intelligence-db"
+database_id = "0edaab59-ff38-476f-bedf-d176558d7f4c"
