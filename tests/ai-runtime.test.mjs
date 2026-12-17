@@ -19,6 +19,7 @@ test("classifies quota, capacity, timeout and provider errors separately", () =>
   assert.equal(classifyWorkersAIFailure({ status: 503, message: "Service unavailable" }), "provider_error");
   assert.equal(classifyWorkersAIFailure({ message: "invalid request" }), "unknown");
   assert.equal(classifyWorkersAIFailure({ message: "AiError: 8000: model no longer available" }), "model_unavailable");
+  assert.equal(classifyWorkersAIFailure({ message: "AiError: 5006: Bad input" }), "bad_request");
   assert.equal(getWorkersAIErrorCode({ cause: { message: "AiError: 3040: busy" } }), 3040);
 });
 
@@ -149,6 +150,30 @@ test("routes Cloudflare model error 8000 directly to Groq", async () => {
     const result = await runChatModel(env, { messages: [{ role: "user", content: "Люблю тебя" }] });
     assert.equal(result.choices[0].message.content, "Recovered from model error 8000");
     assert.deepEqual(calls, ["@cf/openai/gpt-oss-120b"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("routes Workers AI input validation error 5006 directly to Groq", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (_url, init) => {
+    calls.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ choices: [{ message: { content: "Recovered from input error 5006" } }] }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const env = {
+      GROQ_API_KEY: "test-key",
+      AI: { run: async () => { throw Object.assign(new Error("AiError: 5006: Bad input"), { code: 5006, status: 400 }); } },
+    };
+    const result = await runChatModel(env, { messages: [{ role: "user", content: "Which Archero 2 heroes do you know?" }] });
+    assert.equal(result.choices[0].message.content, "Recovered from input error 5006");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].model, "openai/gpt-oss-120b");
   } finally {
     globalThis.fetch = originalFetch;
   }
