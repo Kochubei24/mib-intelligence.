@@ -50,7 +50,7 @@ export async function startCloudRunServer(env = process.env) {
     }
   });
 
-  const port = Number(env.PORT || 8080);
+  const port = Number(env.PORT ?? 8080);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "0.0.0.0", resolve);
