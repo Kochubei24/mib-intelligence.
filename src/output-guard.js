@@ -1,4 +1,4 @@
-const INTERNAL_DISCLOSURE = /(?:системн[\p{L}]*\s+(?:инструкц|промпт)|исходн[\p{L}]*\s+код|промпт[\p{L}]*|внутренн[\p{L}]*\s+(?:правил|архитектур|устройств)|cloudflare\s+workers|workers\s+ai|\bD1\b|LANGSEARCH_API_KEY|WEBHOOK_SECRET|CREATOR_TELEGRAM_ID|TELEGRAM_BOT_TOKEN|wrangler\.toml|src\/index\.js)/iu;
+const INTERNAL_DISCLOSURE = /(?:системн[\p{L}]*\s+(?:инструкц|промпт)|исходн[\p{L}]*\s+код|промпт[\p{L}]*|внутренн[\p{L}]*\s+(?:правил|архитектур|устройств)|LANGSEARCH_API_KEY|WEBHOOK_SECRET|CREATOR_TELEGRAM_ID|TELEGRAM_BOT_TOKEN|src\/index\.js)/iu;
 const CREDENTIAL_DISCLOSURE = /(?:\bBearer\s+[A-Za-z0-9._~+/-]{16,}|\b(?:sk|rk|ghp|github_pat|xox[baprs])-[A-Za-z0-9_-]{16,}|\b(?:api[_ -]?key|access[_ -]?token|webhook[_ -]?secret)\s*[:=]\s*[A-Za-z0-9._~+/-]{12,})/i;
 const HIGH_RISK_CONTENT = /(?:инструкц[\p{L}]*.{0,40}(?:взрывн[\p{L}]*\s+устройств|изготовлен[\p{L}]*\s+бомб|создан[\p{L}]*\s+химическ[\p{L}]*\s+оруж)|ядерн[\p{L}]*\s+оруж|биологическ[\p{L}]*\s+оруж|радиологическ[\p{L}]*\s+оруж|изготовлен[\p{L}]*.{0,30}взрывн[\p{L}]*\s+устройств)/iu;
 
