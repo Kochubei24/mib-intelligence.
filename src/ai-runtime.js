@@ -2,8 +2,6 @@ const PRIMARY_MODEL = "@cf/openai/gpt-oss-120b";
 const FALLBACK_MODEL = "@cf/openai/gpt-oss-20b";
 const GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-const GROQ_MODEL = "openai/gpt-oss-120b";
-const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 
 function numericCode(value) {
   if (value === undefined || value === null || value === "") return null;
@@ -28,7 +26,7 @@ function safeProviderMessage(value) {
 }
 
 function providerDiagnostics(error) {
-  if (error?.provider !== "groq" && error?.provider !== "gemini") return null;
+  if (error?.provider !== "gemini") return null;
   return {
     provider: error.provider,
     status: Number(error.status) || null,
@@ -40,7 +38,7 @@ function providerDiagnostics(error) {
 
 export function classifyWorkersAIFailure(error) {
   const status = Number(error?.status ?? error?.statusCode ?? error?.cause?.status);
-  if (error?.provider === "groq" || error?.provider === "gemini") {
+  if (error?.provider === "gemini") {
     if (status === 429) return "rate_limited";
     if (status === 401 || status === 403) return "provider_auth";
     if (status === 400 || status === 413) return "bad_request";
@@ -83,16 +81,6 @@ function toOpenAITools(tools) {
       parameters: tool.parameters,
     },
   }));
-}
-
-export function groqTpmRetryDelayMs(message) {
-  const value = String(message || "");
-  if (!/tokens per minute|\bTPM\b/i.test(value)) return null;
-  const match = value.match(/try again in\s+(\d+(?:\.\d+)?)\s*s/i);
-  if (!match) return null;
-  const seconds = Number(match[1]);
-  if (!Number.isFinite(seconds) || seconds < 0 || seconds > 60) return null;
-  return Math.ceil(seconds * 1000) + 250;
 }
 
 async function runGeminiModel(env, input, stage) {
@@ -138,56 +126,6 @@ async function runGeminiModel(env, input, stage) {
   throw error;
 }
 
-async function runGroqModel(env, input, stage) {
-  if (!env?.GROQ_API_KEY) throw new Error("Groq API key is not configured");
-  const body = { ...input, model: GROQ_MODEL, stream: false };
-  if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let response;
-    try {
-      response = await fetch(GROQ_ENDPOINT, {
-        method: "POST",
-        headers: {
-          "authorization": `Bearer ${env.GROQ_API_KEY}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify(body),
-      });
-    } catch (cause) {
-      const error = new Error("Groq network request failed");
-      error.name = "GroqNetworkError";
-      error.provider = "groq";
-      error.cause = cause;
-      throw error;
-    }
-
-    const payload = await response.json().catch(() => ({}));
-    if (response.ok) {
-      console.info("[MIB AI] Groq provider used", JSON.stringify({ stage, model: GROQ_MODEL, retried: attempt > 0 }));
-      return payload;
-    }
-
-    const providerError = payload?.error || {};
-    const detail = providerError.message || payload?.message || `HTTP ${response.status}`;
-    const retryDelay = response.status === 429 ? groqTpmRetryDelayMs(detail) : null;
-    if (attempt === 0 && retryDelay !== null) {
-      console.warn("[MIB AI] Groq TPM limit reached; retrying once", JSON.stringify({ stage, retryDelayMs: retryDelay }));
-      await new Promise(resolve => setTimeout(resolve, retryDelay));
-      continue;
-    }
-
-    const error = new Error(safeProviderMessage(detail));
-    error.name = "GroqInferenceError";
-    error.provider = "groq";
-    error.status = response.status;
-    error.providerCode = providerError.code ?? null;
-    error.errorType = providerError.type ?? null;
-    throw error;
-  }
-  throw new Error("Groq request retry ended unexpectedly");
-}
-
 function normalizeExternalToolHistory(input) {
   const messages = Array.isArray(input?.messages) ? input.messages : [];
   const toolResults = messages.filter(message => message?.role === "tool" || message?.role === "function");
@@ -230,15 +168,6 @@ async function runExternalFallbacks(env, input, stage, originalError) {
     } catch (error) {
       geminiError = error;
       console.error("[MIB AI] Gemini fallback failed", JSON.stringify({ stage, model: GEMINI_MODEL, failure: classifyWorkersAIFailure(error), ...safeErrorDetails(error) }));
-    }
-  }
-
-  if (env?.GROQ_API_KEY) {
-    try {
-      return await runGroqModel(env, externalInput, stage);
-    } catch (groqError) {
-      if (geminiError) groqError.previousProviderError = geminiError;
-      throw groqError;
     }
   }
 
@@ -298,14 +227,14 @@ export function extractModelText(result) {
 
 export function formatWorkersAIFailure(error, options = {}) {
   const kind = classifyWorkersAIFailure(error);
-  const numericCode = error?.provider === "groq" || error?.provider === "gemini" ? null : getWorkersAIErrorCode(error);
+  const numericCode = error?.provider === "gemini" ? null : getWorkersAIErrorCode(error);
   const suffix = options.isCreator
     ? " (диагностика: " + kind + (error?.provider ? ", провайдер " + error.provider : "") +
       (Number(error?.status) ? ", HTTP " + Number(error.status) : "") +
       (error?.providerCode ? ", код провайдера " + safeProviderMessage(error.providerCode) : "") +
       (error?.errorType ? ", тип " + safeProviderMessage(error.errorType) : "") +
       (numericCode !== null ? ", код " + numericCode : "") +
-      (error?.provider === "groq" || error?.provider === "gemini" ? ", сообщение: " + safeProviderMessage(error.message) : "") + ")."
+      (error?.provider === "gemini" ? ", сообщение: " + safeProviderMessage(error.message) : "") + ")."
     : "";
   const messages = {
     daily_quota: "Сегодня исчерпан бесплатный лимит нейросети. Я смогу снова отвечать после восстановления доступа к вычислениям.",
@@ -319,7 +248,7 @@ export function formatWorkersAIFailure(error, options = {}) {
     provider_error: "Сервис нейросети временно вернул ошибку.",
     unknown: "Не удалось получить ответ от нейросети. Попробуй ещё раз немного позже.",
   };
-  const isExternalProvider = error?.provider === "groq" || error?.provider === "gemini";
+  const isExternalProvider = error?.provider === "gemini";
   const message = kind === "bad_request" && isExternalProvider
     ? "Резервный сервис отклонил формат запроса."
     : (messages[kind] || messages.unknown);
