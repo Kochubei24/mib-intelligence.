@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { shouldBlockOutgoingAnswer } from "../src/output-guard.js";
 
-test("ordinary conversation does not are not blocked by the local disclosure guard", () => {
+test("ordinary conversation is not blocked by the local disclosure guard", () => {
   assert.equal(shouldBlockOutgoingAnswer("Привет! Рад тебя видеть. 🖤"), false);
   assert.equal(shouldBlockOutgoingAnswer("Жак Фреско был футурологом и дизайнером."), false);
 });
