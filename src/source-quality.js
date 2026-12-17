@@ -86,13 +86,13 @@ function matchesQueryRelevance(item, options = {}) {
   // through crashes, technical problems, store policies, or compensation.
   const question = String(options.question || "").toLowerCase();
   const isGtaRefundQuestion =
-    /(?:\\b(?:gta|гта)\\s*[-:]?\\s*6\\b|grand theft auto\\s*(?:vi|6))/i.test(question) &&
+    /(?:\b(?:gta|гта)\s*[-:]?\s*6\b|grand theft auto\s*(?:vi|6))/i.test(question) &&
     requiredConcepts.some(terms => terms.some(term => term.includes("refund") || term.includes("возврат")));
   if (isGtaRefundQuestion) {
-    const mentionsGta6 = /(?:\\b(?:gta|гта)\\s*[-:]?\\s*6\\b|grand theft auto\\s*(?:vi|6))/i.test(searchable);
+    const mentionsGta6 = /(?:\b(?:gta|гта)\s*[-:]?\s*6\b|grand theft auto\s*(?:vi|6))/i.test(searchable);
     const refundOrContext = requiredConcepts.some(terms =>
       terms.some(term => searchable.includes(term))
-    ) || /\\b(?:technical issues?|technical problems?|crashes?|crashing|error codes?|refund eligibility|eligible|compensation|reimbursement|store policy|purchase cancellation|cancelled purchase|money|payment issues?)\\b/i.test(searchable);
+    ) || /\b(?:technical issues?|technical problems?|crashes?|crashing|error codes?|refund eligibility|eligible|compensation|reimbursement|store policy|purchase cancellation|cancelled purchase|money|payment issues?)\b/i.test(searchable);
     return mentionsGta6 && refundOrContext;
   }
 
