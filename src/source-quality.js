@@ -17,6 +17,10 @@ const INDEPENDENT_DOMAINS = [
   "aljazeera.com", "cbc.ca", "abc.net.au", "nbcnews.com", "cbsnews.com",
   "technologyreview.com", "arstechnica.com", "theverge.com", "wired.com",
   "techcrunch.com", "spectrum.ieee.org", "nature.com", "science.org",
+  "techradar.com", "tech.eu", "siliconangle.com", "theregister.com",
+  "axios.com", "fortune.com", "forbes.com", "businessinsider.com",
+  "theinformation.com", "economist.com", "semianalysis.com", "techxplore.com",
+  "phys.org", "sciencedaily.com", "restofworld.org", "platformer.news",
   "newscientist.com", "scientificamerican.com", "engadget.com",
   "tomshardware.com", "venturebeat.com", "zdnet.com", "cnet.com",
 ];
@@ -161,6 +165,82 @@ export function selectTrustedSearchSources(results, options = {}) {
   if (primary && independent) return [primary, independent].slice(0, maxSources);
   if (primary) return [primary].slice(0, maxSources);
   return candidates.filter(item => item.sourceType === "independent").slice(0, maxSources);
+}
+
+export function diagnoseSearchResults(results, options = {}) {
+  const rows = Array.isArray(results) ? results : [];
+  const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
+  const maxAgeMs = Number.isFinite(options.maxAgeMs) ? options.maxAgeMs : 30 * 24 * 60 * 60 * 1000;
+  const report = {
+    received: rows.length,
+    validUrls: 0,
+    articlePages: 0,
+    recognizedDomains: 0,
+    pagesWithText: 0,
+    recentByMetadata: 0,
+    recentByPageText: 0,
+    eligible: 0,
+    stale: 0,
+    missingDate: 0,
+    shortText: 0,
+    unrecognizedDomains: [],
+  };
+
+  for (const item of rows.slice(0, 20)) {
+    let url;
+    try {
+      url = new URL(String(item?.url || ""));
+      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) continue;
+      report.validUrls++;
+    } catch {
+      continue;
+    }
+
+    const path = url.pathname.replace(/\\/+$/, "");
+    const segments = path.split("/").filter(Boolean).map(segment => segment.toLowerCase());
+    if (!path || path === "/" ||
+        segments.some(segment => DIRECTORY_SEGMENTS.has(segment)) ||
+        ["q", "query", "s", "search"].some(key => url.searchParams.has(key))) continue;
+    report.articlePages++;
+
+    const host = url.hostname.toLowerCase().replace(/^www\\./, "");
+    const sourceType = classifySourceHost(host);
+    if (!sourceType) {
+      if (report.unrecognizedDomains.length < 8 && !report.unrecognizedDomains.includes(host)) {
+        report.unrecognizedDomains.push(host);
+      }
+    } else {
+      report.recognizedDomains++;
+    }
+
+    const text = String(item?.text || item?.snippet || item?.description || "").trim();
+    if (text.length >= 80) report.pagesWithText++;
+    else {
+      report.shortText++;
+      continue;
+    }
+
+    const dateFields = [item?.datePublished, item?.publishedDate, item?.published_date, item?.date]
+      .map(value => String(value || "").trim()).filter(Boolean);
+    const parsed = dateFields.length ? Date.parse(dateFields[0]) : NaN;
+    if (Number.isFinite(parsed)) {
+      if (parsed >= nowMs - maxAgeMs && parsed <= nowMs + 24 * 60 * 60 * 1000) {
+        report.recentByMetadata++;
+      } else {
+        report.stale++;
+        continue;
+      }
+    } else if (options.trustFreshnessFilter === true) {
+      report.missingDate++;
+    } else {
+      report.missingDate++;
+      continue;
+    }
+
+    if (sourceType) report.eligible++;
+  }
+
+  return report;
 }
 
 export function hasValidSearchCitations(answer, sourceCount) {
