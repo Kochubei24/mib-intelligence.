@@ -76,7 +76,18 @@ The **Connect Telegram webhook to Cloud Run** workflow is separate and manual. R
 
 ## Data migration status
 
-The PostgreSQL schema and integration-tested database adapter are in place. Exporting the existing D1 records and importing them into Cloud SQL is a separate cutover task and must be completed before switching the Telegram webhook. The existing production bot should remain active until that migration and the Cloud Run smoke tests are complete.
+The PostgreSQL schema, integration-tested adapter, and one-time data migration utilities are included. The export is a local operation; the application itself does not use Cloudflare at runtime.
+
+1. Export the existing D1 database using the isolated migration config:
+   `npx wrangler --config migration/d1-export.wrangler.toml d1 export mib-intelligence-db --remote --output ./d1-export.sql --skip-confirmation`
+2. Convert the SQL dump to JSON:
+   `python3 scripts/convert-d1-export.py d1-export.sql --output d1-data.json`
+3. Start the Cloud SQL Auth Proxy for the target instance:
+   `cloud-sql-proxy PROJECT:REGION:INSTANCE --port 5432`
+4. In another terminal, import the data into the already-created PostgreSQL database:
+   `DB_HOST=127.0.0.1 DB_PORT=5432 DB_NAME=YOUR_DB DB_USER=YOUR_USER DB_PASS=YOUR_PASSWORD node scripts/import-postgres-data.js d1-data.json`
+
+The JSON and SQL exports contain private chat history and are ignored by Git. Keep them local and delete them after validating the import. The importer is transactional and safe to re-run; it upserts the persistent application tables. Compare source and destination row counts before switching the Telegram webhook. The existing production bot should remain active until migration and Cloud Run smoke tests are complete.
 
 ## Telegram setup
 
