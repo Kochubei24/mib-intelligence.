@@ -845,6 +845,7 @@ async function searchLangSearch(env, question) {
       maxAgeMs: 30 * 24 * 60 * 60 * 1000,
       maxSources: 3,
       allowedDomains: sourcePolicy.allowedDomains,
+      question,
       // A provider-side freshness filter is not a publication date.
       // For "latest news", require a verifiable recent date in metadata or page text.
       trustFreshnessFilter: false,
@@ -855,6 +856,7 @@ async function searchLangSearch(env, question) {
         nowMs: Date.now(),
         maxAgeMs: 30 * 24 * 60 * 60 * 1000,
         allowedDomains: sourcePolicy.allowedDomains,
+        question,
         trustFreshnessFilter: false,
       });
       console.warn("LangSearch returned no eligible sources:", JSON.stringify(diagnostic));
