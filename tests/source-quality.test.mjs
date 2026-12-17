@@ -110,6 +110,9 @@ test("recovers a publication date from the opening of page text", () => {
   assert.equal(selected.length, 1);
   assert.equal(selected[0].dateBasis, "page_text");
   assert.equal(selected[0].publishedAt, Date.parse("December 15, 2026"));
+  const diagnostic = diagnoseSearchResults([datedText], { nowMs: NOW });
+  assert.equal(diagnostic.recentByPageText, 1);
+  assert.equal(diagnostic.eligible, 1);
 });
 
 test("diagnoses why search results are rejected", () => {
@@ -179,14 +182,14 @@ test("rejects same-game articles that do not address the queried refund claim", 
   assert.equal(diagnostic.relevanceRejected, 3);
 
   const relevant = article("ign.com", {
-    name: "GTA 6 refunds: players seek refunds after launch",
-    text: "Players are requesting refunds for GTA 6 after launch. " + text,
+    name: "GTA 6 players ask for their money back after launch",
+    text: "Players are asking for their money back after launch. " + text,
   });
   const selected = selectTrustedSearchSources([relevant], {
     nowMs: NOW, maxSources: 3, allowedDomains, question,
   });
   assert.equal(selected.length, 1);
-  assert.match(selected[0].title, /refunds/i);
+  assert.match(selected[0].title, /money back/i);
 });
 
 test("topic diagnostics recognize only the supplied category domains", () => {
