@@ -35,3 +35,8 @@ test("Gemini status command is recognized, including bot-addressed form", () => 
   assert.deepEqual(parseCommand("/gemini_status"), { name: "gemini_status", args: "" });
   assert.deepEqual(parseCommand("/gemini_status@mib_bot"), { name: "gemini_status", args: "" });
 });
+
+test("Z.ai status command is recognized, including bot-addressed form", () => {
+  assert.deepEqual(parseCommand("/zai_status"), { name: "zai_status", args: "" });
+  assert.deepEqual(parseCommand("/zai_status@mib_bot"), { name: "zai_status", args: "" });
+});
