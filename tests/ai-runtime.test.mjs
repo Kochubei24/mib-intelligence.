@@ -251,9 +251,9 @@ test("retries Groq TPM throttling once after the provider retry hint", async () 
 });
 
 test("accepts realistic Groq TPM retry windows up to 60 seconds", () => {
-  assert.equal(groqTpmRetryDelayMs("Please try again in 24.0675s."), 24318);
-  assert.equal(groqTpmRetryDelayMs("Please try again in 45.8025s."), 46053);
-  assert.equal(groqTpmRetryDelayMs("Please try again in 61s."), null);
+  assert.equal(groqTpmRetryDelayMs("tokens per minute (TPM). Please try again in 24.0675s."), 24318);
+  assert.equal(groqTpmRetryDelayMs("tokens per minute (TPM). Please try again in 45.8025s."), 46053);
+  assert.equal(groqTpmRetryDelayMs("tokens per minute (TPM). Please try again in 61s."), null);
   assert.equal(groqTpmRetryDelayMs("Rate limit reached for requests per minute (RPM)."), null);
 });
 
