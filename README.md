@@ -73,6 +73,8 @@ And these repository secrets for Workload Identity Federation:
 
 The deploy workflow also expects the application credentials to exist in Google Secret Manager under the names referenced in `.github/workflows/deploy.yml`.
 
+The deployment service account needs `roles/run.admin`, `roles/artifactregistry.writer`, and `roles/iam.serviceAccountUser` on the runtime service account. The runtime service account needs `roles/cloudsql.client` and `roles/secretmanager.secretAccessor`. Use Workload Identity Federation for GitHub Actions rather than a long-lived service-account key.
+
 The **Connect Telegram webhook to Cloud Run** workflow is separate and manual. Run it only after the Cloud Run service is deployed and the `CLOUD_RUN_SERVICE_URL` repository variable points to the new service.
 
 ## Data migration status
