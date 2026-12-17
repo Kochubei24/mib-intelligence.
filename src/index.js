@@ -88,7 +88,7 @@ export default {
                     describeStage("Доступ к API и ключ", status.apiAccess),
                     describeStage("Генерация ответа", status.generation),
                     status.ok ? "Обе проверки пройдены. Gemini доступен. 🖤" : "Проверка не пройдена.",
-                  ].join("\\n");
+                  ].join("\n");
               await sendMessage(env, message.chat.id, report, message.message_id);
               return json({ ok: true });
             }
