@@ -687,6 +687,16 @@ function detectWebSearchIntent(question) {
   return /(?:поищи|найди|проверь|посмотри|узнай|в интернете|свеж(?:ая|ие|ую)\s+(?:информац|данн|новост)|актуальн(?:ая|ые|ую)\s+(?:информац|данн|новост)|последн(?:ие|юю)\s+новост)/i.test(value);
 }
 
+function detectSearchFollowupIntent(question, previousBotMessage) {
+  const previous = String(previousBotMessage || "");
+  const current = String(question || "").toLowerCase();
+  const previousLooksLikeSearch = /https?:\/\//i.test(previous) &&
+    /(?:источник|цена|курс|котиров|bitcoin|биткоин|btc|доллар|usd)/i.test(previous);
+  if (!previousLooksLikeSearch) return false;
+
+  return /(?:точн\w*\s+врем\w*|когда\s+(?:обновля|публиков|получен)|врем\w*\s+обновлен|почему.{0,100}(?:цен|курс|котиров)|(?:цен|курс|котиров).{0,100}(?:площадк|бирж)|сравни\s+(?:источник|площадк|бирж)|насколько\s+актуальн)/i.test(current);
+}
+
 async function ensureLangSearchSchema(db) {
   if (langSearchSchemaReady) return;
   await db.prepare(`
@@ -922,14 +932,23 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
   if (!options.historyMode) {
     const speakerName = options.isCreator ? "Творец" : (options.speakerName || "Участник");
     const recentDialogue = await getRecentDialogueContext(env.DB, chatId, currentMessageId);
-    const shouldSearch = Boolean(options.forceWebSearch || detectWebSearchIntent(question));
-    const webSearch = shouldSearch ? await searchLangSearch(env, question) : null;
+    await ensureBotMessagesSchema(env.DB);
+    const latestBotRow = await env.DB.prepare(
+      "SELECT text FROM bot_messages WHERE chat_id = ? ORDER BY message_id DESC LIMIT 1"
+    ).bind(chatId).first();
+    const latestBotMessage = String(latestBotRow?.text || "");
+    const continuesSearch = detectSearchFollowupIntent(question, latestBotMessage);
+    const shouldSearch = Boolean(options.forceWebSearch || detectWebSearchIntent(question) || continuesSearch);
+    const searchQuestion = continuesSearch
+      ? `Контекст предыдущего поискового ответа: ${latestBotMessage.slice(0, 1200)}\nУточняющий вопрос: ${question}`
+      : question;
+    const webSearch = shouldSearch ? await searchLangSearch(env, searchQuestion) : null;
 
-    // Deterministic correction: do not let the model invent motives for an accidental stats response.
+    // Only correct an accidental stats reply when it was the immediately preceding bot message.
     const challengesPreviousStats =
       options.isCreator &&
-      recentDialogue.includes("📊 Статистика MIB Intelligence") &&
-      /(?:зачем|почему|что с тобой|хотел\s+показать|отправил\s+(?:это|статистик)|показать\s+что)/i.test(normalizedQuestion);
+      /📊 Статистика MIB Intelligence/.test(latestBotMessage) &&
+      /(?:зачем\s+ты\s+(?:это\s+)?отправил|почему\s+ты\s+(?:это\s+)?отправил|почему\s+отправил\s+статистик|что\s+ты\s+хотел\s+показать|зачем\s+показал\s+статистик)/i.test(normalizedQuestion);
     if (challengesPreviousStats) {
       return "Творец, я неправильно распознал твой вопрос и отправил статистику вместо ответа. Это была ошибка. У меня нет оснований утверждать, что я хотел что-то показать или проверить. Извини. 🖤";
     }
