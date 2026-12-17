@@ -50,6 +50,7 @@ export default {
 
     const messageReceivedAt = Date.now();
     let processingLockToken = null;
+    let typingInterval = null;
     try {
       const message = update.message || update.edited_message;
       if (message?.chat && message.from) {
@@ -162,6 +163,14 @@ export default {
           if (!processingLockToken) {
             return json({ ok: true, ignored: "mib_busy" });
           }
+          await sendChatAction(env, message.chat.id, "typing").catch(error =>
+            console.warn("Could not send Telegram typing status:", error)
+          );
+          typingInterval = setInterval(() => {
+            sendChatAction(env, message.chat.id, "typing").catch(error =>
+              console.warn("Could not refresh Telegram typing status:", error)
+            );
+          }, 4000);
         }
 
         await storeMessage(env.DB, message, Boolean(update.edited_message));
@@ -238,6 +247,7 @@ export default {
       console.error("Webhook processing failed:", error);
       return json({ ok: false, error: "Update processing failed" }, 500);
     } finally {
+      if (typingInterval !== null) clearInterval(typingInterval);
       if (processingLockToken) {
         try {
           await releaseProcessingLock(env.DB, processingLockToken);
@@ -1301,18 +1311,7 @@ const HUMAN_RESPONSE_DELAY_MS = 7000;
 async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt) {
   const remaining = HUMAN_RESPONSE_DELAY_MS - (Date.now() - receivedAt);
   if (remaining > 0) {
-    await sendChatAction(env, chatId, "typing").catch(error => console.warn("Could not send Telegram typing status:", error));
-    const refreshDelay = remaining > 1500 ? Math.min(4000, remaining - 1000) : null;
-    const refresh = refreshDelay === null ? null : setTimeout(() => {
-      sendChatAction(env, chatId, "typing").catch(error =>
-        console.warn("Could not refresh Telegram typing status:", error)
-      );
-    }, refreshDelay);
-    try {
-      await new Promise(resolve => setTimeout(resolve, remaining));
-    } finally {
-      if (refresh !== null) clearTimeout(refresh);
-    }
+    await new Promise(resolve => setTimeout(resolve, remaining));
   }
   await sendMessage(env, chatId, text, replyToMessageId);
 }
