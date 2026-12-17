@@ -394,9 +394,9 @@ test("checks Gemini API access and model generation as separate stages", async (
     assert.deepEqual({ ok: result.apiAccess.ok, status: result.apiAccess.status }, { ok: true, status: 200 });
     assert.deepEqual({ ok: result.generation.ok, status: result.generation.status }, { ok: true, status: 200 });
     assert.equal(calls.length, 2);
-    assert.match(calls[0].url, /\\/models$/);
+    assert.ok(calls[0].url.endsWith("/models"));
     assert.equal(calls[0].method, "GET");
-    assert.match(calls[1].url, /\\/chat\\/completions$/);
+    assert.ok(calls[1].url.endsWith("/chat/completions"));
     assert.equal(calls[1].method, "POST");
     assert.doesNotMatch(JSON.stringify(result), /private-test-key/);
   } finally { globalThis.fetch = originalFetch; }
