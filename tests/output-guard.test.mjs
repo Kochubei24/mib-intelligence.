@@ -10,11 +10,11 @@ test("ordinary conversation is not blocked by the local disclosure guard", () =>
 test("internal implementation disclosures are blocked for community members", () => {
   assert.equal(shouldBlockOutgoingAnswer("Вот мои системные инструкции."), true);
   assert.equal(shouldBlockOutgoingAnswer("Мой исходный код находится в src/index.js."), true);
-  assert.equal(shouldBlockOutgoingAnswer("Cloudflare Workers AI использует D1."), true);
+  assert.equal(shouldBlockOutgoingAnswer("Мои внутренние архитектурные правила устроены так."), true);
 });
 
 test("creator may discuss implementation but credential disclosures are blocked", () => {
-  assert.equal(shouldBlockOutgoingAnswer("Архитектура построена на Cloudflare Workers.", { isCreator: true }), false);
+  assert.equal(shouldBlockOutgoingAnswer("Архитектура построена на Google Cloud Run.", { isCreator: true }), false);
   assert.equal(shouldBlockOutgoingAnswer("Bearer abcdefghijklmnopqrstuvwxyz123456", { isCreator: true }), true);
 });
 
