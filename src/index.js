@@ -1,5 +1,5 @@
 import { COGNITIVE_CORE } from "./intelligence-core.js";
-import { checkGeminiConnection, extractModelText, formatWorkersAIFailure, runChatModel } from "./ai-runtime.js";
+import { checkGeminiConnection, checkZaiConnection, extractModelText, formatWorkersAIFailure, runChatModel } from "./ai-runtime.js";
 import { isCreator } from "./identity.js";
 import { requiresSecondaryReview } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
@@ -71,6 +71,25 @@ export default {
           await ensureAccessSchema(env.DB);
 
           if (creator) {
+            if (command?.name === "zai_status") {
+              const status = await checkZaiConnection(env);
+              const stage = status.generation;
+              const detail = stage?.networkDetails
+                ? `${stage.networkDetails.causeName}, ${stage.networkDetails.durationMs} мс, причина: ${stage.networkDetails.causeMessage}`
+                : `${stage?.name || "Error"}, HTTP ${stage?.status || "нет"}, ${stage?.durationMs ?? stage?.requestDurationMs ?? 0} мс, ${stage?.message || "нет подробностей"}`;
+              const report = !status.configured
+                ? "Z.ai не настроен: ZAI_API_KEY отсутствует в Worker."
+                : [
+                    `Проверка Z.ai (${status.model}):`,
+                    stage?.ok
+                      ? `Генерация ответа: OK, HTTP ${stage.status}, ${stage.durationMs} мс.`
+                      : `Генерация ответа: ОШИБКА (${stage?.failure || "unknown"}; ${detail}).`,
+                    status.ok ? "Z.ai доступен и готов быть основным провайдером. 🖤" : "Проверка не пройдена.",
+                  ].join("\n");
+              await sendMessage(env, message.chat.id, report, message.message_id);
+              return json({ ok: true });
+            }
+
             if (command?.name === "gemini_status") {
               const status = await checkGeminiConnection(env);
               const describeStage = (name, stage) => {
@@ -518,7 +537,7 @@ function detectContentType(message) {
 }
 
 export function parseCommand(text) {
-  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|search|authorize|revoke|access|allow|deny|users|gemini_status)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
+  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|search|authorize|revoke|access|allow|deny|users|gemini_status|zai_status)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
   if (!match) return null;
   return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
 }
