@@ -158,7 +158,7 @@ export default {
 
         // Only messages actually addressed to MIB compete for the single global processing slot.
         // Group chatter that is not addressed to MIB is still stored as conversation context.
-        const addressedQuestion = command ? null : extractAddressedQuestion(message);
+        const addressedQuestion = command ? null : extractAddressedQuestion(message, { isPrivate });
         if (command || addressedQuestion) {
           processingLockToken = await acquireProcessingLock(env.DB);
           if (!processingLockToken) {
@@ -584,14 +584,17 @@ async function buildStats(db, chatId, period) {
   return lines.join("\n");
 }
 
-function extractAddressedQuestion(message) {
+export function extractAddressedQuestion(message, { isPrivate = false } = {}) {
   const text = String(message.text || "").trim();
   if (!text) return null;
+
+  // In a private chat, every ordinary text message is addressed to MIB.
+  if (isPrivate) return text;
 
   // A direct reply to a bot message is treated as a question for MIB Intelligence.
   if (message.reply_to_message?.from?.is_bot) return text;
 
-  // The assistant can be addressed by name anywhere in a natural sentence.
+  // In groups, the assistant can be addressed by name in a natural sentence.
   const mention = /(?:^|\s)(?:м[иі]б|mib intelligence|mib)(?=$|[\s,:.!?—-])/i;
   if (!mention.test(text)) return null;
   const question = text.replace(mention, " ").replace(/\s+/g, " ").replace(/^[,\s:]+|[,\s:]+$/g, "").trim();
