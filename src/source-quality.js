@@ -80,6 +80,40 @@ function matchesQueryRelevance(item, options = {}) {
   return requiredConcepts.every(terms => terms.some(term => searchable.includes(term)));
 }
 
+function extractPublicationDate(item, pageText) {
+  const dateFields = [
+    item?.datePublished, item?.publishedDate, item?.published_date, item?.date,
+  ].map(value => String(value || "").trim()).filter(Boolean);
+  let date = dateFields[0] || "";
+  let publishedAt = date ? Date.parse(date) : NaN;
+  let dateBasis = "metadata";
+
+  // Recover dates only from the opening of the page, never arbitrary body mentions.
+  if (!Number.isFinite(publishedAt)) {
+    const opening = String(pageText || "").slice(0, 650);
+    const patterns = [
+      /\b(20\d{2}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?\b/,
+      /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(20\d{2})\b/i,
+      /\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(\d{1,2}),?\s+(20\d{2})\b/i,
+      /\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\b/i,
+    ];
+    for (const pattern of patterns) {
+      const match = opening.match(pattern);
+      if (!match) continue;
+      const candidateDate = match[0];
+      const parsed = Date.parse(candidateDate);
+      if (Number.isFinite(parsed)) {
+        date = candidateDate;
+        publishedAt = parsed;
+        dateBasis = "page_text";
+        break;
+      }
+    }
+  }
+  if (!Number.isFinite(publishedAt) && !date) dateBasis = "missing";
+  return { date, publishedAt, dateBasis };
+}
+
 function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
   const rawUrl = String(item?.url || "").trim();
   let url;
@@ -106,40 +140,7 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
   const text = (pageText || fallbackText).slice(0, 1800);
   if (!title || text.length < 80) return null;
 
-  const dateFields = [
-    item?.datePublished,
-    item?.publishedDate,
-    item?.published_date,
-    item?.date,
-  ].map(value => String(value || "").trim()).filter(Boolean);
-  let date = dateFields[0] || "";
-  let publishedAt = date ? Date.parse(date) : NaN;
-  let dateBasis = "metadata";
-
-  // Some indexed pages omit datePublished. Try to recover a date only from
-  // the opening portion of the actual page text, where publication dates
-  // are commonly displayed. Do not infer dates from arbitrary body mentions.
-  if (!Number.isFinite(publishedAt) && !date) {
-    const opening = text.slice(0, 650);
-    const patterns = [
-      /\b(20\d{2}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?\b/,
-      /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(20\d{2})\b/i,
-      /\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+(\d{1,2}),?\s+(20\d{2})\b/i,
-      /\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})\b/i,
-    ];
-    for (const pattern of patterns) {
-      const match = opening.match(pattern);
-      if (!match) continue;
-      const candidateDate = match[0];
-      const parsed = Date.parse(candidateDate);
-      if (Number.isFinite(parsed)) {
-        date = candidateDate;
-        publishedAt = parsed;
-        dateBasis = "page_text";
-        break;
-      }
-    }
-  }
+  const { date, publishedAt, dateBasis } = extractPublicationDate(item, text);
 
   if (Number.isFinite(publishedAt)) {
     if (publishedAt < nowMs - maxAgeMs || publishedAt > nowMs + maxFutureMs) return null;
@@ -260,12 +261,15 @@ export function diagnoseSearchResults(results, options = {}) {
       continue;
     }
 
-    const dateFields = [item?.datePublished, item?.publishedDate, item?.published_date, item?.date]
-      .map(value => String(value || "").trim()).filter(Boolean);
-    const parsed = dateFields.length ? Date.parse(dateFields[0]) : NaN;
-    if (Number.isFinite(parsed)) {
+    if (sourceType && !matchesQueryRelevance(item, options)) {
+      report.relevanceRejected++;
+      continue;
+    }
+    const { publishedAt, dateBasis } = extractPublicationDate(item, text);
+    if (Number.isFinite(publishedAt)) {
       if (parsed >= nowMs - maxAgeMs && parsed <= nowMs + 24 * 60 * 60 * 1000) {
-        report.recentByMetadata++;
+        if (dateBasis === "page_text") report.recentByPageText++;
+        else report.recentByMetadata++;
       } else {
         report.stale++;
         continue;
@@ -277,10 +281,6 @@ export function diagnoseSearchResults(results, options = {}) {
       continue;
     }
 
-    if (sourceType && !matchesQueryRelevance(item, options)) {
-      report.relevanceRejected++;
-      continue;
-    }
     if (sourceType) report.eligible++;
   }
 
