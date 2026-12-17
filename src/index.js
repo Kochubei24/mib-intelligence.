@@ -911,6 +911,8 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
   };
 
   const missing = skill.permissions.filter(permission => !permissionAvailable[permission]);
+  const optionalPermissions = skill.optionalPermissions || [];
+  const searchAllowedByContract = skill.permissions.includes("web.search_public") || optionalPermissions.includes("web.search_public");
   if (missing.length) {
     if (missing.includes("web.search_public")) {
       return escapeHtml("Поиск в интернете сейчас недоступен: подключение к поисковому сервису не настроено. 🖤");
@@ -932,7 +934,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
     return buildAnswer(env, chatId, currentMessageId, question, period, {
       historyMode: skill.answerMode === "history",
       forceWebSearch: skill.answerMode === "web",
-      allowWebSearch: Boolean(env.LANGSEARCH_API_KEY && chatAuthorized),
+      allowWebSearch: searchAllowedByContract && Boolean(env.LANGSEARCH_API_KEY && chatAuthorized),
       skillId: skill.id,
       speakerName: options.speakerName,
       isCreator: options.isCreator,
