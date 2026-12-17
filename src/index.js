@@ -845,6 +845,7 @@ async function searchLangSearch(env, question) {
       console.warn("LangSearch returned no eligible sources:", JSON.stringify(diagnostic));
       return {
         sources: [],
+        diagnostics: diagnostic,
         context: "ПОИСК В ИНТЕРНЕТЕ: среди результатов не удалось отобрать подходящие публикации. Не выдумывай новости. Диагностика: " +
           JSON.stringify(diagnostic) +
           ". Сообщи, что поиск не дал проверяемого материала; при необходимости кратко укажи причину по диагностике.",
@@ -1000,7 +1001,22 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
     }
 
     if (shouldSearch && !webSearch?.sources?.length) {
-      return escapeHtml("Поиск сейчас не дал достаточного набора надёжных и датированных источников для проверенного ответа. Не буду подменять отсутствие доказательств догадками. 🖤");
+      const d = webSearch?.diagnostics;
+      if (!d) {
+        return escapeHtml("Поиск не завершился корректно или не вернул доступных результатов. Не буду подменять это догадками. 🖤");
+      }
+      const detail = [
+        `получено результатов: ${d.received}`,
+        `корректных URL: ${d.validUrls}`,
+        `страниц публикаций: ${d.articlePages}`,
+        `распознано доверенных доменов: ${d.recognizedDomains}`,
+        `страниц с содержательным текстом: ${d.pagesWithText}`,
+        `свежих по метаданным: ${d.recentByMetadata}`,
+        `свежих по фильтру поиска без даты: ${d.missingDate}`,
+        `отобрано: ${d.eligible}`,
+        d.unrecognizedDomains?.length ? `неизвестные домены: ${d.unrecognizedDomains.join(", ")}` : "",
+      ].filter(Boolean).join("; ");
+      return escapeHtml(`Не удалось подобрать источники для проверенного ответа. Причина отбора: ${detail}. 🖤`);
     }
 
     const conversationPrompt = [
