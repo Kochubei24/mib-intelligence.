@@ -54,6 +54,32 @@ jobs:
       - name: Set up Google Cloud SDK
         uses: google-github-actions/setup-gcloud@v2
 
+      - name: Sync application credentials to Secret Manager
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+          CREATOR_TELEGRAM_ID: ${{ secrets.CREATOR_TELEGRAM_ID }}
+          LANGSEARCH_API_KEY: ${{ secrets.LANGSEARCH_API_KEY }}
+          ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          sync_secret() {
+            local secret_name="$1"
+            local secret_value="$2"
+            if [ -z "$secret_value" ]; then
+              echo "::error::Missing GitHub Actions secret for $secret_name"
+              exit 1
+            fi
+            printf '%s' "$secret_value" | gcloud secrets versions add "$secret_name" --data-file=-
+          }
+          sync_secret mib-telegram-bot-token "$TELEGRAM_BOT_TOKEN"
+          sync_secret mib-webhook-secret "$WEBHOOK_SECRET"
+          sync_secret mib-creator-telegram-id "$CREATOR_TELEGRAM_ID"
+          sync_secret mib-langsearch-api-key "$LANGSEARCH_API_KEY"
+          sync_secret mib-zai-api-key "$ZAI_API_KEY"
+          sync_secret mib-gemini-api-key "$GEMINI_API_KEY"
+
       - name: Configure Artifact Registry
         run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
 
