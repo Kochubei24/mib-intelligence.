@@ -196,14 +196,15 @@ export function diagnoseSearchResults(results, options = {}) {
       continue;
     }
 
-    const path = url.pathname.replace(/\\/+$/, "");
+    const path = url.pathname.split("/").filter(Boolean).join("/");
     const segments = path.split("/").filter(Boolean).map(segment => segment.toLowerCase());
     if (!path || path === "/" ||
         segments.some(segment => DIRECTORY_SEGMENTS.has(segment)) ||
         ["q", "query", "s", "search"].some(key => url.searchParams.has(key))) continue;
     report.articlePages++;
 
-    const host = url.hostname.toLowerCase().replace(/^www\\./, "");
+    const rawHost = url.hostname.toLowerCase();
+    const host = rawHost.startsWith("www.") ? rawHost.slice(4) : rawHost;
     const sourceType = classifySourceHost(host);
     if (!sourceType) {
       if (report.unrecognizedDomains.length < 8 && !report.unrecognizedDomains.includes(host)) {
