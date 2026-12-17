@@ -1,4 +1,5 @@
 import { COGNITIVE_CORE } from "./intelligence-core.js";
+import { extractModelText, formatWorkersAIFailure, runChatModel } from "./ai-runtime.js";
 import { getSkillDefinition, isWebSearchRequest, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { buildSearchQuery, getSearchSourcePolicy } from "./source-registry.js";
@@ -1097,13 +1098,8 @@ ${String(options.replyContext.text).slice(0, 4000)}
           `Текущая реплика собеседника (${speakerName}): ${question}`,
         ].filter(Boolean).join("\n\n") },
       ];
-      const extractAnswer = result => typeof result === "string"
-        ? result
-        : result?.response
-          ?? result?.choices?.[0]?.message?.content
-          ?? result?.result?.response
-          ?? result?.result?.choices?.[0]?.message?.content;
-      let aiResult = await env.AI.run(AI_MODEL, {
+      const extractAnswer = extractModelText;
+      let aiResult = await runChatModel(env, {
         messages,
         max_tokens: shouldSearch ? 1800 : 1200,
         temperature: 0.5,
@@ -1120,7 +1116,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
           { role: "user", content:
             "Исправь предыдущий ответ, сохранив только утверждения, подтверждённые переданными материалами. Обязательно поставь после каждого фактического утверждения точную ссылку-метку [1], [2] или [3], используя только существующие номера источников. Не вставляй URL. Если материалы не подтверждают новость, прямо скажи, что подтверждения недостаточно. Верни только исправленный ответ." },
         ];
-        aiResult = await env.AI.run(AI_MODEL, {
+        aiResult = await runChatModel(env, {
           messages: retryMessages,
           max_tokens: 1800,
           temperature: 0.2,
@@ -1142,7 +1138,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
         : escapeHtml(checkedAnswer);
     } catch (error) {
       console.error("Workers AI conversation failed:", error);
-      return "Не удалось ответить прямо сейчас. Попробуй ещё раз немного позже.";
+      return escapeHtml(formatWorkersAIFailure(error, { isCreator: options.isCreator }));
     }
   }
 
@@ -1203,7 +1199,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
   ].join(" ");
 
   try {
-    const aiResult = await env.AI.run(AI_MODEL, {
+    const aiResult = await runChatModel(env, {
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: `Вопрос участника: ${question}\nПериод анализа: ${period.label}.\n\nСообщения группы:\n${transcript}` },
@@ -1212,12 +1208,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       temperature: 0.2,
     });
 
-    const answer = typeof aiResult === "string"
-      ? aiResult
-      : aiResult?.response
-        ?? aiResult?.choices?.[0]?.message?.content
-        ?? aiResult?.result?.response
-        ?? aiResult?.result?.choices?.[0]?.message?.content;
+    const answer = extractModelText(aiResult);
     if (!answer || typeof answer !== "string") {
       console.error("Unexpected Workers AI answer response:", JSON.stringify(aiResult).slice(0, 2000));
       return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
@@ -1226,7 +1217,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
     return escapeHtml(checkedAnswer);
   } catch (error) {
     console.error("Workers AI question failed:", error);
-    return "Не удалось подготовить ответ прямо сейчас. Попробуй ещё раз немного позже.";
+    return escapeHtml(formatWorkersAIFailure(error, { isCreator: options.isCreator }));
   }
 }
 
@@ -1310,7 +1301,7 @@ async function buildSummary(env, chatId, period) {
   ].join(" ");
 
   try {
-    const result = await env.AI.run(AI_MODEL, {
+    const result = await runChatModel(env, {
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: `Период: ${period.label}. Время указано в UTC.\n\nПереписка:\n${transcript}` },
@@ -1321,12 +1312,7 @@ async function buildSummary(env, chatId, period) {
 
     // Workers AI chat models return OpenAI-compatible choices[0].message.content.
     // Keep support for the legacy response field and plain-string results too.
-    const text = typeof result === "string"
-      ? result
-      : result?.response
-        ?? result?.choices?.[0]?.message?.content
-        ?? result?.result?.response
-        ?? result?.result?.choices?.[0]?.message?.content;
+    const text = extractModelText(result);
     if (!text || typeof text !== "string") {
       console.error("Unexpected Workers AI response:", JSON.stringify(result).slice(0, 2000));
       return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
@@ -1335,7 +1321,7 @@ async function buildSummary(env, chatId, period) {
     return `🖤 <b>Обзор обсуждений</b>\n${escapeHtml(period.label)}\n\n${escapeHtml(checkedSummary)}`;
   } catch (error) {
     console.error("Workers AI summary failed:", error);
-    return "Не удалось подготовить обзор прямо сейчас. Попробуй ещё раз немного позже.";
+    return escapeHtml(formatWorkersAIFailure(error, { isCreator: options.isCreator }));
   }
 }
 
