@@ -814,6 +814,11 @@ async function searchLangSearch(env, question) {
     }
 
     const searchCompletedAt = new Date().toISOString();
+    if (payload?.code != null && String(payload.code) !== "200") {
+      const message = String(payload?.message || payload?.msg || "неизвестная ошибка API").slice(0, 300);
+      console.error("LangSearch API returned application error:", payload.code, message);
+      return { context: `ПОИСК В ИНТЕРНЕТЕ: LangSearch вернул ошибку API (код ${String(payload.code).slice(0, 40)}): ${message}. Не утверждай, что источники найдены или проверены.` };
+    }
     const data = payload?.data ?? payload;
     const usage = payload?.usage ?? data?.usage ?? {};
     const inputTokens = Number(usage.input_tokens || 0);
