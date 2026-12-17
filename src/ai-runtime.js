@@ -100,6 +100,9 @@ async function runGeminiModel(env, input, stage) {
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
+      // Do not let a stalled provider hold the Telegram webhook indefinitely.
+      // A timeout is treated as a Gemini failure and activates Cloudflare fallback.
+      signal: AbortSignal.timeout(20000),
     });
   } catch (cause) {
     const error = new Error("Gemini network request failed");
