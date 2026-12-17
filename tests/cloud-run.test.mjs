@@ -11,6 +11,8 @@ test("Cloud Run HTTP adapter serves health checks and rejects unknown routes", {
     PORT: "0",
     TELEGRAM_BOT_TOKEN: "test-token",
     WEBHOOK_SECRET: "test-webhook-secret",
+    ZAI_API_KEY: "test-zai-key",
+    GEMINI_API_KEY: "test-gemini-key",
     CREATOR_TELEGRAM_ID: "123456789",
   });
 
