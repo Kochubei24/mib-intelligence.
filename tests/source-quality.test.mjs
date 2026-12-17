@@ -130,3 +130,40 @@ test("diagnoses why search results are rejected", () => {
   assert.equal(diagnostic.stale, 1);
   assert.deepEqual(diagnostic.unrecognizedDomains, ["unknown-publisher.test"]);
 });
+
+test("topic allowlists select at most three approved publishers and reject every other domain", () => {
+  const allowedDomains = ["ign.com", "gamesindustry.biz", "gamedeveloper.com"];
+  const results = [
+    article("unknown-example.test"),
+    article("ign.com"),
+    article("gamesindustry.biz"),
+    article("gamedeveloper.com"),
+    article("reuters.com"),
+  ];
+  const selected = selectTrustedSearchSources(results, {
+    nowMs: NOW,
+    maxSources: 3,
+    allowedDomains,
+    trustFreshnessFilter: true,
+  });
+  assert.equal(selected.length, 3);
+  assert.deepEqual(selected.map(item => item.host), [
+    "ign.com", "gamesindustry.biz", "gamedeveloper.com",
+  ]);
+  assert.ok(selected.every(item => item.sourceType === "approved"));
+});
+
+test("topic diagnostics recognize only the supplied category domains", () => {
+  const diagnostic = diagnoseSearchResults([
+    article("ign.com"),
+    article("gamesindustry.biz"),
+    article("reuters.com"),
+  ], {
+    nowMs: NOW,
+    allowedDomains: ["ign.com", "gamesindustry.biz", "gamedeveloper.com"],
+    trustFreshnessFilter: true,
+  });
+  assert.equal(diagnostic.recognizedDomains, 2);
+  assert.equal(diagnostic.eligible, 2);
+  assert.deepEqual(diagnostic.unrecognizedDomains, ["reuters.com"]);
+});
