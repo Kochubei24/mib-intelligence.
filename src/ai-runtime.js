@@ -81,32 +81,55 @@ function toGroqTools(tools) {
   }));
 }
 
+function groqTpmRetryDelayMs(message) {
+  const value = String(message || "");
+  if (!/tokens per minute|\bTPM\b/i.test(value)) return null;
+  const match = value.match(/try again in\s+(\d+(?:\.\d+)?)\s*s/i);
+  if (!match) return null;
+  const seconds = Number(match[1]);
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds > 15) return null;
+  return Math.ceil(seconds * 1000) + 250;
+}
+
 async function runGroqModel(env, input, stage) {
   if (!env?.GROQ_API_KEY) throw new Error("Groq API key is not configured");
   const body = { ...input, model: GROQ_MODEL, stream: false };
   if (Array.isArray(input.tools)) body.tools = toGroqTools(input.tools);
-  let response;
-  try {
-    response = await fetch(GROQ_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "authorization": `Bearer ${env.GROQ_API_KEY}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
-  } catch (cause) {
-    const error = new Error("Groq network request failed");
-    error.name = "GroqNetworkError";
-    error.provider = "groq";
-    error.cause = cause;
-    throw error;
-  }
 
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response;
+    try {
+      response = await fetch(GROQ_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "authorization": `Bearer ${env.GROQ_API_KEY}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+    } catch (cause) {
+      const error = new Error("Groq network request failed");
+      error.name = "GroqNetworkError";
+      error.provider = "groq";
+      error.cause = cause;
+      throw error;
+    }
+
+    const payload = await response.json().catch(() => ({}));
+    if (response.ok) {
+      console.info("[MIB AI] Groq provider used", JSON.stringify({ stage, model: GROQ_MODEL, retried: attempt > 0 }));
+      return payload;
+    }
+
     const providerError = payload?.error || {};
     const detail = providerError.message || payload?.message || `HTTP ${response.status}`;
+    const retryDelay = response.status === 429 ? groqTpmRetryDelayMs(detail) : null;
+    if (attempt === 0 && retryDelay !== null) {
+      console.warn("[MIB AI] Groq TPM limit reached; retrying once", JSON.stringify({ stage, retryDelayMs: retryDelay }));
+      await new Promise(resolve => setTimeout(resolve, retryDelay));
+      continue;
+    }
+
     const error = new Error(safeProviderMessage(detail));
     error.name = "GroqInferenceError";
     error.provider = "groq";
@@ -115,8 +138,7 @@ async function runGroqModel(env, input, stage) {
     error.errorType = providerError.type ?? null;
     throw error;
   }
-  console.info("[MIB AI] Groq provider used", JSON.stringify({ stage, model: GROQ_MODEL }));
-  return payload;
+  throw new Error("Groq request retry ended unexpectedly");
 }
 
 export async function runChatModel(env, input, options = {}) {
