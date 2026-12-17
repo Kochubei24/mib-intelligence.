@@ -918,14 +918,10 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
     "chat.read_activity": Boolean(env.DB && chatAuthorized),
     "chat.read_messages": Boolean(env.DB && chatAuthorized),
     "memory.read_approved": Boolean(env.DB && chatAuthorized),
-    "web.search_public": Boolean(env.LANGSEARCH_API_KEY && chatAuthorized),
   };
 
   const missing = skill.permissions.filter(permission => !permissionAvailable[permission]);
   if (missing.length) {
-    if (missing.includes("web.search_public")) {
-      return escapeHtml("Поиск в интернете сейчас недоступен: подключение к поисковому сервису не настроено. 🖤");
-    }
     if (missing.includes("conversation.respond")) {
       return escapeHtml("ИИ-модуль сейчас недоступен. Попробуй немного позже. 🖤");
     }
