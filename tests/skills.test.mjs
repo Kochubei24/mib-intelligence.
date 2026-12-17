@@ -15,12 +15,13 @@ test("skill definitions expose explicit executor, scope, and permissions", () =>
   assert.equal(web.executor, "answer");
   assert.equal(web.answerMode, "web");
   assert.equal(web.scope, "public_web");
-  assert.deepEqual(web.permissions, ["web.search_public"]);
+  assert.deepEqual(web.permissions, ["web.search_public", "conversation.respond"]);
 
   const history = getSkillDefinition("community_history");
   assert.equal(history.answerMode, "history");
   assert.equal(history.scope, "current_chat");
   assert.ok(history.permissions.includes("memory.read_approved"));
+  assert.ok(history.permissions.includes("conversation.respond"));
 });
 
 test("unknown skill IDs safely resolve to ordinary conversation", () => {
