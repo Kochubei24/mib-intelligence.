@@ -276,7 +276,8 @@ export function formatWorkersAIFailure(error, options = {}) {
       (error?.errorType ? ", тип " + safeProviderMessage(error.errorType) : "") +
       (numericCode !== null ? ", код " + numericCode : "") +
       (error?.provider === "gemini" ? ", сообщение: " + safeProviderMessage(error.message) : "") +
-      geminiDiagnostic + ")."
+      geminiDiagnostic +
+      (!geminiError && Number(error?.requestDurationMs) ? ", длительность запроса: " + Number(error.requestDurationMs) + " мс" : "") + ")."
     : "";
   const messages = {
     daily_quota: "Сегодня исчерпан бесплатный лимит нейросети. Я смогу снова отвечать после восстановления доступа к вычислениям.",
@@ -295,4 +296,23 @@ export function formatWorkersAIFailure(error, options = {}) {
     ? "Основная модель Gemini отклонила формат запроса."
     : (messages[kind] || messages.unknown);
   return message + suffix;
+}
+
+
+export async function checkGeminiConnection(env) {
+  if (!env?.GEMINI_API_KEY) {
+    return { ok: false, configured: false, message: "GEMINI_API_KEY отсутствует в окружении Worker." };
+  }
+  try {
+    await runGeminiModel(env, { messages: [{ role: "user", content: "Reply with OK." }], max_tokens: 5 }, "diagnostics");
+    return { ok: true, configured: true, model: GEMINI_MODEL };
+  } catch (error) {
+    return {
+      ok: false,
+      configured: true,
+      model: GEMINI_MODEL,
+      failure: classifyWorkersAIFailure(error),
+      ...safeErrorDetails(error),
+    };
+  }
 }
