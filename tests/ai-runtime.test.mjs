@@ -31,6 +31,11 @@ test("classifies Groq rate limits, authentication, request and model errors", ()
   assert.equal(classifyWorkersAIFailure({ provider: "groq", status: 413 }), "bad_request");
   assert.equal(classifyWorkersAIFailure({ provider: "groq", status: 404 }), "model_unavailable");
   assert.equal(classifyWorkersAIFailure({ provider: "groq", status: 503 }), "provider_error");
+  assert.equal(classifyWorkersAIFailure({ provider: "gemini", status: 429 }), "rate_limited");
+  assert.equal(classifyWorkersAIFailure({ provider: "gemini", status: 401 }), "provider_auth");
+  assert.equal(classifyWorkersAIFailure({ provider: "gemini", status: 400 }), "bad_request");
+  assert.equal(classifyWorkersAIFailure({ provider: "gemini", status: 404 }), "model_unavailable");
+  assert.equal(classifyWorkersAIFailure({ provider: "gemini", status: 503 }), "provider_error");
 });
 
 test("passes arbitrary inputs unchanged to the primary model", async () => {
@@ -273,6 +278,135 @@ test("does not retry Groq request-per-minute limits without a TPM retry hint", a
     };
     await assert.rejects(() => runChatModel(env, {}), /Rate limit reached for requests per minute/);
     assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("uses Gemini after Cloudflare daily quota is exhausted and preserves OpenAI tool calling", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({
+      choices: [{ message: { role: "assistant", content: "Gemini answer" } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = {
+      GEMINI_API_KEY: "test-gemini-key",
+      GROQ_API_KEY: "test-groq-key",
+      AI: { run: async () => { throw new Error("AiError: 4006: daily free allocation used"); } },
+    };
+    const input = {
+      messages: [{ role: "user", content: "hello" }],
+      tools: [{ name: "search_public_web", description: "Search", parameters: { type: "object", properties: { query: { type: "string" } } } }],
+      tool_choice: "auto",
+      max_tokens: 700,
+      temperature: 0.4,
+    };
+    const result = await runChatModel(env, input, { stage: "test" });
+    assert.equal(result.choices[0].message.content, "Gemini answer");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    assert.equal(calls[0].body.model, "gemini-3.8-flash");
+    assert.equal(calls[0].body.tools[0].type, "function");
+    assert.equal(calls[0].body.tools[0].function.name, "search_public_web");
+    assert.equal(calls[0].body.tool_choice, "auto");
+    assert.equal(calls[0].body.max_tokens, 700);
+    assert.equal("temperature" in calls[0].body, false);
+    assert.equal(calls[0].init.headers.authorization, "Bearer test-gemini-key");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("uses Gemini after both Cloudflare models fail transiently", async () => {
+  const originalFetch = globalThis.fetch;
+  const models = [];
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    choices: [{ message: { content: "Recovered by Gemini" } }],
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const env = {
+      GEMINI_API_KEY: "test-key",
+      GROQ_API_KEY: "test-groq-key",
+      AI: { run: async model => { models.push(model); throw Object.assign(new Error("Capacity temporarily exceeded"), { code: 3040 }); } },
+    };
+    const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
+    assert.equal(result.choices[0].message.content, "Recovered by Gemini");
+    assert.deepEqual(models, ["@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("continues from Gemini to Groq when Gemini is unavailable", async () => {
+  const originalFetch = globalThis.fetch;
+  const urls = [];
+  globalThis.fetch = async url => {
+    urls.push(String(url));
+    if (String(url).includes("generativelanguage.googleapis.com")) {
+      return new Response(JSON.stringify({ error: { message: "Gemini overloaded" } }), { status: 503, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { content: "Recovered by Groq" } }] }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = {
+      GEMINI_API_KEY: "test-gemini-key",
+      GROQ_API_KEY: "test-groq-key",
+      AI: { run: async () => { throw new Error("AiError: 4006: daily free allocation used"); } },
+    };
+    const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
+    assert.equal(result.choices[0].message.content, "Recovered by Groq");
+    assert.deepEqual(urls, [
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      "https://api.groq.com/openai/v1/chat/completions",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("does not use Gemini or Groq for the protected outgoing review stage", async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => { fetchCalls++; throw new Error("Unexpected external request"); };
+  try {
+    const env = {
+      GEMINI_API_KEY: "test-gemini-key",
+      GROQ_API_KEY: "test-groq-key",
+      AI: { run: async () => { throw new Error("review unavailable"); } },
+    };
+    await assert.rejects(() => runChatModel(env, {}, { allowFallback: false, stage: "outgoing-review" }), /review unavailable/);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("reports redacted Gemini provider diagnostics", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    error: { message: "Invalid API key AIza123456789012345678901234567890", status: "UNAUTHENTICATED", code: 401 },
+  }), { status: 401, headers: { "content-type": "application/json" } });
+  try {
+    const env = {
+      GEMINI_API_KEY: "test-secret",
+      AI: { run: async () => { throw new Error("AiError: 4006: daily free allocation used"); } },
+    };
+    let failure;
+    try { await runChatModel(env, {}); } catch (error) { failure = error; }
+    assert.ok(failure);
+    assert.equal(failure.provider, "gemini");
+    assert.equal(failure.status, 401);
+    assert.equal(classifyWorkersAIFailure(failure), "provider_auth");
+    const diagnostic = formatWorkersAIFailure(failure, { isCreator: true });
+    assert.match(diagnostic, /провайдер gemini/);
+    assert.match(diagnostic, /HTTP 401/);
+    assert.doesNotMatch(diagnostic, /AIza[0-9A-Za-z_-]+/);
+    assert.doesNotMatch(diagnostic, /test-secret/);
   } finally {
     globalThis.fetch = originalFetch;
   }
