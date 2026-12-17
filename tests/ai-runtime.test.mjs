@@ -264,7 +264,7 @@ test("flattens completed tool history before the Gemini fallback", async () => {
 test("keeps provider-specific bad-request diagnostics without duplicate object keys", () => {
   assert.match(formatWorkersAIFailure(Object.assign(new Error("tool format rejected"), {
     provider: "gemini", status: 400,
-  })), /Резервный сервис отклонил формат/);
+  })), /Основная модель Gemini отклонила формат/);
   assert.match(formatWorkersAIFailure(Object.assign(new Error("bad input"), {
     code: 5006,
   })), /Основная модель отклонила формат/);
