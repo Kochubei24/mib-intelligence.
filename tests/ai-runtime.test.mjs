@@ -191,3 +191,57 @@ test("reports precise redacted Groq error diagnostics to the creator", async () 
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("retries Groq TPM throttling once after the provider retry hint", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async () => {
+    calls.push(Date.now());
+    if (calls.length === 1) {
+      return new Response(JSON.stringify({
+        error: {
+          message: "Rate limit reached on tokens per minute (TPM). Please try again in 0.01s.",
+          type: "tokens",
+          code: "rate_limit_exceeded",
+        },
+      }), { status: 429, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "Recovered after TPM window" } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = {
+      GROQ_API_KEY: "test-key",
+      AI: { run: async () => { throw new Error("AiError: 8000: model unavailable"); } },
+    };
+    const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
+    assert.equal(result.choices[0].message.content, "Recovered after TPM window");
+    assert.equal(calls.length, 2);
+    assert.ok(calls[1] - calls[0] >= 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("does not retry Groq request-per-minute limits without a TPM retry hint", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response(JSON.stringify({
+      error: { message: "Rate limit reached for requests per minute (RPM)", type: "requests", code: "rate_limit_exceeded" },
+    }), { status: 429, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = {
+      GROQ_API_KEY: "test-key",
+      AI: { run: async () => { throw new Error("AiError: 8000: model unavailable"); } },
+    };
+    await assert.rejects(() => runChatModel(env, {}), /Rate limit reached for requests per minute/);
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
