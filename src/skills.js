@@ -52,6 +52,7 @@ const SKILLS = [
     answerMode: "conversation",
     scope: "current_chat",
     permissions: ["conversation.respond"],
+    optionalPermissions: ["web.search_public"],
     description: "Handle ordinary conversation and general questions without invoking a skill-specific data source.",
     defaultPeriodHours: 6,
     match: () => false,
@@ -79,6 +80,7 @@ export function getSkillDefinition(skillId) {
     answerMode: skill.answerMode || null,
     scope: skill.scope,
     permissions: [...skill.permissions],
+    optionalPermissions: [...(skill.optionalPermissions || [])],
     description: skill.description,
     defaultPeriodHours: skill.defaultPeriodHours,
   };
