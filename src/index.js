@@ -1,5 +1,5 @@
 import { COGNITIVE_CORE } from "./intelligence-core.js";
-import { extractModelText, formatWorkersAIFailure, runChatModel } from "./ai-runtime.js";
+import { checkGeminiConnection, extractModelText, formatWorkersAIFailure, runChatModel } from "./ai-runtime.js";
 import { isCreator } from "./identity.js";
 import { requiresSecondaryReview } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
@@ -71,6 +71,17 @@ export default {
           await ensureAccessSchema(env.DB);
 
           if (creator) {
+            if (command?.name === "gemini_status") {
+              const status = await checkGeminiConnection(env);
+              const report = status.ok
+                ? `Gemini подключён и отвечает. Модель: ${status.model}. 🖤`
+                : !status.configured
+                  ? "Gemini не настроен: GEMINI_API_KEY отсутствует в Worker."
+                  : `Gemini не ответил. Диагностика: ${status.failure}; ${status.name}; HTTP ${status.status || "нет"}; ${status.message}`;
+              await sendMessage(env, message.chat.id, report, message.message_id);
+              return json({ ok: true });
+            }
+
             if (command?.name === "allow") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
