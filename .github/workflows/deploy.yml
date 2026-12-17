@@ -80,3 +80,25 @@ jobs:
             --add-cloudsql-instances "$GCP_CLOUD_SQL_INSTANCE" \
             --set-env-vars "NODE_ENV=production,INSTANCE_CONNECTION_NAME=$GCP_CLOUD_SQL_INSTANCE,DB_NAME=$GCP_DB_NAME,DB_USER=$GCP_DB_USER,DB_POOL_MAX=5" \
             --set-secrets "TELEGRAM_BOT_TOKEN=mib-telegram-bot-token:latest,WEBHOOK_SECRET=mib-webhook-secret:latest,CREATOR_TELEGRAM_ID=mib-creator-telegram-id:latest,LANGSEARCH_API_KEY=mib-langsearch-api-key:latest,ZAI_API_KEY=mib-zai-api-key:latest,GEMINI_API_KEY=mib-gemini-api-key:latest,DB_PASS=mib-postgres-password:latest"
+
+      - name: Smoke-test Cloud Run service
+        run: |
+          set -euo pipefail
+          service_url="$(gcloud run services describe "$GCP_CLOUD_RUN_SERVICE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='value(status.url)')"
+          for attempt in {1..12}; do
+            if curl --silent --show-error --fail "$service_url/" -o /tmp/mib-health.json; then
+              cat /tmp/mib-health.json
+              grep -q '"status":"running"' /tmp/mib-health.json
+              {
+                echo "### Cloud Run deployment"
+                echo "Service URL: $service_url"
+                echo "Health check: passed"
+                echo
+                echo "Set the GitHub repository variable `CLOUD_RUN_SERVICE_URL` to this URL before running **Connect Telegram webhook to Cloud Run**."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Cloud Run health check did not pass."
+          exit 1
