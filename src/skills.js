@@ -43,7 +43,7 @@ const SKILLS = [
     permissions: ["web.search_public", "conversation.respond"],
     description: "Search public web results through LangSearch and ground factual claims in selected sources.",
     defaultPeriodHours: 6,
-    match: (value) => /(?:поищи|найди|проверь|посмотри|узнай|в интернете|свеж(?:ая|ие|ую)\s+(?:информац|данн|новост)|актуальн(?:ая|ые|ую)\s+(?:информац|данн|новост)|последн(?:ие|юю)\s+новост)/i.test(value),
+    match: (value) => /(?:поищи|найди|проверь|посмотри|узнай|в интернете|правда\s*,?\s*(?:ли|что)|действительно\s+ли|это\s+правда|свеж(?:ая|ие|ую)\s+(?:информац|данн|новост)|актуальн(?:ая|ые|ую)\s+(?:информац|данн|новост)|последн(?:ие|юю)\s+новост)/i.test(value),
   },
   {
     id: "conversation",
