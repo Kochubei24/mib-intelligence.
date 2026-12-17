@@ -165,7 +165,6 @@ export function selectTrustedSearchSources(results, options = {}) {
 export function diagnoseSearchResults(results, options = {}) {
   const rows = Array.isArray(results) ? results : [];
   const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
-  const maxAgeMs = Number.isFinite(options.maxAgeMs) ? options.maxAgeMs : 30 * 24 * 60 * 60 * 1000;
   const report = {
     received: rows.length,
     validUrls: 0,
@@ -199,7 +198,7 @@ export function diagnoseSearchResults(results, options = {}) {
 
     const rawHost = url.hostname.toLowerCase();
     const host = rawHost.startsWith("www.") ? rawHost.slice(4) : rawHost;
-      const sourceType = resolveSourceType(host, options);
+      const sourceType = resolveSourceType(host);
     if (!sourceType) {
       if (report.unrecognizedDomains.length < 8 && !report.unrecognizedDomains.includes(host)) {
         report.unrecognizedDomains.push(host);
