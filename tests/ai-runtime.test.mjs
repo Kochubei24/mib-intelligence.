@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyWorkersAIFailure, extractModelText, formatWorkersAIFailure, getWorkersAIErrorCode, runChatModel } from "../src/ai-runtime.js";
+import { checkGeminiConnection, classifyWorkersAIFailure, extractModelText, formatWorkersAIFailure, getWorkersAIErrorCode, runChatModel } from "../src/ai-runtime.js";
 
 test("normalizes supported model response shapes", () => {
   assert.equal(extractModelText("hello"), "hello");
@@ -368,4 +368,25 @@ test("records the duration of a Gemini HTTP failure", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("checks the configured Gemini credential without exposing it", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, options) => {
+    assert.equal(options.headers.authorization, "Bearer private-test-key");
+    return new Response(JSON.stringify({ choices: [{ message: { content: "OK" } }] }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const result = await checkGeminiConnection({ GEMINI_API_KEY: "private-test-key" });
+    assert.deepEqual(result, { ok: true, configured: true, model: "gemini-3.8-flash" });
+    assert.doesNotMatch(JSON.stringify(result), /private-test-key/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("reports missing Gemini credential without making a network request", async () => {
+  const result = await checkGeminiConnection({});
+  assert.deepEqual(result, { ok: false, configured: false, message: "GEMINI_API_KEY отсутствует в окружении Worker." });
 });
