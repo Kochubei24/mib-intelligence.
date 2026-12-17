@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectTrustedSearchSources, hasValidSearchCitations } from "../src/source-quality.js";
+import { selectTrustedSearchSources, hasValidSearchCitations, diagnoseSearchResults } from "../src/source-quality.js";
 
 test("keeps useful sources outside a hard-coded publisher allowlist", () => {
   const rows = [
@@ -47,4 +47,16 @@ test("validates citation markers against the available source count", () => {
   assert.equal(hasValidSearchCitations("Факт [1] и уточнение [2].", 2), true);
   assert.equal(hasValidSearchCitations("Факт [3].", 2), false);
   assert.equal(hasValidSearchCitations("Факт без ссылки.", 2), false);
+});
+
+
+test("diagnostics count useful unclassified publishers as eligible", () => {
+  const rows = [{
+    name: "Useful article",
+    url: "https://independent-example.org/story",
+    text: "A sufficiently detailed article with substantive information, context, and evidence for the topic. ".repeat(2),
+  }];
+  const report = diagnoseSearchResults(rows, { allowUndated: true });
+  assert.equal(report.eligible, 1);
+  assert.deepEqual(report.unrecognizedDomains, ["independent-example.org"]);
 });
