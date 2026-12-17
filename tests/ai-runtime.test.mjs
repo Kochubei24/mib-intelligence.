@@ -50,6 +50,34 @@ test("does not waste a fallback request when daily free allocation is exhausted"
   assert.match(formatWorkersAIFailure(new Error("AiError: 3036: daily free allocation used")), /исчерпан бесплатный лимит/);
 });
 
+test("shows both Gemini and Cloudflare failures to the creator without exposing them to ordinary users", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    error: { message: "Invalid API key AIza123456789012345678901234567890", status: "UNAUTHENTICATED", code: 401 },
+  }), { status: 401, headers: { "content-type": "application/json" } });
+  try {
+    const env = {
+      GEMINI_API_KEY: "test-secret",
+      AI: { run: async () => { throw new Error("AiError: 4006: daily free allocation used"); } },
+    };
+    let failure;
+    try { await runChatModel(env, { messages: [] }); } catch (error) { failure = error; }
+    assert.ok(failure);
+    assert.equal(classifyWorkersAIFailure(failure), "daily_quota");
+    const creatorText = formatWorkersAIFailure(failure, { isCreator: true });
+    assert.match(creatorText, /daily_quota, код 4006/);
+    assert.match(creatorText, /Gemini: provider_auth, HTTP 401/);
+    assert.match(creatorText, /UNAUTHENTICATED/);
+    assert.doesNotMatch(creatorText, /AIza[0-9A-Za-z_-]+/);
+    assert.doesNotMatch(creatorText, /test-secret/);
+    const publicText = formatWorkersAIFailure(failure);
+    assert.match(publicText, /исчерпан бесплатный лимит/);
+    assert.doesNotMatch(publicText, /Gemini|4006|401|UNAUTHENTICATED/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("gives the creator diagnostics and ordinary users a clear explanation", () => {
   const error = Object.assign(new Error("Capacity temporarily exceeded"), { code: 3040 });
   assert.match(formatWorkersAIFailure(error), /перегружены/);
