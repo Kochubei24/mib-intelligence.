@@ -50,7 +50,7 @@ test("translates SQLite INSERT OR IGNORE to PostgreSQL conflict handling", () =>
 
 test("translates SQLite UTC timestamp defaults to PostgreSQL expressions", () => {
   const sql = toPostgresSql("CREATE TABLE example (created_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))");
-  assert.match(sql, /to_char\\(clock_timestamp\\(\\) AT TIME ZONE 'UTC'/);
+  assert.ok(sql.includes("to_char(clock_timestamp() AT TIME ZONE 'UTC'"));
   assert.doesNotMatch(sql, /strftime/);
 });
 
