@@ -4,6 +4,18 @@ import { startCloudRunServer } from "../src/cloud-run.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
+test("requires both AI providers before initializing the database", async () => {
+  await assert.rejects(
+    () => startCloudRunServer({
+      TELEGRAM_BOT_TOKEN: "test-token",
+      WEBHOOK_SECRET: "test-webhook-secret",
+      CREATOR_TELEGRAM_ID: "123456789",
+      ZAI_API_KEY: "test-zai-key",
+    }),
+    /Both ZAI_API_KEY and GEMINI_API_KEY must be configured/,
+  );
+});
+
 test("Cloud Run HTTP adapter serves health checks and rejects unknown routes", { skip: !databaseUrl }, async () => {
   const runtime = await startCloudRunServer({
     DATABASE_URL: databaseUrl,
