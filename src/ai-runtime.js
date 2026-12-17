@@ -22,7 +22,7 @@ export function classifyWorkersAIFailure(error) {
   if (code === 3040) return "capacity";
   if (code === 3007 || code === 3008 || status === 408) return "timeout";
   if (code === 5035) return "paid_plan_required";
-  if (code === 5007 || code === 3042 || code === 5028) return "model_unavailable";
+  if (code === 5007 || code === 3042 || code === 5028 || code === 8000) return "model_unavailable";
   if (Number.isFinite(status) && status >= 500) return "provider_error";
   return "unknown";
 }
@@ -90,6 +90,8 @@ export async function runChatModel(env, input, options = {}) {
       if (env?.GROQ_API_KEY) return runGroqModel(env, input, stage);
       throw primaryError;
     }
+
+    if (primaryKind === "model_unavailable" && env?.GROQ_API_KEY) return runGroqModel(env, input, stage);
 
     if (shouldFallback(primaryError)) {
       try {

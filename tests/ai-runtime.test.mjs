@@ -18,6 +18,7 @@ test("classifies quota, capacity, timeout and provider errors separately", () =>
   assert.equal(classifyWorkersAIFailure({ message: "Request timeout (3007)" }), "timeout");
   assert.equal(classifyWorkersAIFailure({ status: 503, message: "Service unavailable" }), "provider_error");
   assert.equal(classifyWorkersAIFailure({ message: "invalid request" }), "unknown");
+  assert.equal(classifyWorkersAIFailure({ message: "AiError: 8000: model no longer available" }), "model_unavailable");
   assert.equal(getWorkersAIErrorCode({ cause: { message: "AiError: 3040: busy" } }), 3040);
 });
 
@@ -119,6 +120,26 @@ test("uses Groq after both Cloudflare models fail transiently", async () => {
     const result = await runChatModel(env, {});
     assert.equal(result.choices[0].message.content, "Recovered by Groq");
     assert.deepEqual(models, ["@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("routes Cloudflare model error 8000 directly to Groq", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (_url, init) => new Response(JSON.stringify({
+    choices: [{ message: { content: "Recovered from model error 8000" } }],
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const env = {
+      GROQ_API_KEY: "test-key",
+      AI: { run: async model => { calls.push(model); throw new Error("AiError: 8000: model unavailable"); } },
+    };
+    const result = await runChatModel(env, { messages: [{ role: "user", content: "Люблю тебя" }] });
+    assert.equal(result.choices[0].message.content, "Recovered from model error 8000");
+    assert.deepEqual(calls, ["@cf/openai/gpt-oss-120b"]);
   } finally {
     globalThis.fetch = originalFetch;
   }
