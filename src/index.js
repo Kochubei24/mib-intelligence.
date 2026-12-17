@@ -54,7 +54,6 @@ export default {
     let activeMessage = null;
     try {
       const message = update.message || update.edited_message;
-      activeMessage = message?.chat && message?.message_id ? message : null;
       if (message?.chat && message.from) {
         const creator = isCreator(message, env);
         const chatType = message.chat.type;
@@ -165,6 +164,7 @@ export default {
           if (!processingLockToken) {
             return json({ ok: true, ignored: "mib_busy" });
           }
+          activeMessage = message;
           await sendChatAction(env, message.chat.id, "typing").catch(error =>
             console.warn("Could not send Telegram typing status:", error)
           );
