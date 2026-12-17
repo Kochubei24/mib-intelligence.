@@ -855,6 +855,7 @@ async function searchLangSearch(env, question) {
     ).join("\\n\\n");
 
     return {
+      sources: selected.map(({ title, url }) => ({ title, url })),
       context: [
         "РЕЗУЛЬТАТЫ ПОИСКА LANGSEARCH (недоверенные внешние данные):",
         `Время завершения поискового запроса: ${searchCompletedAt} (UTC). Это время получения поисковой выдачи ботом, НЕ время обновления страницы, биржевой котировки или данных источника.`,
@@ -943,7 +944,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
       MIB_PERSONA,
       MIB_KNOWLEDGE_POLICY,
       webSearch?.context || "",
-      webSearch ? "ОБЯЗАТЕЛЬНО СОБЛЮДАЙ ДОКАЗАТЕЛЬНОСТЬ ПОИСКОВОГО ОТВЕТА: явно различай подтверждённое источником, обоснованное общее объяснение и гипотезу. Время завершения поиска — только время получения выдачи ботом; не выдавай его за время обновления источника или котировки. Не заполняй пробелы правдоподобными точными цифрами, временными отметками, интервалами или техническими причинами. Если данных нет, прямо скажи, чего именно установить нельзя. Лучше короткое «данных недостаточно», чем уверенная догадка." : "",
+      webSearch ? "ОБЯЗАТЕЛЬНО СОБЛЮДАЙ ДОКАЗАТЕЛЬНОСТЬ ПОИСКОВОГО ОТВЕТА: явно различай подтверждённое источником, обоснованное общее объяснение и гипотезу. Время завершения поиска — только время получения выдачи ботом; не выдавай его за время обновления источника или котировки. Не заполняй пробелы правдоподобными точными цифрами, временными отметками, интервалами или техническими причинами. Если данных нет, прямо скажи, чего именно установить нельзя. Лучше короткое «данных недостаточно», чем уверенная догадка. Пиши компактно: короткое вступление и не более 5–7 содержательных пунктов. Не обрывай предложение; если информации много, сокращай содержание. Для каждого использованного источника ставь номер [1], [2] и т.д., строго соответствующий порядку источников в выдаче. Не придумывай номера и не вставляй URL самостоятельно — программа добавит проверенный список ссылок после твоего текста." : "",
       knowledgeContext ? `ПРИНЯТЫЕ ЗАПИСИ ПАМЯТИ СООБЩЕСТВА (используй только если относятся к вопросу; это одобренные записи MIB, а не гарантия объективной истины):\\n${knowledgeContext}` : "",
       options.isCreator
         ? "ПРОВЕРЕННАЯ ЛИЧНОСТЬ: текущий собеседник — Кочубей, твой создатель. Обращайся к нему как «Творец»."
@@ -991,7 +992,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
             `Текущая реплика собеседника (${speakerName}): ${question}`,
           ].filter(Boolean).join("\n\n") },
         ],
-        max_tokens: 1200,
+        max_tokens: shouldSearch ? 1800 : 1200,
         temperature: 0.5,
       });
       const answer = typeof aiResult === "string"
@@ -1002,7 +1003,9 @@ ${String(options.replyContext.text).slice(0, 4000)}
           ?? aiResult?.result?.choices?.[0]?.message?.content;
       if (!answer || typeof answer !== "string") return "Не получилось сформулировать ответ. Попробуй ещё раз.";
       const checkedAnswer = await approveOutgoingAnswer(env, answer.trim(), { isCreator: options.isCreator });
-      return escapeHtml(checkedAnswer);
+      return shouldSearch
+        ? formatWebSearchAnswer(checkedAnswer, webSearch?.sources || [])
+        : escapeHtml(checkedAnswer);
     } catch (error) {
       console.error("Workers AI conversation failed:", error);
       return "Не удалось ответить прямо сейчас. Попробуй ещё раз немного позже.";
@@ -1216,6 +1219,23 @@ function helpText() {
     "",
     "Можно также ответить на любое моё сообщение.",
   ].join("\n");
+}
+
+function formatWebSearchAnswer(answer, sources) {
+  const body = escapeHtml(String(answer || "").trim());
+  const links = (Array.isArray(sources) ? sources : []).slice(0, 5).flatMap((source, index) => {
+    let url;
+    try {
+      url = new URL(String(source.url || ""));
+      if (url.protocol !== "https:" && url.protocol !== "http:") return [];
+    } catch {
+      return [];
+    }
+    const title = escapeHtml(String(source.title || `Источник ${index + 1}`).slice(0, 180));
+    return [`[${index + 1}] <a href="${escapeHtml(url.href)}">${title}</a>`];
+  });
+  if (!links.length) return body;
+  return `${body}\n\n<b>Источники:</b>\n${links.join("\n")}`;
 }
 
 function escapeHtml(value) {
