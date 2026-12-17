@@ -1,0 +1,45 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  getSearchSourcePolicy,
+  resolveSearchCategories,
+} from "../src/source-registry.js";
+
+test("routes politics queries only to the politics source set", () => {
+  const policy = getSearchSourcePolicy("Поищи последние новости о выборах и политике");
+  assert.deepEqual(policy.categories, ["politics"]);
+  assert.deepEqual(policy.allowedDomains, ["reuters.com", "apnews.com", "bbc.com"]);
+  assert.deepEqual(policy.publications, ["Reuters", "Associated Press", "BBC News"]);
+});
+
+test("routes gaming queries only to the gaming source set", () => {
+  const policy = getSearchSourcePolicy("Найди последние новости об играх и обновлениях Steam");
+  assert.deepEqual(policy.categories, ["games"]);
+  assert.deepEqual(policy.allowedDomains, ["ign.com", "gamesindustry.biz", "gamedeveloper.com"]);
+});
+
+test("routes artificial intelligence queries to technology sources", () => {
+  const aiPolicy = getSearchSourcePolicy("Последние новости о развитии искусственного интеллекта");
+  const russianAbbreviationPolicy = getSearchSourcePolicy("Что нового в сфере ИИ?");
+  assert.deepEqual(aiPolicy.categories, ["technology"]);
+  assert.deepEqual(russianAbbreviationPolicy.categories, ["technology"]);
+  assert.deepEqual(aiPolicy.allowedDomains, [
+    "reuters.com", "technologyreview.com", "spectrum.ieee.org",
+  ]);
+});
+
+test("allows multi-category searches without opening the source list", () => {
+  const categories = resolveSearchCategories("Политика искусственного интеллекта в игровой индустрии");
+  assert.deepEqual(categories, ["politics", "games", "technology"]);
+});
+
+test("uses only the three configured categories for generic news searches", () => {
+  const policy = getSearchSourcePolicy("Поищи последние новости");
+  assert.deepEqual(policy.categories, ["politics", "games", "technology"]);
+  assert.equal(policy.allowedDomains.length, 9);
+  assert.ok(policy.allowedDomains.every(domain => [
+    "reuters.com", "apnews.com", "bbc.com",
+    "ign.com", "gamesindustry.biz", "gamedeveloper.com",
+    "technologyreview.com", "spectrum.ieee.org",
+  ].includes(domain)));
+});
