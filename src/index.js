@@ -1,5 +1,6 @@
 import { COGNITIVE_CORE } from "./intelligence-core.js";
 import { extractModelText, formatWorkersAIFailure, runChatModel } from "./ai-runtime.js";
+import { isCreator } from "./identity.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 
@@ -549,10 +550,6 @@ function extractAddressedQuestion(message) {
   if (!mention.test(text)) return null;
   const question = text.replace(mention, " ").replace(/\s+/g, " ").replace(/^[,\s:]+|[,\s:]+$/g, "").trim();
   return question || null;
-}
-
-function isCreator(message, env) {
-  return Boolean(env.CREATOR_TELEGRAM_ID && message.from?.id != null && String(message.from.id) === String(env.CREATOR_TELEGRAM_ID));
 }
 
 
