@@ -182,7 +182,7 @@ export default {
           const period = parsePeriod(command.args, 6);
           if (period.error) {
             await sendMessage(env, message.chat.id, period.error, message.message_id);
-          } else if (!env.AI) {
+          } else if (!env.GEMINI_API_KEY && !env.AI) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { skillId: "community_summary", period, chatAuthorized: true });
@@ -192,7 +192,7 @@ export default {
           const question = command.args;
           if (!question) {
             await sendMessage(env, message.chat.id, "Напиши вопрос после команды. Например: /ask Что обсуждали за сутки?", message.message_id);
-          } else if (!env.AI) {
+          } else if (!env.GEMINI_API_KEY && !env.AI) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, { skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env) });
@@ -202,7 +202,7 @@ export default {
           const question = command.args;
           if (!question) {
             await sendMessage(env, message.chat.id, "Формат: /search запрос. Например: /search последние новости о космическом телескопе.", message.message_id);
-          } else if (!env.AI) {
+          } else if (!env.GEMINI_API_KEY && !env.AI) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
@@ -216,7 +216,7 @@ export default {
           }
         } else if (!command) {
           const question = addressedQuestion;
-          if (question && env.AI) {
+          if (question && (env.GEMINI_API_KEY || env.AI)) {
             const intent = resolveSkillIntent(question);
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
               skillId: intent,
