@@ -15,9 +15,36 @@ export function getWorkersAIErrorCode(error) {
   return null;
 }
 
+function safeProviderMessage(value) {
+  return String(value || "Unknown provider error")
+    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [REDACTED]")
+    .replace(/gsk_[A-Za-z0-9_-]+/g, "[REDACTED]")
+    .replace(/sk-[A-Za-z0-9_-]+/g, "[REDACTED]")
+    .replace(/[\r\n\t]+/g, " ")
+    .slice(0, 240);
+}
+
+function providerDiagnostics(error) {
+  if (error?.provider !== "groq") return null;
+  return {
+    provider: "groq",
+    status: Number(error.status) || null,
+    providerCode: safeProviderMessage(error.providerCode || ""),
+    errorType: safeProviderMessage(error.errorType || ""),
+    message: safeProviderMessage(error.message),
+  };
+}
+
 export function classifyWorkersAIFailure(error) {
-  const code = getWorkersAIErrorCode(error);
   const status = Number(error?.status ?? error?.statusCode ?? error?.cause?.status);
+  if (error?.provider === "groq") {
+    if (status === 429) return "rate_limited";
+    if (status === 401 || status === 403) return "provider_auth";
+    if (status === 400 || status === 413) return "bad_request";
+    if (status === 404) return "model_unavailable";
+    if (Number.isFinite(status) && status >= 500) return "provider_error";
+  }
+  const code = getWorkersAIErrorCode(error);
   if (code === 3036 || code === 4006) return "daily_quota";
   if (code === 3040) return "capacity";
   if (code === 3007 || code === 3008 || status === 408) return "timeout";
@@ -33,7 +60,13 @@ function shouldFallback(error) {
 }
 
 function safeErrorDetails(error) {
-  return { name: String(error?.name || "Error").slice(0, 80), code: getWorkersAIErrorCode(error), status: Number(error?.status ?? error?.statusCode) || null, message: String(error?.message || error || "Unknown error").slice(0, 240) };
+  return {
+    name: String(error?.name || "Error").slice(0, 80),
+    code: getWorkersAIErrorCode(error),
+    status: Number(error?.status ?? error?.statusCode) || null,
+    message: safeProviderMessage(error?.message || error),
+    ...(providerDiagnostics(error) || {}),
+  };
 }
 
 function toGroqTools(tools) {
@@ -52,21 +85,34 @@ async function runGroqModel(env, input, stage) {
   if (!env?.GROQ_API_KEY) throw new Error("Groq API key is not configured");
   const body = { ...input, model: GROQ_MODEL, stream: false };
   if (Array.isArray(input.tools)) body.tools = toGroqTools(input.tools);
-  const response = await fetch(GROQ_ENDPOINT, {
-    method: "POST",
-    headers: {
-      "authorization": `Bearer ${env.GROQ_API_KEY}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  let response;
+  try {
+    response = await fetch(GROQ_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "authorization": `Bearer ${env.GROQ_API_KEY}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (cause) {
+    const error = new Error("Groq network request failed");
+    error.name = "GroqNetworkError";
+    error.provider = "groq";
+    error.cause = cause;
+    throw error;
+  }
+
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const detail = payload?.error?.message || payload?.message || `HTTP ${response.status}`;
-    const error = new Error(`Groq inference failed: ${detail}`);
+    const providerError = payload?.error || {};
+    const detail = providerError.message || payload?.message || `HTTP ${response.status}`;
+    const error = new Error(safeProviderMessage(detail));
     error.name = "GroqInferenceError";
+    error.provider = "groq";
     error.status = response.status;
-    error.code = payload?.error?.code ?? null;
+    error.providerCode = providerError.code ?? null;
+    error.errorType = providerError.type ?? null;
     throw error;
   }
   console.info("[MIB AI] Groq provider used", JSON.stringify({ stage, model: GROQ_MODEL }));
@@ -128,15 +174,26 @@ export function extractModelText(result) {
 
 export function formatWorkersAIFailure(error, options = {}) {
   const kind = classifyWorkersAIFailure(error);
-  const suffix = options.isCreator ? " (диагностика: " + kind + ", код " + (getWorkersAIErrorCode(error) ?? "не определён") + ")." : "";
+  const numericCode = error?.provider === "groq" ? null : getWorkersAIErrorCode(error);
+  const suffix = options.isCreator
+    ? " (диагностика: " + kind + (error?.provider ? ", провайдер " + error.provider : "") +
+      (Number(error?.status) ? ", HTTP " + Number(error.status) : "") +
+      (error?.providerCode ? ", код провайдера " + safeProviderMessage(error.providerCode) : "") +
+      (error?.errorType ? ", тип " + safeProviderMessage(error.errorType) : "") +
+      (numericCode !== null ? ", код " + numericCode : "") +
+      (error?.provider === "groq" ? ", сообщение: " + safeProviderMessage(error.message) : "") + ")."
+    : "";
   const messages = {
     daily_quota: "Сегодня исчерпан бесплатный лимит нейросети. Я смогу снова отвечать после восстановления доступа к вычислениям.",
     capacity: "Сейчас обе доступные модели перегружены. Попробуй написать мне немного позже.",
     timeout: "Нейросеть не успела подготовить ответ. Попробуй повторить сообщение.",
     paid_plan_required: "Провайдер отклонил запрос из-за ограничений тарифного плана.",
     model_unavailable: "Основная модель сейчас недоступна, а резервная не смогла принять запрос.",
+    rate_limited: "Резервный сервис временно ограничил частоту запросов. Попробуй немного позже.",
+    provider_auth: "Резервный сервис отклонил авторизацию. Нужна проверка его подключения.",
+    bad_request: "Резервный сервис отклонил формат запроса.",
     provider_error: "Сервис нейросети временно вернул ошибку.",
     unknown: "Не удалось получить ответ от нейросети. Попробуй ещё раз немного позже.",
   };
-  return messages[kind] + suffix;
+  return (messages[kind] || messages.unknown) + suffix;
 }
