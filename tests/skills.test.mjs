@@ -22,7 +22,7 @@ test("conversation and history permissions stay minimal", () => {
   const history = getSkillDefinition("community_history");
   assert.equal(history.answerMode, "history");
   assert.equal(history.scope, "current_chat");
-  assert.ok(history.permissions.includes("memory.read_approved"));
+  assert.deepEqual(history.permissions, ["chat.read_messages", "conversation.respond"]);
 });
 
 test("unknown skill IDs safely resolve to ordinary conversation", () => {
