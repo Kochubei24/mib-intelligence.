@@ -27,7 +27,7 @@ const CATEGORY_MATCHERS = Object.freeze({
     "i",
   ),
   games: new RegExp(
-    "(?:видеоигр|игров" + CYRILLIC_SUFFIX + "|игр(?:а|ы|е|у|ой|ам|ах)?|гейм|геймдев|gam(?:e|ing|edev)|gta(?:\\s*[-:]?\\s*\\d+)?|grand theft auto|rockstar(?: games)?|playstation|xbox|nintendo|steam|epic games|fortnite|minecraft|roblox|dlc|патч" + CYRILLIC_SUFFIX + "|релиз" + CYRILLIC_SUFFIX + " игр|game studio|game developer)",
+    "(?:видеоигр|игров" + CYRILLIC_SUFFIX + "|игр(?:а|ы|е|у|ой|ам|ах)?|гейм|геймдев|gam(?:e|ing|edev)|gta(?:\s*[-:]?\s*\\d+)?|grand theft auto|rockstar(?: games)?|playstation|xbox|nintendo|steam|epic games|fortnite|minecraft|roblox|dlc|патч" + CYRILLIC_SUFFIX + "|релиз" + CYRILLIC_SUFFIX + " игр|game studio|game developer)",
     "i",
   ),
   technology: new RegExp(
@@ -48,7 +48,7 @@ export function resolveSearchCategories(question) {
 export function buildSearchQuery(question, categories = resolveSearchCategories(question)) {
   const value = String(question || "").trim();
   const broadGamingNews = categories.length === 1 && categories[0] === "games" &&
-    /(?:последн\\w*\\s+новост|новост\\w*\\s+(?:об?|в)\\s*(?:игр|игров|видеоигр)|игров\\w*\\s+индустр|video game industry news|latest gaming news)/i.test(value);
+    /(?:последн\w*\s+новост|новост\w*\s+(?:об?|в)\s*(?:игр|игров|видеоигр)|игров\w*\s+индустр|video game industry news|latest gaming news)/i.test(value);
   if (broadGamingNews) {
     return "latest video game industry news announcements releases business developments from the past month";
   }
