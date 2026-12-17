@@ -73,40 +73,12 @@ export DEPLOY_SA="mib-github-deployer@$PROJECT_ID.iam.gserviceaccount.com"
 export RUNTIME_SA="mib-runtime@$PROJECT_ID.iam.gserviceaccount.com"
 ```
 
-Grant the runtime identity access to Cloud SQL and Secret Manager:
+Grant the runtime identity access to Cloud SQL:
 
 ```bash
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:$RUNTIME_SA" \
   --role="roles/cloudsql.client"
-
-# Grant runtime access only to the seven secrets used by this service.
-for secret in \
-  mib-telegram-bot-token \
-  mib-webhook-secret \
-  mib-creator-telegram-id \
-  mib-langsearch-api-key \
-  mib-zai-api-key \
-  mib-gemini-api-key \
-  mib-postgres-password; do
-  gcloud secrets add-iam-policy-binding "$secret" \
-    --member="serviceAccount:$RUNTIME_SA" \
-    --role="roles/secretmanager.secretAccessor"
-done
-
-# Allow GitHub's deploy identity to add versions to the six app secrets.
-# The database password is added once manually and is not synced from GitHub.
-for secret in \
-  mib-telegram-bot-token \
-  mib-webhook-secret \
-  mib-creator-telegram-id \
-  mib-langsearch-api-key \
-  mib-zai-api-key \
-  mib-gemini-api-key; do
-  gcloud secrets add-iam-policy-binding "$secret" \
-    --member="serviceAccount:$DEPLOY_SA" \
-    --role="roles/secretmanager.secretVersionAdder"
-done
 ```
 
 Grant the deployment identity permission to deploy and push images:
@@ -163,7 +135,7 @@ projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github-actions/pr
 
 ## 6. Add application credentials to Secret Manager
 
-Create these Secret Manager secrets and add their values. Use the same values currently stored in the repository's GitHub Actions secrets; do not rotate them as part of the infrastructure migration unless separately intended.
+Create the seven Secret Manager resources. The six application credentials are copied from existing GitHub Actions secrets by the Cloud Run deploy workflow; the database password is added manually.
 
 - `mib-telegram-bot-token`
 - `mib-webhook-secret`
@@ -187,6 +159,33 @@ for secret in \
   gcloud secrets create "$secret" --replication-policy=automatic
 done
 ```
+
+# Grant runtime access only to the seven secrets used by this service.
+for secret in \
+  mib-telegram-bot-token \
+  mib-webhook-secret \
+  mib-creator-telegram-id \
+  mib-langsearch-api-key \
+  mib-zai-api-key \
+  mib-gemini-api-key \
+  mib-postgres-password; do
+  gcloud secrets add-iam-policy-binding "$secret" \
+    --member="serviceAccount:$RUNTIME_SA" \
+    --role="roles/secretmanager.secretAccessor"
+done
+
+# Allow GitHub's deploy identity to add versions to the six app secrets.
+for secret in \
+  mib-telegram-bot-token \
+  mib-webhook-secret \
+  mib-creator-telegram-id \
+  mib-langsearch-api-key \
+  mib-zai-api-key \
+  mib-gemini-api-key; do
+  gcloud secrets add-iam-policy-binding "$secret" \
+    --member="serviceAccount:$DEPLOY_SA" \
+    --role="roles/secretmanager.secretVersionAdder"
+done
 
 The Cloud Run deploy workflow automatically copies the six existing application credentials from GitHub Actions secrets into new Secret Manager versions. You do not need to retrieve or re-enter those values. Add the PostgreSQL password as the initial version of `mib-postgres-password` locally:
 
