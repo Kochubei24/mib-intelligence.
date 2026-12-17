@@ -1,6 +1,6 @@
 # MIB Intelligence
 
-Telegram community assistant built with Cloudflare Workers, Workers AI and D1.
+Telegram community assistant built with Cloudflare Workers, Workers AI, Gemini API, Groq and D1.
 
 ## Capabilities
 
@@ -9,7 +9,7 @@ Telegram community assistant built with Cloudflare Workers, Workers AI and D1.
 - Private protection of internal instructions and implementation details.
 - Model-directed public web search when current or verifiable information is needed.
 - Chat-scoped message history, activity statistics and discussion summaries.
-- Resilient Workers AI inference with a fallback model for transient provider failures.
+- Resilient AI inference: Cloudflare Workers AI primary, Gemini API secondary, Groq tertiary.
 
 ## Repository files
 
@@ -26,7 +26,7 @@ Telegram community assistant built with Cloudflare Workers, Workers AI and D1.
 
 1. Create a D1 database and apply `schema.sql`.
 2. Set the database ID in `wrangler.toml`.
-3. Configure Worker secrets: `TELEGRAM_BOT_TOKEN`, `WEBHOOK_SECRET`, `CREATOR_TELEGRAM_ID`, and `LANGSEARCH_API_KEY`.
+3. Configure Worker secrets: `TELEGRAM_BOT_TOKEN`, `WEBHOOK_SECRET`, `CREATOR_TELEGRAM_ID`, and `LANGSEARCH_API_KEY`. Optional fallback secrets: `GEMINI_API_KEY` and `GROQ_API_KEY`.
 4. Ensure the Worker has a D1 binding named `DB` and a Workers AI binding named `AI`.
 5. Deploy the Worker.
 
