@@ -272,7 +272,7 @@ export function formatAIProviderFailure(error, options = {}) {
 function diagnosticStageError(error, durationMs) {
   return {
     ok: false,
-    failure: classifyWorkersAIFailure(error),
+    failure: classifyProviderFailure(error),
     ...safeErrorDetails(error),
     durationMs,
   };
@@ -280,7 +280,7 @@ function diagnosticStageError(error, durationMs) {
 
 export async function checkZaiConnection(env) {
   if (!env?.ZAI_API_KEY) {
-    return { ok: false, configured: false, message: "ZAI_API_KEY отсутствует в окружении Worker." };
+    return { ok: false, configured: false, message: "ZAI_API_KEY отсутствует в окружении приложения." };
   }
 
   const startedAt = Date.now();
@@ -310,7 +310,7 @@ export async function checkZaiConnection(env) {
 
 export async function checkGeminiConnection(env) {
   if (!env?.GEMINI_API_KEY) {
-    return { ok: false, configured: false, message: "GEMINI_API_KEY отсутствует в окружении Worker." };
+    return { ok: false, configured: false, message: "GEMINI_API_KEY отсутствует в окружении приложения." };
   }
 
   const apiStartedAt = Date.now();
