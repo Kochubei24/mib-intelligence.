@@ -1,5 +1,5 @@
 import { COGNITIVE_CORE } from "./intelligence-core.js";
-import { checkGeminiConnection, checkZaiConnection, extractModelText, formatWorkersAIFailure, runChatModel } from "./ai-runtime.js";
+import { checkGeminiConnection, checkZaiConnection, extractModelText, formatAIProviderFailure, runChatModel } from "./ai-runtime.js";
 import { isCreator } from "./identity.js";
 import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
@@ -234,7 +234,7 @@ export default {
           const period = parsePeriod(command.args, 6);
           if (period.error) {
             await sendMessage(env, message.chat.id, period.error, message.message_id);
-          } else if (!env.GEMINI_API_KEY && !env.AI) {
+          } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { skillId: "community_summary", period, chatAuthorized: true });
@@ -244,7 +244,7 @@ export default {
           const question = command.args;
           if (!question) {
             await sendMessage(env, message.chat.id, "Напиши вопрос после команды. Например: /ask Что обсуждали за сутки?", message.message_id);
-          } else if (!env.GEMINI_API_KEY && !env.AI) {
+          } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, { skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env) });
@@ -254,7 +254,7 @@ export default {
           const question = command.args;
           if (!question) {
             await sendMessage(env, message.chat.id, "Формат: /search запрос. Например: /search последние новости о космическом телескопе.", message.message_id);
-          } else if (!env.GEMINI_API_KEY && !env.AI) {
+          } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
@@ -268,7 +268,7 @@ export default {
           }
         } else if (!command) {
           const question = addressedQuestion;
-          if (question && (env.GEMINI_API_KEY || env.AI)) {
+          if (question && (env.ZAI_API_KEY || env.GEMINI_API_KEY)) {
             const intent = resolveSkillIntent(question);
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
               skillId: intent,
@@ -884,7 +884,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
   const chatAuthorized = options.chatAuthorized === true;
 
   const permissionAvailable = {
-    "conversation.respond": Boolean(env.AI),
+    "conversation.respond": Boolean(env.ZAI_API_KEY || env.GEMINI_API_KEY),
     "chat.read_activity": Boolean(env.DB && chatAuthorized),
     "chat.read_messages": Boolean(env.DB && chatAuthorized),
   };
@@ -1123,8 +1123,8 @@ ${String(options.replyContext.text).slice(0, 4000)}
         ? formatWebSearchAnswer(checkedAnswer, webSearch?.sources || [])
         : escapeHtml(checkedAnswer);
     } catch (error) {
-      console.error("Workers AI conversation failed:", error);
-      return escapeHtml(formatWorkersAIFailure(error, { isCreator: options.isCreator }));
+      console.error("AI conversation failed:", error);
+      return escapeHtml(formatAIProviderFailure(error, { isCreator: options.isCreator }));
     }
   }
 
@@ -1195,14 +1195,14 @@ ${String(options.replyContext.text).slice(0, 4000)}
 
     const answer = extractModelText(aiResult);
     if (!answer || typeof answer !== "string") {
-      console.error("Unexpected Workers AI answer response:", JSON.stringify(aiResult).slice(0, 2000));
+      console.error("Unexpected AI answer response:", JSON.stringify(aiResult).slice(0, 2000));
       return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
     }
     const checkedAnswer = await approveOutgoingAnswer(env, answer.trim(), { isCreator: options.isCreator });
     return escapeHtml(checkedAnswer);
   } catch (error) {
-    console.error("Workers AI question failed:", error);
-    return escapeHtml(formatWorkersAIFailure(error, { isCreator: options.isCreator }));
+    console.error("AI question failed:", error);
+    return escapeHtml(formatAIProviderFailure(error, { isCreator: options.isCreator }));
   }
 }
 
@@ -1269,18 +1269,18 @@ async function buildSummary(env, chatId, period) {
       temperature: 0.2,
     });
 
-    // Workers AI chat models return OpenAI-compatible choices[0].message.content.
+    // AI providers return OpenAI-compatible choices[0].message.content.
     // Keep support for the legacy response field and plain-string results too.
     const text = extractModelText(result);
     if (!text || typeof text !== "string") {
-      console.error("Unexpected Workers AI response:", JSON.stringify(result).slice(0, 2000));
+      console.error("Unexpected AI response:", JSON.stringify(result).slice(0, 2000));
       return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
     }
     const checkedSummary = await approveOutgoingAnswer(env, text.trim(), { isCreator: false });
     return `🖤 <b>Обзор обсуждений</b>\n${escapeHtml(period.label)}\n\n${escapeHtml(checkedSummary)}`;
   } catch (error) {
-    console.error("Workers AI summary failed:", error);
-    return escapeHtml(formatWorkersAIFailure(error, { isCreator: false }));
+    console.error("AI summary failed:", error);
+    return escapeHtml(formatAIProviderFailure(error, { isCreator: false }));
   }
 }
 
