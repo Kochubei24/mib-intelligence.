@@ -67,7 +67,7 @@ test("turns broad gaming-news requests into a focused recent-news search", () =>
 });
 
 test("preserves specific gaming questions as search queries", () => {
-  const question = "Правда ли, что начались массовые возвраты GTA 6?";
+  const question = "Правда ли, что GTA 6 выйдет на ПК?";
   const categories = resolveSearchCategories(question);
   assert.deepEqual(categories, ["games"]);
   assert.equal(buildSearchQuery(question, categories), question);
