@@ -966,9 +966,22 @@ ${String(options.replyContext.text).slice(0, 4000)}
           : { context: "Поиск не выполнен: модель не передала корректный запрос.", sources: [] };
         webSearch = toolOutput;
         shouldSearch = Boolean(webSearch?.sources?.length);
+        const toolCallId = String(searchCall.id || searchCall.call_id || "mib_search_call");
         messages.push(
-          { role: "assistant", content: JSON.stringify(searchCall) },
-          { role: "tool", content: String(toolOutput?.context || "Поиск не вернул содержательных материалов.") },
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [{
+              id: toolCallId,
+              type: "function",
+              function: { name: "search_public_web", arguments: JSON.stringify({ query }) },
+            }],
+          },
+          {
+            role: "tool",
+            tool_call_id: toolCallId,
+            content: String(toolOutput?.context || "Поиск не вернул содержательных материалов."),
+          },
         );
         aiResult = await runChatModel(env, { messages, max_tokens: 1800, temperature: 0.25 });
       }

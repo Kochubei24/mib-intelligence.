@@ -1,5 +1,7 @@
 const PRIMARY_MODEL = "@cf/openai/gpt-oss-120b";
 const FALLBACK_MODEL = "@cf/openai/gpt-oss-20b";
+const GROQ_MODEL = "openai/gpt-oss-120b";
+const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 
 function numericCode(value) {
   if (value === undefined || value === null || value === "") return null;
@@ -34,27 +36,78 @@ function safeErrorDetails(error) {
   return { name: String(error?.name || "Error").slice(0, 80), code: getWorkersAIErrorCode(error), status: Number(error?.status ?? error?.statusCode) || null, message: String(error?.message || error || "Unknown error").slice(0, 240) };
 }
 
+function toGroqTools(tools) {
+  if (!Array.isArray(tools)) return undefined;
+  return tools.map(tool => tool?.type === "function" ? tool : ({
+    type: "function",
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+    },
+  }));
+}
+
+async function runGroqModel(env, input, stage) {
+  if (!env?.GROQ_API_KEY) throw new Error("Groq API key is not configured");
+  const body = { ...input, model: GROQ_MODEL, stream: false };
+  if (Array.isArray(input.tools)) body.tools = toGroqTools(input.tools);
+  const response = await fetch(GROQ_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "authorization": `Bearer ${env.GROQ_API_KEY}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = payload?.error?.message || payload?.message || `HTTP ${response.status}`;
+    const error = new Error(`Groq inference failed: ${detail}`);
+    error.name = "GroqInferenceError";
+    error.status = response.status;
+    error.code = payload?.error?.code ?? null;
+    throw error;
+  }
+  console.info("[MIB AI] Groq provider used", JSON.stringify({ stage, model: GROQ_MODEL }));
+  return payload;
+}
+
 export async function runChatModel(env, input, options = {}) {
-  if (!env?.AI || typeof env.AI.run !== "function") throw new Error("Workers AI binding is unavailable");
   const stage = String(options.stage || "chat");
-  try { return await env.AI.run(PRIMARY_MODEL, input); }
-  catch (primaryError) {
+  if (!env?.AI || typeof env.AI.run !== "function") {
+    if (env?.GROQ_API_KEY && options.allowFallback !== false) return runGroqModel(env, input, stage);
+    throw new Error("Workers AI binding is unavailable and Groq is not configured");
+  }
+  try {
+    return await env.AI.run(PRIMARY_MODEL, input);
+  } catch (primaryError) {
     const primaryKind = classifyWorkersAIFailure(primaryError);
     console.error("[MIB AI] primary inference failed", JSON.stringify({ stage, model: PRIMARY_MODEL, failure: primaryKind, ...safeErrorDetails(primaryError) }));
-    if (options.allowFallback === false || !shouldFallback(primaryError)) throw primaryError;
-    try {
-      const result = await env.AI.run(FALLBACK_MODEL, input);
-      console.warn("[MIB AI] fallback model used", JSON.stringify({ stage, primaryModel: PRIMARY_MODEL, fallbackModel: FALLBACK_MODEL, primaryFailure: primaryKind }));
-      return result;
-    } catch (fallbackError) {
-      console.error("[MIB AI] fallback inference failed", JSON.stringify({ stage, model: FALLBACK_MODEL, failure: classifyWorkersAIFailure(fallbackError), ...safeErrorDetails(fallbackError) }));
-      const combined = new Error("Both Workers AI models failed");
-      combined.name = "WorkersAIUnavailableError";
-      combined.primaryError = primaryError;
-      combined.fallbackError = fallbackError;
-      combined.cause = fallbackError;
-      throw combined;
+    if (options.allowFallback === false) throw primaryError;
+
+    if (primaryKind === "daily_quota") {
+      if (env?.GROQ_API_KEY) return runGroqModel(env, input, stage);
+      throw primaryError;
     }
+
+    if (shouldFallback(primaryError)) {
+      try {
+        const result = await env.AI.run(FALLBACK_MODEL, input);
+        console.warn("[MIB AI] fallback model used", JSON.stringify({ stage, primaryModel: PRIMARY_MODEL, fallbackModel: FALLBACK_MODEL, primaryFailure: primaryKind }));
+        return result;
+      } catch (fallbackError) {
+        console.error("[MIB AI] fallback inference failed", JSON.stringify({ stage, model: FALLBACK_MODEL, failure: classifyWorkersAIFailure(fallbackError), ...safeErrorDetails(fallbackError) }));
+        if (env?.GROQ_API_KEY) return runGroqModel(env, input, stage);
+        const combined = new Error("Both Workers AI models failed");
+        combined.name = "WorkersAIUnavailableError";
+        combined.primaryError = primaryError;
+        combined.fallbackError = fallbackError;
+        combined.cause = fallbackError;
+        throw combined;
+      }
+    }
+    throw primaryError;
   }
 }
 

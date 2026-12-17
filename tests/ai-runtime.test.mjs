@@ -13,6 +13,7 @@ test("normalizes supported model response shapes", () => {
 
 test("classifies quota, capacity, timeout and provider errors separately", () => {
   assert.equal(classifyWorkersAIFailure({ message: "AiError: 3036: daily allocation used" }), "daily_quota");
+  assert.equal(classifyWorkersAIFailure({ message: "AiError: 4006: daily free allocation used" }), "daily_quota");
   assert.equal(classifyWorkersAIFailure({ code: 3040, message: "Capacity temporarily exceeded" }), "capacity");
   assert.equal(classifyWorkersAIFailure({ message: "Request timeout (3007)" }), "timeout");
   assert.equal(classifyWorkersAIFailure({ status: 503, message: "Service unavailable" }), "provider_error");
@@ -64,4 +65,61 @@ test("falls back for transient provider errors but not plan restrictions", async
   const env = { AI: { run: async model => { calls.push(model); throw new Error("Model requires Workers Paid plan (5035)"); } } };
   await assert.rejects(() => runChatModel(env, {}), /5035/);
   assert.equal(calls.length, 1);
+});
+
+test("uses Groq GPT-OSS 120B when the Cloudflare account quota is exhausted", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "Groq answer" } }] }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const env = {
+      GROQ_API_KEY: "test-groq-key",
+      AI: { run: async () => { throw new Error("AiError: 4006: you have used up your daily free allocation of 10,000 neurons"); } },
+    };
+    const input = {
+      messages: [{ role: "user", content: "hello" }],
+      tools: [{ name: "search_public_web", description: "Search", parameters: { type: "object", properties: { query: { type: "string" } } } }],
+      tool_choice: "auto",
+      max_tokens: 500,
+    };
+    const result = await runChatModel(env, input);
+    assert.equal(result.choices[0].message.content, "Groq answer");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://api.groq.com/openai/v1/chat/completions");
+    assert.equal(calls[0].body.model, "openai/gpt-oss-120b");
+    assert.equal(calls[0].body.tools[0].type, "function");
+    assert.equal(calls[0].body.tools[0].function.name, "search_public_web");
+    assert.equal(calls[0].init.headers.authorization, "Bearer test-groq-key");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("does not call Groq if Cloudflare fails and no Groq key is configured", async () => {
+  const env = { AI: { run: async () => { throw new Error("AiError: 4006: daily free allocation used"); } } };
+  await assert.rejects(() => runChatModel(env, {}), /4006/);
+});
+
+test("uses Groq after both Cloudflare models fail transiently", async () => {
+  const originalFetch = globalThis.fetch;
+  const models = [];
+  globalThis.fetch = async (_url, init) => new Response(JSON.stringify({
+    choices: [{ message: { content: "Recovered by Groq" } }],
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const env = {
+      GROQ_API_KEY: "test-key",
+      AI: { run: async model => { models.push(model); throw Object.assign(new Error("Capacity temporarily exceeded"), { code: 3040 }); } },
+    };
+    const result = await runChatModel(env, {});
+    assert.equal(result.choices[0].message.content, "Recovered by Groq");
+    assert.deepEqual(models, ["@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
