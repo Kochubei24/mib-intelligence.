@@ -34,6 +34,16 @@ function matchesDomain(host, domain) {
   return host === domain || host.endsWith("." + domain);
 }
 
+function resolveSourceType(host, options = {}) {
+  if (Array.isArray(options.allowedDomains)) {
+    const allowed = options.allowedDomains
+      .map(value => String(value || "").toLowerCase().replace(/^www\./, "").replace(/\.$/, ""))
+      .filter(Boolean);
+    return allowed.some(domain => matchesDomain(host, domain)) ? "approved" : null;
+  }
+  return classifySourceHost(host);
+}
+
 export function classifySourceHost(value) {
   const host = String(value || "").toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
   if (!host) return null;
@@ -63,7 +73,7 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
   if (["q", "query", "s", "search"].some(key => url.searchParams.has(key))) return null;
 
   const host = url.hostname.toLowerCase().replace(/^www\./, "");
-  const sourceType = classifySourceHost(host);
+  const sourceType = resolveSourceType(host, options);
   if (!sourceType) return null;
 
   const title = String(item?.name || item?.title || "").trim().slice(0, 220);
@@ -147,7 +157,7 @@ export function selectTrustedSearchSources(results, options = {}) {
   const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
   const maxAgeMs = Number.isFinite(options.maxAgeMs) ? options.maxAgeMs : 30 * 24 * 60 * 60 * 1000;
   const maxFutureMs = Number.isFinite(options.maxFutureMs) ? options.maxFutureMs : 24 * 60 * 60 * 1000;
-  const maxSources = Math.min(2, Math.max(1, Number(options.maxSources) || 2));
+  const maxSources = Math.min(3, Math.max(1, Number(options.maxSources) || 2));
   const rows = Array.isArray(results) ? results : [];
   const seenHosts = new Set();
   const candidates = [];
@@ -158,6 +168,10 @@ export function selectTrustedSearchSources(results, options = {}) {
     seenHosts.add(candidate.host);
     candidates.push(candidate);
   }
+
+  // With a topic allowlist, every candidate has already passed the domain filter.
+  // Preserve LangSearch ranking while limiting the response to one item per host.
+  if (Array.isArray(options.allowedDomains)) return candidates.slice(0, maxSources);
 
   const primary = candidates.find(item => item.sourceType === "primary");
   const independent = candidates.find(item => item.sourceType === "independent" && item.host !== primary?.host);
@@ -205,7 +219,7 @@ export function diagnoseSearchResults(results, options = {}) {
 
     const rawHost = url.hostname.toLowerCase();
     const host = rawHost.startsWith("www.") ? rawHost.slice(4) : rawHost;
-    const sourceType = classifySourceHost(host);
+      const sourceType = resolveSourceType(host, options);
     if (!sourceType) {
       if (report.unrecognizedDomains.length < 8 && !report.unrecognizedDomains.includes(host)) {
         report.unrecognizedDomains.push(host);
