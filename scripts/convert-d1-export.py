@@ -6,6 +6,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+REQUIRED_TABLES = ("chats", "users", "messages")
+
 TABLES = (
     "chats",
     "users",
@@ -32,6 +34,10 @@ def main():
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             )
         }
+        missing = sorted(set(REQUIRED_TABLES) - existing)
+        if missing:
+            raise RuntimeError("D1 export is missing required tables: " + ", ".join(missing))
+
         export = {}
         for table in TABLES:
             if table not in existing:
