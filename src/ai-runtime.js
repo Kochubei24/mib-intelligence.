@@ -49,6 +49,7 @@ export function classifyWorkersAIFailure(error) {
   if (code === 3040) return "capacity";
   if (code === 3007 || code === 3008 || status === 408) return "timeout";
   if (code === 5035) return "paid_plan_required";
+  if (code === 5006) return "bad_request";
   if (code === 5007 || code === 3042 || code === 5028 || code === 8000) return "model_unavailable";
   if (Number.isFinite(status) && status >= 500) return "provider_error";
   return "unknown";
@@ -159,7 +160,11 @@ export async function runChatModel(env, input, options = {}) {
       throw primaryError;
     }
 
-    if (primaryKind === "model_unavailable" && env?.GROQ_API_KEY) return runGroqModel(env, input, stage);
+    // Workers AI 5006 is a request-schema validation failure. Groq accepts the
+    // OpenAI-compatible chat payload and can recover when the rejection is provider-specific.
+    if ((primaryKind === "model_unavailable" || getWorkersAIErrorCode(primaryError) === 5006) && env?.GROQ_API_KEY) {
+      return runGroqModel(env, input, stage);
+    }
 
     if (shouldFallback(primaryError)) {
       try {
@@ -211,6 +216,7 @@ export function formatWorkersAIFailure(error, options = {}) {
     timeout: "Нейросеть не успела подготовить ответ. Попробуй повторить сообщение.",
     paid_plan_required: "Провайдер отклонил запрос из-за ограничений тарифного плана.",
     model_unavailable: "Основная модель сейчас недоступна, а резервная не смогла принять запрос.",
+    bad_request: "Основная модель отклонила формат запроса. Проверяю резервный сервис.",
     rate_limited: "Резервный сервис временно ограничил частоту запросов. Попробуй немного позже.",
     provider_auth: "Резервный сервис отклонил авторизацию. Нужна проверка его подключения.",
     bad_request: "Резервный сервис отклонил формат запроса.",
