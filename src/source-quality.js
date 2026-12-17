@@ -229,7 +229,7 @@ export function diagnoseSearchResults(results, options = {}) {
       continue;
     }
 
-    if (sourceType) report.eligible++;
+    report.eligible++;
   }
 
   return report;
