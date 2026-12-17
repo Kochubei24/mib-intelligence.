@@ -48,7 +48,7 @@ export function resolveSearchCategories(question) {
 export function buildSearchQuery(question, categories = resolveSearchCategories(question)) {
   const value = String(question || "").trim();
   const broadGamingNews = categories.length === 1 && categories[0] === "games" &&
-    /(?:последн\w*\s+новост|новост\w*\s+(?:об?|в)\s*(?:игр|игров|видеоигр)|игров\w*\s+индустр|video game industry news|latest gaming news)/i.test(value);
+    /(?:последн[а-яё]*\s+новост[а-яё]*|новост[а-яё]*\s+(?:об?|в)\s*(?:игр|игров|видеоигр)|игров[а-яё]*\s+индустр[а-яё]*|video game industry news|latest gaming news)/i.test(value);
   if (broadGamingNews) {
     return "latest video game industry news announcements releases business developments from the past month";
   }
