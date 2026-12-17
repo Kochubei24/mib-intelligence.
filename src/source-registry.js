@@ -48,7 +48,7 @@ export function resolveSearchCategories(question) {
 export function buildSearchQuery(question, categories = resolveSearchCategories(question)) {
   const value = String(question || "").trim();
   const gtaRefundClaim = categories.length === 1 && categories[0] === "games" &&
-    /(?:gta|гта)\\s*[-:]?\\s*6/i.test(value) &&
+    /(?:gta|гта)\s*[-:]?\s*6/i.test(value) &&
     /(?:возврат|возвраща|вернул|деньг|средств|refund|money back|reimburse|chargeback)/i.test(value);
   if (gtaRefundClaim) {
     return "GTA 6 refunds players requesting money back refund reports mass refunds PlayStation Xbox";
