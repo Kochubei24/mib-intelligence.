@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildSearchQuery,
   getSearchSourcePolicy,
   resolveSearchCategories,
 } from "../src/source-registry.js";
@@ -42,4 +43,24 @@ test("uses only the three configured categories for generic news searches", () =
     "ign.com", "gamesindustry.biz", "gamedeveloper.com",
     "technologyreview.com", "spectrum.ieee.org",
   ].includes(domain)));
+});
+
+test("routes GTA 6 refund rumours to gaming sources", () => {
+  const policy = getSearchSourcePolicy("Правда ли, что начались массовые возвраты GTA 6?");
+  assert.deepEqual(policy.categories, ["games"]);
+  assert.deepEqual(policy.allowedDomains, ["ign.com", "gamesindustry.biz", "gamedeveloper.com"]);
+});
+
+test("turns broad gaming-news requests into a focused recent-news search", () => {
+  const question = "Миб, поищи последние новости игровой индустрии.";
+  const categories = resolveSearchCategories(question);
+  assert.deepEqual(categories, ["games"]);
+  assert.match(buildSearchQuery(question, categories), /latest video game industry news/);
+});
+
+test("preserves specific gaming questions as search queries", () => {
+  const question = "Правда ли, что начались массовые возвраты GTA 6?";
+  const categories = resolveSearchCategories(question);
+  assert.deepEqual(categories, ["games"]);
+  assert.equal(buildSearchQuery(question, categories), question);
 });
