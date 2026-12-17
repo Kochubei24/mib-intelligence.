@@ -7,6 +7,7 @@ import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSour
 
 const TELEGRAM_API = "https://api.telegram.org";
 let accessSchemaReady = false;
+let processingLockSchemaReady = false;
 let langSearchSchemaReady = false;
 
 const MIB_PERSONA = [
@@ -64,6 +65,7 @@ export default {
       return json({ ok: false, error: "Invalid JSON" }, 400);
     }
 
+    let processingLockToken = null;
     try {
       const message = update.message || update.edited_message;
       if (message?.chat && message.from) {
@@ -168,6 +170,16 @@ export default {
           }
         }
 
+        // Only messages actually addressed to MIB compete for the single global processing slot.
+        // Group chatter that is not addressed to MIB is still stored as conversation context.
+        const addressedQuestion = command ? null : extractAddressedQuestion(message);
+        if (command || addressedQuestion) {
+          processingLockToken = await acquireProcessingLock(env.DB);
+          if (!processingLockToken) {
+            return json({ ok: true, ignored: "mib_busy" });
+          }
+        }
+
         await storeMessage(env.DB, message, Boolean(update.edited_message));
 
         if (command && command.name === "whoami") {
@@ -219,7 +231,7 @@ export default {
             await sendMessage(env, message.chat.id, report, message.message_id);
           }
         } else if (!command) {
-          const question = extractAddressedQuestion(message);
+          const question = addressedQuestion;
           if (question && env.AI) {
             const intent = resolveSkillIntent(question);
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
@@ -241,6 +253,14 @@ export default {
     } catch (error) {
       console.error("Webhook processing failed:", error);
       return json({ ok: false, error: "Update processing failed" }, 500);
+    } finally {
+      if (processingLockToken) {
+        try {
+          await releaseProcessingLock(env.DB, processingLockToken);
+        } catch (error) {
+          console.error("Could not release MIB processing lock:", error);
+        }
+      }
     }
   },
 };
@@ -252,6 +272,39 @@ function json(data, status = 200) {
   });
 }
 
+
+const PROCESSING_LOCK_TTL_MS = 10 * 60 * 1000;
+
+async function ensureProcessingLockSchema(db) {
+  if (processingLockSchemaReady) return;
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS mib_processing_lock (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      token TEXT NOT NULL,
+      lease_until INTEGER NOT NULL
+    )
+  `).run();
+  processingLockSchemaReady = true;
+}
+
+// A conditional UPSERT makes acquisition atomic across concurrent Worker requests.
+export async function acquireProcessingLock(db, token = crypto.randomUUID(), now = Date.now()) {
+  await ensureProcessingLockSchema(db);
+  const result = await db.prepare(`
+    INSERT INTO mib_processing_lock (id, token, lease_until)
+    VALUES (1, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      token = excluded.token,
+      lease_until = excluded.lease_until
+    WHERE mib_processing_lock.lease_until <= ?
+  `).bind(token, now + PROCESSING_LOCK_TTL_MS, now).run();
+  return result.meta?.changes ? token : null;
+}
+
+export async function releaseProcessingLock(db, token) {
+  await ensureProcessingLockSchema(db);
+  await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(token).run();
+}
 
 async function ensureAccessSchema(db) {
   if (accessSchemaReady) return;
