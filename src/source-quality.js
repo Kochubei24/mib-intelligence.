@@ -62,17 +62,59 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs) {
   const sourceType = classifySourceHost(host);
   if (!sourceType) return null;
 
-  const date = String(item?.datePublished || item?.publishedDate || "").slice(0, 80);
-  const publishedAt = date ? Date.parse(date) : NaN;
-  if (!Number.isFinite(publishedAt) ||
-      publishedAt < nowMs - maxAgeMs ||
-      publishedAt > nowMs + maxFutureMs) return null;
-
   const title = String(item?.name || item?.title || "").trim().slice(0, 220);
   const pageText = String(item?.text || "").trim();
   const fallbackText = String(item?.snippet || item?.description || "").trim();
   const text = (pageText || fallbackText).slice(0, 1800);
   if (!title || text.length < 80) return null;
+
+  const dateFields = [
+    item?.datePublished,
+    item?.publishedDate,
+    item?.published_date,
+    item?.date,
+  ].map(value => String(value || "").trim()).filter(Boolean);
+  let date = dateFields[0] || "";
+  let publishedAt = date ? Date.parse(date) : NaN;
+  let dateBasis = "metadata";
+
+  // Some indexed pages omit datePublished. Try to recover a date only from
+  // the opening portion of the actual page text, where publication dates
+  // are commonly displayed. Do not infer dates from arbitrary body mentions.
+  if (!Number.isFinite(publishedAt) && !date) {
+    const opening = text.slice(0, 650);
+    const patterns = [
+      /\\b(20\\d{2}-\\d{2}-\\d{2})(?:[T ]\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:?\\d{2})?)?\\b/,
+      /\\b(January|February|March|April|May|June|July|August|September|October|November|December)\\s+(\\d{1,2}),?\\s+(20\\d{2})\\b/i,
+      /\\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\\.?\\s+(\\d{1,2}),?\\s+(20\\d{2})\\b/i,
+      /\\b(\\d{1,2})\\s+(January|February|March|April|May|June|July|August|September|October|November|December)\\s+(20\\d{2})\\b/i,
+    ];
+    for (const pattern of patterns) {
+      const match = opening.match(pattern);
+      if (!match) continue;
+      const candidateDate = match[0];
+      const parsed = Date.parse(candidateDate);
+      if (Number.isFinite(parsed)) {
+        date = candidateDate;
+        publishedAt = parsed;
+        dateBasis = "page_text";
+        break;
+      }
+    }
+  }
+
+  if (Number.isFinite(publishedAt)) {
+    if (publishedAt < nowMs - maxAgeMs || publishedAt > nowMs + maxFutureMs) return null;
+  } else if (options.trustFreshnessFilter === true) {
+    // LangSearch's oneMonth filter is itself a recency signal, but not a
+    // publication timestamp. Preserve the source while explicitly labelling
+    // the date as unavailable; never present this as an exact publication date.
+    date = "не указана (результат получен через фильтр LangSearch oneMonth)";
+    publishedAt = null;
+    dateBasis = "search_filter";
+  } else {
+    return null;
+  }
 
   return {
     title,
@@ -80,6 +122,7 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs) {
     host,
     date,
     publishedAt,
+    dateBasis,
     text,
     evidenceType: pageText ? "page_text" : "search_snippet",
     sourceType,
@@ -87,8 +130,9 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs) {
 }
 
 /**
- * Keep only recent, dated, substantive articles from recognizable first-party
- * or independent editorial/technical domains. Domain classification is a
+ * Keep recent, substantive articles from recognizable first-party or
+ * independent editorial/technical domains. Publication dates are preferred;
+ * the search provider's explicit freshness filter is a labelled fallback. Domain classification is a
  * screening aid, not a guarantee that an individual article is correct.
  *
  * Selection policy: one primary source plus one independent source when both
