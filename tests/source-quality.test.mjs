@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   classifySourceHost,
+  diagnoseSearchResults,
   hasValidSearchCitations,
   selectTrustedSearchSources,
 } from "../src/source-quality.js";
@@ -109,4 +110,23 @@ test("recovers a publication date from the opening of page text", () => {
   assert.equal(selected.length, 1);
   assert.equal(selected[0].dateBasis, "page_text");
   assert.equal(selected[0].publishedAt, Date.parse("December 15, 2026"));
+});
+
+test("diagnoses why search results are rejected", () => {
+  const results = [
+    article("unknown-publisher.test"),
+    article("reuters.com", { text: "Too short" }),
+    article("bbc.com", { datePublished: "2026-10-01T00:00:00Z" }),
+  ];
+  const diagnostic = diagnoseSearchResults(results, {
+    nowMs: NOW,
+    trustFreshnessFilter: true,
+  });
+  assert.equal(diagnostic.received, 3);
+  assert.equal(diagnostic.validUrls, 3);
+  assert.equal(diagnostic.articlePages, 3);
+  assert.equal(diagnostic.recognizedDomains, 2);
+  assert.equal(diagnostic.shortText, 1);
+  assert.equal(diagnostic.stale, 1);
+  assert.deepEqual(diagnostic.unrecognizedDomains, ["unknown-publisher.test"]);
 });
