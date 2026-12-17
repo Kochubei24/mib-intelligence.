@@ -1296,7 +1296,10 @@ function formatWebSearchAnswer(answer, sources) {
     const title = escapeHtml(String(source.title || `Источник ${number}`).slice(0, 180));
     return [`[${number}] <a href="${escapeHtml(url.href)}">${title}</a>`];
   });
-  return `${body}\\n\\n<b>Источники:</b>\\n${links.join("\\n")}`;
+  if (!links.length) {
+    return escapeHtml("Не получилось прикрепить ссылки на подтверждающие материалы. Не буду выдавать ответ как проверенный. 🖤");
+  }
+  return `${body}\n\n<b>Источники:</b>\n${links.join("\n")}`;
 }
 function escapeHtml(value) {
   return String(value).replace(/[&<>"]/g, (char) => ({
