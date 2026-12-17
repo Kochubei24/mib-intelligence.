@@ -41,7 +41,7 @@ test("selects a primary source and one independent source", () => {
   assert.equal(selected[1].host, "reuters.com");
 });
 
-test("rejects stale, undated, future, directory, and unsupported pages", () => {
+test("rejects stale, undated-by-default, future, directory, and unsupported pages", () => {
   const results = [
     article("openai.com", { datePublished: "2026-10-01T00:00:00Z" }),
     article("reuters.com", { datePublished: undefined, publishedDate: undefined }),
@@ -78,4 +78,35 @@ test("requires citations and rejects references outside the supplied source set"
   assert.equal(hasValidSearchCitations("Ссылка [3].", 2), false);
   assert.equal(hasValidSearchCitations("Утверждение без ссылки.", 2), false);
   assert.equal(hasValidSearchCitations("[1]", 0), false);
+});
+
+test("uses LangSearch freshness as a labelled fallback when publication date is missing", () => {
+  const undated = article("reuters.com", { datePublished: undefined, publishedDate: undefined });
+  const selected = selectTrustedSearchSources([undated], {
+    nowMs: NOW,
+    trustFreshnessFilter: true,
+  });
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].dateBasis, "search_filter");
+  assert.match(selected[0].date, /oneMonth/);
+  assert.equal(selected[0].publishedAt, null);
+});
+
+test("rejects explicitly stale dates even when the search freshness filter is enabled", () => {
+  const stale = article("reuters.com", { datePublished: "2026-10-01T00:00:00Z" });
+  assert.deepEqual(selectTrustedSearchSources([stale], {
+    nowMs: NOW,
+    trustFreshnessFilter: true,
+  }), []);
+});
+
+test("recovers a publication date from the opening of page text", () => {
+  const datedText = article("reuters.com", {
+    datePublished: undefined,
+    text: "December 15, 2026 — This article contains enough substantive page text to support a factual summary, including what happened, who announced it, and the relevant details.",
+  });
+  const selected = selectTrustedSearchSources([datedText], { nowMs: NOW });
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].dateBasis, "page_text");
+  assert.equal(selected[0].publishedAt, Date.parse("December 15, 2026"));
 });
