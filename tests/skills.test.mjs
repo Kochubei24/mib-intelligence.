@@ -15,7 +15,11 @@ test("skill definitions expose explicit executor, scope, and permissions", () =>
   assert.equal(web.executor, "answer");
   assert.equal(web.answerMode, "web");
   assert.equal(web.scope, "public_web");
+  assert.deepEqual(web.optionalPermissions, []);
   assert.deepEqual(web.permissions, ["web.search_public", "conversation.respond"]);
+
+  const conversation = getSkillDefinition("conversation");
+  assert.ok(conversation.optionalPermissions.includes("web.search_public"));
 
   const history = getSkillDefinition("community_history");
   assert.equal(history.answerMode, "history");
