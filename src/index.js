@@ -1238,11 +1238,11 @@ function formatWebSearchAnswer(answer, sources) {
     } catch {
       return [];
     }
-    const title = escapeHtml(String(source.title || \`Источник \${number}\`).slice(0, 180));
-    return [\`[\${number}] <a href="\${escapeHtml(url.href)}">\${title}</a>\`];
+    const title = escapeHtml(String(source.title || `Источник ${number}`).slice(0, 180));
+    return [`[${number}] <a href="${escapeHtml(url.href)}">${title}</a>`];
   });
-  if (!links.length) return \`\${body}\n\n<i>Источники не удалось привязать к конкретным утверждениям.</i>\`;
-  return \`\${body}\n\n<b>Источники:</b>\n\${links.join("\n")}\`;
+  if (!links.length) return `${body}\n\n<i>Источники не удалось привязать к конкретным утверждениям.</i>`;
+  return `${body}\n\n<b>Источники:</b>\n${links.join("\n")}`;
 }
 function escapeHtml(value) {
   return String(value).replace(/[&<>"]/g, (char) => ({
