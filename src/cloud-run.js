@@ -7,6 +7,9 @@ export async function startCloudRunServer(env = process.env) {
   if (!env.TELEGRAM_BOT_TOKEN || !env.WEBHOOK_SECRET || !env.CREATOR_TELEGRAM_ID) {
     throw new Error("Required Telegram and creator secrets are not configured");
   }
+  if (!env.ZAI_API_KEY || !env.GEMINI_API_KEY) {
+    throw new Error("Both ZAI_API_KEY and GEMINI_API_KEY must be configured");
+  }
   if (!env.LANGSEARCH_API_KEY) {
     console.warn("[MIB] LANGSEARCH_API_KEY is not configured; web search will be unavailable.");
   }
