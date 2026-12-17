@@ -988,7 +988,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
           { role: "assistant", content: JSON.stringify(searchCall) },
           { role: "tool", content: String(toolOutput?.context || "Поиск не вернул содержательных материалов.") },
         );
-        aiResult = await env.AI.run(AI_MODEL, { messages, max_tokens: 1800, temperature: 0.25 });
+        aiResult = await runChatModel(env, { messages, max_tokens: 1800, temperature: 0.25 });
       }
 
       let answer = extractAnswer(aiResult);
@@ -1003,7 +1003,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
           { role: "user", content:
             "Исправь предыдущий ответ, сохранив только утверждения, подтверждённые переданными материалами. Обязательно поставь после каждого фактического утверждения точную ссылку-метку [1], [2] или [3], используя только существующие номера источников. Не вставляй URL. Если материалы не подтверждают новость, прямо скажи, что подтверждения недостаточно. Верни только исправленный ответ." },
         ];
-        aiResult = await env.AI.run(AI_MODEL, {
+        aiResult = await runChatModel(env, {
           messages: retryMessages,
           max_tokens: 1800,
           temperature: 0.2,
@@ -1085,7 +1085,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
   ].join(" ");
 
   try {
-    const aiResult = await env.AI.run(AI_MODEL, {
+    const aiResult = await runChatModel(env, {
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: `Вопрос участника: ${question}\nПериод анализа: ${period.label}.\n\nСообщения группы:\n${transcript}` },
@@ -1187,7 +1187,7 @@ async function buildSummary(env, chatId, period) {
   ].join(" ");
 
   try {
-    const result = await env.AI.run(AI_MODEL, {
+    const result = await runChatModel(env, {
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: `Период: ${period.label}. Время указано в UTC.\n\nПереписка:\n${transcript}` },
