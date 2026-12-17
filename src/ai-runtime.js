@@ -82,13 +82,13 @@ function toGroqTools(tools) {
   }));
 }
 
-function groqTpmRetryDelayMs(message) {
+export function groqTpmRetryDelayMs(message) {
   const value = String(message || "");
   if (!/tokens per minute|\bTPM\b/i.test(value)) return null;
   const match = value.match(/try again in\s+(\d+(?:\.\d+)?)\s*s/i);
   if (!match) return null;
   const seconds = Number(match[1]);
-  if (!Number.isFinite(seconds) || seconds < 0 || seconds > 15) return null;
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds > 60) return null;
   return Math.ceil(seconds * 1000) + 250;
 }
 
