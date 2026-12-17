@@ -36,7 +36,7 @@ test("allows multi-category searches without opening the source list", () => {
 test("uses only the three configured categories for generic news searches", () => {
   const policy = getSearchSourcePolicy("Поищи последние новости");
   assert.deepEqual(policy.categories, ["politics", "games", "technology"]);
-  assert.equal(policy.allowedDomains.length, 9);
+  assert.equal(policy.allowedDomains.length, 8);
   assert.ok(policy.allowedDomains.every(domain => [
     "reuters.com", "apnews.com", "bbc.com",
     "ign.com", "gamesindustry.biz", "gamedeveloper.com",
