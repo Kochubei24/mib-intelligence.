@@ -37,36 +37,6 @@ CREATE INDEX IF NOT EXISTS idx_messages_chat_date ON messages(chat_id, message_d
 CREATE INDEX IF NOT EXISTS idx_messages_user_date ON messages(user_id, message_date);
 
 
--- Curated, chat-scoped knowledge memory.
--- New entries remain pending until the creator reviews them.
-CREATE TABLE IF NOT EXISTS knowledge_entries (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  chat_id INTEGER NOT NULL,
-  category TEXT NOT NULL CHECK (category IN ('fact', 'testimony', 'claim')),
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'disputed', 'archived')),
-  content TEXT NOT NULL,
-  attribution TEXT,
-  source_url TEXT,
-  created_by INTEGER,
-  reviewed_by INTEGER,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  reviewed_at TEXT,
-  embedding TEXT,
-  importance INTEGER NOT NULL DEFAULT 3,
-  confidence REAL,
-  source_message_id INTEGER,
-  origin TEXT NOT NULL DEFAULT 'manual',
-  tags TEXT,
-  last_accessed_at TEXT,
-  access_count INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE INDEX IF NOT EXISTS idx_knowledge_chat_status
-  ON knowledge_entries(chat_id, status, created_at);
-
-CREATE INDEX IF NOT EXISTS idx_knowledge_memory_retrieval
-  ON knowledge_entries(chat_id, status, importance, id);
-
 -- Individually authorized users who may chat with MIB in private messages.
 CREATE TABLE IF NOT EXISTS authorized_users (
   user_id INTEGER PRIMARY KEY,

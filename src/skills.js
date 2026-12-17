@@ -29,21 +29,10 @@ const SKILLS = [
     executor: "answer",
     answerMode: "history",
     scope: "current_chat",
-    permissions: ["chat.read_messages", "memory.read_approved", "conversation.respond"],
-    description: "Answer questions about what community members said, proposed, discussed, or decided using current-chat history and approved memories available to that chat.",
+    permissions: ["chat.read_messages", "conversation.respond"],
+    description: "Answer questions about what community members said, proposed, discussed, or decided using messages available from the current chat.",
     defaultPeriodHours: 6,
     match: (value) => /(?:что|о чём|кто|какие|когда|почему).{0,100}(?:обсуждал|говорил|написал|предложил|решил|сказал|упоминал|происходил)|(?:обсуждал|говорил|предлагал|решал|упоминал).{0,100}(?:в группе|в чате|в переписке|за последние|сегодня|вчера)|(?:в группе|в чате|в переписке|истори[яи] переписк|истори[яи] сообщества|сообщени[яй] участник|решени[яе] сообщества)|(?:к\s+чему\s+(?:мы\s+)?пришли|помнишь.{0,80}(?:обсуждал|говорил|решал)|что\s+в\s+итоге\s+решили)/i.test(value),
-  },
-  {
-    id: "web_search",
-    kind: "external",
-    executor: "answer",
-    answerMode: "web",
-    scope: "public_web",
-    permissions: ["web.search_public", "conversation.respond"],
-    description: "Search public web results through LangSearch and ground factual claims in selected sources.",
-    defaultPeriodHours: 6,
-    match: (value) => /(?:поищи|найди|проверь|посмотри|узнай|в интернете|правда\s*,?\s*(?:ли|что)|действительно\s+ли|это\s+правда|свеж(?:ая|ие|ую)\s+(?:информац|данн|новост)|актуальн(?:ая|ые|ую)\s+(?:информац|данн|новост)|последн(?:ие|юю)\s+новост)/i.test(value),
   },
   {
     id: "conversation",
@@ -52,7 +41,6 @@ const SKILLS = [
     answerMode: "conversation",
     scope: "current_chat",
     permissions: ["conversation.respond"],
-    optionalPermissions: ["web.search_public"],
     description: "Handle ordinary conversation and general questions without invoking a skill-specific data source.",
     defaultPeriodHours: 6,
     match: () => false,
@@ -67,10 +55,6 @@ export function resolveSkillIntent(question) {
   return "conversation";
 }
 
-export function isWebSearchRequest(question) {
-  return resolveSkillIntent(question) === "web_search";
-}
-
 export function getSkillDefinition(skillId) {
   const skill = SKILLS.find(item => item.id === skillId) || SKILLS[SKILLS.length - 1];
   return {
@@ -80,7 +64,7 @@ export function getSkillDefinition(skillId) {
     answerMode: skill.answerMode || null,
     scope: skill.scope,
     permissions: [...skill.permissions],
-    optionalPermissions: [...(skill.optionalPermissions || [])],
+    optionalPermissions: [],
     description: skill.description,
     defaultPeriodHours: skill.defaultPeriodHours,
   };

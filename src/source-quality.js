@@ -34,13 +34,7 @@ function matchesDomain(host, domain) {
   return host === domain || host.endsWith("." + domain);
 }
 
-function resolveSourceType(host, options = {}) {
-  if (Array.isArray(options.allowedDomains)) {
-    const allowed = options.allowedDomains
-      .map(value => String(value || "").toLowerCase().replace(/^www\./, "").replace(/\.$/, ""))
-      .filter(Boolean);
-    return allowed.some(domain => matchesDomain(host, domain)) ? "approved" : null;
-  }
+function resolveSourceType(host) {
   return classifySourceHost(host);
 }
 
@@ -54,49 +48,6 @@ export function classifySourceHost(value) {
   }
   if (INDEPENDENT_DOMAINS.some(domain => matchesDomain(host, domain))) return "independent";
   return null;
-}
-
-// Query relevance is a separate gate from publisher trust. A recent article
-// about the same game is not evidence for a claim about refunds, delays, etc.
-function getRequiredQueryConcepts(question) {
-  const value = String(question || "").toLowerCase();
-  const concepts = [];
-  if (/(?:возврат\w*.{0,50}(?:денег|средств)|возвраща\w*.{0,50}(?:деньг|средств)|refund\w*|reimburse\w*|chargeback\w*)/i.test(value)) {
-    concepts.push([
-      "refund", "refunded", "refunding", "refunds", "reimburse", "reimbursement",
-      "chargeback", "chargebacks", "returning money", "money back", "money-back",
-      "refund request", "refund requests", "returned the game", "return requests",
-      "возврат денег", "возврат средств", "возвращают деньги", "возвращают средства",
-      "вернули деньги", "запросили возврат", "требуют возврат", "возврат стоимости",
-    ]);
-  }
-  return concepts;
-}
-
-function matchesQueryRelevance(item, options = {}) {
-  const requiredConcepts = getRequiredQueryConcepts(options.question);
-  if (!requiredConcepts.length) return true;
-  const searchable = [
-    item?.name, item?.title, item?.text, item?.snippet, item?.description,
-  ].filter(Boolean).join(" ").toLowerCase();
-
-  // For GTA 6 refund questions, the search engine has already received a
-  // narrowly targeted query and the publisher is allowlisted. Do not require
-  // one exact wording: relevant reports may describe refund eligibility
-  // through crashes, technical problems, store policies, or compensation.
-  const question = String(options.question || "").toLowerCase();
-  const isGtaRefundQuestion =
-    /(?:\b(?:gta|гта)\s*[-:]?\s*6\b|grand theft auto\s*(?:vi|6))/i.test(question) &&
-    requiredConcepts.some(terms => terms.some(term => term.includes("refund") || term.includes("возврат")));
-  if (isGtaRefundQuestion) {
-    const mentionsGta6 = /(?:\b(?:gta|гта)\s*[-:]?\s*6\b|grand theft auto\s*(?:vi|6))/i.test(searchable);
-    const refundOrContext = requiredConcepts.some(terms =>
-      terms.some(term => searchable.includes(term))
-    ) || /\b(?:technical issues?|technical problems?|crashes?|crashing|error codes?|refund eligibility|eligible|compensation|reimbursement|store policy|purchase cancellation|cancelled purchase|money|payment issues?)\b/i.test(searchable);
-    return mentionsGta6 && refundOrContext;
-  }
-
-  return requiredConcepts.every(terms => terms.some(term => searchable.includes(term)));
 }
 
 function extractPublicationDate(item, pageText) {
@@ -133,7 +84,7 @@ function extractPublicationDate(item, pageText) {
   return { date, publishedAt, dateBasis };
 }
 
-function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
+function parseRecentArticle(item, nowMs, maxFutureMs, options = {}) {
   const rawUrl = String(item?.url || "").trim();
   let url;
   try {
@@ -150,8 +101,7 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
   if (["q", "query", "s", "search"].some(key => url.searchParams.has(key))) return null;
 
   const host = url.hostname.toLowerCase().replace(/^www\./, "");
-  const sourceType = resolveSourceType(host, options);
-  if (!sourceType) return null;
+  const sourceType = resolveSourceType(host) || "unclassified";
 
   const title = String(item?.name || item?.title || "").trim().slice(0, 220);
   const pageText = String(item?.text || "").trim();
@@ -162,14 +112,11 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
   let { date, publishedAt, dateBasis } = extractPublicationDate(item, text);
 
   if (Number.isFinite(publishedAt)) {
-    if (publishedAt < nowMs - maxAgeMs || publishedAt > nowMs + maxFutureMs) return null;
-  } else if (options.trustFreshnessFilter === true) {
-    // LangSearch's oneMonth filter is itself a recency signal, but not a
-    // publication timestamp. Preserve the source while explicitly labelling
-    // the date as unavailable; never present this as an exact publication date.
-    date = "не указана (результат получен через фильтр LangSearch oneMonth)";
+    if (publishedAt > nowMs + maxFutureMs) return null;
+  } else if (options.allowUndated === true) {
+    date = "не указана";
     publishedAt = null;
-    dateBasis = "search_filter";
+    dateBasis = "missing_allowed";
   } else {
     return null;
   }
@@ -188,18 +135,12 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
 }
 
 /**
- * Keep recent, substantive articles from recognizable first-party or
- * independent editorial/technical domains. Publication dates are preferred;
- * the search provider's explicit freshness filter is a labelled fallback. Domain classification is a
- * screening aid, not a guarantee that an individual article is correct.
- *
- * Selection policy: one primary source plus one independent source when both
- * exist; otherwise up to two independent sources; a lone primary source is
- * retained rather than padded with an unclassified result.
+ * Keep substantive article pages from the search results. Known primary and
+ * editorial domains are ranked first, but unknown publishers are not discarded.
+ * Domain labels are only a preliminary signal, never a truth guarantee.
  */
 export function selectTrustedSearchSources(results, options = {}) {
   const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
-  const maxAgeMs = Number.isFinite(options.maxAgeMs) ? options.maxAgeMs : 30 * 24 * 60 * 60 * 1000;
   const maxFutureMs = Number.isFinite(options.maxFutureMs) ? options.maxFutureMs : 24 * 60 * 60 * 1000;
   const maxSources = Math.min(3, Math.max(1, Number(options.maxSources) || 2));
   const rows = Array.isArray(results) ? results : [];
@@ -207,28 +148,23 @@ export function selectTrustedSearchSources(results, options = {}) {
   const candidates = [];
 
   for (const item of rows.slice(0, 20)) {
-    const candidate = parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options);
-    if (!candidate || !matchesQueryRelevance(item, options) || seenHosts.has(candidate.host)) continue;
+    const candidate = parseRecentArticle(item, nowMs, maxFutureMs, options);
+    if (!candidate || seenHosts.has(candidate.host)) continue;
     seenHosts.add(candidate.host);
     candidates.push(candidate);
   }
 
-  // With a topic allowlist, every candidate has already passed the domain filter.
-  // Preserve LangSearch ranking while limiting the response to one item per host.
-  if (Array.isArray(options.allowedDomains)) return candidates.slice(0, maxSources);
-
-  const primary = candidates.find(item => item.sourceType === "primary");
-  const independent = candidates.find(item => item.sourceType === "independent" && item.host !== primary?.host);
-
-  if (primary && independent) return [primary, independent].slice(0, maxSources);
-  if (primary) return [primary].slice(0, maxSources);
-  return candidates.filter(item => item.sourceType === "independent").slice(0, maxSources);
+  // Prefer recognized sources, but do not discard a potentially useful page
+  // solely because its domain is absent from a hard-coded publisher list.
+  return candidates.sort((a, b) => {
+    const rank = { primary: 0, independent: 1, unclassified: 2 };
+    return rank[a.sourceType] - rank[b.sourceType];
+  }).slice(0, maxSources);
 }
 
 export function diagnoseSearchResults(results, options = {}) {
   const rows = Array.isArray(results) ? results : [];
   const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
-  const maxAgeMs = Number.isFinite(options.maxAgeMs) ? options.maxAgeMs : 30 * 24 * 60 * 60 * 1000;
   const report = {
     received: rows.length,
     validUrls: 0,
@@ -238,11 +174,9 @@ export function diagnoseSearchResults(results, options = {}) {
     recentByMetadata: 0,
     recentByPageText: 0,
     eligible: 0,
-    stale: 0,
     missingDate: 0,
     shortText: 0,
     unrecognizedDomains: [],
-    relevanceRejected: 0,
   };
 
   for (const item of rows.slice(0, 20)) {
@@ -264,7 +198,7 @@ export function diagnoseSearchResults(results, options = {}) {
 
     const rawHost = url.hostname.toLowerCase();
     const host = rawHost.startsWith("www.") ? rawHost.slice(4) : rawHost;
-      const sourceType = resolveSourceType(host, options);
+      const sourceType = resolveSourceType(host);
     if (!sourceType) {
       if (report.unrecognizedDomains.length < 8 && !report.unrecognizedDomains.includes(host)) {
         report.unrecognizedDomains.push(host);
@@ -280,27 +214,22 @@ export function diagnoseSearchResults(results, options = {}) {
       continue;
     }
 
-    if (sourceType && !matchesQueryRelevance(item, options)) {
-      report.relevanceRejected++;
-      continue;
-    }
     const { publishedAt, dateBasis } = extractPublicationDate(item, text);
     if (Number.isFinite(publishedAt)) {
-      if (publishedAt >= nowMs - maxAgeMs && publishedAt <= nowMs + 24 * 60 * 60 * 1000) {
+      if (publishedAt <= nowMs + 24 * 60 * 60 * 1000) {
         if (dateBasis === "page_text") report.recentByPageText++;
         else report.recentByMetadata++;
       } else {
-        report.stale++;
         continue;
       }
-    } else if (options.trustFreshnessFilter === true) {
+    } else if (options.allowUndated === true) {
       report.missingDate++;
     } else {
       report.missingDate++;
       continue;
     }
 
-    if (sourceType) report.eligible++;
+    report.eligible++;
   }
 
   return report;
