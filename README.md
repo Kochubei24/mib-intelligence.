@@ -75,7 +75,7 @@ And these repository secrets for Workload Identity Federation:
 
 The deploy workflow also expects the application credentials to exist in Google Secret Manager under the names referenced in `.github/workflows/deploy.yml`.
 
-The deployment service account needs `roles/run.admin`, `roles/artifactregistry.writer`, and `roles/iam.serviceAccountUser` on the runtime service account. The runtime service account needs `roles/cloudsql.client` and `roles/secretmanager.secretAccessor`. Use Workload Identity Federation for GitHub Actions rather than a long-lived service-account key.
+The deployment service account needs `roles/run.admin`, `roles/artifactregistry.writer`, `roles/serviceusage.serviceUsageConsumer`, `roles/iam.serviceAccountUser` on the runtime identity, and `roles/secretmanager.secretVersionAdder` on the six application secrets. The runtime service account needs `roles/cloudsql.client` and `roles/secretmanager.secretAccessor` on the seven runtime secrets. Use Workload Identity Federation for GitHub Actions rather than a long-lived service-account key.
 
 The **Pause Telegram webhook for Cloud Run cutover** workflow temporarily stops webhook delivery without discarding Telegram's queued updates. Use it only after Cloud Run is deployed, healthy, and its database has been seeded. After pausing, wait for any in-flight processing to finish, perform one final D1 export and PostgreSQL import, and then run **Connect Telegram webhook to Cloud Run**. That workflow checks the Cloud Run health endpoint before changing Telegram's webhook. Pending Telegram updates are preserved because the pause explicitly uses `drop_pending_updates=false`.
 
