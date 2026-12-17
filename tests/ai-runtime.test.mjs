@@ -154,6 +154,30 @@ test("falls back to Cloudflare when the primary Gemini request fails", async () 
   }
 });
 
+test("falls back to Cloudflare when the Gemini request times out", async () => {
+  const originalFetch = globalThis.fetch;
+  let cloudflareCalls = 0;
+  globalThis.fetch = async (_url, init) => {
+    assert.ok(init.signal, "Gemini request must have an abort signal");
+    assert.equal(typeof init.signal.aborted, "boolean");
+    throw new DOMException("The operation was aborted", "AbortError");
+  };
+  try {
+    const env = {
+      GEMINI_API_KEY: "test-gemini-key",
+      AI: { run: async () => {
+        cloudflareCalls++;
+        return { response: "Recovered after Gemini timeout" };
+      } },
+    };
+    const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
+    assert.equal(result.response, "Recovered after Gemini timeout");
+    assert.equal(cloudflareCalls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("returns the Gemini failure when the only external fallback is unavailable", async () => {
   const originalFetch = globalThis.fetch;
   const urls = [];
