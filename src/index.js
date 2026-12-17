@@ -834,16 +834,30 @@ async function searchLangSearch(env, question) {
     `).bind(today, inputTokens, inputTokens, today, outputTokens, outputTokens).run();
 
     const results = data?.webPages?.value || data?.web_pages?.value || data?.results || [];
-    const selected = results.slice(0, 5).map((item, index) => ({
-      title: String(item.name || item.title || `Результат ${index + 1}`).slice(0, 220),
-      url: String(item.url || "").slice(0, 1000),
-      snippet: String(item.text || item.snippet || item.description || "").slice(0, 1800),
-      date: String(item.datePublished || item.publishedDate || "").slice(0, 80),
-      host: (() => { try { return new URL(String(item.url)).hostname.toLowerCase(); } catch { return "не определён"; } })(),
-    })).filter(item => item.url);
+    const nowMs = Date.now();
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+    const selected = results.slice(0, 10).map((item, index) => {
+      const date = String(item.datePublished || item.publishedDate || "").slice(0, 80);
+      const publishedAt = date ? Date.parse(date) : NaN;
+      return {
+        title: String(item.name || item.title || `Результат ${index + 1}`).slice(0, 220),
+        url: String(item.url || "").slice(0, 1000),
+        snippet: String(item.text || item.snippet || item.description || "").slice(0, 1800),
+        date,
+        publishedAt,
+        host: (() => { try { return new URL(String(item.url)).hostname.toLowerCase(); } catch { return "не определён"; } })(),
+      };
+    }).filter(item =>
+      item.url &&
+      Number.isFinite(item.publishedAt) &&
+      item.publishedAt >= nowMs - thirtyDaysMs &&
+      item.publishedAt <= nowMs + 24 * 60 * 60 * 1000
+    ).slice(0, 5);
 
     if (!selected.length) {
-      return { context: "ПОИСК В ИНТЕРНЕТЕ: запрос выполнен, но пригодных результатов не получено. Не выдумывай источники." };
+      return {
+        context: "ПОИСК В ИНТЕРНЕТЕ: поиск выполнен, но среди результатов нет страниц с проверяемой датой публикации за последние 30 дней. Не используй старые или недатированные результаты как свежие новости. Прямо сообщи, что надёжных свежих публикаций по этому запросу подтвердить не удалось.",
+      };
     }
 
     const hostCounts = selected.reduce((counts, item) => {
