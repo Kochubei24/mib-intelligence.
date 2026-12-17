@@ -61,7 +61,7 @@ export function classifySourceHost(value) {
 function getRequiredQueryConcepts(question) {
   const value = String(question || "").toLowerCase();
   const concepts = [];
-  if (/(?:возврат\\w*.{0,50}(?:денег|средств)|возвраща\\w*.{0,50}(?:деньг|средств)|refund\\w*|reimburse\\w*|chargeback\\w*)/i.test(value)) {
+  if (/(?:возврат\w*.{0,50}(?:денег|средств)|возвраща\w*.{0,50}(?:деньг|средств)|refund\w*|reimburse\w*|chargeback\w*)/i.test(value)) {
     concepts.push([
       "refund", "refunded", "refunding", "refunds", "reimburse", "reimbursement",
       "chargeback", "chargebacks", "returning money", "возврат денег",
