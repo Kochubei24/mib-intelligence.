@@ -68,6 +68,7 @@ function safeErrorDetails(error) {
     status: Number(error?.status ?? error?.statusCode) || null,
     message: safeProviderMessage(error?.message || error),
     ...(error?.networkDetails ? { networkDetails: error.networkDetails } : {}),
+    ...(Number.isFinite(Number(error?.requestDurationMs)) ? { requestDurationMs: Number(error.requestDurationMs) } : {}),
     ...(providerDiagnostics(error) || {}),
   };
 }
@@ -267,7 +268,7 @@ export function formatWorkersAIFailure(error, options = {}) {
         ? ", сеть: " + safeProviderMessage(geminiError.networkDetails.causeName) +
           ", " + Number(geminiError.networkDetails.durationMs || 0) + " мс" +
           (geminiError.networkDetails.causeMessage ? ", причина: " + safeProviderMessage(geminiError.networkDetails.causeMessage) : "")
-        : (Number(geminiError.requestDurationMs) ? ", длительность запроса: " + Number(geminiError.requestDurationMs) + " мс" : ""))
+        : (Number.isFinite(Number(geminiError.requestDurationMs)) ? ", длительность запроса: " + Number(geminiError.requestDurationMs) + " мс" : ""))
     : "";
   const suffix = options.isCreator
     ? " (диагностика: " + kind + (error?.provider ? ", провайдер " + error.provider : "") +
@@ -276,7 +277,8 @@ export function formatWorkersAIFailure(error, options = {}) {
       (error?.errorType ? ", тип " + safeProviderMessage(error.errorType) : "") +
       (numericCode !== null ? ", код " + numericCode : "") +
       (error?.provider === "gemini" ? ", сообщение: " + safeProviderMessage(error.message) : "") +
-      geminiDiagnostic + ")."
+      geminiDiagnostic +
+      (!geminiError && Number.isFinite(Number(error?.requestDurationMs)) ? ", длительность запроса: " + Number(error.requestDurationMs) + " мс" : "") + ")."
     : "";
   const messages = {
     daily_quota: "Сегодня исчерпан бесплатный лимит нейросети. Я смогу снова отвечать после восстановления доступа к вычислениям.",
@@ -295,4 +297,23 @@ export function formatWorkersAIFailure(error, options = {}) {
     ? "Основная модель Gemini отклонила формат запроса."
     : (messages[kind] || messages.unknown);
   return message + suffix;
+}
+
+
+export async function checkGeminiConnection(env) {
+  if (!env?.GEMINI_API_KEY) {
+    return { ok: false, configured: false, message: "GEMINI_API_KEY отсутствует в окружении Worker." };
+  }
+  try {
+    await runGeminiModel(env, { messages: [{ role: "user", content: "Reply with OK." }], max_tokens: 5 }, "diagnostics");
+    return { ok: true, configured: true, model: GEMINI_MODEL };
+  } catch (error) {
+    return {
+      ok: false,
+      configured: true,
+      model: GEMINI_MODEL,
+      failure: classifyWorkersAIFailure(error),
+      ...safeErrorDetails(error),
+    };
+  }
 }
