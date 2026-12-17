@@ -22,6 +22,16 @@ test("classifies quota, capacity, timeout and provider errors separately", () =>
   assert.equal(getWorkersAIErrorCode({ cause: { message: "AiError: 3040: busy" } }), 3040);
 });
 
+test("classifies Groq rate limits, authentication, request and model errors", () => {
+  assert.equal(classifyWorkersAIFailure({ provider: "groq", status: 429 }), "rate_limited");
+  assert.equal(classifyWorkersAIFailure({ provider: "groq", status: 401 }), "provider_auth");
+  assert.equal(classifyWorkersAIFailure({ provider: "groq", status: 403 }), "provider_auth");
+  assert.equal(classifyWorkersAIFailure({ provider: "groq", status: 400 }), "bad_request");
+  assert.equal(classifyWorkersAIFailure({ provider: "groq", status: 413 }), "bad_request");
+  assert.equal(classifyWorkersAIFailure({ provider: "groq", status: 404 }), "model_unavailable");
+  assert.equal(classifyWorkersAIFailure({ provider: "groq", status: 503 }), "provider_error");
+});
+
 test("passes arbitrary inputs unchanged to the primary model", async () => {
   const input = { messages: [{ role: "user", content: "an unanticipated prompt" }], max_tokens: 700 };
   const calls = [];
@@ -125,7 +135,6 @@ test("uses Groq after both Cloudflare models fail transiently", async () => {
   }
 });
 
-
 test("routes Cloudflare model error 8000 directly to Groq", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -140,6 +149,44 @@ test("routes Cloudflare model error 8000 directly to Groq", async () => {
     const result = await runChatModel(env, { messages: [{ role: "user", content: "Люблю тебя" }] });
     assert.equal(result.choices[0].message.content, "Recovered from model error 8000");
     assert.deepEqual(calls, ["@cf/openai/gpt-oss-120b"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("reports precise redacted Groq error diagnostics to the creator", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    error: {
+      message: "Rate limit reached for model openai/gpt-oss-120b. Secret gsk_abcdefghijklmnopqrstuvwxyz",
+      type: "requests",
+      code: "rate_limit_exceeded",
+    },
+  }), { status: 429, headers: { "content-type": "application/json" } });
+  try {
+    const env = {
+      GROQ_API_KEY: "test-secret-key",
+      AI: { run: async () => { throw new Error("AiError: 8000: model unavailable"); } },
+    };
+    let failure;
+    try {
+      await runChatModel(env, { messages: [] });
+    } catch (error) {
+      failure = error;
+    }
+    assert.ok(failure);
+    assert.equal(failure.provider, "groq");
+    assert.equal(failure.status, 429);
+    assert.equal(failure.providerCode, "rate_limit_exceeded");
+    assert.equal(classifyWorkersAIFailure(failure), "rate_limited");
+    const creatorMessage = formatWorkersAIFailure(failure, { isCreator: true });
+    assert.match(creatorMessage, /провайдер groq/);
+    assert.match(creatorMessage, /HTTP 429/);
+    assert.match(creatorMessage, /rate_limit_exceeded/);
+    assert.match(creatorMessage, /лимит достигнут|Rate limit reached/i);
+    assert.doesNotMatch(creatorMessage, /gsk_[A-Za-z0-9_-]+/);
+    assert.doesNotMatch(creatorMessage, /test-secret-key/);
+    assert.match(formatWorkersAIFailure(failure), /ограничил частоту запросов/);
   } finally {
     globalThis.fetch = originalFetch;
   }
