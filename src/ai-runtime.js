@@ -174,12 +174,13 @@ export function extractModelText(result) {
 
 export function formatWorkersAIFailure(error, options = {}) {
   const kind = classifyWorkersAIFailure(error);
+  const numericCode = error?.provider === "groq" ? null : getWorkersAIErrorCode(error);
   const suffix = options.isCreator
     ? " (диагностика: " + kind + (error?.provider ? ", провайдер " + error.provider : "") +
       (Number(error?.status) ? ", HTTP " + Number(error.status) : "") +
       (error?.providerCode ? ", код провайдера " + safeProviderMessage(error.providerCode) : "") +
       (error?.errorType ? ", тип " + safeProviderMessage(error.errorType) : "") +
-      (getWorkersAIErrorCode(error) !== null ? ", код " + getWorkersAIErrorCode(error) : "") +
+      (numericCode !== null ? ", код " + numericCode : "") +
       (error?.provider === "groq" ? ", сообщение: " + safeProviderMessage(error.message) : "") + ")."
     : "";
   const messages = {
