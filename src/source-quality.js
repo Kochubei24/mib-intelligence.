@@ -142,7 +142,7 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
   const text = (pageText || fallbackText).slice(0, 1800);
   if (!title || text.length < 80) return null;
 
-  const { date, publishedAt, dateBasis } = extractPublicationDate(item, text);
+  let { date, publishedAt, dateBasis } = extractPublicationDate(item, text);
 
   if (Number.isFinite(publishedAt)) {
     if (publishedAt < nowMs - maxAgeMs || publishedAt > nowMs + maxFutureMs) return null;
