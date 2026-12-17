@@ -20,10 +20,20 @@ export const SOURCE_CATEGORIES = Object.freeze({
   }),
 });
 
+const CYRILLIC_SUFFIX = "[а-яё]*";
 const CATEGORY_MATCHERS = Object.freeze({
-  politics: /(?:политик|выбор|избират|президент|правительств|парламент|конгресс|сенат|министр|санкци|дипломат|геополит|государств|госдеп|нато|nato|politic|election|president|government|parliament|congress|sanction|diplomac|geopolit|war|военн\w*|войн\w*|конфликт\w*)/i,
-  games: /(?:видеоигр|игров\w*|игр(?:а|ы|е|у|ой|ам|ах)?|гейм|геймдев|gam(?:e|ing|edev)|playstation|xbox|nintendo|steam|epic games|fortnite|minecraft|roblox|dlc|патч\w*|релиз\w* игр|game studio|game developer)/i,
-  technology: /(?:технолог|искусственн\w* интеллект|нейросет|машинн\w* обучен|(?:^|[^а-яё])ии(?:$|[^а-яё])|\bai\b|artificial intelligence|machine learning|deep learning|openai|anthropic|deepseek|mistral|nvidia|процессор\w*|чип\w*|робототех|робот\w*|кибербезопас|программн\w* обеспечен|software|hardware|полупроводник\w*|квантов\w* вычислен)/i,
+  politics: new RegExp(
+    "(?:политик|выбор|избират|президент|правительств|парламент|конгресс|сенат|министр|санкци|дипломат|геополит|государств|госдеп|нато|nato|politic|election|president|government|parliament|congress|sanction|diplomac|geopolit|\\\\bwar\\\\b|военн" + CYRILLIC_SUFFIX + "|войн" + CYRILLIC_SUFFIX + "|конфликт" + CYRILLIC_SUFFIX + ")",
+    "i",
+  ),
+  games: new RegExp(
+    "(?:видеоигр|игров" + CYRILLIC_SUFFIX + "|игр(?:а|ы|е|у|ой|ам|ах)?|гейм|геймдев|gam(?:e|ing|edev)|playstation|xbox|nintendo|steam|epic games|fortnite|minecraft|roblox|dlc|патч" + CYRILLIC_SUFFIX + "|релиз" + CYRILLIC_SUFFIX + " игр|game studio|game developer)",
+    "i",
+  ),
+  technology: new RegExp(
+    "(?:технолог|искусственн" + CYRILLIC_SUFFIX + " интеллект" + CYRILLIC_SUFFIX + "|нейросет|машинн" + CYRILLIC_SUFFIX + " обучен" + CYRILLIC_SUFFIX + "|(?:^|[^а-яё])ии(?:$|[^а-яё])|\\\\bai\\\\b|artificial intelligence|machine learning|deep learning|openai|anthropic|deepseek|mistral|nvidia|процессор" + CYRILLIC_SUFFIX + "|чип" + CYRILLIC_SUFFIX + "|робототех|робот" + CYRILLIC_SUFFIX + "|кибербезопас|программн" + CYRILLIC_SUFFIX + " обеспечен|software|hardware|полупроводник" + CYRILLIC_SUFFIX + "|квантов" + CYRILLIC_SUFFIX + " вычислен" + CYRILLIC_SUFFIX + ")",
+    "i",
+  ),
 });
 
 export function resolveSearchCategories(question) {
