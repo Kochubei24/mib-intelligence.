@@ -48,6 +48,7 @@ jobs:
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
@@ -71,7 +72,7 @@ jobs:
               echo "::error::Missing GitHub Actions secret for $secret_name"
               exit 1
             fi
-            printf '%s' "$secret_value" | gcloud secrets versions add "$secret_name" --data-file=-
+            printf '%s' "$secret_value" | gcloud secrets versions add "$secret_name" --project "$GCP_PROJECT_ID" --data-file=-
           }
           sync_secret mib-telegram-bot-token "$TELEGRAM_BOT_TOKEN"
           sync_secret mib-webhook-secret "$WEBHOOK_SECRET"
