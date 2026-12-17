@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --check src/index.js && node --check src/skills.js && node --check src/source-quality.js && node --test tests/*.test.mjs"
+    "test": "node --check src/index.js && node --check src/skills.js && node --check src/source-quality.js && node --test --test-concurrency=1 tests/*.test.mjs"
   },
   "dependencies": {
     "pg": "^8.16.3"
