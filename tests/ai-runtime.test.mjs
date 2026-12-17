@@ -321,3 +321,51 @@ test("keeps provider-specific bad-request diagnostics without duplicate object k
     code: 5006,
   })), /Основная модель отклонила формат/);
 });
+
+
+test("preserves the underlying Gemini network failure and request duration in creator diagnostics", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    const cause = new TypeError("fetch failed: connection reset AIza123456789012345678901234567890");
+    throw cause;
+  };
+  try {
+    const env = {
+      GEMINI_API_KEY: "test-secret",
+      AI: { run: async () => { throw new Error("AiError: 4006: daily free allocation used"); } },
+    };
+    let failure;
+    try { await runChatModel(env, { messages: [] }); } catch (error) { failure = error; }
+    assert.ok(failure);
+    assert.equal(classifyWorkersAIFailure(failure), "daily_quota");
+    const diagnostic = formatWorkersAIFailure(failure, { isCreator: true });
+    assert.match(diagnostic, /Gemini: unknown/);
+    assert.match(diagnostic, /GeminiNetworkError/);
+    assert.match(diagnostic, /сеть: TypeError/);
+    assert.match(diagnostic, /\d+ мс/);
+    assert.match(diagnostic, /причина: fetch failed: connection reset/);
+    assert.doesNotMatch(diagnostic, /AIza[0-9A-Za-z_-]+/);
+    assert.doesNotMatch(diagnostic, /test-secret/);
+    const publicText = formatWorkersAIFailure(failure);
+    assert.doesNotMatch(publicText, /Gemini|TypeError|connection reset|4006/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("records the duration of a Gemini HTTP failure", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    error: { message: "temporary outage", status: "UNAVAILABLE" },
+  }), { status: 503, headers: { "content-type": "application/json" } });
+  try {
+    const env = { GEMINI_API_KEY: "test-key", AI: undefined };
+    let failure;
+    try { await runChatModel(env, {}); } catch (error) { failure = error; }
+    assert.ok(failure);
+    const diagnostic = formatWorkersAIFailure(failure, { isCreator: true });
+    assert.match(diagnostic, /длительность запроса: \d+ мс/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
