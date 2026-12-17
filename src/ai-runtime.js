@@ -237,6 +237,7 @@ export function extractModelText(result) {
 export function formatAIProviderFailure(error, options = {}) {
   const kind = classifyProviderFailure(error);
   const provider = error?.provider || "AI";
+  const providerLabel = provider === "gemini" ? "Gemini" : provider === "zai" ? "Z.ai" : provider;
   const message = ({
     rate_limited: "Нейросеть временно ограничила частоту запросов.",
     provider_auth: "Провайдер нейросети отклонил авторизацию.",
@@ -258,7 +259,7 @@ export function formatAIProviderFailure(error, options = {}) {
       (item.networkDetails ? ", сеть: " + item.networkDetails.causeName + ", " + Number(item.networkDetails.durationMs || 0) + " мс" +
         (item.networkDetails.causeMessage ? ", причина: " + item.networkDetails.causeMessage : "") : "")
     : "";
-  const suffix = " (диагностика: " + provider + ", " + kind +
+  const suffix = " (диагностика: " + providerLabel + ", " + kind +
     (details.status ? ", HTTP " + details.status : "") +
     (details.providerCode ? ", код провайдера " + details.providerCode : "") +
     (details.errorType ? ", тип " + details.errorType : "") +
