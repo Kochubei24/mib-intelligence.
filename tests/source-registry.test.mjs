@@ -45,6 +45,14 @@ test("uses only the three configured categories for generic news searches", () =
   ].includes(domain)));
 });
 
+test("routes Cyrillic GTA 6 refund questions only to gaming sources", () => {
+  const question = "Миб, а правда, что люди стали массово возвращать деньги за ГТА 6?";
+  const policy = getSearchSourcePolicy(question);
+  assert.deepEqual(policy.categories, ["games"]);
+  assert.deepEqual(policy.allowedDomains, ["ign.com", "gamesindustry.biz", "gamedeveloper.com"]);
+  assert.match(buildSearchQuery(question, policy.categories), /GTA 6 refunds.*money back.*mass refunds/i);
+});
+
 test("routes GTA 6 refund rumours to gaming sources", () => {
   const policy = getSearchSourcePolicy("Правда ли, что начались массовые возвраты GTA 6?");
   assert.deepEqual(policy.categories, ["games"]);
