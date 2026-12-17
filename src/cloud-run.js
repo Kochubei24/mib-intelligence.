@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
-import worker from "./index.js";
+import application from "./index.js";
 import { createPostgresDatabase, initializePostgresDatabase } from "./postgres-db.js";
 
 export async function startCloudRunServer(env = process.env) {
@@ -37,7 +37,7 @@ export async function startCloudRunServer(env = process.env) {
         ...(body && incoming.method !== "GET" && incoming.method !== "HEAD" ? { body } : {}),
       });
       const context = { waitUntil(promise) { Promise.resolve(promise).catch(error => console.error("[MIB] Background task failed:", error)); } };
-      const response = await worker.fetch(request, runtimeEnv, context);
+      const response = await application.fetch(request, runtimeEnv, context);
       outgoing.writeHead(response.status, Object.fromEntries(response.headers.entries()));
       if (response.body) {
         for await (const chunk of response.body) outgoing.write(Buffer.from(chunk));
