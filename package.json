@@ -4,5 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node --check src/index.js && node --check src/skills.js && node --check src/source-quality.js && node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
   }
 }
