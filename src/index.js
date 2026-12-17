@@ -1,7 +1,7 @@
 import { COGNITIVE_CORE } from "./intelligence-core.js";
 import { getSkillDefinition, isWebSearchRequest, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
-import { getSearchSourcePolicy } from "./source-registry.js";
+import { buildSearchQuery, getSearchSourcePolicy } from "./source-registry.js";
 import { createMemoryRecord, ensureMemorySchema, extractMemoryCandidates, getRelevantMemoryContext, shouldExtractMemory } from "./memory.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
@@ -771,7 +771,7 @@ async function searchLangSearch(env, question) {
   try {
     const sourcePolicy = getSearchSourcePolicy(question);
     const requestBody = {
-      query: String(question).slice(0, 500),
+      query: buildSearchQuery(question, sourcePolicy.categories),
       count: 16,
       freshness: "oneMonth",
       includeDomains: sourcePolicy.allowedDomains,
@@ -845,9 +845,9 @@ async function searchLangSearch(env, question) {
       maxAgeMs: 30 * 24 * 60 * 60 * 1000,
       maxSources: 3,
       allowedDomains: sourcePolicy.allowedDomains,
-      // The API already applies freshness: "oneMonth". If date metadata is
-      // absent, keep eligible sources but mark the date as unverified.
-      trustFreshnessFilter: true,
+      // A provider-side freshness filter is not a publication date.
+      // For "latest news", require a verifiable recent date in metadata or page text.
+      trustFreshnessFilter: false,
     });
 
     if (!selected.length) {
@@ -855,7 +855,7 @@ async function searchLangSearch(env, question) {
         nowMs: Date.now(),
         maxAgeMs: 30 * 24 * 60 * 60 * 1000,
         allowedDomains: sourcePolicy.allowedDomains,
-        trustFreshnessFilter: true,
+        trustFreshnessFilter: false,
       });
       console.warn("LangSearch returned no eligible sources:", JSON.stringify(diagnostic));
       return {
