@@ -26,6 +26,20 @@ test("Cloud Run HTTP adapter serves health checks and rejects unknown routes", {
       status: "running",
     });
 
+    const unauthorized = await fetch(`${baseUrl}/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Telegram-Bot-Api-Secret-Token": "wrong-secret" },
+      body: "{}",
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const invalidJson = await fetch(`${baseUrl}/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Telegram-Bot-Api-Secret-Token": "test-webhook-secret" },
+      body: "{",
+    });
+    assert.equal(invalidJson.status, 400);
+
     const missing = await fetch(`${baseUrl}/not-found`);
     assert.equal(missing.status, 404);
   } finally {
