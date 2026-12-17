@@ -55,32 +55,10 @@ export function resolveSearchCategories(question) {
   return matched.length ? matched : ["politics", "games", "technology"];
 }
 
-export function buildSearchQuery(question, categories = resolveSearchCategories(question)) {
-  const value = String(question || "").trim();
-  const gamingRefundClaim = categories.length === 1 && categories[0] === "games_consumer" &&
-    /(?:gta|гта)\s*[-:]?\s*6/i.test(value);
-  if (gamingRefundClaim) {
-    return "GTA 6 refunds PlayStation Xbox players asking for money back refund requests reports mass refunds";
-  }
-  const broadGamingNews = categories.length === 1 && categories[0] === "games" &&
-    /(?:последн[а-яё]*\s+новост[а-яё]*|новост[а-яё]*\s+(?:об?|в)\s*(?:игр|игров|видеоигр)|игров[а-яё]*\s+индустр[а-яё]*|video game industry news|latest gaming news)/i.test(value);
-  if (broadGamingNews) {
-    return "latest video game industry news announcements releases business developments from the past month";
-  }
-  return value.slice(0, 500);
+export function buildSearchQuery(question) {
+  return String(question || "").trim().slice(0, 500);
 }
 
 export function getSearchSourcePolicy(question) {
-  const categories = resolveSearchCategories(question);
-  const domains = [...new Set(
-    categories.flatMap(category => SOURCE_CATEGORIES[category].domains),
-  )];
-  return {
-    categories,
-    categoryLabels: categories.map(category => SOURCE_CATEGORIES[category].label),
-    publications: [...new Set(
-      categories.flatMap(category => SOURCE_CATEGORIES[category].publications),
-    )],
-    allowedDomains: domains,
-  };
+  return { categories: [], categoryLabels: ["весь интернет"], publications: [], allowedDomains: null };
 }
