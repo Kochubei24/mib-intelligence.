@@ -34,13 +34,7 @@ function matchesDomain(host, domain) {
   return host === domain || host.endsWith("." + domain);
 }
 
-function resolveSourceType(host, options = {}) {
-  if (Array.isArray(options.allowedDomains)) {
-    const allowed = options.allowedDomains
-      .map(value => String(value || "").toLowerCase().replace(/^www\./, "").replace(/\.$/, ""))
-      .filter(Boolean);
-    return allowed.some(domain => matchesDomain(host, domain)) ? "approved" : null;
-  }
+function resolveSourceType(host) {
   return classifySourceHost(host);
 }
 
@@ -90,7 +84,7 @@ function extractPublicationDate(item, pageText) {
   return { date, publishedAt, dateBasis };
 }
 
-function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
+function parseRecentArticle(item, nowMs, maxFutureMs, options = {}) {
   const rawUrl = String(item?.url || "").trim();
   let url;
   try {
@@ -107,7 +101,7 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
   if (["q", "query", "s", "search"].some(key => url.searchParams.has(key))) return null;
 
   const host = url.hostname.toLowerCase().replace(/^www\./, "");
-  const sourceType = resolveSourceType(host, options) || "unclassified";
+  const sourceType = resolveSourceType(host) || "unclassified";
 
   const title = String(item?.name || item?.title || "").trim().slice(0, 220);
   const pageText = String(item?.text || "").trim();
@@ -141,18 +135,12 @@ function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
 }
 
 /**
- * Keep recent, substantive articles from recognizable first-party or
- * independent editorial/technical domains. Publication dates are preferred;
- * the search provider's explicit freshness filter is a labelled fallback. Domain classification is a
- * screening aid, not a guarantee that an individual article is correct.
- *
- * Selection policy: one primary source plus one independent source when both
- * exist; otherwise up to two independent sources; a lone primary source is
- * retained rather than padded with an unclassified result.
+ * Keep substantive article pages from the search results. Known primary and
+ * editorial domains are ranked first, but unknown publishers are not discarded.
+ * Domain labels are only a preliminary signal, never a truth guarantee.
  */
 export function selectTrustedSearchSources(results, options = {}) {
   const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
-  const maxAgeMs = Number.isFinite(options.maxAgeMs) ? options.maxAgeMs : 30 * 24 * 60 * 60 * 1000;
   const maxFutureMs = Number.isFinite(options.maxFutureMs) ? options.maxFutureMs : 24 * 60 * 60 * 1000;
   const maxSources = Math.min(3, Math.max(1, Number(options.maxSources) || 2));
   const rows = Array.isArray(results) ? results : [];
@@ -160,7 +148,7 @@ export function selectTrustedSearchSources(results, options = {}) {
   const candidates = [];
 
   for (const item of rows.slice(0, 20)) {
-    const candidate = parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options);
+    const candidate = parseRecentArticle(item, nowMs, maxFutureMs, options);
     if (!candidate || seenHosts.has(candidate.host)) continue;
     seenHosts.add(candidate.host);
     candidates.push(candidate);
@@ -187,11 +175,9 @@ export function diagnoseSearchResults(results, options = {}) {
     recentByMetadata: 0,
     recentByPageText: 0,
     eligible: 0,
-    stale: 0,
     missingDate: 0,
     shortText: 0,
     unrecognizedDomains: [],
-    relevanceRejected: 0,
   };
 
   for (const item of rows.slice(0, 20)) {
@@ -235,7 +221,6 @@ export function diagnoseSearchResults(results, options = {}) {
         if (dateBasis === "page_text") report.recentByPageText++;
         else report.recentByMetadata++;
       } else {
-        report.stale++;
         continue;
       }
     } else if (options.allowUndated === true) {
