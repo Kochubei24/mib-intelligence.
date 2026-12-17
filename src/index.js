@@ -1,6 +1,6 @@
 import { COGNITIVE_CORE } from "./intelligence-core.js";
 import { getSkillDefinition, isWebSearchRequest, resolveSkillIntent } from "./skills.js";
-import { hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
+import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { createMemoryRecord, ensureMemorySchema, extractMemoryCandidates, getRelevantMemoryContext, shouldExtractMemory } from "./memory.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
@@ -768,7 +768,7 @@ async function searchLangSearch(env, question) {
   }
 
   try {
-    const requestBody = { query: String(question).slice(0, 500), count: 8, freshness: "oneMonth", contents: { text: { max_characters: 1200 } } };
+    const requestBody = { query: String(question).slice(0, 500), count: 16, freshness: "oneMonth", contents: { text: { max_characters: 1200 } } };
     const sendRequest = () => fetch("https://api.langsearch.com/v1/web-search", {
       method: "POST",
       headers: {
@@ -837,9 +837,17 @@ async function searchLangSearch(env, question) {
     });
 
     if (!selected.length) {
+      const diagnostic = diagnoseSearchResults(results, {
+        nowMs: Date.now(),
+        maxAgeMs: 30 * 24 * 60 * 60 * 1000,
+        trustFreshnessFilter: true,
+      });
+      console.warn("LangSearch returned no eligible sources:", JSON.stringify(diagnostic));
       return {
         sources: [],
-        context: "ПОИСК В ИНТЕРНЕТЕ: среди полученных результатов нет достаточно содержательных, датированных публикаций с распознаваемым первоисточником или независимым редакционным/техническим издателем. Не используй недатированные или непроверенные страницы как подтверждение. Прямо сообщи, что надёжных свежих источников не удалось найти.",
+        context: "ПОИСК В ИНТЕРНЕТЕ: среди результатов не удалось отобрать подходящие публикации. Не выдумывай новости. Диагностика: " +
+          JSON.stringify(diagnostic) +
+          ". Сообщи, что поиск не дал проверяемого материала; при необходимости кратко укажи причину по диагностике.",
       };
     }
 
