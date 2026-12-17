@@ -6,6 +6,11 @@ on:
       - main
   workflow_dispatch:
 
+# Do not let parallel pushes deploy an older Worker revision after a newer one.
+concurrency:
+  group: mib-intelligence-production-deploy
+  cancel-in-progress: true
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
