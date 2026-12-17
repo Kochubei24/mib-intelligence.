@@ -67,6 +67,7 @@ function safeErrorDetails(error) {
     code: getWorkersAIErrorCode(error),
     status: Number(error?.status ?? error?.statusCode) || null,
     message: safeProviderMessage(error?.message || error),
+    ...(error?.networkDetails ? { networkDetails: error.networkDetails } : {}),
     ...(providerDiagnostics(error) || {}),
   };
 }
@@ -92,6 +93,7 @@ async function runGeminiModel(env, input, stage) {
   delete body.temperature;
 
   let response;
+  const requestStartedAt = Date.now();
   try {
     response = await fetch(GEMINI_ENDPOINT, {
       method: "POST",
@@ -109,9 +111,15 @@ async function runGeminiModel(env, input, stage) {
     error.name = "GeminiNetworkError";
     error.provider = "gemini";
     error.cause = cause;
+    error.networkDetails = {
+      causeName: String(cause?.name || "UnknownError").slice(0, 80),
+      causeMessage: safeProviderMessage(cause?.message || cause),
+      durationMs: Math.max(0, Date.now() - requestStartedAt),
+    };
     throw error;
   }
 
+  const requestDurationMs = Math.max(0, Date.now() - requestStartedAt);
   const payload = await response.json().catch(() => ({}));
   if (response.ok) {
     console.info("[MIB AI] Gemini provider used", JSON.stringify({ stage, model: GEMINI_MODEL }));
@@ -124,6 +132,7 @@ async function runGeminiModel(env, input, stage) {
   error.name = "GeminiInferenceError";
   error.provider = "gemini";
   error.status = response.status;
+  error.requestDurationMs = requestDurationMs;
   error.providerCode = providerError.code ?? null;
   error.errorType = providerError.status ?? providerError.type ?? null;
   throw error;
@@ -249,10 +258,16 @@ export function formatWorkersAIFailure(error, options = {}) {
   const geminiError = error?.geminiError;
   const geminiDiagnostic = geminiError
     ? "; Gemini: " + classifyWorkersAIFailure(geminiError) +
+      (geminiError.name ? " (" + safeProviderMessage(geminiError.name) + ")" : "") +
       (Number(geminiError.status) ? ", HTTP " + Number(geminiError.status) : "") +
       (geminiError.providerCode ? ", код провайдера " + safeProviderMessage(geminiError.providerCode) : "") +
       (geminiError.errorType ? ", тип " + safeProviderMessage(geminiError.errorType) : "") +
-      (geminiError.message ? ", сообщение: " + safeProviderMessage(geminiError.message) : "")
+      (geminiError.message ? ", сообщение: " + safeProviderMessage(geminiError.message) : "") +
+      (geminiError.networkDetails
+        ? ", сеть: " + safeProviderMessage(geminiError.networkDetails.causeName) +
+          ", " + Number(geminiError.networkDetails.durationMs || 0) + " мс" +
+          (geminiError.networkDetails.causeMessage ? ", причина: " + safeProviderMessage(geminiError.networkDetails.causeMessage) : "")
+        : (Number(geminiError.requestDurationMs) ? ", длительность запроса: " + Number(geminiError.requestDurationMs) + " мс" : ""))
     : "";
   const suffix = options.isCreator
     ? " (диагностика: " + kind + (error?.provider ? ", провайдер " + error.provider : "") +
