@@ -829,7 +829,6 @@ async function searchLangSearch(env, question) {
     const results = data?.webPages?.value || data?.web_pages?.value || data?.results || [];
     const selected = selectTrustedSearchSources(results, {
       nowMs: Date.now(),
-      maxAgeMs: 30 * 24 * 60 * 60 * 1000,
       maxSources: 3,
       allowUndated: true,
     });
