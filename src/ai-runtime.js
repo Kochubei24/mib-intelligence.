@@ -2,6 +2,8 @@ const PRIMARY_MODEL = "@cf/openai/gpt-oss-120b";
 const FALLBACK_MODEL = "@cf/openai/gpt-oss-20b";
 const GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+const GEMINI_MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/models";
+const GEMINI_DIAGNOSTIC_TIMEOUT_MS = 8000;
 
 function numericCode(value) {
   if (value === undefined || value === null || value === "") return null;
@@ -85,7 +87,7 @@ function toOpenAITools(tools) {
   }));
 }
 
-async function runGeminiModel(env, input, stage) {
+async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
   const body = { ...input, model: GEMINI_MODEL, stream: false };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
@@ -105,7 +107,7 @@ async function runGeminiModel(env, input, stage) {
       body: JSON.stringify(body),
       // Do not let a stalled provider hold the Telegram webhook indefinitely.
       // A timeout is treated as a Gemini failure and activates Cloudflare fallback.
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (cause) {
     const error = new Error("Gemini network request failed");
@@ -300,20 +302,92 @@ export function formatWorkersAIFailure(error, options = {}) {
 }
 
 
+function diagnosticStageError(error, durationMs) {
+  return {
+    ok: false,
+    failure: classifyWorkersAIFailure(error),
+    ...safeErrorDetails(error),
+    durationMs,
+  };
+}
+
 export async function checkGeminiConnection(env) {
   if (!env?.GEMINI_API_KEY) {
     return { ok: false, configured: false, message: "GEMINI_API_KEY отсутствует в окружении Worker." };
   }
+
+  const apiStartedAt = Date.now();
+  let modelsResponse;
   try {
-    await runGeminiModel(env, { messages: [{ role: "user", content: "Reply with OK." }], max_tokens: 5 }, "diagnostics");
-    return { ok: true, configured: true, model: GEMINI_MODEL };
-  } catch (error) {
+    modelsResponse = await fetch(GEMINI_MODELS_ENDPOINT, {
+      method: "GET",
+      headers: { authorization: `Bearer ${env.GEMINI_API_KEY}` },
+      signal: AbortSignal.timeout(GEMINI_DIAGNOSTIC_TIMEOUT_MS),
+    });
+  } catch (cause) {
+    const durationMs = Math.max(0, Date.now() - apiStartedAt);
+    const error = new Error("Gemini API access request failed");
+    error.name = "GeminiNetworkError";
+    error.provider = "gemini";
+    error.cause = cause;
+    error.networkDetails = {
+      causeName: String(cause?.name || "UnknownError").slice(0, 80),
+      causeMessage: safeProviderMessage(cause?.message || cause),
+      durationMs,
+    };
     return {
       ok: false,
       configured: true,
       model: GEMINI_MODEL,
-      failure: classifyWorkersAIFailure(error),
-      ...safeErrorDetails(error),
+      apiAccess: diagnosticStageError(error, durationMs),
+      generation: { ok: false, skipped: true, reason: "API access check failed" },
+    };
+  }
+
+  const apiDurationMs = Math.max(0, Date.now() - apiStartedAt);
+  const modelsPayload = await modelsResponse.json().catch(() => ({}));
+  if (!modelsResponse.ok) {
+    const providerError = modelsPayload?.error || {};
+    const error = new Error(safeProviderMessage(providerError.message || modelsPayload?.message || `HTTP ${modelsResponse.status}`));
+    error.name = "GeminiAPIError";
+    error.provider = "gemini";
+    error.status = modelsResponse.status;
+    error.providerCode = providerError.code ?? null;
+    error.errorType = providerError.status ?? providerError.type ?? null;
+    error.requestDurationMs = apiDurationMs;
+    return {
+      ok: false,
+      configured: true,
+      model: GEMINI_MODEL,
+      apiAccess: diagnosticStageError(error, apiDurationMs),
+      generation: { ok: false, skipped: true, reason: "API access check failed" },
+    };
+  }
+
+  const generationStartedAt = Date.now();
+  try {
+    await runGeminiModel(
+      env,
+      { messages: [{ role: "user", content: "Reply with OK." }], max_tokens: 5 },
+      "diagnostics",
+      GEMINI_DIAGNOSTIC_TIMEOUT_MS,
+    );
+    const generationDurationMs = Math.max(0, Date.now() - generationStartedAt);
+    return {
+      ok: true,
+      configured: true,
+      model: GEMINI_MODEL,
+      apiAccess: { ok: true, status: modelsResponse.status, durationMs: apiDurationMs },
+      generation: { ok: true, status: 200, durationMs: generationDurationMs },
+    };
+  } catch (error) {
+    const generationDurationMs = Math.max(0, Date.now() - generationStartedAt);
+    return {
+      ok: false,
+      configured: true,
+      model: GEMINI_MODEL,
+      apiAccess: { ok: true, status: modelsResponse.status, durationMs: apiDurationMs },
+      generation: diagnosticStageError(error, generationDurationMs),
     };
   }
 }

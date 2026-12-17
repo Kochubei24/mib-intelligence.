@@ -371,18 +371,80 @@ test("records the duration of a Gemini HTTP failure", async () => {
 });
 
 
-test("checks the configured Gemini credential without exposing it", async () => {
+test("checks Gemini API access and model generation as separate stages", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (_url, options) => {
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), method: options.method, authorization: options.headers.authorization });
     assert.equal(options.headers.authorization, "Bearer private-test-key");
+    if (String(url).endsWith("/models")) {
+      return new Response(JSON.stringify({ data: [{ id: "gemini-3.8-flash" }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
     return new Response(JSON.stringify({ choices: [{ message: { content: "OK" } }] }), {
       status: 200, headers: { "content-type": "application/json" },
     });
   };
   try {
     const result = await checkGeminiConnection({ GEMINI_API_KEY: "private-test-key" });
-    assert.deepEqual(result, { ok: true, configured: true, model: "gemini-3.8-flash" });
+    assert.equal(result.ok, true);
+    assert.equal(result.configured, true);
+    assert.equal(result.model, "gemini-3.8-flash");
+    assert.deepEqual({ ok: result.apiAccess.ok, status: result.apiAccess.status }, { ok: true, status: 200 });
+    assert.deepEqual({ ok: result.generation.ok, status: result.generation.status }, { ok: true, status: 200 });
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].url.endsWith("/models"));
+    assert.equal(calls[0].method, "GET");
+    assert.ok(calls[1].url.endsWith("/chat/completions"));
+    assert.equal(calls[1].method, "POST");
     assert.doesNotMatch(JSON.stringify(result), /private-test-key/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("reports Gemini API key or API-access failure separately and skips generation", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response(JSON.stringify({ error: { message: "API key not valid", status: "UNAUTHENTICATED", code: 401 } }), {
+      status: 401, headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const result = await checkGeminiConnection({ GEMINI_API_KEY: "private-test-key" });
+    assert.equal(result.ok, false);
+    assert.equal(result.apiAccess.ok, false);
+    assert.equal(result.apiAccess.status, 401);
+    assert.equal(result.apiAccess.failure, "provider_auth");
+    assert.equal(result.generation.skipped, true);
+    assert.equal(calls, 1);
+    assert.doesNotMatch(JSON.stringify(result), /private-test-key/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("reports Gemini generation timeout after successful API access", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async url => {
+    calls.push(String(url));
+    if (String(url).endsWith("/models")) {
+      return new Response(JSON.stringify({ data: [{ id: "gemini-3.8-flash" }] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  };
+  try {
+    const result = await checkGeminiConnection({ GEMINI_API_KEY: "private-test-key" });
+    assert.equal(result.ok, false);
+    assert.equal(result.apiAccess.ok, true);
+    assert.equal(result.apiAccess.status, 200);
+    assert.equal(result.generation.ok, false);
+    assert.equal(result.generation.name, "GeminiNetworkError");
+    assert.equal(result.generation.networkDetails.causeName, "TimeoutError");
+    assert.match(result.generation.networkDetails.causeMessage, /aborted due to timeout/);
+    assert.equal(calls.length, 2);
   } finally { globalThis.fetch = originalFetch; }
 });
 

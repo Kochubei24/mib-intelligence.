@@ -73,14 +73,22 @@ export default {
           if (creator) {
             if (command?.name === "gemini_status") {
               const status = await checkGeminiConnection(env);
-              const report = status.ok
-                ? `Gemini подключён и отвечает. Модель: ${status.model}. 🖤`
-                : !status.configured
-                  ? "Gemini не настроен: GEMINI_API_KEY отсутствует в Worker."
-                  : `Gemini не ответил. Диагностика: ${status.failure}; ${status.name}; HTTP ${status.status || "нет"}; ${status.message}` +
-                    (status.networkDetails
-                      ? `; сеть: ${status.networkDetails.causeName}; ${status.networkDetails.durationMs} мс; причина: ${status.networkDetails.causeMessage}`
-                      : (status.requestDurationMs ? `; длительность запроса: ${status.requestDurationMs} мс` : ""));
+              const describeStage = (name, stage) => {
+                if (stage?.skipped) return `${name}: пропущен (${stage.reason}).`;
+                if (stage?.ok) return `${name}: OK, HTTP ${stage.status}, ${stage.durationMs} мс.`;
+                const detail = stage?.networkDetails
+                  ? `${stage.networkDetails.causeName}, ${stage.networkDetails.durationMs} мс, причина: ${stage.networkDetails.causeMessage}`
+                  : `${stage?.name || "Error"}, HTTP ${stage?.status || "нет"}, ${stage?.durationMs ?? stage?.requestDurationMs ?? 0} мс, ${stage?.message || "нет подробностей"}`;
+                return `${name}: ОШИБКА (${stage?.failure || "unknown"}; ${detail}).`;
+              };
+              const report = !status.configured
+                ? "Gemini не настроен: GEMINI_API_KEY отсутствует в Worker."
+                : [
+                    `Проверка Gemini (${status.model}):`,
+                    describeStage("Доступ к API и ключ", status.apiAccess),
+                    describeStage("Генерация ответа", status.generation),
+                    status.ok ? "Обе проверки пройдены. Gemini доступен. 🖤" : "Проверка не пройдена.",
+                  ].join("\n");
               await sendMessage(env, message.chat.id, report, message.message_id);
               return json({ ok: true });
             }
