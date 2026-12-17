@@ -452,3 +452,118 @@ test("reports missing Gemini credential without making a network request", async
   const result = await checkGeminiConnection({});
   assert.deepEqual(result, { ok: false, configured: false, message: "GEMINI_API_KEY отсутствует в окружении Worker." });
 });
+
+
+test("uses Z.ai GLM-4.7-Flash as the primary provider and preserves tool calling", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({
+      choices: [{ message: { role: "assistant", content: "Z.ai answer" } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = {
+      ZAI_API_KEY: "test-zai-key",
+      GEMINI_API_KEY: "test-gemini-key",
+      AI: { run: async () => { throw new Error("Cloudflare must not be called"); } },
+    };
+    const input = {
+      messages: [{ role: "user", content: "hello" }],
+      tools: [{ name: "search_public_web", description: "Search", parameters: { type: "object", properties: { query: { type: "string" } } } }],
+      tool_choice: "auto",
+      max_tokens: 700,
+    };
+    const result = await runChatModel(env, input, { stage: "test" });
+    assert.equal(result.choices[0].message.content, "Z.ai answer");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://api.z.ai/api/paas/v4/chat/completions");
+    assert.equal(calls[0].body.model, "glm-4.7-flash");
+    assert.equal(calls[0].body.tools[0].function.name, "search_public_web");
+    assert.equal(calls[0].body.tool_choice, "auto");
+    assert.equal(calls[0].init.headers.authorization, "Bearer test-zai-key");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("falls back from Z.ai to Gemini when Z.ai generation fails", async () => {
+  const originalFetch = globalThis.fetch;
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    if (String(url).includes("api.z.ai")) {
+      return new Response(JSON.stringify({ error: { message: "Z.ai temporarily unavailable" } }), {
+        status: 503, headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "Gemini fallback answer" } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = {
+      ZAI_API_KEY: "test-zai-key",
+      GEMINI_API_KEY: "test-gemini-key",
+      AI: { run: async () => { throw new Error("Cloudflare must not be called"); } },
+    };
+    const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
+    assert.equal(result.choices[0].message.content, "Gemini fallback answer");
+    assert.equal(urls.length, 2);
+    assert.match(urls[0], /api\.z\.ai/);
+    assert.match(urls[1], /generativelanguage/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("falls back to Cloudflare after Z.ai and Gemini failures and preserves both diagnostics", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => new Response(JSON.stringify({
+    error: { message: String(url).includes("api.z.ai") ? "Z.ai unavailable" : "Gemini unavailable" },
+  }), { status: 503, headers: { "content-type": "application/json" } });
+  try {
+    const env = {
+      ZAI_API_KEY: "test-zai-key",
+      GEMINI_API_KEY: "test-gemini-key",
+      AI: { run: async () => { throw new Error("AiError: 4006: daily free allocation used"); } },
+    };
+    let failure;
+    try { await runChatModel(env, { messages: [] }); } catch (error) { failure = error; }
+    assert.ok(failure);
+    const diagnostic = formatWorkersAIFailure(failure, { isCreator: true });
+    assert.match(diagnostic, /Z\.ai: provider_error \(ZaiInferenceError\), HTTP 503/);
+    assert.match(diagnostic, /Gemini: provider_error \(GeminiInferenceError\), HTTP 503/);
+    assert.doesNotMatch(diagnostic, /test-zai-key|test-gemini-key/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("checks live Z.ai generation and reports missing credentials", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), "https://api.z.ai/api/paas/v4/chat/completions");
+    assert.equal(init.headers.authorization, "Bearer private-zai-key");
+    const body = JSON.parse(init.body);
+    assert.equal(body.model, "glm-4.7-flash");
+    return new Response(JSON.stringify({
+      choices: [{ message: { role: "assistant", content: "OK" } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const { checkZaiConnection } = await import("../src/ai-runtime.js");
+    const result = await checkZaiConnection({ ZAI_API_KEY: "private-zai-key" });
+    assert.equal(result.ok, true);
+    assert.equal(result.configured, true);
+    assert.equal(result.model, "glm-4.7-flash");
+    assert.equal(result.generation.ok, true);
+    assert.equal(result.generation.status, 200);
+    assert.doesNotMatch(JSON.stringify(result), /private-zai-key/);
+    const missing = await checkZaiConnection({});
+    assert.equal(missing.configured, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
