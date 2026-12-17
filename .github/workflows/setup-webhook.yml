@@ -1,11 +1,6 @@
-name: Connect Telegram webhook
+name: Connect Telegram webhook to Cloud Run
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/setup-webhook.yml"
   workflow_dispatch:
 
 jobs:
@@ -17,13 +12,15 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+          CLOUD_RUN_SERVICE_URL: ${{ vars.CLOUD_RUN_SERVICE_URL }}
         run: |
           set -euo pipefail
           test -n "$TELEGRAM_BOT_TOKEN"
           test -n "$WEBHOOK_SECRET"
+          test -n "$CLOUD_RUN_SERVICE_URL"
           response="$(curl --silent --show-error --fail-with-body \
             --request POST \
-            --data-urlencode "url=https://dawn-butterfly-cbb3.iloveyoukitsya.workers.dev/webhook" \
+            --data-urlencode "url=${CLOUD_RUN_SERVICE_URL%/}/webhook" \
             --data-urlencode "secret_token=$WEBHOOK_SECRET" \
             --data-urlencode 'allowed_updates=["message","edited_message"]' \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook")"
