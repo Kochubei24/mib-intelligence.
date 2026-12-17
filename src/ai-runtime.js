@@ -246,13 +246,22 @@ export function extractModelText(result) {
 export function formatWorkersAIFailure(error, options = {}) {
   const kind = classifyWorkersAIFailure(error);
   const numericCode = error?.provider === "gemini" ? null : getWorkersAIErrorCode(error);
+  const geminiError = error?.geminiError;
+  const geminiDiagnostic = geminiError
+    ? "; Gemini: " + classifyWorkersAIFailure(geminiError) +
+      (Number(geminiError.status) ? ", HTTP " + Number(geminiError.status) : "") +
+      (geminiError.providerCode ? ", код провайдера " + safeProviderMessage(geminiError.providerCode) : "") +
+      (geminiError.errorType ? ", тип " + safeProviderMessage(geminiError.errorType) : "") +
+      (geminiError.message ? ", сообщение: " + safeProviderMessage(geminiError.message) : "")
+    : "";
   const suffix = options.isCreator
     ? " (диагностика: " + kind + (error?.provider ? ", провайдер " + error.provider : "") +
       (Number(error?.status) ? ", HTTP " + Number(error.status) : "") +
       (error?.providerCode ? ", код провайдера " + safeProviderMessage(error.providerCode) : "") +
       (error?.errorType ? ", тип " + safeProviderMessage(error.errorType) : "") +
       (numericCode !== null ? ", код " + numericCode : "") +
-      (error?.provider === "gemini" ? ", сообщение: " + safeProviderMessage(error.message) : "") + ")."
+      (error?.provider === "gemini" ? ", сообщение: " + safeProviderMessage(error.message) : "") +
+      geminiDiagnostic + ")."
     : "";
   const messages = {
     daily_quota: "Сегодня исчерпан бесплатный лимит нейросети. Я смогу снова отвечать после восстановления доступа к вычислениям.",
