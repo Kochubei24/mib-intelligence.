@@ -101,7 +101,7 @@ export default {
                 return `${name}: ОШИБКА (${stage?.failure || "unknown"}; ${detail}).`;
               };
               const report = !status.configured
-                ? "Gemini не настроен: GEMINI_API_KEY отсутствует в Worker."
+                ? "Gemini не настроен: GEMINI_API_KEY отсутствует в окружении приложения."
                 : [
                     `Проверка Gemini (${status.model}):`,
                     describeStage("Доступ к API и ключ", status.apiAccess),
@@ -335,7 +335,7 @@ async function ensureProcessingLockSchema(db) {
   processingLockSchemaReady = true;
 }
 
-// A conditional UPSERT makes acquisition atomic across concurrent Worker requests.
+// A conditional UPSERT makes acquisition atomic across concurrent application requests.
 export async function acquireProcessingLock(db, token = crypto.randomUUID(), now = Date.now()) {
   await ensureProcessingLockSchema(db);
   const result = await db.prepare(`
