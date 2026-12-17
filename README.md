@@ -55,6 +55,8 @@ The database adapter connects through the Cloud SQL Unix socket when `INSTANCE_C
 
 ## Deployment
 
+Google Cloud project, database, service-account, Workload Identity Federation, and Secret Manager setup: [docs/google-cloud-setup.md](docs/google-cloud-setup.md).
+
 The GitHub Actions workflow **Deploy MIB Intelligence to Google Cloud Run** is manual. It expects the following repository variables:
 
 - `GCP_PROJECT_ID`
