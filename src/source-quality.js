@@ -56,6 +56,30 @@ export function classifySourceHost(value) {
   return null;
 }
 
+// Query relevance is a separate gate from publisher trust. A recent article
+// about the same game is not evidence for a claim about refunds, delays, etc.
+function getRequiredQueryConcepts(question) {
+  const value = String(question || "").toLowerCase();
+  const concepts = [];
+  if (/(?:возврат\\w*.{0,50}(?:денег|средств)|возвраща\\w*.{0,50}(?:деньг|средств)|refund\\w*|reimburse\\w*|chargeback\\w*)/i.test(value)) {
+    concepts.push([
+      "refund", "refunded", "refunding", "refunds", "reimburse", "reimbursement",
+      "chargeback", "chargebacks", "returning money", "возврат денег",
+      "возврат средств", "возвращают деньги", "возвращают средства",
+    ]);
+  }
+  return concepts;
+}
+
+function matchesQueryRelevance(item, options = {}) {
+  const requiredConcepts = getRequiredQueryConcepts(options.question);
+  if (!requiredConcepts.length) return true;
+  const searchable = [
+    item?.name, item?.title, item?.text, item?.snippet, item?.description,
+  ].filter(Boolean).join(" ").toLowerCase();
+  return requiredConcepts.every(terms => terms.some(term => searchable.includes(term)));
+}
+
 function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
   const rawUrl = String(item?.url || "").trim();
   let url;
@@ -164,7 +188,7 @@ export function selectTrustedSearchSources(results, options = {}) {
 
   for (const item of rows.slice(0, 20)) {
     const candidate = parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options);
-    if (!candidate || seenHosts.has(candidate.host)) continue;
+    if (!candidate || !matchesQueryRelevance(item, options) || seenHosts.has(candidate.host)) continue;
     seenHosts.add(candidate.host);
     candidates.push(candidate);
   }
@@ -198,6 +222,7 @@ export function diagnoseSearchResults(results, options = {}) {
     missingDate: 0,
     shortText: 0,
     unrecognizedDomains: [],
+    relevanceRejected: 0,
   };
 
   for (const item of rows.slice(0, 20)) {
@@ -252,6 +277,10 @@ export function diagnoseSearchResults(results, options = {}) {
       continue;
     }
 
+    if (sourceType && !matchesQueryRelevance(item, options)) {
+      report.relevanceRejected++;
+      continue;
+    }
     if (sourceType) report.eligible++;
   }
 
