@@ -6,30 +6,28 @@ function createDb() {
   let lock = null;
   return {
     prepare(sql) {
+      const execute = async (...args) => {
+        if (sql.includes("INSERT INTO mib_processing_lock")) {
+          const [token, leaseUntil, now] = args;
+          if (!lock || lock.leaseUntil <= now) {
+            lock = { token, leaseUntil };
+            return { meta: { changes: 1 } };
+          }
+          return { meta: { changes: 0 } };
+        }
+        if (sql.includes("DELETE FROM mib_processing_lock")) {
+          const [token] = args;
+          if (lock?.token === token) {
+            lock = null;
+            return { meta: { changes: 1 } };
+          }
+          return { meta: { changes: 0 } };
+        }
+        return { meta: { changes: 0 } };
+      };
       return {
-        bind(...args) {
-          return {
-            async run() {
-              if (sql.includes("INSERT INTO mib_processing_lock")) {
-                const [token, leaseUntil, now] = args;
-                if (!lock || lock.leaseUntil <= now) {
-                  lock = { token, leaseUntil };
-                  return { meta: { changes: 1 } };
-                }
-                return { meta: { changes: 0 } };
-              }
-              if (sql.includes("DELETE FROM mib_processing_lock")) {
-                const [token] = args;
-                if (lock?.token === token) {
-                  lock = null;
-                  return { meta: { changes: 1 } };
-                }
-                return { meta: { changes: 0 } };
-              }
-              return { meta: { changes: 0 } };
-            },
-          };
-        },
+        run: () => execute(),
+        bind: (...args) => ({ run: () => execute(...args) }),
       };
     },
     getLock: () => lock,
