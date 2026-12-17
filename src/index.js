@@ -78,7 +78,7 @@ export default {
                 ? `${stage.networkDetails.causeName}, ${stage.networkDetails.durationMs} мс, причина: ${stage.networkDetails.causeMessage}`
                 : `${stage?.name || "Error"}, HTTP ${stage?.status || "нет"}, ${stage?.durationMs ?? stage?.requestDurationMs ?? 0} мс, ${stage?.message || "нет подробностей"}`;
               const report = !status.configured
-                ? "Z.ai не настроен: ZAI_API_KEY отсутствует в Worker."
+                ? "Z.ai не настроен: ZAI_API_KEY отсутствует в окружении приложения."
                 : [
                     `Проверка Z.ai (${status.model}):`,
                     stage?.ok
@@ -1212,8 +1212,7 @@ async function approveOutgoingAnswer(env, candidate, options = {}) {
   if (!text || text.length > 12000) return blockedReply;
 
   // Keep the final disclosure boundary local to the application. The
-  // Cloud Run runtime has no Workers AI binding, and candidate answers must
-  // not be sent to another external model merely for this security check.
+  // Candidate answers are checked locally and are never sent to an external model for this security check.
   if (shouldBlockOutgoingAnswer(text, options)) return blockedReply;
   return text;
 }
