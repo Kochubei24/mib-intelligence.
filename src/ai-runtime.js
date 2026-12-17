@@ -258,6 +258,7 @@ export function formatWorkersAIFailure(error, options = {}) {
   const geminiError = error?.geminiError;
   const geminiDiagnostic = geminiError
     ? "; Gemini: " + classifyWorkersAIFailure(geminiError) +
+      (geminiError.name ? " (" + safeProviderMessage(geminiError.name) + ")" : "") +
       (Number(geminiError.status) ? ", HTTP " + Number(geminiError.status) : "") +
       (geminiError.providerCode ? ", код провайдера " + safeProviderMessage(geminiError.providerCode) : "") +
       (geminiError.errorType ? ", тип " + safeProviderMessage(geminiError.errorType) : "") +
