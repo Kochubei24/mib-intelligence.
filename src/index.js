@@ -1,4 +1,5 @@
 import { COGNITIVE_CORE } from "./intelligence-core.js";
+import { isWebSearchRequest, resolveSkillIntent } from "./skills.js";
 import { createMemoryRecord, ensureMemorySchema, extractMemoryCandidates, getRelevantMemoryContext, shouldExtractMemory } from "./memory.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
@@ -255,16 +256,16 @@ export default {
         } else if (!command) {
           const question = extractAddressedQuestion(message);
           if (question && env.AI) {
-            const intent = detectNaturalIntent(question);
-            const period = detectQuestionPeriod(question, intent === "stats" ? 24 : 6);
+            const intent = resolveSkillIntent(question);
+            const period = detectQuestionPeriod(question, intent === "community_stats" ? 24 : 6);
             let report;
-            if (intent === "summary") {
+            if (intent === "community_summary") {
               report = await buildSummary(env, message.chat.id, period);
-            } else if (intent === "stats") {
+            } else if (intent === "community_stats") {
               report = await buildStats(env.DB, message.chat.id, period);
             } else {
               report = await buildAnswer(env, message.chat.id, message.message_id, question, period, {
-                historyMode: intent === "history",
+                historyMode: intent === "community_history",
                 speakerName: getDisplayName(message.from),
                 isCreator: isCreator(message, env),
                 replyContext: message.reply_to_message ? {
@@ -682,11 +683,6 @@ function getDisplayName(user) {
   return [user.first_name, user.last_name].filter(Boolean).join(" ") || "Участник";
 }
 
-function detectWebSearchIntent(question) {
-  const value = String(question || "").toLowerCase();
-  return /(?:поищи|найди|проверь|посмотри|узнай|в интернете|свеж(?:ая|ие|ую)\s+(?:информац|данн|новост)|актуальн(?:ая|ые|ую)\s+(?:информац|данн|новост)|последн(?:ие|юю)\s+новост)/i.test(value);
-}
-
 function detectSearchFollowupIntent(question, previousBotMessage) {
   const previous = String(previousBotMessage || "");
   const current = String(question || "").toLowerCase();
@@ -883,30 +879,6 @@ async function searchLangSearch(env, question) {
   }
 }
 
-function detectNaturalIntent(question) {
-  const value = String(question || "").toLowerCase();
-
-  if (/(?:статистик|(?:^|[^а-яёa-z])сколько\\s+(?:было\\s+)?сообщени|количеств\w*\s+сообщени|кто\s+(?:был\s+)?сам\w*\s+активн|сам\w*\s+активн\w*\s+участник|топ[- ]?5|лидер\w*\s+по\s+сообщени)/i.test(value)) {
-    return "stats";
-  }
-
-  if (/(?:что\s+(?:интересного\s+)?(?:произошло|обсуждалось|обсуждали|нового)|о\s+чём\s+говорили|сделай\s+(?:кратк\w*\s+)?(?:сводк\w*|обзор\w*)|сводк\w*|обзор\w*\s+(?:чата|обсуждени)|итоги\s+(?:обсуждени|дня))/i.test(value)) {
-    return "summary";
-  }
-
-  if (isCommunityHistoryQuestion(value) ||
-      /(?:к\s+чему\s+(?:мы\s+)?пришли|помнишь.{0,80}(?:обсуждал|говорил|решал)|что\s+в\s+итоге\s+решили)/i.test(value)) {
-    return "history";
-  }
-
-  return "conversation";
-}
-
-function isCommunityHistoryQuestion(question) {
-  const value = String(question || "").toLowerCase();
-  return /(?:что|о чём|кто|какие|когда|почему).{0,100}(?:обсуждал|говорил|написал|предложил|решил|сказал|упоминал|происходил)|(?:обсуждал|говорил|предлагал|решал|упоминал).{0,100}(?:в группе|в чате|в переписке|за последние|сегодня|вчера)|(?:в группе|в чате|в переписке|истори[яи] переписк|истори[яи] сообщества|сообщени[яй] участник|решени[яе] сообщества)|(?:к\s+чему\s+(?:мы\s+)?пришли|помнишь.{0,80}(?:обсуждал|говорил|решал)|что\s+в\s+итоге\s+решили)/i.test(value);
-}
-
 function detectQuestionPeriod(question, defaultHours = 6) {
   const value = String(question).toLowerCase();
   if (/(?:6\s*(?:ч(?:ас(?:а|ов)?)?)|6h|последние шесть часов)/i.test(value)) {
@@ -952,7 +924,7 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
     ).bind(chatId).first();
     const latestBotMessage = String(latestBotRow?.text || "");
     const continuesSearch = detectSearchFollowupIntent(question, latestBotMessage);
-    const shouldSearch = Boolean(options.forceWebSearch || detectWebSearchIntent(question) || continuesSearch);
+    const shouldSearch = Boolean(options.forceWebSearch || isWebSearchRequest(question) || continuesSearch);
     const searchQuestion = continuesSearch
       ? `Контекст предыдущего поискового ответа: ${latestBotMessage.slice(0, 1200)}\nУточняющий вопрос: ${question}`
       : question;
