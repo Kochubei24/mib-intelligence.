@@ -1,5 +1,8 @@
 const PRIMARY_MODEL = "@cf/openai/gpt-oss-120b";
 const FALLBACK_MODEL = "@cf/openai/gpt-oss-20b";
+const ZAI_MODEL = "glm-4.7-flash";
+const ZAI_ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
+const ZAI_DIAGNOSTIC_TIMEOUT_MS = 8000;
 const GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const GEMINI_MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/models";
@@ -28,7 +31,7 @@ function safeProviderMessage(value) {
 }
 
 function providerDiagnostics(error) {
-  if (error?.provider !== "gemini") return null;
+  if (error?.provider !== "gemini" && error?.provider !== "zai") return null;
   return {
     provider: error.provider,
     status: Number(error.status) || null,
@@ -40,7 +43,7 @@ function providerDiagnostics(error) {
 
 export function classifyWorkersAIFailure(error) {
   const status = Number(error?.status ?? error?.statusCode ?? error?.cause?.status);
-  if (error?.provider === "gemini") {
+  if (error?.provider === "gemini" || error?.provider === "zai") {
     if (status === 429) return "rate_limited";
     if (status === 401 || status === 403) return "provider_auth";
     if (status === 400 || status === 413) return "bad_request";
@@ -85,6 +88,55 @@ function toOpenAITools(tools) {
       parameters: tool.parameters,
     },
   }));
+}
+
+async function runZaiModel(env, input, stage, timeoutMs = 20000) {
+  if (!env?.ZAI_API_KEY) throw new Error("Z.ai API key is not configured");
+  const body = { ...input, model: ZAI_MODEL, stream: false };
+  if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
+
+  let response;
+  const requestStartedAt = Date.now();
+  try {
+    response = await fetch(ZAI_ENDPOINT, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.ZAI_API_KEY}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (cause) {
+    const error = new Error("Z.ai network request failed");
+    error.name = "ZaiNetworkError";
+    error.provider = "zai";
+    error.cause = cause;
+    error.networkDetails = {
+      causeName: String(cause?.name || "UnknownError").slice(0, 80),
+      causeMessage: safeProviderMessage(cause?.message || cause),
+      durationMs: Math.max(0, Date.now() - requestStartedAt),
+    };
+    throw error;
+  }
+
+  const requestDurationMs = Math.max(0, Date.now() - requestStartedAt);
+  const payload = await response.json().catch(() => ({}));
+  if (response.ok) {
+    console.info("[MIB AI] Z.ai provider used", JSON.stringify({ stage, model: ZAI_MODEL }));
+    return payload;
+  }
+
+  const providerError = payload?.error || {};
+  const detail = providerError.message || payload?.message || `HTTP ${response.status}`;
+  const error = new Error(safeProviderMessage(detail));
+  error.name = "ZaiInferenceError";
+  error.provider = "zai";
+  error.status = response.status;
+  error.requestDurationMs = requestDurationMs;
+  error.providerCode = providerError.code ?? null;
+  error.errorType = providerError.type ?? providerError.code ?? null;
+  throw error;
 }
 
 async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
@@ -225,21 +277,48 @@ export async function runChatModel(env, input, options = {}) {
     return env.AI.run(PRIMARY_MODEL, input);
   }
 
-  if (env?.GEMINI_API_KEY) {
+  const normalizedInput = normalizeExternalToolHistory(input);
+  let zaiError = null;
+
+  if (env?.ZAI_API_KEY) {
     try {
-      // Gemini is the normal route. Completed tool exchanges are flattened
-      // for the follow-up call, while first-pass function calling is preserved.
-      return await runGeminiModel(env, normalizeExternalToolHistory(input), stage);
-    } catch (geminiError) {
-      console.error("[MIB AI] primary Gemini inference failed", JSON.stringify({
-        stage, model: GEMINI_MODEL, failure: classifyWorkersAIFailure(geminiError), ...safeErrorDetails(geminiError),
+      // Z.ai is the primary provider for normal conversation and tool-enabled tasks.
+      return await runZaiModel(env, normalizedInput, stage);
+    } catch (error) {
+      zaiError = error;
+      console.error("[MIB AI] primary Z.ai inference failed", JSON.stringify({
+        stage, model: ZAI_MODEL, failure: classifyWorkersAIFailure(error), ...safeErrorDetails(error),
       }));
-      return runCloudflareFallbacks(env, input, stage, geminiError);
     }
   }
 
-  console.warn("[MIB AI] Gemini key unavailable; using Cloudflare", JSON.stringify({ stage }));
-  return runCloudflareFallbacks(env, input, stage);
+  if (env?.GEMINI_API_KEY) {
+    try {
+      return await runGeminiModel(env, normalizedInput, stage);
+    } catch (geminiError) {
+      console.error("[MIB AI] Gemini fallback failed", JSON.stringify({
+        stage, model: GEMINI_MODEL, failure: classifyWorkersAIFailure(geminiError), ...safeErrorDetails(geminiError),
+      }));
+      try {
+        return await runCloudflareFallbacks(env, input, stage, geminiError);
+      } catch (fallbackError) {
+        if (zaiError) fallbackError.zaiError = safeErrorDetails(zaiError);
+        throw fallbackError;
+      }
+    }
+  }
+
+  if (!zaiError) {
+    console.warn("[MIB AI] Z.ai and Gemini keys unavailable; using Cloudflare", JSON.stringify({ stage }));
+    return runCloudflareFallbacks(env, input, stage);
+  }
+
+  try {
+    return await runCloudflareFallbacks(env, input, stage);
+  } catch (fallbackError) {
+    fallbackError.zaiError = safeErrorDetails(zaiError);
+    throw fallbackError;
+  }
 }
 
 export function extractModelText(result) {
@@ -258,6 +337,20 @@ export function extractModelText(result) {
 export function formatWorkersAIFailure(error, options = {}) {
   const kind = classifyWorkersAIFailure(error);
   const numericCode = error?.provider === "gemini" ? null : getWorkersAIErrorCode(error);
+  const zaiError = error?.zaiError;
+  const zaiDiagnostic = zaiError
+    ? "; Z.ai: " + classifyWorkersAIFailure(zaiError) +
+      (zaiError.name ? " (" + safeProviderMessage(zaiError.name) + ")" : "") +
+      (Number(zaiError.status) ? ", HTTP " + Number(zaiError.status) : "") +
+      (zaiError.providerCode ? ", код провайдера " + safeProviderMessage(zaiError.providerCode) : "") +
+      (zaiError.errorType ? ", тип " + safeProviderMessage(zaiError.errorType) : "") +
+      (zaiError.message ? ", сообщение: " + safeProviderMessage(zaiError.message) : "") +
+      (zaiError.networkDetails
+        ? ", сеть: " + safeProviderMessage(zaiError.networkDetails.causeName) +
+          ", " + Number(zaiError.networkDetails.durationMs || 0) + " мс" +
+          (zaiError.networkDetails.causeMessage ? ", причина: " + safeProviderMessage(zaiError.networkDetails.causeMessage) : "")
+        : (Number.isFinite(Number(zaiError.requestDurationMs)) ? ", длительность запроса: " + Number(zaiError.requestDurationMs) + " мс" : ""))
+    : "";
   const geminiError = error?.geminiError;
   const geminiDiagnostic = geminiError
     ? "; Gemini: " + classifyWorkersAIFailure(geminiError) +
@@ -279,6 +372,7 @@ export function formatWorkersAIFailure(error, options = {}) {
       (error?.errorType ? ", тип " + safeProviderMessage(error.errorType) : "") +
       (numericCode !== null ? ", код " + numericCode : "") +
       (error?.provider === "gemini" ? ", сообщение: " + safeProviderMessage(error.message) : "") +
+      zaiDiagnostic +
       geminiDiagnostic +
       (!geminiError && Number.isFinite(Number(error?.requestDurationMs)) ? ", длительность запроса: " + Number(error.requestDurationMs) + " мс" : "") + ")."
     : "";
@@ -309,6 +403,36 @@ function diagnosticStageError(error, durationMs) {
     ...safeErrorDetails(error),
     durationMs,
   };
+}
+
+export async function checkZaiConnection(env) {
+  if (!env?.ZAI_API_KEY) {
+    return { ok: false, configured: false, message: "ZAI_API_KEY отсутствует в окружении Worker." };
+  }
+
+  const startedAt = Date.now();
+  try {
+    await runZaiModel(
+      env,
+      { messages: [{ role: "user", content: "Reply with OK." }], max_tokens: 5 },
+      "diagnostics",
+      ZAI_DIAGNOSTIC_TIMEOUT_MS,
+    );
+    return {
+      ok: true,
+      configured: true,
+      model: ZAI_MODEL,
+      generation: { ok: true, status: 200, durationMs: Math.max(0, Date.now() - startedAt) },
+    };
+  } catch (error) {
+    const durationMs = Math.max(0, Date.now() - startedAt);
+    return {
+      ok: false,
+      configured: true,
+      model: ZAI_MODEL,
+      generation: diagnosticStageError(error, durationMs),
+    };
+  }
 }
 
 export async function checkGeminiConnection(env) {
