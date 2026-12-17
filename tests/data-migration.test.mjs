@@ -42,6 +42,24 @@ test("converts a D1 SQL dump to structured JSON without losing message text", as
   }
 });
 
+test("rejects a D1 export missing required application tables", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "mib-d1-invalid-"));
+  const sqlPath = path.join(directory, "incomplete.sql");
+  try {
+    await writeFile(sqlPath, "CREATE TABLE users (user_id INTEGER PRIMARY KEY);");
+    const result = spawnSync("python3", [
+      path.join(here, "../scripts/convert-d1-export.py"),
+      sqlPath,
+      "--output",
+      path.join(directory, "out.json"),
+    ], { encoding: "utf8" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /missing required tables: chats, messages/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("imports D1 records into PostgreSQL transactionally and idempotently", { skip: !databaseUrl }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
   const chatId = 9876543210456;
