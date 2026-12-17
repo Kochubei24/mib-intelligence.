@@ -1041,12 +1041,26 @@ ${String(options.replyContext.text).slice(0, 4000)}
           `Текущая реплика собеседника (${speakerName}): ${question}`,
         ].filter(Boolean).join("\n\n") },
       ];
-      const extractAnswer = result => typeof result === "string"
-        ? result
-        : result?.response
+      const extractAnswer = result => {
+        if (typeof result === "string") return result;
+        const direct = result?.response
+          ?? result?.output_text
           ?? result?.choices?.[0]?.message?.content
           ?? result?.result?.response
+          ?? result?.result?.output_text
           ?? result?.result?.choices?.[0]?.message?.content;
+        if (typeof direct === "string" && direct) return direct;
+        const output = result?.output ?? result?.result?.output;
+        if (Array.isArray(output)) {
+          const textParts = output.flatMap(item =>
+            item?.type === "message" && Array.isArray(item.content)
+              ? item.content.filter(part => part?.type === "output_text" && typeof part.text === "string").map(part => part.text)
+              : []
+          );
+          if (textParts.length) return textParts.join("\\n");
+        }
+        return null;
+      };
       const tools = shouldOfferWebSearch ? [{
         name: "search_public_web",
         description: "Search the public internet for information relevant to the user question. Use when up-to-date information or independent verification is needed.",
@@ -1061,15 +1075,42 @@ ${String(options.replyContext.text).slice(0, 4000)}
 
       let aiResult = await env.AI.run(AI_MODEL, {
         messages,
-        ...(tools ? { tools } : {}),
+        ...(tools ? { tools, tool_choice: options.forceWebSearch ? "required" : "auto" } : {}),
         max_tokens: 1800,
         temperature: 0.5,
       });
 
+      const responseOutput = aiResult?.output ?? aiResult?.result?.output ?? [];
+      const responseToolCalls = Array.isArray(responseOutput)
+        ? responseOutput.filter(item => item?.type === "function_call").map(item => ({
+            name: item.name,
+            arguments: item.arguments,
+            id: item.call_id,
+          }))
+        : [];
       const toolCalls = aiResult?.tool_calls ?? aiResult?.choices?.[0]?.message?.tool_calls ??
-        aiResult?.result?.tool_calls ?? aiResult?.result?.choices?.[0]?.message?.tool_calls ?? [];
-      const searchCall = Array.isArray(toolCalls) ? toolCalls.find(call =>
+        aiResult?.result?.tool_calls ?? aiResult?.result?.choices?.[0]?.message?.tool_calls ??
+        responseToolCalls;
+      let searchCall = Array.isArray(toolCalls) ? toolCalls.find(call =>
         call?.name === "search_public_web" || call?.function?.name === "search_public_web") : null;
+
+      // gpt-oss can occasionally serialize a tool call as JSON text instead of
+      // returning a structured tool_calls entry. Recover only our known tool.
+      if (!searchCall) {
+        const rawAnswer = extractAnswer(aiResult);
+        if (typeof rawAnswer === "string") {
+          try {
+            const leaked = JSON.parse(rawAnswer);
+            if (leaked?.name === "search_public_web") {
+              const { name, ...flatArguments } = leaked;
+              searchCall = {
+                name,
+                arguments: leaked.arguments ?? flatArguments,
+              };
+            }
+          } catch {}
+        }
+      }
 
       if (searchCall) {
         let args = searchCall.arguments ?? searchCall.function?.arguments ?? {};
