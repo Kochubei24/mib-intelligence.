@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  classifySourceHost,
+  hasValidSearchCitations,
+  selectTrustedSearchSources,
+} from "../src/source-quality.js";
+
+const NOW = Date.parse("2026-12-17T10:00:00.000Z");
+const recent = "2026-12-15T09:00:00.000Z";
+const text = "This article contains enough substantive page text to support a factual summary, including what happened, who announced it, and the relevant details.";
+
+function article(host, overrides = {}) {
+  return {
+    name: `A specific report from ${host}`,
+    url: `https://${host}/technology/ai/report-2026`,
+    datePublished: recent,
+    text,
+    ...overrides,
+  };
+}
+
+test("classifies recognizable primary and independent domains", () => {
+  assert.equal(classifySourceHost("blog.openai.com"), "primary");
+  assert.equal(classifySourceHost("www.reuters.com"), "independent");
+  assert.equal(classifySourceHost("unknown-example.test"), null);
+});
+
+test("selects a primary source and one independent source", () => {
+  const results = [
+    article("reuters.com"),
+    article("openai.com"),
+    article("bbc.com"),
+    article("unknown-example.test"),
+  ];
+  const selected = selectTrustedSearchSources(results, { nowMs: NOW });
+  assert.equal(selected.length, 2);
+  assert.equal(selected[0].sourceType, "primary");
+  assert.equal(selected[0].host, "openai.com");
+  assert.equal(selected[1].sourceType, "independent");
+  assert.equal(selected[1].host, "reuters.com");
+});
+
+test("rejects stale, undated, future, directory, and unsupported pages", () => {
+  const results = [
+    article("openai.com", { datePublished: "2026-10-01T00:00:00Z" }),
+    article("reuters.com", { datePublished: undefined, publishedDate: undefined }),
+    article("bbc.com", { datePublished: "2027-01-01T00:00:00Z" }),
+    article("nature.com", { url: "https://nature.com/topics/artificial-intelligence" }),
+    article("unknown-example.test"),
+  ];
+  assert.deepEqual(selectTrustedSearchSources(results, { nowMs: NOW }), []);
+});
+
+test("deduplicates domains and never pads a lone primary source", () => {
+  const results = [
+    article("openai.com"),
+    article("www.openai.com", { url: "https://www.openai.com/blog/another-report" }),
+    article("unknown-example.test"),
+  ];
+  const selected = selectTrustedSearchSources(results, { nowMs: NOW });
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].sourceType, "primary");
+});
+
+test("keeps at most two independent publishers when no primary source exists", () => {
+  const selected = selectTrustedSearchSources(
+    [article("reuters.com"), article("apnews.com"), article("bbc.com")],
+    { nowMs: NOW },
+  );
+  assert.equal(selected.length, 2);
+  assert.ok(selected.every(item => item.sourceType === "independent"));
+});
+
+test("requires citations and rejects references outside the supplied source set", () => {
+  assert.equal(hasValidSearchCitations("Подтверждено [1].", 1), true);
+  assert.equal(hasValidSearchCitations("Сопоставление [1] и [2].", 2), true);
+  assert.equal(hasValidSearchCitations("Ссылка [3].", 2), false);
+  assert.equal(hasValidSearchCitations("Утверждение без ссылки.", 2), false);
+  assert.equal(hasValidSearchCitations("[1]", 0), false);
+});
