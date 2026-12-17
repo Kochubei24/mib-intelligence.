@@ -1,65 +1,80 @@
-name: Deploy MIB Intelligence
+name: Deploy MIB Intelligence to Google Cloud Run
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
-# Do not let parallel pushes deploy an older Worker revision after a newer one.
+permissions:
+  contents: read
+  id-token: write
+
 concurrency:
-  group: mib-intelligence-production-deploy
+  group: mib-intelligence-cloud-run-deploy
   cancel-in-progress: true
+
+env:
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  GCP_REGION: ${{ vars.GCP_REGION }}
+  GCP_ARTIFACT_REPOSITORY: ${{ vars.GCP_ARTIFACT_REPOSITORY }}
+  GCP_CLOUD_RUN_SERVICE: ${{ vars.GCP_CLOUD_RUN_SERVICE }}
+  GCP_CLOUD_SQL_INSTANCE: ${{ vars.GCP_CLOUD_SQL_INSTANCE }}
+  GCP_DB_NAME: ${{ vars.GCP_DB_NAME }}
+  GCP_DB_USER: ${{ vars.GCP_DB_USER }}
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Run automated tests
-        run: npm test
+      - name: Install dependencies and run tests
+        run: npm install --ignore-scripts && npm test
 
-      - name: Deploy Worker and sync runtime secrets
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          postCommands: wrangler secret bulk .github/workflows/remove-legacy-groq-secret.json
-          secrets: |
-            TELEGRAM_BOT_TOKEN
-            WEBHOOK_SECRET
-            CREATOR_TELEGRAM_ID
-            LANGSEARCH_API_KEY
+      - name: Validate Google Cloud configuration
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
-          CREATOR_TELEGRAM_ID: ${{ secrets.CREATOR_TELEGRAM_ID }}
-          LANGSEARCH_API_KEY: ${{ secrets.LANGSEARCH_API_KEY }}
+          WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          DEPLOY_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          for value in GCP_PROJECT_ID GCP_REGION GCP_ARTIFACT_REPOSITORY GCP_CLOUD_RUN_SERVICE GCP_CLOUD_SQL_INSTANCE GCP_DB_NAME GCP_DB_USER WORKLOAD_IDENTITY_PROVIDER DEPLOY_SERVICE_ACCOUNT; do
+            if [ -z "${!value}" ]; then
+              echo "::error::Missing GitHub variable or secret: $value"
+              exit 1
+            fi
+          done
 
-      - name: Sync optional Gemini API key
-        if: ${{ env.GEMINI_API_KEY != '' }}
-        uses: cloudflare/wrangler-action@v4
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          secrets: |
-            GEMINI_API_KEY
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
-      - name: Sync optional Z.ai API key
-        if: ${{ env.ZAI_API_KEY != '' }}
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          secrets: |
-            ZAI_API_KEY
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Artifact Registry
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push Cloud Run image
         env:
-          ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
+          IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_ARTIFACT_REPOSITORY }}/mib-intelligence:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker build --tag "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Deploy Cloud Run service
+        run: |
+          set -euo pipefail
+          gcloud run deploy "$GCP_CLOUD_RUN_SERVICE" \
+            --project "$GCP_PROJECT_ID" \
+            --region "$GCP_REGION" \
+            --platform managed \
+            --image "$IMAGE" \
+            --port 8080 \
+            --allow-unauthenticated \
+            --add-cloudsql-instances "$GCP_CLOUD_SQL_INSTANCE" \
+            --set-env-vars "NODE_ENV=production,INSTANCE_CONNECTION_NAME=$GCP_CLOUD_SQL_INSTANCE,DB_NAME=$GCP_DB_NAME,DB_USER=$GCP_DB_USER,DB_POOL_MAX=5" \
+            --set-secrets "TELEGRAM_BOT_TOKEN=mib-telegram-bot-token:latest,WEBHOOK_SECRET=mib-webhook-secret:latest,CREATOR_TELEGRAM_ID=mib-creator-telegram-id:latest,LANGSEARCH_API_KEY=mib-langsearch-api-key:latest,ZAI_API_KEY=mib-zai-api-key:latest,GEMINI_API_KEY=mib-gemini-api-key:latest,DB_PASS=mib-postgres-password:latest"
