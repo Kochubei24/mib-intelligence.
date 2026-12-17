@@ -27,7 +27,7 @@ const CATEGORY_MATCHERS = Object.freeze({
     "i",
   ),
   games: new RegExp(
-    "(?:видеоигр|игров" + CYRILLIC_SUFFIX + "|игр(?:а|ы|е|у|ой|ам|ах)?|гейм|геймдев|gam(?:e|ing|edev)|gta(?:\\s*[-:]?\\s*\\d+)?|grand theft auto|rockstar(?: games)?|playstation|xbox|nintendo|steam|epic games|fortnite|minecraft|roblox|dlc|патч" + CYRILLIC_SUFFIX + "|релиз" + CYRILLIC_SUFFIX + " игр|game studio|game developer)",
+    "(?:видеоигр|игров" + CYRILLIC_SUFFIX + "|игр(?:а|ы|е|у|ой|ам|ах)?|гейм|геймдев|gam(?:e|ing|edev)|(?:gta|гта)(?:\\s*[-:]?\\s*\\d+)?|grand theft auto|rockstar(?: games)?|playstation|xbox|nintendo|steam|epic games|fortnite|minecraft|roblox|dlc|патч" + CYRILLIC_SUFFIX + "|релиз" + CYRILLIC_SUFFIX + " игр|game studio|game developer)",
     "i",
   ),
   technology: new RegExp(
@@ -47,6 +47,12 @@ export function resolveSearchCategories(question) {
 
 export function buildSearchQuery(question, categories = resolveSearchCategories(question)) {
   const value = String(question || "").trim();
+  const gtaRefundClaim = categories.length === 1 && categories[0] === "games" &&
+    /(?:gta|гта)\\s*[-:]?\\s*6/i.test(value) &&
+    /(?:возврат|возвраща|вернул|деньг|средств|refund|money back|reimburse|chargeback)/i.test(value);
+  if (gtaRefundClaim) {
+    return "GTA 6 refunds players requesting money back refund reports mass refunds PlayStation Xbox";
+  }
   const broadGamingNews = categories.length === 1 && categories[0] === "games" &&
     /(?:последн[а-яё]*\s+новост[а-яё]*|новост[а-яё]*\s+(?:об?|в)\s*(?:игр|игров|видеоигр)|игров[а-яё]*\s+индустр[а-яё]*|video game industry news|latest gaming news)/i.test(value);
   if (broadGamingNews) {
