@@ -27,7 +27,7 @@ const CATEGORY_MATCHERS = Object.freeze({
     "i",
   ),
   games: new RegExp(
-    "(?:видеоигр|игров" + CYRILLIC_SUFFIX + "|игр(?:а|ы|е|у|ой|ам|ах)?|гейм|геймдев|gam(?:e|ing|edev)|gta(?:\s*[-:]?\s*\\d+)?|grand theft auto|rockstar(?: games)?|playstation|xbox|nintendo|steam|epic games|fortnite|minecraft|roblox|dlc|патч" + CYRILLIC_SUFFIX + "|релиз" + CYRILLIC_SUFFIX + " игр|game studio|game developer)",
+    "(?:видеоигр|игров" + CYRILLIC_SUFFIX + "|игр(?:а|ы|е|у|ой|ам|ах)?|гейм|геймдев|gam(?:e|ing|edev)|gta(?:\\s*[-:]?\\s*\\d+)?|grand theft auto|rockstar(?: games)?|playstation|xbox|nintendo|steam|epic games|fortnite|minecraft|roblox|dlc|патч" + CYRILLIC_SUFFIX + "|релиз" + CYRILLIC_SUFFIX + " игр|game studio|game developer)",
     "i",
   ),
   technology: new RegExp(
