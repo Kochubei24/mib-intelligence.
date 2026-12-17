@@ -55,10 +55,6 @@ export function resolveSkillIntent(question) {
   return "conversation";
 }
 
-export function isWebSearchRequest(question) {
-  return resolveSkillIntent(question) === "web_search";
-}
-
 export function getSkillDefinition(skillId) {
   const skill = SKILLS.find(item => item.id === skillId) || SKILLS[SKILLS.length - 1];
   return {
