@@ -47,9 +47,12 @@ Create the application database and user:
 
 ```bash
 gcloud sql databases create mib_intelligence --instance="YOUR_CLOUD_SQL_INSTANCE"
+read -rsp "Set a strong PostgreSQL password: " DB_PASS
+printf '\n'
 gcloud sql users create mib_app \
   --instance="YOUR_CLOUD_SQL_INSTANCE" \
-  --password="SET_A_STRONG_UNIQUE_PASSWORD"
+  --password="$DB_PASS"
+unset DB_PASS
 ```
 
 Use the instance connection name in the form `PROJECT_ID:REGION:INSTANCE_NAME`. Do not commit the database password or paste it into chat.
@@ -77,9 +80,19 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:$RUNTIME_SA" \
   --role="roles/cloudsql.client"
 
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:$RUNTIME_SA" \
-  --role="roles/secretmanager.secretAccessor"
+# Grant access only to the seven secrets used by this service.
+for secret in \
+  mib-telegram-bot-token \
+  mib-webhook-secret \
+  mib-creator-telegram-id \
+  mib-langsearch-api-key \
+  mib-zai-api-key \
+  mib-gemini-api-key \
+  mib-postgres-password; do
+  gcloud secrets add-iam-policy-binding "$secret" \
+    --member="serviceAccount:$RUNTIME_SA" \
+    --role="roles/secretmanager.secretAccessor"
+done
 ```
 
 Grant the deployment identity permission to deploy and push images:
