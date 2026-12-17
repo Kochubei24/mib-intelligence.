@@ -18,6 +18,9 @@ jobs:
           test -n "$TELEGRAM_BOT_TOKEN"
           test -n "$WEBHOOK_SECRET"
           test -n "$CLOUD_RUN_SERVICE_URL"
+          health="$(curl --silent --show-error --fail "${CLOUD_RUN_SERVICE_URL%/}/")"
+          echo "$health"
+          echo "$health" | grep -q '"status":"running"'
           response="$(curl --silent --show-error --fail-with-body \
             --request POST \
             --data-urlencode "url=${CLOUD_RUN_SERVICE_URL%/}/webhook" \
