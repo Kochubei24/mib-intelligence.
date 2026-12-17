@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyWorkersAIFailure, extractModelText, formatWorkersAIFailure, getWorkersAIErrorCode, runChatModel } from "../src/ai-runtime.js";
+import { classifyWorkersAIFailure, extractModelText, formatWorkersAIFailure, getWorkersAIErrorCode, groqTpmRetryDelayMs, runChatModel } from "../src/ai-runtime.js";
 
 test("normalizes supported model response shapes", () => {
   assert.equal(extractModelText("hello"), "hello");
@@ -248,6 +248,13 @@ test("retries Groq TPM throttling once after the provider retry hint", async () 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("accepts realistic Groq TPM retry windows up to 60 seconds", () => {
+  assert.equal(groqTpmRetryDelayMs("Please try again in 24.0675s."), 24318);
+  assert.equal(groqTpmRetryDelayMs("Please try again in 45.8025s."), 46053);
+  assert.equal(groqTpmRetryDelayMs("Please try again in 61s."), null);
+  assert.equal(groqTpmRetryDelayMs("Rate limit reached for requests per minute (RPM)."), null);
 });
 
 test("does not retry Groq request-per-minute limits without a TPM retry hint", async () => {
