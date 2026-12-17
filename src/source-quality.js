@@ -42,7 +42,7 @@ export function classifySourceHost(value) {
   return null;
 }
 
-function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs) {
+function parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options = {}) {
   const rawUrl = String(item?.url || "").trim();
   let url;
   try {
@@ -149,7 +149,7 @@ export function selectTrustedSearchSources(results, options = {}) {
   const candidates = [];
 
   for (const item of rows.slice(0, 20)) {
-    const candidate = parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs);
+    const candidate = parseRecentArticle(item, nowMs, maxAgeMs, maxFutureMs, options);
     if (!candidate || seenHosts.has(candidate.host)) continue;
     seenHosts.add(candidate.host);
     candidates.push(candidate);
