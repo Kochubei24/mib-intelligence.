@@ -1,6 +1,38 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { toPostgresSql } from "../src/postgres-db.js";
+import { createPostgresDatabase, initializePostgresDatabase, toPostgresSql } from "../src/postgres-db.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+
+test("PostgreSQL adapter initializes the MIB schema and preserves D1 query semantics", { skip: !databaseUrl }, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  try {
+    await initializePostgresDatabase(db);
+
+    const insert = await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET title = excluded.title",
+    ).bind(9876543210123, "private", "Adapter test").run();
+    assert.equal(insert.meta.changes, 1);
+
+    const row = await db.prepare("SELECT chat_id, chat_type, title FROM chats WHERE chat_id = ?")
+      .bind(9876543210123).first();
+    assert.equal(row.chat_id, "9876543210123");
+    assert.equal(row.chat_type, "private");
+    assert.equal(row.title, "Adapter test");
+
+    const ignored = await db.prepare("INSERT OR IGNORE INTO langsearch_control (id) VALUES (1)").run();
+    assert.equal(ignored.meta.changes, 1);
+    const ignoredAgain = await db.prepare("INSERT OR IGNORE INTO langsearch_control (id) VALUES (1)").run();
+    assert.equal(ignoredAgain.meta.changes, 0);
+
+    const rows = await db.prepare("SELECT chat_id FROM chats WHERE chat_id = ?").bind(9876543210123).all();
+    assert.equal(rows.results.length, 1);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(9876543210123).run();
+    await db.prepare("DELETE FROM langsearch_control WHERE id = 1").run();
+    await db.close();
+  }
+});
 
 test("translates D1 positional placeholders to PostgreSQL parameters", () => {
   assert.equal(
@@ -18,7 +50,7 @@ test("translates SQLite INSERT OR IGNORE to PostgreSQL conflict handling", () =>
 
 test("translates SQLite UTC timestamp defaults to PostgreSQL expressions", () => {
   const sql = toPostgresSql("CREATE TABLE example (created_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')))");
-  assert.match(sql, /to_char\(clock_timestamp\(\) AT TIME ZONE 'UTC'/);
+  assert.match(sql, /to_char\\(clock_timestamp\\(\\) AT TIME ZONE 'UTC'/);
   assert.doesNotMatch(sql, /strftime/);
 });
 
