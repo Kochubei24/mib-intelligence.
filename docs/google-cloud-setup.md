@@ -80,7 +80,7 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:$RUNTIME_SA" \
   --role="roles/cloudsql.client"
 
-# Grant access only to the seven secrets used by this service.
+# Grant runtime access only to the seven secrets used by this service.
 for secret in \
   mib-telegram-bot-token \
   mib-webhook-secret \
@@ -92,6 +92,20 @@ for secret in \
   gcloud secrets add-iam-policy-binding "$secret" \
     --member="serviceAccount:$RUNTIME_SA" \
     --role="roles/secretmanager.secretAccessor"
+done
+
+# Allow GitHub's deploy identity to add versions to the six app secrets.
+# The database password is added once manually and is not synced from GitHub.
+for secret in \
+  mib-telegram-bot-token \
+  mib-webhook-secret \
+  mib-creator-telegram-id \
+  mib-langsearch-api-key \
+  mib-zai-api-key \
+  mib-gemini-api-key; do
+  gcloud secrets add-iam-policy-binding "$secret" \
+    --member="serviceAccount:$DEPLOY_SA" \
+    --role="roles/secretmanager.secretVersionAdder"
 done
 ```
 
@@ -159,14 +173,31 @@ Create these Secret Manager secrets and add their values. Use the same values cu
 - `mib-gemini-api-key`
 - `mib-postgres-password`
 
-For each secret, create the secret resource once, then add its value as a version:
+Create the seven secret resources once:
 
 ```bash
-gcloud secrets create SECRET_NAME --replication-policy=automatic
-printf %s "$SECRET_VALUE" | gcloud secrets versions add SECRET_NAME --data-file=-
+for secret in \
+  mib-telegram-bot-token \
+  mib-webhook-secret \
+  mib-creator-telegram-id \
+  mib-langsearch-api-key \
+  mib-zai-api-key \
+  mib-gemini-api-key \
+  mib-postgres-password; do
+  gcloud secrets create "$secret" --replication-policy=automatic
+done
 ```
 
-Repeat for each name above. Keep values in your local shell/session and out of source control, issue comments, and chat messages.
+The Cloud Run deploy workflow automatically copies the six existing application credentials from GitHub Actions secrets into new Secret Manager versions. You do not need to retrieve or re-enter those values. Add the PostgreSQL password as the initial version of `mib-postgres-password` locally:
+
+```bash
+read -rsp "PostgreSQL password: " DB_PASS
+printf '\\n'
+printf %s "$DB_PASS" | gcloud secrets versions add mib-postgres-password --data-file=-
+unset DB_PASS
+```
+
+Keep secret values out of source control, issue comments, and chat messages.
 
 ## 7. Add GitHub repository variables and secrets
 
