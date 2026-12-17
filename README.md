@@ -75,7 +75,7 @@ The deploy workflow also expects the application credentials to exist in Google 
 
 The deployment service account needs `roles/run.admin`, `roles/artifactregistry.writer`, and `roles/iam.serviceAccountUser` on the runtime service account. The runtime service account needs `roles/cloudsql.client` and `roles/secretmanager.secretAccessor`. Use Workload Identity Federation for GitHub Actions rather than a long-lived service-account key.
 
-The **Connect Telegram webhook to Cloud Run** workflow is separate and manual. Run it only after the Cloud Run service is deployed and the `CLOUD_RUN_SERVICE_URL` repository variable points to the new service.
+The **Pause Telegram webhook for Cloud Run cutover** workflow temporarily stops webhook delivery without discarding Telegram's queued updates. Use it only after Cloud Run is deployed, healthy, and its database has been seeded. After pausing, wait for any in-flight processing to finish, perform one final D1 export and PostgreSQL import, and then run **Connect Telegram webhook to Cloud Run**. That workflow checks the Cloud Run health endpoint before changing Telegram's webhook. Pending Telegram updates are preserved because the pause explicitly uses `drop_pending_updates=false`.
 
 ## Data migration status
 
@@ -90,7 +90,7 @@ The PostgreSQL schema, integration-tested adapter, and one-time data migration u
 4. In another terminal, import the data into the already-created PostgreSQL database:
    `DB_HOST=127.0.0.1 DB_PORT=5432 DB_NAME=YOUR_DB DB_USER=YOUR_USER DB_PASS=YOUR_PASSWORD node scripts/import-postgres-data.js d1-data.json`
 
-The JSON and SQL exports contain private chat history and are ignored by Git. Keep them local and delete them after validating the import. The importer is transactional and safe to re-run; it upserts the persistent application tables. Compare source and destination row counts before switching the Telegram webhook. The existing production bot should remain active until migration and Cloud Run smoke tests are complete.
+The JSON and SQL exports contain private chat history and are ignored by Git. Keep them local and delete them after validating the import. The importer is transactional and safe to re-run; it upserts the persistent application tables. Compare source and destination row counts before switching the Telegram webhook. The existing Cloudflare-hosted bot remains the live endpoint only until the cutover. To avoid losing messages between the initial export and webhook switch, perform a final export/import while Telegram webhook delivery is paused. The pause workflow preserves pending updates; do not leave the bot paused longer than necessary.
 
 ## Telegram setup
 
