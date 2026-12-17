@@ -7,6 +7,8 @@ test("routes the main intent families to distinct skills", () => {
   assert.equal(resolveSkillIntent("Миб, сделай обзор обсуждения"), "community_summary");
   assert.equal(resolveSkillIntent("Миб, к чему мы пришли насчёт дирижаблей?"), "community_history");
   assert.equal(resolveSkillIntent("Миб, поищи последние новости об ИИ"), "web_search");
+  assert.equal(resolveSkillIntent("Миб, а правда, что люди массово возвращают деньги за GTA 6?"), "web_search");
+  assert.equal(resolveSkillIntent("Миб, действительно ли это произошло?"), "web_search");
   assert.equal(resolveSkillIntent("Миб, как настроение?"), "conversation");
 });
 
