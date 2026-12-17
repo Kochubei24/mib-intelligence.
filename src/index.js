@@ -1227,7 +1227,7 @@ function helpText() {
 function formatWebSearchAnswer(answer, sources) {
   const raw = String(answer || "").trim();
   const body = escapeHtml(raw);
-  const cited = new Set([...raw.matchAll(/\\[(\\d{1,2})\\]/g)].map(match => Number(match[1])).filter(n => n >= 1 && n <= 5));
+  const cited = new Set([...raw.matchAll(/\[(\d{1,2})\]/g)].map(match => Number(match[1])).filter(n => n >= 1 && n <= 5));
   const links = (Array.isArray(sources) ? sources : []).slice(0, 5).flatMap((source, index) => {
     const number = index + 1;
     if (!cited.has(number)) return [];
