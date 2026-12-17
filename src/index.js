@@ -33,7 +33,7 @@ export default {
     }
 
     if (!env.DB || !env.TELEGRAM_BOT_TOKEN || !env.WEBHOOK_SECRET) {
-      return json({ ok: false, error: "Worker is not fully configured" }, 500);
+      return json({ ok: false, error: "Application is not fully configured" }, 500);
     }
 
     const suppliedSecret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
