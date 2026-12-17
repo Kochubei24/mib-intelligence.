@@ -64,8 +64,10 @@ function getRequiredQueryConcepts(question) {
   if (/(?:возврат\w*.{0,50}(?:денег|средств)|возвраща\w*.{0,50}(?:деньг|средств)|refund\w*|reimburse\w*|chargeback\w*)/i.test(value)) {
     concepts.push([
       "refund", "refunded", "refunding", "refunds", "reimburse", "reimbursement",
-      "chargeback", "chargebacks", "returning money", "возврат денег",
-      "возврат средств", "возвращают деньги", "возвращают средства",
+      "chargeback", "chargebacks", "returning money", "money back", "money-back",
+      "refund request", "refund requests", "returned the game", "return requests",
+      "возврат денег", "возврат средств", "возвращают деньги", "возвращают средства",
+      "вернули деньги", "запросили возврат", "требуют возврат", "возврат стоимости",
     ]);
   }
   return concepts;
@@ -267,7 +269,7 @@ export function diagnoseSearchResults(results, options = {}) {
     }
     const { publishedAt, dateBasis } = extractPublicationDate(item, text);
     if (Number.isFinite(publishedAt)) {
-      if (parsed >= nowMs - maxAgeMs && parsed <= nowMs + 24 * 60 * 60 * 1000) {
+      if (publishedAt >= nowMs - maxAgeMs && publishedAt <= nowMs + 24 * 60 * 60 * 1000) {
         if (dateBasis === "page_text") report.recentByPageText++;
         else report.recentByMetadata++;
       } else {
