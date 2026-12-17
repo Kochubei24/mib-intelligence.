@@ -9,13 +9,13 @@ Telegram community assistant built with Cloudflare Workers, Workers AI, Gemini A
 - Private protection of internal instructions and implementation details.
 - Model-directed public web search when current or verifiable information is needed.
 - Chat-scoped message history, activity statistics and discussion summaries.
-- Resilient AI inference: Cloudflare Workers AI primary, Gemini API secondary.
+- Resilient AI inference: Gemini Flash primary, Cloudflare Workers AI fallback (120B, then 20B for transient failures).
 
 ## Repository files
 
 - `schema.sql` — D1 schema for chat history and access control.
 - `src/index.js` — Cloudflare Worker webhook and Telegram bot logic.
-- `src/ai-runtime.js` — Workers AI request handling and response normalization.
+- `src/ai-runtime.js` — Gemini-first inference, Cloudflare fallback routing and response normalization.
 - `src/identity.js` — creator identity verification.
 - `src/intelligence-core.js` — shared reasoning and evidence principles.
 - `src/skills.js` — limited deterministic handlers for community statistics and summaries.
@@ -26,7 +26,7 @@ Telegram community assistant built with Cloudflare Workers, Workers AI, Gemini A
 
 1. Create a D1 database and apply `schema.sql`.
 2. Set the database ID in `wrangler.toml`.
-3. Configure Worker secrets: `TELEGRAM_BOT_TOKEN`, `WEBHOOK_SECRET`, `CREATOR_TELEGRAM_ID`, and `LANGSEARCH_API_KEY`. Optional fallback secret: `GEMINI_API_KEY`.
+3. Configure Worker secrets: `TELEGRAM_BOT_TOKEN`, `WEBHOOK_SECRET`, `CREATOR_TELEGRAM_ID`, and `LANGSEARCH_API_KEY`. Primary model secret: `GEMINI_API_KEY`.
 4. Ensure the Worker has a D1 binding named `DB` and a Workers AI binding named `AI`.
 5. Deploy the Worker.
 

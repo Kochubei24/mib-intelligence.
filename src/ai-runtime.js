@@ -159,24 +159,50 @@ function normalizeExternalToolHistory(input) {
   return normalized;
 }
 
-async function runExternalFallbacks(env, input, stage, originalError) {
-  const externalInput = normalizeExternalToolHistory(input);
-  let geminiError = null;
-  if (env?.GEMINI_API_KEY) {
-    try {
-      return await runGeminiModel(env, externalInput, stage);
-    } catch (error) {
-      geminiError = error;
-      console.error("[MIB AI] Gemini fallback failed", JSON.stringify({ stage, model: GEMINI_MODEL, failure: classifyWorkersAIFailure(error), ...safeErrorDetails(error) }));
-    }
+async function runCloudflareFallbacks(env, input, stage, geminiError = null) {
+  if (!env?.AI || typeof env.AI.run !== "function") {
+    if (geminiError) throw geminiError;
+    throw new Error("Workers AI binding is unavailable");
   }
 
-  if (geminiError) throw geminiError;
-  throw originalError;
+  try {
+    const result = await env.AI.run(PRIMARY_MODEL, input);
+    console.warn("[MIB AI] Cloudflare primary fallback used", JSON.stringify({
+      stage, model: PRIMARY_MODEL, reason: geminiError ? classifyWorkersAIFailure(geminiError) : "gemini_unavailable",
+    }));
+    return result;
+  } catch (primaryError) {
+    const primaryKind = classifyWorkersAIFailure(primaryError);
+    console.error("[MIB AI] Cloudflare fallback failed", JSON.stringify({
+      stage, model: PRIMARY_MODEL, failure: primaryKind, ...safeErrorDetails(primaryError),
+    }));
+
+    if (!shouldFallback(primaryError)) {
+      if (geminiError) primaryError.geminiError = safeErrorDetails(geminiError);
+      throw primaryError;
+    }
+
+    try {
+      const result = await env.AI.run(FALLBACK_MODEL, input);
+      console.warn("[MIB AI] smaller Cloudflare fallback used", JSON.stringify({
+        stage, primaryModel: PRIMARY_MODEL, fallbackModel: FALLBACK_MODEL, primaryFailure: primaryKind,
+      }));
+      return result;
+    } catch (fallbackError) {
+      console.error("[MIB AI] smaller Cloudflare fallback failed", JSON.stringify({
+        stage, model: FALLBACK_MODEL, failure: classifyWorkersAIFailure(fallbackError), ...safeErrorDetails(fallbackError),
+      }));
+      if (geminiError) fallbackError.geminiError = safeErrorDetails(geminiError);
+      throw fallbackError;
+    }
+  }
 }
 
 export async function runChatModel(env, input, options = {}) {
   const stage = String(options.stage || "chat");
+
+  // The protected outgoing-review stage deliberately stays on Cloudflare and
+  // never sends candidate text to an external provider.
   if (options.allowFallback === false) {
     if (!env?.AI || typeof env.AI.run !== "function") {
       throw new Error("Workers AI binding is unavailable; external fallback is disabled");
@@ -184,32 +210,21 @@ export async function runChatModel(env, input, options = {}) {
     return env.AI.run(PRIMARY_MODEL, input);
   }
 
-  if (!env?.AI || typeof env.AI.run !== "function") {
-    return runExternalFallbacks(env, input, stage, new Error("Workers AI binding is unavailable"));
+  if (env?.GEMINI_API_KEY) {
+    try {
+      // Gemini is the normal route. Completed tool exchanges are flattened
+      // for the follow-up call, while first-pass function calling is preserved.
+      return await runGeminiModel(env, normalizeExternalToolHistory(input), stage);
+    } catch (geminiError) {
+      console.error("[MIB AI] primary Gemini inference failed", JSON.stringify({
+        stage, model: GEMINI_MODEL, failure: classifyWorkersAIFailure(geminiError), ...safeErrorDetails(geminiError),
+      }));
+      return runCloudflareFallbacks(env, input, stage, geminiError);
+    }
   }
 
-  try {
-    return await env.AI.run(PRIMARY_MODEL, input);
-  } catch (primaryError) {
-    const primaryKind = classifyWorkersAIFailure(primaryError);
-    console.error("[MIB AI] primary inference failed", JSON.stringify({ stage, model: PRIMARY_MODEL, failure: primaryKind, ...safeErrorDetails(primaryError) }));
-
-    if (primaryKind === "daily_quota" || primaryKind === "model_unavailable" || getWorkersAIErrorCode(primaryError) === 5006) {
-      return runExternalFallbacks(env, input, stage, primaryError);
-    }
-
-    if (shouldFallback(primaryError)) {
-      try {
-        const result = await env.AI.run(FALLBACK_MODEL, input);
-        console.warn("[MIB AI] fallback model used", JSON.stringify({ stage, primaryModel: PRIMARY_MODEL, fallbackModel: FALLBACK_MODEL, primaryFailure: primaryKind }));
-        return result;
-      } catch (fallbackError) {
-        console.error("[MIB AI] fallback inference failed", JSON.stringify({ stage, model: FALLBACK_MODEL, failure: classifyWorkersAIFailure(fallbackError), ...safeErrorDetails(fallbackError) }));
-        return runExternalFallbacks(env, input, stage, fallbackError);
-      }
-    }
-    throw primaryError;
-  }
+  console.warn("[MIB AI] Gemini key unavailable; using Cloudflare", JSON.stringify({ stage }));
+  return runCloudflareFallbacks(env, input, stage);
 }
 
 export function extractModelText(result) {
@@ -243,14 +258,14 @@ export function formatWorkersAIFailure(error, options = {}) {
     paid_plan_required: "Провайдер отклонил запрос из-за ограничений тарифного плана.",
     model_unavailable: "Основная модель сейчас недоступна, а резервная не смогла принять запрос.",
     bad_request: "Основная модель отклонила формат запроса. Проверяю резервный сервис.",
-    rate_limited: "Резервный сервис временно ограничил частоту запросов. Попробуй немного позже.",
-    provider_auth: "Резервный сервис отклонил авторизацию. Нужна проверка его подключения.",
+    rate_limited: "Основная модель временно ограничила частоту запросов. Проверяю резервный сервис.",
+    provider_auth: "Основная модель отклонила авторизацию. Проверяю резервный сервис.",
     provider_error: "Сервис нейросети временно вернул ошибку.",
     unknown: "Не удалось получить ответ от нейросети. Попробуй ещё раз немного позже.",
   };
   const isExternalProvider = error?.provider === "gemini";
   const message = kind === "bad_request" && isExternalProvider
-    ? "Резервный сервис отклонил формат запроса."
+    ? "Основная модель Gemini отклонила формат запроса."
     : (messages[kind] || messages.unknown);
   return message + suffix;
 }

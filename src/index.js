@@ -48,7 +48,9 @@ export default {
       return json({ ok: false, error: "Invalid JSON" }, 400);
     }
 
+    const messageReceivedAt = Date.now();
     let processingLockToken = null;
+    let typingInterval = null;
     try {
       const message = update.message || update.edited_message;
       if (message?.chat && message.from) {
@@ -161,6 +163,14 @@ export default {
           if (!processingLockToken) {
             return json({ ok: true, ignored: "mib_busy" });
           }
+          await sendChatAction(env, message.chat.id, "typing").catch(error =>
+            console.warn("Could not send Telegram typing status:", error)
+          );
+          typingInterval = setInterval(() => {
+            sendChatAction(env, message.chat.id, "typing").catch(error =>
+              console.warn("Could not refresh Telegram typing status:", error)
+            );
+          }, 4000);
         }
 
         await storeMessage(env.DB, message, Boolean(update.edited_message));
@@ -175,33 +185,33 @@ export default {
             await sendMessage(env, message.chat.id, period.error, message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "статистика", { skillId: "community_stats", period, chatAuthorized: true });
-            await sendMessage(env, message.chat.id, report, message.message_id);
+            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
           }
         } else if (command && command.name === "summary") {
           const period = parsePeriod(command.args, 6);
           if (period.error) {
             await sendMessage(env, message.chat.id, period.error, message.message_id);
-          } else if (!env.AI) {
+          } else if (!env.GEMINI_API_KEY && !env.AI) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { skillId: "community_summary", period, chatAuthorized: true });
-            await sendMessage(env, message.chat.id, report, message.message_id);
+            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
           }
         } else if (command && command.name === "ask") {
           const question = command.args;
           if (!question) {
             await sendMessage(env, message.chat.id, "Напиши вопрос после команды. Например: /ask Что обсуждали за сутки?", message.message_id);
-          } else if (!env.AI) {
+          } else if (!env.GEMINI_API_KEY && !env.AI) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, { skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env) });
-            await sendMessage(env, message.chat.id, report, message.message_id);
+            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
           }
         } else if (command && command.name === "search") {
           const question = command.args;
           if (!question) {
             await sendMessage(env, message.chat.id, "Формат: /search запрос. Например: /search последние новости о космическом телескопе.", message.message_id);
-          } else if (!env.AI) {
+          } else if (!env.GEMINI_API_KEY && !env.AI) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
@@ -211,11 +221,11 @@ export default {
               speakerName: getDisplayName(message.from),
               isCreator: isCreator(message, env),
             });
-            await sendMessage(env, message.chat.id, report, message.message_id);
+            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
           }
         } else if (!command) {
           const question = addressedQuestion;
-          if (question && env.AI) {
+          if (question && (env.GEMINI_API_KEY || env.AI)) {
             const intent = resolveSkillIntent(question);
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
               skillId: intent,
@@ -227,7 +237,7 @@ export default {
                 text: message.reply_to_message.text ?? message.reply_to_message.caption ?? "",
               } : null,
             });
-            await sendMessage(env, message.chat.id, report, message.message_id);
+            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
           }
         }
       }
@@ -237,6 +247,7 @@ export default {
       console.error("Webhook processing failed:", error);
       return json({ ok: false, error: "Update processing failed" }, 500);
     } finally {
+      if (typingInterval !== null) clearInterval(typingInterval);
       if (processingLockToken) {
         try {
           await releaseProcessingLock(env.DB, processingLockToken);
@@ -1292,6 +1303,28 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"]/g, (char) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
   })[char]);
+}
+
+
+const HUMAN_RESPONSE_DELAY_MS = 7000;
+
+async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt) {
+  const remaining = HUMAN_RESPONSE_DELAY_MS - (Date.now() - receivedAt);
+  if (remaining > 0) {
+    await new Promise(resolve => setTimeout(resolve, remaining));
+  }
+  await sendMessage(env, chatId, text, replyToMessageId);
+}
+
+async function sendChatAction(env, chatId, action) {
+  const response = await fetch(`${TELEGRAM_API}/bot${env.TELEGRAM_BOT_TOKEN}/sendChatAction`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, action }),
+  });
+  if (!response.ok) {
+    throw new Error(`Telegram sendChatAction failed: ${response.status}`);
+  }
 }
 
 async function sendMessage(env, chatId, text, replyToMessageId) {
