@@ -193,7 +193,7 @@ The Cloud Run deploy workflow automatically copies the six existing application 
 
 ```bash
 read -rsp "PostgreSQL password: " DB_PASS
-printf '\\n'
+printf '\n'
 printf %s "$DB_PASS" | gcloud secrets versions add mib-postgres-password --data-file=-
 unset DB_PASS
 ```
