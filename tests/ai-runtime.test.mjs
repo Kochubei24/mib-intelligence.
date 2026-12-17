@@ -111,7 +111,7 @@ test("uses Gemini after Cloudflare daily quota is exhausted and preserves OpenAI
   }
 });
 
-test("uses Gemini after both Cloudflare models fail transiently", async () => {
+test("uses Gemini as the primary model without calling Cloudflare", async () => {
   const originalFetch = globalThis.fetch;
   const models = [];
   globalThis.fetch = async () => new Response(JSON.stringify({
@@ -124,14 +124,14 @@ test("uses Gemini after both Cloudflare models fail transiently", async () => {
     };
     const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
     assert.equal(result.choices[0].message.content, "Recovered by Gemini");
-    assert.deepEqual(models, ["@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b"]);
+    assert.deepEqual(models, []);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
 
-test("routes Cloudflare model errors 8000 and 5006 directly to Gemini", async () => {
+test("uses Gemini first and preserves tool definitions on the initial request", async () => {
   const originalFetch = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url, init) => {
@@ -144,7 +144,7 @@ test("routes Cloudflare model errors 8000 and 5006 directly to Gemini", async ()
     for (const [code, message] of [[8000, "model unavailable"], [5006, "invalid request format"]]) {
       const env = {
         GEMINI_API_KEY: "test-gemini-key",
-        AI: { run: async () => { throw Object.assign(new Error(`AiError: ${code}: ${message}`), { code }); } },
+        AI: { run: async () => { throw new Error("Cloudflare must not be called when Gemini succeeds"); } },
       };
       const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
       assert.equal(result.choices[0].message.content, "Recovered by Gemini");
@@ -199,7 +199,7 @@ test("reports redacted Gemini provider diagnostics", async () => {
   try {
     const env = {
       GEMINI_API_KEY: "test-secret",
-      AI: { run: async () => { throw new Error("AiError: 4006: daily free allocation used"); } },
+      AI: undefined,
     };
     let failure;
     try { await runChatModel(env, {}); } catch (error) { failure = error; }
