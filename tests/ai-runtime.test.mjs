@@ -61,7 +61,7 @@ test("falls back for transient provider errors but not plan restrictions", async
     const calls = [];
     const env = { AI: { run: async model => { calls.push(model); if (model.endsWith("120b")) throw error; return { response: "recovered" }; } } };
     assert.equal((await runChatModel(env, {})).response, "recovered");
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
   }
   const calls = [];
   const env = { AI: { run: async model => { calls.push(model); throw new Error("Model requires Workers Paid plan (5035)"); } } };
@@ -125,6 +125,32 @@ test("uses Gemini after both Cloudflare models fail transiently", async () => {
     const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
     assert.equal(result.choices[0].message.content, "Recovered by Gemini");
     assert.deepEqual(models, ["@cf/openai/gpt-oss-120b", "@cf/openai/gpt-oss-20b"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("routes Cloudflare model errors 8000 and 5006 directly to Gemini", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "Recovered by Gemini" } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    for (const [code, message] of [[8000, "model unavailable"], [5006, "invalid request format"]]) {
+      const env = {
+        GEMINI_API_KEY: "test-gemini-key",
+        AI: { run: async () => { throw Object.assign(new Error(`AiError: ${code}: ${message}`), { code }); } },
+      };
+      const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
+      assert.equal(result.choices[0].message.content, "Recovered by Gemini");
+    }
+    assert.equal(requests.length, 2);
+    assert.ok(requests.every(request => request.url === "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -198,11 +224,6 @@ test("flattens completed tool history before the Gemini fallback", async () => {
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     calls.push({ url: String(url), body });
-    if (String(url).includes("generativelanguage.googleapis.com")) {
-      return new Response(JSON.stringify({ error: { message: "Gemini unavailable" } }), {
-        status: 503, headers: { "content-type": "application/json" },
-      });
-    }
     return new Response(JSON.stringify({
       choices: [{ message: { role: "assistant", content: "There are the search results." } }],
     }), { status: 200, headers: { "content-type": "application/json" } });
@@ -236,7 +257,6 @@ test("flattens completed tool history before the Gemini fallback", async () => {
       assert.match(call.body.messages.at(-1).content, /Search result: hero level cap/);
       assert.match(call.body.messages.at(-1).content, /Не пытайся повторно вызывать инструменты/);
     }
-    assert.match(calls[0].url, /generativelanguage/);
     assert.match(calls[0].url, /generativelanguage/);
   } finally {
     globalThis.fetch = originalFetch;
