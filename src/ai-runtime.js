@@ -68,6 +68,7 @@ function safeErrorDetails(error) {
     status: Number(error?.status ?? error?.statusCode) || null,
     message: safeProviderMessage(error?.message || error),
     ...(error?.networkDetails ? { networkDetails: error.networkDetails } : {}),
+    ...(Number.isFinite(Number(error?.requestDurationMs)) ? { requestDurationMs: Number(error.requestDurationMs) } : {}),
     ...(providerDiagnostics(error) || {}),
   };
 }
@@ -267,7 +268,7 @@ export function formatWorkersAIFailure(error, options = {}) {
         ? ", сеть: " + safeProviderMessage(geminiError.networkDetails.causeName) +
           ", " + Number(geminiError.networkDetails.durationMs || 0) + " мс" +
           (geminiError.networkDetails.causeMessage ? ", причина: " + safeProviderMessage(geminiError.networkDetails.causeMessage) : "")
-        : (Number(geminiError.requestDurationMs) ? ", длительность запроса: " + Number(geminiError.requestDurationMs) + " мс" : ""))
+        : (Number.isFinite(Number(geminiError.requestDurationMs)) ? ", длительность запроса: " + Number(geminiError.requestDurationMs) + " мс" : ""))
     : "";
   const suffix = options.isCreator
     ? " (диагностика: " + kind + (error?.provider ? ", провайдер " + error.provider : "") +
@@ -277,7 +278,7 @@ export function formatWorkersAIFailure(error, options = {}) {
       (numericCode !== null ? ", код " + numericCode : "") +
       (error?.provider === "gemini" ? ", сообщение: " + safeProviderMessage(error.message) : "") +
       geminiDiagnostic +
-      (!geminiError && Number(error?.requestDurationMs) ? ", длительность запроса: " + Number(error.requestDurationMs) + " мс" : "") + ")."
+      (!geminiError && Number.isFinite(Number(error?.requestDurationMs)) ? ", длительность запроса: " + Number(error.requestDurationMs) + " мс" : "") + ")."
     : "";
   const messages = {
     daily_quota: "Сегодня исчерпан бесплатный лимит нейросети. Я смогу снова отвечать после восстановления доступа к вычислениям.",
