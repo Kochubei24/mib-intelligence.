@@ -51,8 +51,10 @@ export default {
     const messageReceivedAt = Date.now();
     let processingLockToken = null;
     let typingInterval = null;
+    let activeMessage = null;
     try {
       const message = update.message || update.edited_message;
+      activeMessage = message?.chat && message?.message_id ? message : null;
       if (message?.chat && message.from) {
         const creator = isCreator(message, env);
         const chatType = message.chat.type;
@@ -245,6 +247,17 @@ export default {
       return json({ ok: true });
     } catch (error) {
       console.error("Webhook processing failed:", error);
+      // If processing failed after accepting an addressed message, tell the
+      // participant instead of leaving the typing indicator to disappear silently.
+      if (activeMessage?.chat?.id != null) {
+        await sendMessage(
+          env,
+          activeMessage.chat.id,
+          "Не удалось завершить ответ из-за технического сбоя. Попробуй отправить сообщение ещё раз. 🖤",
+          activeMessage.message_id,
+        ).catch(sendError => console.error("Could not send webhook failure notice:", sendError));
+        return json({ ok: true, recovered: true });
+      }
       return json({ ok: false, error: "Update processing failed" }, 500);
     } finally {
       if (typingInterval !== null) clearInterval(typingInterval);
