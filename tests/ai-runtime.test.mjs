@@ -411,3 +411,65 @@ test("reports redacted Gemini provider diagnostics", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("flattens completed tool history before external provider fallbacks", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push({ url: String(url), body });
+    if (String(url).includes("generativelanguage.googleapis.com")) {
+      return new Response(JSON.stringify({ error: { message: "Gemini unavailable" } }), {
+        status: 503, headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { role: "assistant", content: "There are the search results." } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const env = {
+      GEMINI_API_KEY: "test-gemini-key",
+      GROQ_API_KEY: "test-groq-key",
+      AI: { run: async () => { throw new Error("AiError: 4006: daily free allocation used"); } },
+    };
+    const input = {
+      messages: [
+        { role: "system", content: "Answer using verified sources." },
+        { role: "user", content: "How many levels can heroes reach?" },
+        { role: "assistant", content: null, tool_calls: [{
+          id: "call_search_1", type: "function",
+          function: { name: "search_public_web", arguments: "{\\"query\\":\\"Archero 2 hero max level\\"}" },
+        }] },
+        { role: "tool", tool_call_id: "call_search_1", content: "Search result: hero level cap is described here." },
+      ],
+      max_tokens: 800,
+      temperature: 0.2,
+    };
+    const result = await runChatModel(env, input);
+    assert.equal(result.choices[0].message.content, "There are the search results.");
+    assert.equal(calls.length, 2);
+    for (const call of calls) {
+      assert.equal("tools" in call.body, false);
+      assert.equal("tool_choice" in call.body, false);
+      assert.equal(call.body.messages.some(message => message.role === "tool"), false);
+      assert.equal(call.body.messages.some(message => message.role === "assistant" && message.tool_calls), false);
+      assert.match(call.body.messages.at(-1).content, /Search result: hero level cap/);
+      assert.match(call.body.messages.at(-1).content, /Не пытайся повторно вызывать инструменты/);
+    }
+    assert.match(calls[0].url, /generativelanguage/);
+    assert.match(calls[1].url, /api.groq.com/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("keeps provider-specific bad-request diagnostics without duplicate object keys", () => {
+  assert.match(formatWorkersAIFailure(Object.assign(new Error("tool format rejected"), {
+    provider: "groq", status: 400,
+  })), /Резервный сервис отклонил формат/);
+  assert.match(formatWorkersAIFailure(Object.assign(new Error("bad input"), {
+    code: 5006,
+  })), /Основная модель отклонила формат/);
+});
