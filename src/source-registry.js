@@ -1,11 +1,12 @@
 // Curated, topic-specific source allowlist for MIB web search.
-// These are editorial source choices, not a claim that any publisher is infallible.
+// These choices reflect editorial standards and subject fit, not a claim that
+// any publisher is infallible or has a formally measured false-publication rate.
 
 export const SOURCE_CATEGORIES = Object.freeze({
   politics: Object.freeze({
     label: "Политика",
     publications: ["Reuters", "Associated Press", "BBC News"],
-    domains: ["reuters.com", "apnews.com", "bbc.com", "bbc.co.uk"],
+    domains: ["reuters.com", "apnews.com", "bbc.com"],
   }),
   games: Object.freeze({
     label: "Игры",
@@ -20,9 +21,9 @@ export const SOURCE_CATEGORIES = Object.freeze({
 });
 
 const CATEGORY_MATCHERS = Object.freeze({
-  politics: /(?:политик|выбор|избират|президент|правительств|парламент|конгресс|сенат|министр|санкци|дипломат|геополит|государств|госдеп|нато|nato|politic|election|president|government|parliament|congress|sanction|diplomac|geopolit|war|военнw*|войнw*|конфликтw*)/i,
-  games: /(?:видеоигр|игровw*|игр(?:а|ы|е|у|ой|ам|ах)?|гейм|геймдев|gam(?:e|ing|edev)|playstation|xbox|nintendo|steam|epic games|fortnite|minecraft|roblox|dlc|патчw*|релизw* игр|game studio|game developer)/i,
-  technology: /(?:технолог|искусственнw* интеллект|нейросет|машиннw* обучен|\bai\b|artificial intelligence|machine learning|deep learning|openai|anthropic|deepseek|mistral|nvidia|процессорw*|чипw*|робототех|роботw*|кибербезопас|программнw* обеспечен|software|hardware|полупроводникw*|квантовw* вычислен)/i,
+  politics: /(?:политик|выбор|избират|президент|правительств|парламент|конгресс|сенат|министр|санкци|дипломат|геополит|государств|госдеп|нато|nato|politic|election|president|government|parliament|congress|sanction|diplomac|geopolit|war|военн\w*|войн\w*|конфликт\w*)/i,
+  games: /(?:видеоигр|игров\w*|игр(?:а|ы|е|у|ой|ам|ах)?|гейм|геймдев|gam(?:e|ing|edev)|playstation|xbox|nintendo|steam|epic games|fortnite|minecraft|roblox|dlc|патч\w*|релиз\w* игр|game studio|game developer)/i,
+  technology: /(?:технолог|искусственн\w* интеллект|нейросет|машинн\w* обучен|(?:^|[^а-яё])ии(?:$|[^а-яё])|\bai\b|artificial intelligence|machine learning|deep learning|openai|anthropic|deepseek|mistral|nvidia|процессор\w*|чип\w*|робототех|робот\w*|кибербезопас|программн\w* обеспечен|software|hardware|полупроводник\w*|квантов\w* вычислен)/i,
 });
 
 export function resolveSearchCategories(question) {
@@ -30,7 +31,7 @@ export function resolveSearchCategories(question) {
   const matched = Object.keys(CATEGORY_MATCHERS).filter(
     category => CATEGORY_MATCHERS[category].test(value),
   );
-  // Unclassified/general news queries search across the three approved categories.
+  // General or ambiguous news queries search across all three approved categories.
   return matched.length ? matched : Object.keys(SOURCE_CATEGORIES);
 }
 
