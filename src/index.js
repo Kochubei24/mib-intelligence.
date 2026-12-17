@@ -1,7 +1,7 @@
 import { COGNITIVE_CORE } from "./intelligence-core.js";
 import { checkGeminiConnection, checkZaiConnection, extractModelText, formatWorkersAIFailure, runChatModel } from "./ai-runtime.js";
 import { isCreator } from "./identity.js";
-import { requiresSecondaryReview } from "./output-guard.js";
+import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 
@@ -1214,7 +1214,7 @@ async function approveOutgoingAnswer(env, candidate, options = {}) {
   // Keep the final disclosure boundary local to the application. The
   // Cloud Run runtime has no Workers AI binding, and candidate answers must
   // not be sent to another external model merely for this security check.
-  if (requiresSecondaryReview(text, options)) return blockedReply;
+  if (shouldBlockOutgoingAnswer(text, options)) return blockedReply;
   return text;
 }
 
