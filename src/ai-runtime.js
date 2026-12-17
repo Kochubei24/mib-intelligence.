@@ -1,5 +1,3 @@
-const PRIMARY_MODEL = "@cf/openai/gpt-oss-120b";
-const FALLBACK_MODEL = "@cf/openai/gpt-oss-20b";
 const ZAI_MODEL = "glm-4.7-flash";
 const ZAI_ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
 const ZAI_DIAGNOSTIC_TIMEOUT_MS = 8000;
@@ -8,73 +6,38 @@ const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai
 const GEMINI_MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/models";
 const GEMINI_DIAGNOSTIC_TIMEOUT_MS = 8000;
 
-function numericCode(value) {
-  if (value === undefined || value === null || value === "") return null;
-  const match = String(value).match(/\b(\d{3,5})\b/);
-  return match ? Number(match[1]) : null;
-}
-
-export function getWorkersAIErrorCode(error) {
-  const values = [error?.code, error?.error?.code, error?.cause?.code, error?.primaryError?.code, error?.fallbackError?.code, error?.message, error?.cause?.message, error?.primaryError?.message, error?.fallbackError?.message];
-  for (const value of values) { const code = numericCode(value); if (code !== null) return code; }
-  return null;
-}
-
 function safeProviderMessage(value) {
   return String(value || "Unknown provider error")
-    .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [REDACTED]")
+    .replace(/Bearer\\s+[^\\s"'<>]+/gi, "Bearer [REDACTED]")
     .replace(/gsk_[A-Za-z0-9_-]+/g, "[REDACTED]")
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED]")
     .replace(/sk-[A-Za-z0-9_-]+/g, "[REDACTED]")
-    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\\r\\n\\t]+/g, " ")
     .slice(0, 240);
 }
 
-function providerDiagnostics(error) {
-  if (error?.provider !== "gemini" && error?.provider !== "zai") return null;
-  return {
-    provider: error.provider,
-    status: Number(error.status) || null,
-    providerCode: safeProviderMessage(error.providerCode || ""),
-    errorType: safeProviderMessage(error.errorType || ""),
-    message: safeProviderMessage(error.message),
-  };
-}
-
-export function classifyWorkersAIFailure(error) {
-  const status = Number(error?.status ?? error?.statusCode ?? error?.cause?.status);
-  if (error?.provider === "gemini" || error?.provider === "zai") {
-    if (status === 429) return "rate_limited";
-    if (status === 401 || status === 403) return "provider_auth";
-    if (status === 400 || status === 413) return "bad_request";
-    if (status === 404) return "model_unavailable";
-    if (Number.isFinite(status) && status >= 500) return "provider_error";
-  }
-  const code = getWorkersAIErrorCode(error);
-  if (code === 3036 || code === 4006) return "daily_quota";
-  if (code === 3040) return "capacity";
-  if (code === 3007 || code === 3008 || status === 408) return "timeout";
-  if (code === 5035) return "paid_plan_required";
-  if (code === 5006) return "bad_request";
-  if (code === 5007 || code === 3042 || code === 5028 || code === 8000) return "model_unavailable";
+function classifyProviderFailure(error) {
+  const status = Number(error?.status ?? error?.statusCode);
+  if (status === 429) return "rate_limited";
+  if (status === 401 || status === 403) return "provider_auth";
+  if (status === 400 || status === 413) return "bad_request";
+  if (status === 404) return "model_unavailable";
+  if (status === 408 || error?.networkDetails?.causeName === "TimeoutError") return "timeout";
   if (Number.isFinite(status) && status >= 500) return "provider_error";
+  if (error?.networkDetails) return "network_error";
   return "unknown";
-}
-
-function shouldFallback(error) {
-  const kind = classifyWorkersAIFailure(error);
-  return kind === "capacity" || kind === "timeout" || kind === "provider_error";
 }
 
 function safeErrorDetails(error) {
   return {
     name: String(error?.name || "Error").slice(0, 80),
-    code: getWorkersAIErrorCode(error),
-    status: Number(error?.status ?? error?.statusCode) || null,
+    provider: error?.provider || null,
+    status: Number(error?.status) || null,
+    providerCode: safeProviderMessage(error?.providerCode || ""),
+    errorType: safeProviderMessage(error?.errorType || ""),
     message: safeProviderMessage(error?.message || error),
     ...(error?.networkDetails ? { networkDetails: error.networkDetails } : {}),
     ...(Number.isFinite(Number(error?.requestDurationMs)) ? { requestDurationMs: Number(error.requestDurationMs) } : {}),
-    ...(providerDiagnostics(error) || {}),
   };
 }
 
@@ -82,11 +45,7 @@ function toOpenAITools(tools) {
   if (!Array.isArray(tools)) return undefined;
   return tools.map(tool => tool?.type === "function" ? tool : ({
     type: "function",
-    function: {
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters,
-    },
+    function: { name: tool.name, description: tool.description, parameters: tool.parameters },
   }));
 }
 
@@ -226,55 +185,10 @@ function normalizeExternalToolHistory(input) {
   return normalized;
 }
 
-async function runCloudflareFallbacks(env, input, stage, geminiError = null) {
-  if (!env?.AI || typeof env.AI.run !== "function") {
-    if (geminiError) throw geminiError;
-    throw new Error("Workers AI binding is unavailable");
-  }
-
-  try {
-    const result = await env.AI.run(PRIMARY_MODEL, input);
-    console.warn("[MIB AI] Cloudflare primary fallback used", JSON.stringify({
-      stage, model: PRIMARY_MODEL, reason: geminiError ? classifyWorkersAIFailure(geminiError) : "gemini_unavailable",
-    }));
-    return result;
-  } catch (primaryError) {
-    const primaryKind = classifyWorkersAIFailure(primaryError);
-    console.error("[MIB AI] Cloudflare fallback failed", JSON.stringify({
-      stage, model: PRIMARY_MODEL, failure: primaryKind, ...safeErrorDetails(primaryError),
-    }));
-
-    if (!shouldFallback(primaryError)) {
-      if (geminiError) primaryError.geminiError = safeErrorDetails(geminiError);
-      throw primaryError;
-    }
-
-    try {
-      const result = await env.AI.run(FALLBACK_MODEL, input);
-      console.warn("[MIB AI] smaller Cloudflare fallback used", JSON.stringify({
-        stage, primaryModel: PRIMARY_MODEL, fallbackModel: FALLBACK_MODEL, primaryFailure: primaryKind,
-      }));
-      return result;
-    } catch (fallbackError) {
-      console.error("[MIB AI] smaller Cloudflare fallback failed", JSON.stringify({
-        stage, model: FALLBACK_MODEL, failure: classifyWorkersAIFailure(fallbackError), ...safeErrorDetails(fallbackError),
-      }));
-      if (geminiError) fallbackError.geminiError = safeErrorDetails(geminiError);
-      throw fallbackError;
-    }
-  }
-}
-
 export async function runChatModel(env, input, options = {}) {
   const stage = String(options.stage || "chat");
-
-  // The protected outgoing-review stage deliberately stays on Cloudflare and
-  // never sends candidate text to an external provider.
   if (options.allowFallback === false) {
-    if (!env?.AI || typeof env.AI.run !== "function") {
-      throw new Error("Workers AI binding is unavailable; external fallback is disabled");
-    }
-    return env.AI.run(PRIMARY_MODEL, input);
+    throw new Error("External model calls are disabled for this protected stage");
   }
 
   const normalizedInput = normalizeExternalToolHistory(input);
@@ -282,12 +196,11 @@ export async function runChatModel(env, input, options = {}) {
 
   if (env?.ZAI_API_KEY) {
     try {
-      // Z.ai is the primary provider for normal conversation and tool-enabled tasks.
       return await runZaiModel(env, normalizedInput, stage);
     } catch (error) {
       zaiError = error;
-      console.error("[MIB AI] primary Z.ai inference failed", JSON.stringify({
-        stage, model: ZAI_MODEL, failure: classifyWorkersAIFailure(error), ...safeErrorDetails(error),
+      console.error("[MIB AI] Z.ai inference failed", JSON.stringify({
+        stage, model: ZAI_MODEL, failure: classifyProviderFailure(error), ...safeErrorDetails(error),
       }));
     }
   }
@@ -296,29 +209,16 @@ export async function runChatModel(env, input, options = {}) {
     try {
       return await runGeminiModel(env, normalizedInput, stage);
     } catch (geminiError) {
-      console.error("[MIB AI] Gemini fallback failed", JSON.stringify({
-        stage, model: GEMINI_MODEL, failure: classifyWorkersAIFailure(geminiError), ...safeErrorDetails(geminiError),
+      if (zaiError) geminiError.zaiError = safeErrorDetails(zaiError);
+      console.error("[MIB AI] Gemini inference failed", JSON.stringify({
+        stage, model: GEMINI_MODEL, failure: classifyProviderFailure(geminiError), ...safeErrorDetails(geminiError),
       }));
-      try {
-        return await runCloudflareFallbacks(env, input, stage, geminiError);
-      } catch (fallbackError) {
-        if (zaiError) fallbackError.zaiError = safeErrorDetails(zaiError);
-        throw fallbackError;
-      }
+      throw geminiError;
     }
   }
 
-  if (!zaiError) {
-    console.warn("[MIB AI] Z.ai and Gemini keys unavailable; using Cloudflare", JSON.stringify({ stage }));
-    return runCloudflareFallbacks(env, input, stage);
-  }
-
-  try {
-    return await runCloudflareFallbacks(env, input, stage);
-  } catch (fallbackError) {
-    fallbackError.zaiError = safeErrorDetails(zaiError);
-    throw fallbackError;
-  }
+  if (zaiError) throw zaiError;
+  throw new Error("No AI provider is configured: set ZAI_API_KEY or GEMINI_API_KEY");
 }
 
 export function extractModelText(result) {
@@ -329,72 +229,45 @@ export function extractModelText(result) {
   const output = result.output ?? result.result?.output;
   if (Array.isArray(output)) {
     const parts = output.flatMap(item => item?.type === "message" && Array.isArray(item.content) ? item.content.filter(part => (part?.type === "output_text" || part?.type === "text") && typeof part.text === "string").map(part => part.text) : []);
-    if (parts.length) return parts.join("\n");
+    if (parts.length) return parts.join("\\n");
   }
   return null;
 }
 
-export function formatWorkersAIFailure(error, options = {}) {
-  const kind = classifyWorkersAIFailure(error);
-  const numericCode = error?.provider === "gemini" ? null : getWorkersAIErrorCode(error);
-  const zaiError = error?.zaiError;
-  const zaiDiagnostic = zaiError
-    ? "; Z.ai: " + classifyWorkersAIFailure(zaiError) +
-      (zaiError.name ? " (" + safeProviderMessage(zaiError.name) + ")" : "") +
-      (Number(zaiError.status) ? ", HTTP " + Number(zaiError.status) : "") +
-      (zaiError.providerCode ? ", код провайдера " + safeProviderMessage(zaiError.providerCode) : "") +
-      (zaiError.errorType ? ", тип " + safeProviderMessage(zaiError.errorType) : "") +
-      (zaiError.message ? ", сообщение: " + safeProviderMessage(zaiError.message) : "") +
-      (zaiError.networkDetails
-        ? ", сеть: " + safeProviderMessage(zaiError.networkDetails.causeName) +
-          ", " + Number(zaiError.networkDetails.durationMs || 0) + " мс" +
-          (zaiError.networkDetails.causeMessage ? ", причина: " + safeProviderMessage(zaiError.networkDetails.causeMessage) : "")
-        : (Number.isFinite(Number(zaiError.requestDurationMs)) ? ", длительность запроса: " + Number(zaiError.requestDurationMs) + " мс" : ""))
-    : "";
-  const geminiError = error?.geminiError;
-  const geminiDiagnostic = geminiError
-    ? "; Gemini: " + classifyWorkersAIFailure(geminiError) +
-      (geminiError.name ? " (" + safeProviderMessage(geminiError.name) + ")" : "") +
-      (Number(geminiError.status) ? ", HTTP " + Number(geminiError.status) : "") +
-      (geminiError.providerCode ? ", код провайдера " + safeProviderMessage(geminiError.providerCode) : "") +
-      (geminiError.errorType ? ", тип " + safeProviderMessage(geminiError.errorType) : "") +
-      (geminiError.message ? ", сообщение: " + safeProviderMessage(geminiError.message) : "") +
-      (geminiError.networkDetails
-        ? ", сеть: " + safeProviderMessage(geminiError.networkDetails.causeName) +
-          ", " + Number(geminiError.networkDetails.durationMs || 0) + " мс" +
-          (geminiError.networkDetails.causeMessage ? ", причина: " + safeProviderMessage(geminiError.networkDetails.causeMessage) : "")
-        : (Number.isFinite(Number(geminiError.requestDurationMs)) ? ", длительность запроса: " + Number(geminiError.requestDurationMs) + " мс" : ""))
-    : "";
-  const suffix = options.isCreator
-    ? " (диагностика: " + kind + (error?.provider ? ", провайдер " + error.provider : "") +
-      (Number(error?.status) ? ", HTTP " + Number(error.status) : "") +
-      (error?.providerCode ? ", код провайдера " + safeProviderMessage(error.providerCode) : "") +
-      (error?.errorType ? ", тип " + safeProviderMessage(error.errorType) : "") +
-      (numericCode !== null ? ", код " + numericCode : "") +
-      (error?.provider === "gemini" ? ", сообщение: " + safeProviderMessage(error.message) : "") +
-      zaiDiagnostic +
-      geminiDiagnostic +
-      (!geminiError && Number.isFinite(Number(error?.requestDurationMs)) ? ", длительность запроса: " + Number(error.requestDurationMs) + " мс" : "") + ")."
-    : "";
-  const messages = {
-    daily_quota: "Сегодня исчерпан бесплатный лимит нейросети. Я смогу снова отвечать после восстановления доступа к вычислениям.",
-    capacity: "Сейчас обе доступные модели перегружены. Попробуй написать мне немного позже.",
-    timeout: "Нейросеть не успела подготовить ответ. Попробуй повторить сообщение.",
-    paid_plan_required: "Провайдер отклонил запрос из-за ограничений тарифного плана.",
-    model_unavailable: "Основная модель сейчас недоступна, а резервная не смогла принять запрос.",
-    bad_request: "Основная модель отклонила формат запроса. Проверяю резервный сервис.",
-    rate_limited: "Основная модель временно ограничила частоту запросов. Проверяю резервный сервис.",
-    provider_auth: "Основная модель отклонила авторизацию. Проверяю резервный сервис.",
+export function formatAIProviderFailure(error, options = {}) {
+  const kind = classifyProviderFailure(error);
+  const provider = error?.provider || "AI";
+  const message = ({
+    rate_limited: "Нейросеть временно ограничила частоту запросов.",
+    provider_auth: "Провайдер нейросети отклонил авторизацию.",
+    bad_request: "Провайдер нейросети отклонил формат запроса.",
+    model_unavailable: "Запрошенная модель сейчас недоступна.",
+    timeout: "Нейросеть не успела подготовить ответ.",
+    network_error: "Не удалось установить соединение с нейросетью.",
     provider_error: "Сервис нейросети временно вернул ошибку.",
-    unknown: "Не удалось получить ответ от нейросети. Попробуй ещё раз немного позже.",
-  };
-  const isExternalProvider = error?.provider === "gemini";
-  const message = kind === "bad_request" && isExternalProvider
-    ? "Основная модель Gemini отклонила формат запроса."
-    : (messages[kind] || messages.unknown);
+    unknown: "Не удалось получить ответ от нейросети.",
+  })[kind] || "Не удалось получить ответ от нейросети.";
+  if (!options.isCreator) return message + " Попробуй ещё раз немного позже.";
+  const details = safeErrorDetails(error);
+  const describe = (name, item) => item
+    ? name + ": " + (item.provider || "unknown") + " (" + classifyProviderFailure(item) + ")" +
+      (item.status ? ", HTTP " + item.status : "") +
+      (item.providerCode ? ", код " + item.providerCode : "") +
+      (item.errorType ? ", тип " + item.errorType : "") +
+      (item.message ? ", сообщение: " + item.message : "") +
+      (item.networkDetails ? ", сеть: " + item.networkDetails.causeName + ", " + Number(item.networkDetails.durationMs || 0) + " мс" +
+        (item.networkDetails.causeMessage ? ", причина: " + item.networkDetails.causeMessage : "") : "")
+    : "";
+  const suffix = " (диагностика: " + provider + ", " + kind +
+    (details.status ? ", HTTP " + details.status : "") +
+    (details.providerCode ? ", код провайдера " + details.providerCode : "") +
+    (details.errorType ? ", тип " + details.errorType : "") +
+    (details.message ? ", сообщение: " + details.message : "") +
+    (details.networkDetails ? ", сеть: " + details.networkDetails.causeName + ", " + Number(details.networkDetails.durationMs || 0) + " мс" +
+      (details.networkDetails.causeMessage ? ", причина: " + details.networkDetails.causeMessage : "") : "") +
+    (error?.zaiError ? "; " + describe("Z.ai", error.zaiError) : "") + ").";
   return message + suffix;
 }
-
 
 function diagnosticStageError(error, durationMs) {
   return {
