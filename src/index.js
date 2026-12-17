@@ -595,9 +595,9 @@ export function extractAddressedQuestion(message, { isPrivate = false } = {}) {
   if (message.reply_to_message?.from?.is_bot) return text;
 
   // In groups, the assistant can be addressed by name in a natural sentence.
-  const mention = /(?:^|\\s)(?:м[иі]б|mib intelligence|mib)(?=$|[\\s,:.!?—-])/i;
+  const mention = /(?:^|\s)(?:м[иі]б|mib intelligence|mib)(?=$|[\s,:.!?—-])/i;
   if (!mention.test(text)) return null;
-  const question = text.replace(mention, " ").replace(/\\s+/g, " ").replace(/^[,\\s:]+|[,\\s:]+$/g, "").trim();
+  const question = text.replace(mention, " ").replace(/\s+/g, " ").replace(/^[,\s:]+|[,\s:]+$/g, "").trim();
   return question || null;
 }
 
