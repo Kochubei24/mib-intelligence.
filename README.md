@@ -64,6 +64,7 @@ The GitHub Actions workflow **Deploy MIB Intelligence to Google Cloud Run** is m
 - `GCP_CLOUD_SQL_INSTANCE`
 - `GCP_DB_NAME`
 - `GCP_DB_USER`
+- `GCP_RUNTIME_SERVICE_ACCOUNT` — runtime identity with Secret Manager access and Cloud SQL Client permissions
 
 And these repository secrets for Workload Identity Federation:
 
