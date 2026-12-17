@@ -190,6 +190,21 @@ test("rejects same-game articles that do not address the queried refund claim", 
   });
   assert.equal(selected.length, 1);
   assert.match(selected[0].title, /money back/i);
+
+  // A relevant report may describe the circumstances behind refunds without
+  // repeating the literal word "refund" in the extracted page text.
+  const contextual = article("radiotimes.com", {
+    name: "GTA 6 players report PS5 crashes and technical problems",
+    text: "Some GTA 6 players are experiencing technical problems and repeated crashes on PlayStation 5. " + text,
+  });
+  const contextualSelected = selectTrustedSearchSources([contextual], {
+    nowMs: NOW,
+    maxSources: 3,
+    allowedDomains: ["independent.co.uk", "radiotimes.com", "notebookcheck.net"],
+    question,
+  });
+  assert.equal(contextualSelected.length, 1);
+  assert.equal(contextualSelected[0].host, "radiotimes.com");
 });
 
 test("topic diagnostics recognize only the supplied category domains", () => {
