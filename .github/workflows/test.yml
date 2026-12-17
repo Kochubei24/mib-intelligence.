@@ -20,7 +20,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Check creator identity module
-        run: node --check src/identity.js
+      - name: Check creator identity and reasoning modules
+        run: node --check src/identity.js && node --check src/intelligence-core.js && node --check src/ai-runtime.js
       - name: Run automated tests
         run: npm test
