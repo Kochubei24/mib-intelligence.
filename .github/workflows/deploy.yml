@@ -74,6 +74,7 @@ jobs:
             --region "$GCP_REGION" \
             --platform managed \
             --image "$IMAGE" \
+            --service-account "$GCP_RUNTIME_SERVICE_ACCOUNT" \
             --port 8080 \
             --allow-unauthenticated \
             --add-cloudsql-instances "$GCP_CLOUD_SQL_INSTANCE" \
