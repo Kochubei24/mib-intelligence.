@@ -66,7 +66,7 @@ test("shows both Gemini and Cloudflare failures to the creator without exposing 
     assert.equal(classifyWorkersAIFailure(failure), "daily_quota");
     const creatorText = formatWorkersAIFailure(failure, { isCreator: true });
     assert.match(creatorText, /daily_quota, код 4006/);
-    assert.match(creatorText, /Gemini: provider_auth, HTTP 401/);
+    assert.match(creatorText, /Gemini: provider_auth (GeminiInferenceError), HTTP 401/);
     assert.match(creatorText, /UNAUTHENTICATED/);
     assert.doesNotMatch(creatorText, /AIza[0-9A-Za-z_-]+/);
     assert.doesNotMatch(creatorText, /test-secret/);
