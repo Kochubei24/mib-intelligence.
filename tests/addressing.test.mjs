@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractAddressedQuestion } from "../src/index.js";
+import { extractAddressedQuestion, parseCommand } from "../src/index.js";
 
 test("every ordinary text message in a private chat is addressed to MIB", () => {
   assert.equal(
@@ -28,4 +28,10 @@ test("a direct reply to MIB is addressed in a group", () => {
     }),
     "Продолжим",
   );
+});
+
+
+test("Gemini status command is recognized, including bot-addressed form", () => {
+  assert.deepEqual(parseCommand("/gemini_status"), { name: "gemini_status", args: "" });
+  assert.deepEqual(parseCommand("/gemini_status@mib_bot"), { name: "gemini_status", args: "" });
 });
