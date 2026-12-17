@@ -23,7 +23,7 @@ export const SOURCE_CATEGORIES = Object.freeze({
 const CYRILLIC_SUFFIX = "[а-яё]*";
 const CATEGORY_MATCHERS = Object.freeze({
   politics: new RegExp(
-    "(?:политик|выбор|избират|президент|правительств|парламент|конгресс|сенат|министр|санкци|дипломат|геополит|государств|госдеп|нато|nato|politic|election|president|government|parliament|congress|sanction|diplomac|geopolit|\\\\bwar\\\\b|военн" + CYRILLIC_SUFFIX + "|войн" + CYRILLIC_SUFFIX + "|конфликт" + CYRILLIC_SUFFIX + ")",
+    "(?:политик|выбор|избират|президент|правительств|парламент|конгресс|сенат|министр|санкци|дипломат|геополит|государств|госдеп|нато|nato|politic|election|president|government|parliament|congress|sanction|diplomac|geopolit|\\bwar\\b|военн" + CYRILLIC_SUFFIX + "|войн" + CYRILLIC_SUFFIX + "|конфликт" + CYRILLIC_SUFFIX + ")",
     "i",
   ),
   games: new RegExp(
@@ -31,7 +31,7 @@ const CATEGORY_MATCHERS = Object.freeze({
     "i",
   ),
   technology: new RegExp(
-    "(?:технолог|искусственн" + CYRILLIC_SUFFIX + " интеллект" + CYRILLIC_SUFFIX + "|нейросет|машинн" + CYRILLIC_SUFFIX + " обучен" + CYRILLIC_SUFFIX + "|(?:^|[^а-яё])ии(?:$|[^а-яё])|\\\\bai\\\\b|artificial intelligence|machine learning|deep learning|openai|anthropic|deepseek|mistral|nvidia|процессор" + CYRILLIC_SUFFIX + "|чип" + CYRILLIC_SUFFIX + "|робототех|робот" + CYRILLIC_SUFFIX + "|кибербезопас|программн" + CYRILLIC_SUFFIX + " обеспечен|software|hardware|полупроводник" + CYRILLIC_SUFFIX + "|квантов" + CYRILLIC_SUFFIX + " вычислен" + CYRILLIC_SUFFIX + ")",
+    "(?:технолог|искусственн" + CYRILLIC_SUFFIX + " интеллект" + CYRILLIC_SUFFIX + "|нейросет|машинн" + CYRILLIC_SUFFIX + " обучен" + CYRILLIC_SUFFIX + "|(?:^|[^а-яё])ии(?:$|[^а-яё])|\\bai\\b|artificial intelligence|machine learning|deep learning|openai|anthropic|deepseek|mistral|nvidia|процессор" + CYRILLIC_SUFFIX + "|чип" + CYRILLIC_SUFFIX + "|робототех|робот" + CYRILLIC_SUFFIX + "|кибербезопас|программн" + CYRILLIC_SUFFIX + " обеспечен|software|hardware|полупроводник" + CYRILLIC_SUFFIX + "|квантов" + CYRILLIC_SUFFIX + " вычислен" + CYRILLIC_SUFFIX + ")",
     "i",
   ),
 });
