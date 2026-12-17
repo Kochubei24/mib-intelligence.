@@ -517,8 +517,8 @@ function detectContentType(message) {
   return "other";
 }
 
-function parseCommand(text) {
-  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|search|authorize|revoke|access|allow|deny|users)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
+export function parseCommand(text) {
+  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|search|authorize|revoke|access|allow|deny|users|gemini_status)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
   if (!match) return null;
   return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
 }
