@@ -1301,7 +1301,7 @@ const HUMAN_RESPONSE_DELAY_MS = 7000;
 async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt) {
   const remaining = HUMAN_RESPONSE_DELAY_MS - (Date.now() - receivedAt);
   if (remaining > 0) {
-    await sendChatAction(env, chatId, "typing");
+    await sendChatAction(env, chatId, "typing").catch(error => console.warn("Could not send Telegram typing status:", error));
     const refreshDelay = remaining > 1500 ? Math.min(4000, remaining - 1000) : null;
     const refresh = refreshDelay === null ? null : setTimeout(() => {
       sendChatAction(env, chatId, "typing").catch(error =>
