@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 30
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -51,3 +52,14 @@ jobs:
             GEMINI_API_KEY
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+      - name: Sync optional Z.ai API key
+        if: ${{ env.ZAI_API_KEY != '' }}
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          secrets: |
+            ZAI_API_KEY
+        env:
+          ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
