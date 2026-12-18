@@ -46,7 +46,7 @@ export function splitTelegramMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
       const candidate = current + separator + segments[index];
       if (characterLength(candidate) > limit && current) {
         parts.push(current);
-        current = segments[index];
+        current = separator + segments[index];
       } else {
         current = candidate;
       }
