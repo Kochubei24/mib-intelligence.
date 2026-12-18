@@ -37,6 +37,21 @@ test("history rows are split in chronological order by message and character lim
   assert.ok(byCharacters.every(chunk => chunk.join("\n").length <= 150));
 });
 
+test("long messages are split into linked parts without losing their text", () => {
+  const originalText = "x".repeat(1300);
+  const chunks = chunkHistoryRows([row(77, originalText)], { maxMessages: 10, maxCharacters: 10000 });
+  const lines = chunks.flat();
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /message_id=77; part=1\\/3/);
+  assert.match(lines[1], /message_id=77; part=2\\/3/);
+  assert.match(lines[2], /message_id=77; part=3\\/3/);
+  const recovered = lines.map(line => {
+    const authorStart = line.indexOf("] ") + 2;
+    return line.slice(line.indexOf(": ", authorStart) + 2);
+  }).join("");
+  assert.equal(recovered, originalText);
+});
+
 test("full-history analysis summarizes every chunk before final synthesis", async () => {
   const rows = Array.from({ length: 5 }, (_, index) => row(index + 1));
   const calls = [];
