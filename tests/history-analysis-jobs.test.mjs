@@ -260,3 +260,68 @@ test("source expiry invalidates a claimed report while it is awaiting delivery",
     await db.close();
   }
 });
+
+
+test("delivery retention exemption applies only to the report being delivered", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000460;
+  const userId = 9000000000460;
+  let deliveredJobId;
+  let activeJobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Scoped retention exemption test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_job_scope', 'Scope')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 501, ?, 'user', NOW() - INTERVAL '2 minutes', 'Shared source', 'text'), " +
+      "(?, 502, ?, 'user', NOW() - INTERVAL '1 minute', 'First request', 'text'), " +
+      "(?, 503, ?, 'user', NOW(), 'Second request', 'text')"
+    ).bind(chatId, userId, chatId, userId, chatId, userId).run();
+
+    const delivered = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 502, requesterUserId: userId, question: "First report",
+    });
+    deliveredJobId = delivered.id;
+    const active = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 503, requesterUserId: userId, question: "Second report",
+    });
+    activeJobId = active.id;
+
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'sending' WHERE id = ?"
+    ).bind(deliveredJobId).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'running' WHERE id = ?"
+    ).bind(activeJobId).run();
+
+    await db.transaction(async tx => {
+      await tx.prepare(
+        "SELECT set_config('mib.skip_history_job_invalidation', ?, true)"
+      ).bind(deliveredJobId).run();
+      await tx.prepare(
+        "DELETE FROM messages WHERE chat_id = ? AND message_id = 501"
+      ).bind(chatId).run();
+    });
+
+    const states = await db.prepare(
+      "SELECT id, status, error_code FROM history_analysis_jobs WHERE id IN (?, ?)"
+    ).bind(deliveredJobId, activeJobId).all();
+    const byId = new Map(states.results.map(row => [row.id, row]));
+    assert.equal(byId.get(deliveredJobId).status, "sending");
+    assert.equal(byId.get(activeJobId).status, "failed");
+    assert.equal(byId.get(activeJobId).error_code, "source_history_changed");
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
