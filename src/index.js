@@ -221,6 +221,35 @@ export default {
           // Blocked group members are neither stored as context nor answered.
           if (!creator && await isUserBlocked(env.DB, message.from.id)) return json({ ok: true });
 
+          // Creator can identify a participant by replying to their message.
+          // Telegram Bot API cannot resolve arbitrary private users from @username/profile links.
+          if (creator && command?.name === "id") {
+            const targetMessage = message.reply_to_message;
+            const forwardedUser = targetMessage?.forward_origin?.type === "user"
+              ? targetMessage.forward_origin.sender_user
+              : null;
+            const targetId = forwardedUser?.id ?? targetMessage?.from?.id;
+            const targetIsBot = forwardedUser?.is_bot ?? targetMessage?.from?.is_bot;
+            if (targetId != null && !targetIsBot) {
+              await sendMessage(env, message.chat.id, `Telegram ID: <code>${escapeHtml(targetId)}</code>`, message.message_id);
+            } else if (command.args) {
+              await sendMessage(
+                env,
+                message.chat.id,
+                "Я не могу получить ID личного аккаунта только по @username или ссылке на профиль — Telegram не передаёт мне эти сведения. Ответь командой /id на сообщение этого пользователя.",
+                message.message_id,
+              );
+            } else {
+              await sendMessage(
+                env,
+                message.chat.id,
+                "Ответь командой /id на сообщение нужного пользователя — я покажу его Telegram ID.",
+                message.message_id,
+              );
+            }
+            return json({ ok: true });
+          }
+
           if (command?.name === "revoke") {
             if (!creator) return json({ ok: true });
             await env.DB.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(message.chat.id).run();
@@ -596,7 +625,7 @@ function detectContentType(message) {
 }
 
 export function parseCommand(text) {
-  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|search|authorize|revoke|access|allow|deny|users|block|unblock|blocked|gemini_status|zai_status)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
+  const match = text.trim().match(/^\/(start|help|whoami|id|stats|summary|ask|search|authorize|revoke|access|allow|deny|users|block|unblock|blocked|gemini_status|zai_status)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
   if (!match) return null;
   return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
 }
