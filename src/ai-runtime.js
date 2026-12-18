@@ -100,10 +100,11 @@ async function runZaiModel(env, input, stage, timeoutMs = 20000) {
 
 async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
-  const body = { ...input, model: GEMINI_MODEL, stream: false };
+  const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: "low" };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
-  // Gemini 3.8 Flash ignores legacy sampling controls; omit temperature to keep
-  // the compatibility request within the model's supported parameter set.
+  // Gemini 3 models can spend substantial time on default thinking. Keep
+  // ordinary chat responsive by explicitly selecting the supported low level.
+  // Gemini 3.8 Flash ignores legacy sampling controls; omit temperature.
   delete body.temperature;
 
   let response;
