@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/webhook.js": {
+      "maxDuration": 300,
+      "regions": ["fra1"],
+      "includeFiles": ["migrations/001_postgres.sql"]
+    },
+    "api/health.js": {
+      "maxDuration": 30,
+      "regions": ["fra1"],
+      "includeFiles": ["migrations/001_postgres.sql"]
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/",
+      "destination": "/api/health"
+    },
+    {
+      "source": "/webhook",
+      "destination": "/api/webhook"
+    }
+  ]
+}
