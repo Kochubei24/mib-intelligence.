@@ -55,7 +55,7 @@ async function renewLease(db, chatId, token) {
 
 async function rebuildStaleTopics(env, chatId, token, modelRunner) {
   const stale = await env.DB.prepare(
-    "SELECT id, topic_key, title, updated_at FROM memory_topics " +
+    "SELECT id, topic_key, title, updated_at::text AS updated_at FROM memory_topics " +
     "WHERE chat_id = ? AND status = 'stale' ORDER BY updated_at ASC LIMIT 50"
   ).bind(chatId).all();
 
