@@ -11,7 +11,7 @@ test("text-only memory migration consolidates human and MIB messages", async () 
   assert.match(sql, /SELECT DISTINCT legacy\.chat_id, 'private'/);
   assert.match(sql, /sender_type TEXT NOT NULL CHECK \(sender_type IN \('user', 'bot'\)\)/);
   assert.match(sql, /WHERE text IS NOT NULL\s+AND btrim\(text\) <> ''/);
-  assert.match(sql, /text !~ '\^\/'/);
+  assert.match(sql, /text !~ '\^\[\[:space:\]\]\*\//);
   assert.match(sql, /content_kind IN \('text', 'caption'\)/);
   assert.match(sql, /ON DELETE CASCADE/);
   assert.match(sql, /ranked\.position > 25000/);
