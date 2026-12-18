@@ -199,10 +199,10 @@ async function indexNewMessages(env, chatId, token, state, modelRunner) {
     const changed = await tx.prepare(
       "SELECT COUNT(*)::integer AS count FROM jsonb_to_recordset(?::jsonb) " +
       "AS snapshot(message_id BIGINT, text TEXT, edited_at TEXT, reply_to_message_id BIGINT) " +
-      "LEFT JOIN messages AS current ON current.chat_id = ? AND current.message_id = snapshot.message_id " +
-      "WHERE current.message_id IS NULL OR current.text IS DISTINCT FROM snapshot.text " +
-      "OR current.edited_at::text IS DISTINCT FROM snapshot.edited_at " +
-      "OR current.reply_to_message_id IS DISTINCT FROM snapshot.reply_to_message_id"
+      "LEFT JOIN messages AS stored_message ON stored_message.chat_id = ? AND stored_message.message_id = snapshot.message_id " +
+      "WHERE stored_message.message_id IS NULL OR stored_message.text IS DISTINCT FROM snapshot.text " +
+      "OR stored_message.edited_at::text IS DISTINCT FROM snapshot.edited_at " +
+      "OR stored_message.reply_to_message_id IS DISTINCT FROM snapshot.reply_to_message_id"
     ).bind(JSON.stringify(snapshot), chatId).first();
     if (Number(changed?.count || 0) > 0) {
       batchChanged = true;
