@@ -161,6 +161,7 @@ async function removeEditedMessage(db, message) {
 async function persistMessage(db, input, {
   skipHistoryJobInvalidationForJobId = null,
   historyDelivery = null,
+  deferRetention = false,
 } = {}) {
   const { chat, messageId, user, text, contentKind, messageDate, editedAt,
     replyToMessageId, senderType, isEdited } = input;
@@ -231,7 +232,7 @@ async function persistMessage(db, input, {
         "SELECT set_config('mib.skip_history_job_invalidation', ?, true)"
       ).bind(String(skipHistoryJobInvalidationForJobId)).run();
     }
-    if (wasInserted) await enforceRetention(tx, chat.id);
+    if (wasInserted && !deferRetention) await enforceRetention(tx, chat.id);
     return { stored: wasInserted, duplicate: !wasInserted };
   });
 }
@@ -285,4 +286,11 @@ export async function getRecentDialogueContext(db, chatId, currentMessageId, lim
   return (result.results || []).reverse().map(row =>
     "[" + row.author + "; message_id=" + row.message_id + "] " + String(row.text).slice(0, 1000)
   ).join("\n");
+}
+
+export async function enforceMessageRetention(db, chatId) {
+  return db.transaction(async tx => {
+    await withChatLock(tx, chatId);
+    return enforceRetention(tx, chatId);
+  });
 }
