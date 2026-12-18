@@ -67,7 +67,7 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner) {
   for (const topic of stale.results || []) {
     await renewLease(env.DB, chatId, token);
     const sources = await env.DB.prepare(
-      "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
+      "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, m.edited_at::text AS edited_at, " +
       "parent.text AS reply_text, u.username, u.first_name, u.last_name " +
       "FROM memory_topic_messages AS link " +
       "JOIN messages AS m ON m.chat_id = link.chat_id AND m.message_id = link.message_id " +
@@ -187,22 +187,53 @@ async function indexNewMessages(env, chatId, token, state, modelRunner) {
     .filter(topic => topic.key.length >= 2 && topic.title && topic.summary && topic.messageIds.length);
 
   let needsRebuild = false;
+  let batchChanged = false;
   await env.DB.transaction(async tx => {
+    await lockChat(tx, chatId);
+    const snapshot = rows.map(row => ({
+      message_id: String(row.message_id),
+      text: row.text,
+      edited_at: row.edited_at,
+      reply_to_message_id: row.reply_to_message_id == null ? null : String(row.reply_to_message_id),
+    }));
+    const changed = await tx.prepare(
+      "SELECT COUNT(*)::integer AS count FROM jsonb_to_recordset(?::jsonb) " +
+      "AS snapshot(message_id BIGINT, text TEXT, edited_at TEXT, reply_to_message_id BIGINT) " +
+      "LEFT JOIN messages AS current ON current.chat_id = ? AND current.message_id = snapshot.message_id " +
+      "WHERE current.message_id IS NULL OR current.text IS DISTINCT FROM snapshot.text " +
+      "OR current.edited_at::text IS DISTINCT FROM snapshot.edited_at " +
+      "OR current.reply_to_message_id IS DISTINCT FROM snapshot.reply_to_message_id"
+    ).bind(JSON.stringify(snapshot), chatId).first();
+    if (Number(changed?.count || 0) > 0) {
+      batchChanged = true;
+      return;
+    }
+
     for (const topic of topics) {
-      const saved = await tx.prepare(
-        "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status, updated_at) " +
-        "VALUES (?, ?, ?, ?, 'active', NOW()) " +
-        "ON CONFLICT(chat_id, topic_key) DO UPDATE SET " +
-        "title = excluded.title, summary = excluded.summary, status = 'active', updated_at = NOW() " +
-        "RETURNING id"
-      ).bind(chatId, topic.key, topic.title, topic.summary).first();
-      if (!saved?.id) continue;
+      const currentTopic = await tx.prepare(
+        "SELECT id, status FROM memory_topics WHERE chat_id = ? AND topic_key = ?"
+      ).bind(chatId, topic.key).first();
+      let topicId = currentTopic?.id;
+
+      if (currentTopic?.status !== "stale") {
+        const saved = await tx.prepare(
+          "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status, updated_at) " +
+          "VALUES (?, ?, ?, ?, 'active', NOW()) " +
+          "ON CONFLICT(chat_id, topic_key) DO UPDATE SET " +
+          "title = excluded.title, summary = excluded.summary, status = 'active', updated_at = NOW() " +
+          "RETURNING id"
+        ).bind(chatId, topic.key, topic.title, topic.summary).first();
+        topicId = saved?.id;
+      } else {
+        needsRebuild = true;
+      }
+      if (!topicId) continue;
 
       for (const messageId of topic.messageIds) {
         await tx.prepare(
           "INSERT INTO memory_topic_messages (chat_id, topic_id, message_id, relevance) " +
           "VALUES (?, ?, ?, 1) ON CONFLICT(chat_id, topic_id, message_id) DO NOTHING"
-        ).bind(chatId, saved.id, messageId).run();
+        ).bind(chatId, topicId, messageId).run();
       }
 
       const pruned = await tx.prepare(
@@ -215,13 +246,13 @@ async function indexNewMessages(env, chatId, token, state, modelRunner) {
         ") DELETE FROM memory_topic_messages AS link USING ranked " +
         "WHERE link.chat_id = ranked.chat_id AND link.topic_id = ranked.topic_id " +
         "AND link.message_id = ranked.message_id AND ranked.position > ?"
-      ).bind(chatId, saved.id, MAX_TOPIC_SOURCES).run();
+      ).bind(chatId, topicId, MAX_TOPIC_SOURCES).run();
 
       if (pruned.meta?.changes) {
         needsRebuild = true;
         await tx.prepare(
           "UPDATE memory_topics SET status = 'stale', updated_at = NOW() WHERE chat_id = ? AND id = ?"
-        ).bind(chatId, saved.id).run();
+        ).bind(chatId, topicId).run();
       }
     }
 
@@ -238,6 +269,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner) {
     ).bind(chatId, lastMessageId, needsRebuild).run();
   });
 
+  if (batchChanged) return { indexed: 0, retry: true };
   if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner);
   return { indexed: rows.length, topics: topics.length, needsRebuild };
 }
@@ -272,7 +304,20 @@ export async function processChatMemory(env, chatId, options = {}) {
       ).bind(chatId).first();
     }
 
-    return await indexNewMessages(env, chatId, token, state || {}, modelRunner);
+    let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner);
+    if (result.retry) {
+      state = await env.DB.prepare(
+        "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
+      ).bind(chatId).first();
+      if (state?.needs_rebuild) {
+        await rebuildStaleTopics(env, chatId, token, modelRunner);
+        state = await env.DB.prepare(
+          "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
+        ).bind(chatId).first();
+      }
+      result = await indexNewMessages(env, chatId, token, state || {}, modelRunner);
+    }
+    return result;
   } catch (error) {
     console.warn("[MIB] Thematic memory processing failed:", error);
     return { error: true };
