@@ -63,6 +63,7 @@ try {
     "002_text_only_memory.sql",
     "003_thematic_memory_worker.sql",
     "004_history_analysis_jobs.sql",
+    "005_history_analysis_delivery.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
