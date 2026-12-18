@@ -78,9 +78,24 @@ jobs:
           node --input-type=module -e '
             import fs from "node:fs";
             const data = JSON.parse(fs.readFileSync("/tmp/gemini-response.json", "utf8"));
-            const answer = data?.choices?.[0]?.message?.content;
-            if (typeof answer !== "string" || !answer.trim()) {
-              console.error("Gemini returned HTTP 200 but no text response.");
+            const content = data?.choices?.[0]?.message?.content;
+            const answer = typeof content === "string"
+              ? content
+              : Array.isArray(content)
+                ? content.map(part => typeof part === "string" ? part : part?.text || "").join("")
+                : typeof data?.output_text === "string"
+                  ? data.output_text
+                  : Array.isArray(data?.candidates?.[0]?.content?.parts)
+                    ? data.candidates[0].content.parts.map(part => part?.text || "").join("")
+                    : "";
+            if (!answer.trim()) {
+              console.error("Gemini returned HTTP 200 but no recognized text field. Response shape:", JSON.stringify({
+                topLevelKeys: Object.keys(data || {}),
+                choiceKeys: Object.keys(data?.choices?.[0] || {}),
+                messageKeys: Object.keys(data?.choices?.[0]?.message || {}),
+                contentType: Array.isArray(content) ? "array" : typeof content,
+                candidateKeys: Object.keys(data?.candidates?.[0] || {})
+              }));
               process.exit(1);
             }
             console.log("Gemini model:", data?.model || "response received");
