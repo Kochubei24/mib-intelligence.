@@ -4,7 +4,7 @@ const MAX_CHUNK_MESSAGES = 1000;
 
 export function isFullHistoryRequest(question) {
   const value = String(question || "").toLowerCase().replace(/ё/g, "е");
-  return /(?:за\s+(?:всю|всю\s+сохраненную|все\s+время|весь\s+период|всю\s+историю)|вся\s+истори[яюи]\s+(?:чата|переписки|группы)|полн\w*\s+анализ\w*\s+истори|анализ\w*\s+всей\s+переписк|с\s+самого\s+начала|с\s+момента\s+(?:создания|подключения)|все\s+сообщени[яй]\s+(?:чата|группы|переписки)|all\s+(?:chat\s+)?history|entire\s+(?:chat\s+)?history|from\s+the\s+beginning)/i.test(value);
+  return /(?:за\s+(?:всю|всю\s+сохраненную|все\s+время|весь\s+период|всю\s+историю)|вс[юяе]й?\s+истори[юяи]\s+(?:чата|переписки|группы)|вс[юяе]й?\s+переписк|полн\w*\s+анализ\w*\s+(?:всей\s+)?(?:истори|переписк)|анализ\w*\s+всей\s+истори|анализ\w*\s+всей\s+переписк|с\s+самого\s+начала|с\s+момента\s+(?:создания|подключения)|все\s+сообщени[яй]\s+(?:чата|группы|переписки)|all\s+(?:chat\s+)?history|entire\s+(?:chat\s+)?history|from\s+the\s+beginning)/i.test(value);
 }
 
 function authorName(row) {
