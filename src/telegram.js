@@ -57,7 +57,85 @@ export function splitTelegramMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
   return parts;
 }
 
-export async function sendTelegramMessage(env, chatId, text, replyToMessageId, options = {}) {
+
+function tagName(tag) {
+  return tag.match(/^<\\/?([a-zA-Z0-9-]+)/)?.[1]?.toLowerCase() || null;
+}
+
+function isClosingTag(tag) {
+  return /^<\\//.test(tag);
+}
+
+function isVoidTag(tag) {
+  return /\\/>$/.test(tag);
+}
+
+function visibleTokenLength(token) {
+  if (token.startsWith("<")) return 0;
+  if (/^&(?:#\\d+|#x[\\da-f]+|[a-z][a-z\\d]+);$/i.test(token)) return 1;
+  return characterLength(token);
+}
+
+export function splitTelegramHtmlMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
+  const source = String(value ?? "");
+  const tokens = source.match(/<[^>]*>|&(?:#\\d+|#x[\\da-f]+|[a-z][a-z\\d]+);|[^<&]+|[<&]/gi) || [];
+  const parts = [];
+  let current = "";
+  let visibleLength = 0;
+  const stack = [];
+  const append = token => { current += token; };
+
+  const closeChunk = () => {
+    if (!current) return;
+    for (let i = stack.length - 1; i >= 0; i--) current += `</${stack[i].name}>`;
+    parts.push(current);
+    current = stack.map(item => item.raw).join("");
+    visibleLength = 0;
+  };
+
+  for (const token of tokens) {
+    if (token.startsWith("<")) {
+      const name = tagName(token);
+      if (isClosingTag(token)) {
+        const index = stack.map(item => item.name).lastIndexOf(name);
+        if (index >= 0) stack.splice(index, 1);
+      } else if (name && !isVoidTag(token)) {
+        stack.push({ name, raw: token });
+      }
+      append(token);
+      continue;
+    }
+
+    const length = visibleTokenLength(token);
+    if (visibleLength + length > limit && visibleLength > 0) closeChunk();
+
+    if (length > limit) {
+      const chars = Array.from(token);
+      let segment = "";
+      for (const char of chars) {
+        if (visibleLength >= limit) {
+          append(segment);
+          closeChunk();
+          segment = "";
+        }
+        segment += char;
+        visibleLength++;
+      }
+      append(segment);
+      continue;
+    }
+
+    append(token);
+    visibleLength += length;
+  }
+
+  if (current) {
+    for (let i = stack.length - 1; i >= 0; i--) current += `</${stack[i].name}>`;
+    parts.push(current);
+  }
+  return parts.length ? parts : [""];
+}
+\nexport async function sendTelegramMessage(env, chatId, text, replyToMessageId, options = {}) {
   const parts = splitTelegramMessage(text);
   const sentMessages = [];
 
