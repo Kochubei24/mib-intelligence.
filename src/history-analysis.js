@@ -1,4 +1,4 @@
-const MAX_MESSAGE_CHARS = 500;
+const MAX_SEGMENT_CHARS = 500;
 const MAX_CHUNK_CHARS = 500000;
 const MAX_CHUNK_MESSAGES = 1000;
 
@@ -36,7 +36,7 @@ function splitMessageText(value, maxCharacters) {
 function formatRowParts(row) {
   const date = new Date(row.message_date);
   const timestamp = Number.isNaN(date.getTime()) ? "время неизвестно" : date.toISOString();
-  const parts = splitMessageText(row.text, MAX_MESSAGE_CHARS);
+  const parts = splitMessageText(row.text, MAX_SEGMENT_CHARS);
   return parts.map((text, index) => {
     const partLabel = parts.length > 1 ? "; part=" + (index + 1) + "/" + parts.length : "";
     return "[" + timestamp + "; message_id=" + row.message_id + partLabel + "] " + authorName(row) + ": " + text;
