@@ -4,10 +4,10 @@ import { readFile } from "node:fs/promises";
 const { Pool } = pg;
 
 export const MIGRATION_ASSETS = [
-  new URL("../migrations/001_postgres.sql", import.meta.url),
-  new URL("../migrations/002_text_only_memory.sql", import.meta.url),
-  new URL("../migrations/003_thematic_memory_worker.sql", import.meta.url),
-  new URL("../migrations/004_history_analysis_jobs.sql", import.meta.url),
+  { version: "001_postgres.sql", url: new URL("../migrations/001_postgres.sql", import.meta.url) },
+  { version: "002_text_only_memory.sql", url: new URL("../migrations/002_text_only_memory.sql", import.meta.url) },
+  { version: "003_thematic_memory_worker.sql", url: new URL("../migrations/003_thematic_memory_worker.sql", import.meta.url) },
+  { version: "004_history_analysis_jobs.sql", url: new URL("../migrations/004_history_analysis_jobs.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {
@@ -104,8 +104,7 @@ export function createPostgresDatabase(env = process.env) {
 }
 
 export async function initializePostgresDatabase(db) {
-  const migrationFiles = MIGRATION_ASSETS
-    .map(url => ({ version: decodeURIComponent(url.pathname.split("/").pop()), url }))
+  const migrationFiles = [...MIGRATION_ASSETS]
     .sort((left, right) => left.version.localeCompare(right.version));
   const client = await db.pool.connect();
 
