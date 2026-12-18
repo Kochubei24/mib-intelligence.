@@ -3,10 +3,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --check src/index.js && node --check src/skills.js && node --check src/source-quality.js && node --check src/postgres-db.js && node --check src/message-memory.js && node --check src/thematic-memory.js && node --check src/history-analysis.js && node --check src/vercel-runtime.js && node --check api/webhook.js && node --check api/health.js && node --test --test-concurrency=1 tests/*.test.mjs"
+    "test": "node --check src/index.js && node --check src/skills.js && node --check src/source-quality.js && node --check src/postgres-db.js && node --check src/message-memory.js && node --check src/thematic-memory.js && node --check src/history-analysis.js && node --check src/vercel-runtime.js && node --check api/webhook.js && node --check api/health.js && node --test --test-concurrency=1 tests/*.test.mjs",
+    "build": "nitro build",
+    "dev": "nitro dev"
   },
   "dependencies": {
     "pg": "^8.16.3",
-    "@vercel/functions": "^3.13.0"
+    "@vercel/functions": "^3.13.0",
+    "workflow": "^5.13.0"
+  },
+  "devDependencies": {
+    "nitro": "3.0.261211-rc",
+    "rollup": "^4.53.3"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }
