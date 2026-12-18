@@ -96,8 +96,25 @@ test("unified memory stores only conversational text and captions, with idempote
     assert.match(context, /A caption, without its photo payload/);
     assert.match(context, /Миб; message_id=105/);
     assert.doesNotMatch(context, /must-not-be-stored|\/authorize/);
+
+    const privateMessage = await storeIncomingMessage(db, {
+      chat: { id: userId, type: "private", first_name: "Creator" },
+      from: { id: userId, first_name: "Creator" },
+      message_id: 1,
+      date: nowSeconds,
+      text: "Separate private Creator conversation",
+    });
+    assert.equal(privateMessage.stored, true);
+    const privateChat = await db.prepare(
+      "SELECT chat_type FROM chats WHERE chat_id = ?"
+    ).bind(userId).first();
+    assert.equal(privateChat.chat_type, "private");
+    const privateHistory = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ?"
+    ).bind(userId).first();
+    assert.equal(Number(privateHistory.count), 1);
   } finally {
-    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(chatId, userId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.close();
   }
