@@ -267,7 +267,7 @@ export async function sendHistoryJobResultStep(jobId) {
   try {
     await sendTelegramMessage(process.env, claim.chat_id, claim.result_text, claim.request_message_id);
     await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'sent', result_text = NULL, send_claimed_at = NULL, " +
+      "UPDATE history_analysis_jobs SET status = 'sent', result_text = NULL, question = '', send_claimed_at = NULL, " +
       "error_code = NULL, updated_at = NOW() WHERE id = ? AND status = 'sending'"
     ).bind(jobId).run();
     await db.prepare(
@@ -288,7 +288,7 @@ export async function markHistoryJobFailedStep(jobId) {
   await db.prepare(
     "UPDATE history_analysis_jobs SET status = 'failed', " +
     "error_code = CASE WHEN error_code IS NULL OR error_code = '' THEN 'workflow_failed' ELSE error_code END, " +
-    "result_text = NULL, send_claimed_at = NULL, updated_at = NOW() " +
+    "result_text = NULL, question = '', send_claimed_at = NULL, updated_at = NOW() " +
     "WHERE id = ? AND status NOT IN ('sent', 'failed')"
   ).bind(jobId).run();
   await db.prepare(
