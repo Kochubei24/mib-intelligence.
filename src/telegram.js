@@ -89,16 +89,17 @@ export async function sendTelegramMessage(env, chatId, text, replyToMessageId, o
       throw new Error("Telegram sendMessage was not accepted: " + (result?.description || "unknown Telegram API error"));
     }
     const sent = result?.result;
-    if (result?.ok && sent?.message_id != null && sent?.text) {
-      await storeBotMessage(env.DB, {
-        ...sent,
-        chat: sent.chat || { id: chatId, type: "private" },
-        reply_to_message: sent.reply_to_message || (index === 0 && replyToMessageId
-          ? { message_id: replyToMessageId }
-          : null),
-      }, options);
-      sentMessages.push(sent);
+    if (sent?.message_id == null || typeof sent.text !== "string") {
+      throw new Error("Telegram sendMessage returned an incomplete success response");
     }
+    await storeBotMessage(env.DB, {
+      ...sent,
+      chat: sent.chat || { id: chatId, type: "private" },
+      reply_to_message: sent.reply_to_message || (index === 0 && replyToMessageId
+        ? { message_id: replyToMessageId }
+        : null),
+    }, options);
+    sentMessages.push(sent);
   }
 
   return sentMessages[0] || null;
