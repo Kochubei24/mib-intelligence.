@@ -120,7 +120,7 @@ test("uses Gemini directly when Z.ai is not configured", async () => {
     assert.equal(result.choices[0].message.content, "Gemini answer");
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /generativelanguage/);
-    assert.equal(calls[0].body.model, "gemini-3.8-flash");
+    assert.equal(calls[0].body.model, "gemini-3.5-flash-lite");
     assert.equal(calls[0].body.reasoning_effort, "low");
     assert.equal("temperature" in calls[0].body, false);
   } finally {
@@ -222,7 +222,7 @@ test("checks Gemini API access and generation separately", async () => {
   globalThis.fetch = async (url, init) => {
     calls.push(String(url));
     assert.equal(init.headers.authorization, "Bearer gemini-test-key");
-    if (String(url).endsWith("/models")) return jsonResponse({ data: [{ id: "gemini-3.8-flash" }] });
+    if (String(url).endsWith("/models")) return jsonResponse({ data: [{ id: "gemini-3.5-flash-lite" }] });
     return jsonResponse({ choices: [{ message: { content: "OK" } }] });
   };
   try {
