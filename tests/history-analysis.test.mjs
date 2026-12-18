@@ -42,9 +42,9 @@ test("long messages are split into linked parts without losing their text", () =
   const chunks = chunkHistoryRows([row(77, originalText)], { maxMessages: 10, maxCharacters: 10000 });
   const lines = chunks.flat();
   assert.equal(lines.length, 3);
-  assert.match(lines[0], /message_id=77; part=1\\/3/);
-  assert.match(lines[1], /message_id=77; part=2\\/3/);
-  assert.match(lines[2], /message_id=77; part=3\\/3/);
+  assert.ok(lines[0].includes("message_id=77; part=1/3"));
+  assert.ok(lines[1].includes("message_id=77; part=2/3"));
+  assert.ok(lines[2].includes("message_id=77; part=3/3"));
   const recovered = lines.map(line => {
     const authorStart = line.indexOf("] ") + 2;
     return line.slice(line.indexOf(": ", authorStart) + 2);
