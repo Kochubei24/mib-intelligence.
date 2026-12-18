@@ -92,7 +92,8 @@ async function enforceRetention(tx, chatId) {
     " SELECT stored.chat_id, stored.message_id FROM messages AS stored WHERE stored.chat_id = ? " +
     " AND NOT EXISTS (SELECT 1 FROM history_analysis_job_messages AS jm " +
     " JOIN history_analysis_jobs AS job ON job.id = jm.job_id " +
-    " WHERE jm.chat_id = stored.chat_id AND jm.message_id = stored.message_id AND job.status = 'sending') " +
+    " WHERE jm.chat_id = stored.chat_id AND jm.message_id = stored.message_id AND job.status = 'sending' " +
+    " AND job.send_claimed_at > NOW() - INTERVAL '1 hour') " +
     " ORDER BY stored.message_date ASC, stored.message_id ASC LIMIT ? " +
     "), affected_topics AS (" +
     " SELECT DISTINCT source.topic_id FROM memory_topic_messages AS source " +
