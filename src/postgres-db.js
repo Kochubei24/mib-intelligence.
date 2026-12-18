@@ -6,7 +6,7 @@ const { Pool } = pg;
 export const MIGRATION_ASSETS = [
   new URL("../migrations/001_postgres.sql", import.meta.url),
   new URL("../migrations/002_text_only_memory.sql", import.meta.url),
-  new URL("../migrations/003_chat_memory_worker_lease.sql", import.meta.url),
+  new URL("../migrations/003_thematic_memory_worker.sql", import.meta.url),
   new URL("../migrations/004_history_analysis_jobs.sql", import.meta.url),
 ];
 
