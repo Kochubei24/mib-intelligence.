@@ -120,3 +120,18 @@ test("full-history analysis validates source IDs against the exact chunk and fin
   }]);
   assert.match(result.answer, /не прошли проверку/);
 });
+
+test("the full retained 25,000-message window is preserved across analysis chunks", () => {
+  const rows = Array.from({ length: 25000 }, (_, index) => row(index + 1));
+  const chunks = chunkHistoryRows(rows);
+  const referencedIds = chunks.flat().map(line => {
+    const match = line.match(/message_id=(\\d+)/);
+    return match?.[1];
+  }).filter(Boolean);
+
+  assert.equal(referencedIds.length, 25000);
+  assert.equal(new Set(referencedIds).size, 25000);
+  assert.equal(referencedIds[0], "1");
+  assert.equal(referencedIds.at(-1), "25000");
+  assert.ok(chunks.length >= 25);
+});
