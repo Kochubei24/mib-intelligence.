@@ -14,9 +14,9 @@ export async function createHistoryAnalysisJob(db, {
 
     const staleJobs = await tx.prepare(
       "SELECT id FROM history_analysis_jobs " +
-      "WHERE status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+      "WHERE chat_id = ? AND status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
       "AND updated_at < NOW() - INTERVAL '1 day'"
-    ).all();
+    ).bind(chatId).all();
     const staleIds = (staleJobs.results || []).map(row => row.id);
     if (staleIds.length) {
       await tx.prepare(
