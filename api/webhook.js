@@ -1,7 +1,7 @@
 import application from "../src/index.js";
 import { getDatabase } from "../src/vercel-runtime.js";
 
-function toWebRequest(req) {
+export function toWebRequest(req) {
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers || {})) {
     if (value === undefined) continue;
