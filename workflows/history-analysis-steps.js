@@ -252,7 +252,8 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount) {
     isCreator: Boolean(job.is_creator),
     modelRunner: runChatModel,
   });
-  const checkedAnswer = shouldBlockOutgoingAnswer(rawAnswer, { isCreator: Boolean(job.is_creator) })
+  const checkedAnswer = !rawAnswer || rawAnswer.length > 12000 ||
+    shouldBlockOutgoingAnswer(rawAnswer, { isCreator: Boolean(job.is_creator) })
     ? "Кажется, в этом ответе есть информация, которую нельзя передавать. Попробую оставить эту часть за кадром. 🖤"
     : rawAnswer;
 
