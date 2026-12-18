@@ -1,0 +1,71 @@
+import { randomUUID } from "node:crypto";
+
+export async function createHistoryAnalysisJob(db, {
+  chatId,
+  requestMessageId,
+  requesterUserId,
+  question,
+  isCreator = false,
+}) {
+  const id = randomUUID();
+
+  return db.transaction(async tx => {
+    const inserted = await tx.prepare(
+      "INSERT INTO history_analysis_jobs " +
+      "(id, chat_id, request_message_id, requester_user_id, question, is_creator, status) " +
+      "VALUES (?, ?, ?, ?, ?, ?, 'queued') " +
+      "ON CONFLICT(chat_id, request_message_id) DO NOTHING " +
+      "RETURNING id, status"
+    ).bind(
+      id,
+      chatId,
+      requestMessageId,
+      requesterUserId ?? null,
+      String(question || "").trim(),
+      Boolean(isCreator),
+    ).first();
+
+    if (!inserted) {
+      const existing = await tx.prepare(
+        "SELECT id, status, message_count, chunk_count FROM history_analysis_jobs " +
+        "WHERE chat_id = ? AND request_message_id = ?"
+      ).bind(chatId, requestMessageId).first();
+      return { ...(existing || {}), duplicate: true };
+    }
+
+    await tx.prepare(
+      "INSERT INTO history_analysis_job_messages (job_id, ordinal, chat_id, message_id) " +
+      "SELECT ?, ROW_NUMBER() OVER (ORDER BY message_date ASC, message_id ASC)::integer, chat_id, message_id " +
+      "FROM messages WHERE chat_id = ? AND message_id <> ? " +
+      "ORDER BY message_date ASC, message_id ASC"
+    ).bind(id, chatId, requestMessageId).run();
+
+    const count = await tx.prepare(
+      "SELECT COUNT(*)::integer AS message_count FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(id).first();
+
+    await tx.prepare(
+      "UPDATE history_analysis_jobs SET message_count = ?, updated_at = NOW() WHERE id = ?"
+    ).bind(Number(count?.message_count || 0), id).run();
+
+    return {
+      id,
+      status: "queued",
+      message_count: Number(count?.message_count || 0),
+      duplicate: false,
+    };
+  });
+}
+
+export async function recordHistoryAnalysisWorkflowRun(db, jobId, runId) {
+  await db.prepare(
+    "UPDATE history_analysis_jobs SET workflow_run_id = ?, updated_at = NOW() WHERE id = ?"
+  ).bind(String(runId || ""), jobId).run();
+}
+
+export async function failHistoryAnalysisStart(db, jobId) {
+  await db.prepare(
+    "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_start_failed', " +
+    "result_text = NULL, updated_at = NOW() WHERE id = ? AND status = 'queued'"
+  ).bind(jobId).run();
+}
