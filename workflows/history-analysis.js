@@ -1,3 +1,4 @@
+import { sleep } from "workflow";
 import {
   finalizeHistoryJobStep,
   markHistoryJobFailedStep,
@@ -12,6 +13,10 @@ export async function runHistoryAnalysisWorkflow(jobId) {
   "use workflow";
 
   try {
+    // The webhook sends its acknowledgement after a short human-style delay.
+    // Suspend briefly so the acknowledgement is delivered before the final report.
+    await sleep("8s");
+
     const prepared = await prepareHistoryJobStep(jobId);
     let previousCount = prepared.chunkCount;
     let level = 0;
@@ -31,10 +36,11 @@ export async function runHistoryAnalysisWorkflow(jobId) {
 
     await finalizeHistoryJobStep(jobId, level, previousCount);
     await sendHistoryJobResultStep(jobId);
+    await notifyHistoryJobFailureStep(jobId);
     return { status: "completed" };
   } catch {
     await markHistoryJobFailedStep(jobId);
-    await notifyHistoryJobFailureStep(jobId);
+    await notifyHistoryJobFailureStep(jobId).catch(() => {});
     return { status: "failed" };
   }
 }
