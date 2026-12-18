@@ -187,7 +187,9 @@ test("25,000-message history uses bounded hierarchical synthesis requests", asyn
   assert.ok(reduceCalls.every(call => call.maxTokens === 700));
   assert.ok(reduceCalls.every(call => call.contentLength < 30000));
   assert.ok(finalCalls[0].contentLength < 30000);
-  assert.match(result.answer, /message_id=1/);
+  const finalReference = result.answer.match(/\[message_id=(\d+)\]/)?.[0];
+  assert.ok(finalReference);
+  assert.ok(finalCalls[0].content.includes(finalReference));
 });
 
 test("hierarchical reduction repeats until the final request contains at most five summaries", async () => {
