@@ -122,7 +122,7 @@ test("full-history analysis validates source IDs against the exact chunk and fin
 });
 
 test("the full retained 25,000-message window is preserved across analysis chunks", () => {
-  const rows = Array.from({ length: 25000 }, (_, index) => row(index + 1, "x"));
+  const rows = Array.from({ length: 25000 }, (_, index) => ({ ...row(index + 1, "x"), username: null, first_name: "A" }));
   const chunks = chunkHistoryRows(rows);
   const referencedIds = chunks.flat().map(line => {
     const match = line.match(/message_id=(\d+)/);
@@ -183,7 +183,7 @@ test("25,000-message history uses bounded hierarchical synthesis requests", asyn
 });
 
 test("hierarchical reduction repeats until the final request contains at most five summaries", async () => {
-  const rows = Array.from({ length: 12000 }, (_, index) => row(index + 1, "x"));
+  const rows = Array.from({ length: 12000 }, (_, index) => ({ ...row(index + 1, "x"), username: null, first_name: "A" }));
   const stages = [];
   const result = await analyzeHistoryInChunks({
     env: { GEMINI_API_KEY: "test" },
