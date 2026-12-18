@@ -51,7 +51,7 @@ jobs:
             echo "::error::GEMINI_API_KEY is not configured in GitHub Actions secrets."
             exit 1
           fi
-          status=$(curl --silent --show-error --output /tmp/gemini-response.json --write-out "%{http_code}" --max-time 45 \
+          status=$(curl --silent --show-error --output /tmp/gemini-response.json --write-out "%{http_code}" --max-time 25 \
             --request POST "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" \
             --header "Authorization: Bearer ${GEMINI_API_KEY}" \
             --header "Content-Type: application/json" \
@@ -59,6 +59,7 @@ jobs:
               "model": "gemini-3.8-flash",
               "messages": [{"role": "user", "content": "Reply with exactly: MIB-GEMINI-OK"}],
               "max_tokens": 20,
+              "reasoning_effort": "low",
               "stream": false
             }')
           echo "Gemini HTTP status: ${status}"
