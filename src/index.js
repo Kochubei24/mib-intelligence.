@@ -527,7 +527,7 @@ function detectContentType(message) {
 }
 
 export function parseCommand(text) {
-  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|search|authorize|revoke|access|allow|deny|users|gemini_status|zai_status)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
+  const match = text.trim().match(/^\/(start|help|whoami|stats|summary|ask|search|authorize|revoke|access|allow|deny|users|block|unblock|blocked|gemini_status|zai_status)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
   if (!match) return null;
   return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
 }
