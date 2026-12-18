@@ -207,3 +207,56 @@ test("new history jobs expire abandoned jobs and remove their temporary artifact
     await db.close();
   }
 });
+
+
+test("source expiry invalidates a claimed report while it is awaiting delivery", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000459;
+  const userId = 9000000000459;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Sending history job test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_job_sending', 'Sending')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 401, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 402, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 402,
+      requesterUserId: userId,
+      question: "Проанализируй историю",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'sending', result_text = 'Final report', " +
+      "send_claimed_at = NOW() WHERE id = ?"
+    ).bind(jobId).run();
+
+    await db.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = 401")
+      .bind(chatId).run();
+
+    const result = await db.prepare(
+      "SELECT status, error_code, result_text, send_claimed_at FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(result.status, "failed");
+    assert.equal(result.error_code, "source_history_changed");
+    assert.equal(result.result_text, null);
+    assert.equal(result.send_claimed_at, null);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
