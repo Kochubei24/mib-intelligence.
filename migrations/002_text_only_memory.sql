@@ -33,7 +33,7 @@ SELECT
   message_date::timestamptz,
   edited_at::timestamptz,
   text,
-  CASE WHEN content_type = 'text' THEN 'text' ELSE 'caption' END,
+  CASE WHEN COALESCE(to_jsonb(messages_legacy_001)->>'content_type', 'text') = 'text' THEN 'text' ELSE 'caption' END,
   reply_to_message_id,
   (is_edited <> 0)
 FROM messages_legacy_001
