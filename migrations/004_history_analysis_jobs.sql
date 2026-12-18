@@ -60,24 +60,35 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
+  IF current_setting('mib.skip_history_job_invalidation', true) = 'on' THEN
+    RETURN OLD;
+  END IF;
+
   UPDATE history_analysis_jobs
-     SET status = 'failed',
-         error_code = 'source_history_changed',
-         result_text = NULL,
+     SET status = CASE
+           WHEN status IN ('queued', 'running') THEN 'failed'
+           ELSE status
+         END,
+         error_code = CASE
+           WHEN status IN ('queued', 'running') THEN 'source_history_changed'
+           ELSE error_code
+         END,
+         result_text = CASE
+           WHEN status IN ('queued', 'running') THEN NULL
+           ELSE result_text
+         END,
          question = '',
          updated_at = NOW()
    WHERE id = OLD.job_id
-     AND status IN ('queued', 'running');
+     AND (
+       status IN ('queued', 'running') OR
+       (status IN ('completed', 'sending', 'sent') AND question <> '')
+     );
 
-  UPDATE history_analysis_jobs
-     SET question = '',
-         updated_at = NOW()
-   WHERE id = OLD.job_id
-     AND status IN ('completed', 'sending', 'sent')
-     AND question <> '';
-
-  DELETE FROM history_analysis_job_summaries
-   WHERE job_id = OLD.job_id;
+  IF FOUND THEN
+    DELETE FROM history_analysis_job_summaries
+     WHERE job_id = OLD.job_id;
+  END IF;
 
   RETURN OLD;
 END;
