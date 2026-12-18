@@ -29,7 +29,7 @@ test("text-only memory migration consolidates human and MIB messages", async () 
 
 test("migration assets enumerate every versioned SQL file for Nitro bundling", () => {
   assert.deepEqual(
-    MIGRATION_ASSETS.map(url => decodeURIComponent(url.pathname.split("/").pop())),
+    MIGRATION_ASSETS.map(asset => asset.version),
     ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql"],
   );
 });
