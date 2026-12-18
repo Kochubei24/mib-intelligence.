@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeHistoryInChunks, chunkHistoryRows, isFullHistoryRequest } from "../src/history-analysis.js";
+import { analyzeHistoryInChunks, chunkHistoryRows, chunkHistoryRowsWithMetadata, formatHistoryChunkFromRows, summarizeHistoryChunk, reduceHistorySummaryGroup, synthesizeHistorySummaries, isFullHistoryRequest } from "../src/history-analysis.js";
 
 function row(id, text = "Сообщение " + id) {
   return {
@@ -217,4 +217,63 @@ test("hierarchical reduction repeats until the final request contains at most fi
   assert.equal(stages.at(-1), "history_synthesis");
   assert.equal(stages.filter(stage => stage === "history_reduce").length, 3);
   assert.equal(result.answer, "Готовый анализ.");
+});
+
+
+test("durable chunk metadata reconstructs the exact original formatted parts", () => {
+  const source = row(77, "x".repeat(1300));
+  const [chunk] = chunkHistoryRowsWithMetadata([source], { maxMessages: 10, maxCharacters: 10000 });
+  assert.deepEqual(chunk.messageIds, ["77"]);
+  assert.deepEqual(chunk.sourceParts.map(part => part.partIndex), [1, 2, 3]);
+  assert.equal(formatHistoryChunkFromRows([source], chunk.sourceParts), chunk.lines.join("\n"));
+});
+
+test("durable chunk, reduction and final synthesis helpers validate message references", async () => {
+  const calls = [];
+  const modelRunner = async (_env, input, options) => {
+    calls.push({ input, options });
+    if (options.stage === "history_chunk") {
+      return "Основа [message_id=11]. Выдуманный ID [message_id=999].";
+    }
+    if (options.stage === "history_reduce") {
+      return "Сводка [message_id=11] и несуществующая [message_id=12].";
+    }
+    return "Итог [message_id=11] и выдумка [message_id=12].";
+  };
+
+  const chunk = await summarizeHistoryChunk({
+    env: {},
+    transcript: "[2026-01-01; message_id=11] @member: текст",
+    question: "Всю историю",
+    chunkIndex: 0,
+    chunkCount: 1,
+    messageIds: ["11"],
+    modelRunner,
+  });
+  assert.match(chunk.summary, /message_id=11/);
+  assert.doesNotMatch(chunk.summary, /message_id=999/);
+  assert.deepEqual(chunk.messageIds, ["11"]);
+
+  const reduced = await reduceHistorySummaryGroup({
+    env: {},
+    question: "Всю историю",
+    summaries: [chunk.summary],
+    level: 1,
+    batchIndex: 1,
+    batchCount: 1,
+    modelRunner,
+  });
+  assert.match(reduced.summary, /message_id=11/);
+  assert.doesNotMatch(reduced.summary, /message_id=12/);
+
+  const final = await synthesizeHistorySummaries({
+    env: {},
+    question: "Всю историю",
+    summaries: [reduced.summary],
+    messageCount: 1,
+    modelRunner,
+  });
+  assert.match(final, /message_id=11/);
+  assert.doesNotMatch(final, /message_id=12/);
+  assert.equal(calls.length, 3);
 });
