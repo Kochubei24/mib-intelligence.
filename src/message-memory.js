@@ -158,7 +158,7 @@ async function removeEditedMessage(db, message) {
   });
 }
 
-async function persistMessage(db, input) {
+async function persistMessage(db, input, { skipHistoryJobInvalidation = false } = {}) {
   const { chat, messageId, user, text, contentKind, messageDate, editedAt,
     replyToMessageId, senderType, isEdited } = input;
   if (!chat?.id || !Number.isFinite(Number(messageId)) || !text || !contentKind) {
@@ -207,6 +207,11 @@ async function persistMessage(db, input) {
         chatId: chat.id, userId: user.id, messageDate: new Date(messageDate), contentKind,
       });
     }
+    if (wasInserted && skipHistoryJobInvalidation) {
+      await tx.prepare(
+        "SELECT set_config('mib.skip_history_job_invalidation', 'on', true)"
+      ).run();
+    }
     if (wasInserted) await enforceRetention(tx, chat.id);
     return { stored: wasInserted, duplicate: !wasInserted };
   });
@@ -229,7 +234,7 @@ export async function storeIncomingMessage(db, message, isEdited = false) {
   });
 }
 
-export async function storeBotMessage(db, sentMessage) {
+export async function storeBotMessage(db, sentMessage, options = {}) {
   const text = textValue(sentMessage?.text);
   if (!text) return { stored: false, reason: "no_text" };
   return persistMessage(db, {
@@ -243,7 +248,7 @@ export async function storeBotMessage(db, sentMessage) {
     replyToMessageId: sentMessage.reply_to_message?.message_id ?? null,
     senderType: "bot",
     isEdited: false,
-  });
+  }, options);
 }
 
 export async function getRecentDialogueContext(db, chatId, currentMessageId, limit = 50) {
