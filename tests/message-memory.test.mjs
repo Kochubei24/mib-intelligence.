@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
-import { getRecentDialogueContext, storeBotMessage, storeIncomingMessage } from "../src/message-memory.js";
+import { enforceMessageRetention, getRecentDialogueContext, storeBotMessage, storeIncomingMessage } from "../src/message-memory.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -271,6 +271,38 @@ test("history report part and durable delivery checkpoint are stored atomically"
     assert.equal(Number(delivery.part_index), 0);
     assert.equal(Number(delivery.part_count), 1);
     assert.equal(Number(delivery.telegram_message_id), 901);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});
+
+
+test("post-delivery retention trims only the excess above the 25,000-message target", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000092;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Forced retention test')"
+    ).bind(chatId).run();
+    await db.pool.query(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "SELECT $1, n, NULL, 'bot', NOW() - (($2 - n) * INTERVAL '1 second'), 'seed', 'text' " +
+      "FROM generate_series(1, 25003) AS n",
+      [chatId, 25003],
+    );
+
+    const deleted = await enforceMessageRetention(db, chatId, { force: true });
+    const count = await db.prepare(
+      "SELECT COUNT(*)::integer AS count, MIN(message_id) AS oldest FROM messages WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(deleted, 3);
+    assert.equal(Number(count.count), 25000);
+    assert.equal(Number(count.oldest), 4);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
