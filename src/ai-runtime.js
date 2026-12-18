@@ -1,7 +1,7 @@
 const ZAI_MODEL = "glm-4.7-flash";
 const ZAI_ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
 const ZAI_DIAGNOSTIC_TIMEOUT_MS = 8000;
-const GEMINI_MODEL = "gemini-3.8-flash";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const GEMINI_MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/models";
 const GEMINI_DIAGNOSTIC_TIMEOUT_MS = 8000;
@@ -102,9 +102,8 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
   const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: "low" };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
-  // Gemini 3 models can spend substantial time on default thinking. Keep
-  // ordinary chat responsive by explicitly selecting the supported low level.
-  // Gemini 3.8 Flash ignores legacy sampling controls; omit temperature.
+  // Gemini 3.5 Flash-Lite is optimized for high-throughput, low-latency work.
+  // Use light reasoning for conversational responses and omit legacy sampling controls.
   delete body.temperature;
 
   let response;
@@ -118,7 +117,7 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
       },
       body: JSON.stringify(body),
       // Do not let a stalled provider hold the Telegram webhook indefinitely.
-      // A timeout is treated as a Gemini provider failure and activates Z.ai-to-Gemini fallback only.
+      // A timeout is treated as a Gemini provider failure and reported to the caller.
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (cause) {
