@@ -1,0 +1,210 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
+import { getRecentDialogueContext, storeBotMessage, storeIncomingMessage } from "../src/message-memory.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+
+test("unified memory stores only conversational text and captions, with idempotent participant stats", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000001;
+  const userId = 9000000000001;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+
+    const incoming = {
+      chat: { id: chatId, type: "supergroup", title: "Memory integration test" },
+      from: { id: userId, username: "memory_tester", first_name: "Memory" },
+      message_id: 101,
+      date: nowSeconds,
+      text: "Original participant message",
+    };
+    const first = await storeIncomingMessage(db, incoming);
+    const duplicate = await storeIncomingMessage(db, incoming);
+    assert.equal(first.stored, true);
+    assert.equal(duplicate.duplicate, true);
+
+    const edited = await storeIncomingMessage(db, {
+      ...incoming,
+      text: "Edited participant message",
+      edit_date: nowSeconds + 1,
+    }, true);
+    assert.equal(edited.edited, true);
+
+    const caption = await storeIncomingMessage(db, {
+      ...incoming,
+      message_id: 102,
+      photo: [{ file_id: "must-not-be-stored" }],
+      text: undefined,
+      caption: "A caption, without its photo payload",
+    });
+    assert.equal(caption.stored, true);
+
+    const mediaOnly = await storeIncomingMessage(db, {
+      ...incoming,
+      message_id: 103,
+      text: undefined,
+      photo: [{ file_id: "must-not-be-stored" }],
+    });
+    assert.equal(mediaOnly.stored, false);
+
+    const command = await storeIncomingMessage(db, {
+      ...incoming,
+      message_id: 104,
+      text: "/authorize",
+    });
+    assert.equal(command.stored, false);
+
+    const bot = await storeBotMessage(db, {
+      chat: incoming.chat,
+      message_id: 105,
+      date: nowSeconds + 2,
+      text: "MIB reply",
+      reply_to_message: { message_id: 101 },
+    });
+    assert.equal(bot.stored, true);
+
+    const rows = await db.prepare(
+      "SELECT message_id, sender_type, text, content_kind FROM messages WHERE chat_id = ? ORDER BY message_id"
+    ).bind(chatId).all();
+    assert.deepEqual(rows.results.map(row => [Number(row.message_id), row.sender_type, row.text, row.content_kind]), [
+      [101, "user", "Edited participant message", "text"],
+      [102, "user", "A caption, without its photo payload", "caption"],
+      [105, "bot", "MIB reply", "text"],
+    ]);
+
+    const stats = await db.prepare(
+      "SELECT total_messages, text_messages, caption_messages, unique_users FROM chat_daily_stats WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(Number(stats.total_messages), 2);
+    assert.equal(Number(stats.text_messages), 1);
+    assert.equal(Number(stats.caption_messages), 1);
+    assert.equal(Number(stats.unique_users), 1);
+
+    const userStats = await db.prepare(
+      "SELECT total_messages FROM user_daily_stats WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, userId).first();
+    assert.equal(Number(userStats.total_messages), 2);
+
+    const context = await getRecentDialogueContext(db, chatId, 999, 50);
+    assert.match(context, /Edited participant message/);
+    assert.match(context, /A caption, without its photo payload/);
+    assert.match(context, /Миб; message_id=105/);
+    assert.doesNotMatch(context, /must-not-be-stored|\/authorize/);
+
+    const privateMessage = await storeIncomingMessage(db, {
+      chat: { id: userId, type: "private", first_name: "Creator" },
+      from: { id: userId, first_name: "Creator" },
+      message_id: 1,
+      date: nowSeconds,
+      text: "Separate private Creator conversation",
+    });
+    assert.equal(privateMessage.stored, true);
+    const privateChat = await db.prepare(
+      "SELECT chat_type FROM chats WHERE chat_id = ?"
+    ).bind(userId).first();
+    assert.equal(privateChat.chat_type, "private");
+    const privateHistory = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ?"
+    ).bind(userId).first();
+    assert.equal(Number(privateHistory.count), 1);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(chatId, userId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+test("daily participant statistics survive message-history deletion and exclude MIB replies", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000004;
+  const userA = 9000000000004;
+  const userB = 9000000000005;
+  const today = new Date();
+  const dayStart = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 2);
+  const from = new Date(dayStart).toISOString();
+  const to = new Date(dayStart + 86400000).toISOString();
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(userA, userB).run();
+
+    const chat = { id: chatId, type: "supergroup", title: "Persistent statistics test" };
+    await storeIncomingMessage(db, {
+      chat, from: { id: userA, username: "alpha", first_name: "Alpha" },
+      message_id: 1, date: dayStart / 1000 + 3600, text: "First participant message",
+    });
+    await storeIncomingMessage(db, {
+      chat, from: { id: userA, username: "alpha", first_name: "Alpha" },
+      message_id: 2, date: dayStart / 1000 + 7200, text: "Second participant message",
+    });
+    await storeIncomingMessage(db, {
+      chat, from: { id: userB, username: "beta", first_name: "Beta" },
+      message_id: 3, date: dayStart / 1000 + 10800, caption: "Participant caption",
+    });
+    await storeBotMessage(db, {
+      chat, message_id: 4, date: dayStart / 1000 + 14400, text: "MIB reply",
+    });
+
+    await db.prepare("DELETE FROM messages WHERE chat_id = ?").bind(chatId).run();
+
+    const { buildStats } = await import("../src/index.js");
+    const report = await buildStats(db, chatId, { from, to, label: "Full UTC day" });
+    assert.match(report, /Сообщений: <b>3<\/b>/);
+    assert.match(report, /Активных участников: <b>2<\/b>/);
+    assert.match(report, /@alpha — <b>2<\/b>/);
+    assert.match(report, /@beta — <b>1<\/b>/);
+    assert.doesNotMatch(report, /MIB reply/);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(userA, userB).run();
+    await db.close();
+  }
+});
+
+test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000002;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Retention integration test')"
+    ).bind(chatId).run();
+    await db.pool.query(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "SELECT $1, n, NULL, 'bot', NOW() - (($2 - n) * INTERVAL '1 second'), 'seed', 'text' " +
+      "FROM generate_series(1, 26999) AS n",
+      [chatId, 26999],
+    );
+
+    const stored = await storeBotMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Retention integration test" },
+      message_id: 27000,
+      date: nowSeconds,
+      text: "High-water trigger",
+    });
+    assert.equal(stored.stored, true);
+
+    const count = await db.prepare(
+      "SELECT COUNT(*)::integer AS count, MIN(message_id) AS oldest, MAX(message_id) AS newest " +
+      "FROM messages WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(Number(count.count), 25000);
+    assert.equal(Number(count.oldest), 2001);
+    assert.equal(Number(count.newest), 27000);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});

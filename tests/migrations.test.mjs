@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { initializePostgresDatabase } from "../src/postgres-db.js";
+
+test("text-only memory migration consolidates human and MIB messages", async () => {
+  const sql = await readFile(new URL("../migrations/002_text_only_memory.sql", import.meta.url), "utf8");
+
+  assert.match(sql, /ALTER TABLE messages RENAME TO messages_legacy_001/);
+  assert.match(sql, /ALTER TABLE bot_messages RENAME TO bot_messages_legacy_001/);
+  assert.ok(sql.includes("CASE WHEN authorized.chat_id IS NOT NULL THEN authorized.chat_type ELSE 'private' END"));
+  assert.ok(sql.includes("LEFT JOIN authorized_chats AS authorized"));
+  assert.match(sql, /sender_type TEXT NOT NULL CHECK \(sender_type IN \('user', 'bot'\)\)/);
+  assert.match(sql, /WHERE text IS NOT NULL\s+AND btrim\(text\) <> ''/);
+  assert.match(sql, /text !~ '\^\[\[:space:\]\]\*\//);
+  assert.match(sql, /content_kind IN \('text', 'caption'\)/);
+  assert.match(sql, /ON DELETE CASCADE/);
+  assert.match(sql, /ranked\.position > 25000/);
+  assert.match(sql, /DROP TABLE messages_legacy_001/);
+  assert.match(sql, /DROP TABLE bot_messages_legacy_001/);
+  assert.doesNotMatch(sql, /media_file_id|file_id|file_size|media_url/i);
+
+  const workerSql = await readFile(new URL("../migrations/003_thematic_memory_worker.sql", import.meta.url), "utf8");
+  assert.match(workerSql, /processing_token TEXT/);
+  assert.match(workerSql, /processing_until TIMESTAMPTZ/);
+});
+
+test("migration runner applies ordered migrations once under a transaction", async () => {
+  const applied = new Set();
+  const migrationScripts = [];
+  const statements = [];
+  const client = {
+    async query(sql, params = []) {
+      const statement = String(sql).trim();
+      statements.push(statement);
+      if (statement.startsWith("SELECT version FROM schema_migrations")) {
+        return { rowCount: applied.has(params[0]) ? 1 : 0, rows: [] };
+      }
+      if (statement.startsWith("INSERT INTO schema_migrations")) {
+        applied.add(params[0]);
+        return { rowCount: 1, rows: [] };
+      }
+      if (statement.startsWith("-- PostgreSQL schema") || statement.startsWith("-- Unify human") || statement.startsWith("-- Per-chat lease")) {
+        migrationScripts.push(statement);
+      }
+      return { rowCount: 0, rows: [] };
+    },
+    release() {},
+  };
+  const db = { pool: { async connect() { return client; } } };
+
+  await initializePostgresDatabase(db);
+  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql"]);
+  assert.equal(migrationScripts.length, 3);
+  assert.ok(statements.includes("BEGIN"));
+  assert.ok(statements.includes("COMMIT"));
+  assert.ok(statements.some(statement => statement.includes("pg_advisory_xact_lock")));
+
+  await initializePostgresDatabase(db);
+  assert.equal(migrationScripts.length, 3, "already applied migrations must not execute again");
+  assert.equal(statements.filter(statement => statement === "BEGIN").length, 2);
+  assert.equal(statements.filter(statement => statement === "COMMIT").length, 2);
+});

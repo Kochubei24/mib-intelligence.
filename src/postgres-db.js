@@ -1,5 +1,5 @@
 import pg from "pg";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 
 const { Pool } = pg;
 
@@ -70,6 +70,25 @@ export function createPostgresDatabase(env = process.env) {
     prepare(sql) {
       return new PostgresStatement(pool, sql);
     },
+    async transaction(callback) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const transaction = {
+          prepare(sql) {
+            return new PostgresStatement(client, sql);
+          },
+        };
+        const result = await callback(transaction);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
     async close() {
       await pool.end();
     },
@@ -78,11 +97,38 @@ export function createPostgresDatabase(env = process.env) {
 }
 
 export async function initializePostgresDatabase(db) {
-  const schema = await readFile(new URL("../migrations/001_postgres.sql", import.meta.url), "utf8");
+  const migrationDirectory = new URL("../migrations/", import.meta.url);
+  const migrationFiles = (await readdir(migrationDirectory))
+    .filter(name => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
+    .sort();
   const client = await db.pool.connect();
+
   try {
     await client.query("BEGIN");
-    await client.query(schema);
+    // Serialize cold starts so two Vercel instances cannot apply the same migration.
+    await client.query("SELECT pg_advisory_xact_lock(734921806251::bigint)");
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+
+    for (const version of migrationFiles) {
+      const applied = await client.query(
+        "SELECT version FROM schema_migrations WHERE version = $1",
+        [version],
+      );
+      if (applied.rowCount) continue;
+
+      const sql = await readFile(new URL(version, migrationDirectory), "utf8");
+      await client.query(sql);
+      await client.query(
+        "INSERT INTO schema_migrations (version) VALUES ($1)",
+        [version],
+      );
+    }
+
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

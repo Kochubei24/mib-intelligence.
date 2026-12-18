@@ -1,0 +1,264 @@
+const RETENTION_HIGH_WATER = 27000;
+const RETENTION_TARGET = 25000;
+const RETENTION_BATCH = RETENTION_HIGH_WATER - RETENTION_TARGET;
+
+function textValue(value) {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function telegramDate(seconds) {
+  const value = Number(seconds);
+  if (!Number.isFinite(value) || value <= 0) throw new Error("Telegram message date is invalid");
+  return new Date(value * 1000);
+}
+
+async function ensureChat(tx, chat, now) {
+  await tx.prepare(
+    "INSERT INTO chats (chat_id, chat_type, title, username, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?) ON CONFLICT(chat_id) DO UPDATE SET " +
+    "chat_type = excluded.chat_type, title = COALESCE(excluded.title, chats.title), " +
+    "username = COALESCE(excluded.username, chats.username), updated_at = excluded.updated_at"
+  ).bind(chat.id, chat.type, chat.title || chat.first_name || null, chat.username || null, now).run();
+}
+
+async function ensureUser(tx, user, now) {
+  if (user?.id == null) return;
+  await tx.prepare(
+    "INSERT INTO users (user_id, username, first_name, last_name, updated_at) " +
+    "VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET " +
+    "username = excluded.username, first_name = excluded.first_name, " +
+    "last_name = excluded.last_name, updated_at = excluded.updated_at"
+  ).bind(user.id, user.username || null, user.first_name || null, user.last_name || null, now).run();
+}
+
+async function withChatLock(tx, chatId) {
+  await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
+    .bind(String(chatId)).run();
+}
+
+async function updateParticipantStats(tx, { chatId, userId, messageDate, contentKind }) {
+  const statDate = messageDate.toISOString().slice(0, 10);
+  const userDay = await tx.prepare(
+    "INSERT INTO user_daily_stats " +
+    "(chat_id, user_id, stat_date, total_messages, text_messages, caption_messages) " +
+    "VALUES (?, ?, ?, 1, ?, ?) ON CONFLICT(chat_id, user_id, stat_date) DO NOTHING"
+  ).bind(chatId, userId, statDate, contentKind === "text" ? 1 : 0, contentKind === "caption" ? 1 : 0).run();
+
+  if (!userDay.meta?.changes) {
+    await tx.prepare(
+      "UPDATE user_daily_stats SET total_messages = total_messages + 1, " +
+      "text_messages = text_messages + ?, caption_messages = caption_messages + ?, updated_at = NOW() " +
+      "WHERE chat_id = ? AND user_id = ? AND stat_date = ?"
+    ).bind(contentKind === "text" ? 1 : 0, contentKind === "caption" ? 1 : 0, chatId, userId, statDate).run();
+  }
+
+  await tx.prepare(
+    "INSERT INTO chat_daily_stats " +
+    "(chat_id, stat_date, total_messages, text_messages, caption_messages, unique_users) " +
+    "VALUES (?, ?, 1, ?, ?, ?) ON CONFLICT(chat_id, stat_date) DO UPDATE SET " +
+    "total_messages = chat_daily_stats.total_messages + 1, " +
+    "text_messages = chat_daily_stats.text_messages + excluded.text_messages, " +
+    "caption_messages = chat_daily_stats.caption_messages + excluded.caption_messages, " +
+    "unique_users = chat_daily_stats.unique_users + excluded.unique_users, updated_at = NOW()"
+  ).bind(chatId, statDate, contentKind === "text" ? 1 : 0,
+    contentKind === "caption" ? 1 : 0, userDay.meta?.changes ? 1 : 0).run();
+}
+
+async function adjustContentKindStats(tx, { chatId, userId, messageDate, oldKind, newKind }) {
+  if (oldKind === newKind || !userId) return;
+  const statDate = messageDate.toISOString().slice(0, 10);
+  const oldColumn = oldKind === "text" ? "text_messages" : "caption_messages";
+  const newColumn = newKind === "text" ? "text_messages" : "caption_messages";
+  const update = "UPDATE ";
+  await tx.prepare(
+    update + "user_daily_stats SET " + oldColumn + " = GREATEST(0, " + oldColumn + " - 1), " +
+    newColumn + " = " + newColumn + " + 1, updated_at = NOW() " +
+    "WHERE chat_id = ? AND user_id = ? AND stat_date = ?"
+  ).bind(chatId, userId, statDate).run();
+  await tx.prepare(
+    update + "chat_daily_stats SET " + oldColumn + " = GREATEST(0, " + oldColumn + " - 1), " +
+    newColumn + " = " + newColumn + " + 1, updated_at = NOW() WHERE chat_id = ? AND stat_date = ?"
+  ).bind(chatId, statDate).run();
+}
+
+async function enforceRetention(tx, chatId) {
+  const count = await tx.prepare(
+    "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ?"
+  ).bind(chatId).first();
+  if (Number(count?.count || 0) < RETENTION_HIGH_WATER) return 0;
+
+  const deleted = await tx.prepare(
+    "WITH oldest AS MATERIALIZED (" +
+    " SELECT chat_id, message_id FROM messages WHERE chat_id = ? " +
+    " ORDER BY message_date ASC, message_id ASC LIMIT ? " +
+    "), affected_topics AS (" +
+    " SELECT DISTINCT source.topic_id FROM memory_topic_messages AS source " +
+    " JOIN oldest ON oldest.chat_id = source.chat_id AND oldest.message_id = source.message_id " +
+    "), stale_topics AS (" +
+    " UPDATE memory_topics SET status = 'stale', updated_at = NOW() " +
+    " WHERE chat_id = ? AND id IN (SELECT topic_id FROM affected_topics) RETURNING id " +
+    "), removed AS (" +
+    " DELETE FROM messages AS stored USING oldest " +
+    " WHERE stored.chat_id = oldest.chat_id AND stored.message_id = oldest.message_id " +
+    " RETURNING stored.message_id " +
+    ") SELECT COUNT(*)::integer AS deleted_count, " +
+    "(SELECT COUNT(*)::integer FROM stale_topics) AS stale_count FROM removed"
+  ).bind(chatId, RETENTION_BATCH, chatId).first();
+
+  await tx.prepare(
+    "DELETE FROM memory_topics AS topic WHERE topic.chat_id = ? " +
+    "AND NOT EXISTS (SELECT 1 FROM memory_topic_messages AS source " +
+    "WHERE source.chat_id = topic.chat_id AND source.topic_id = topic.id)"
+  ).bind(chatId).run();
+
+  if (Number(deleted?.deleted_count || 0) > 0) {
+    await tx.prepare(
+      "INSERT INTO chat_memory_state (chat_id, needs_rebuild, updated_at) VALUES (?, TRUE, NOW()) " +
+      "ON CONFLICT(chat_id) DO UPDATE SET needs_rebuild = TRUE, updated_at = NOW()"
+    ).bind(chatId).run();
+  }
+  return Number(deleted?.deleted_count || 0);
+}
+
+async function markEditedSourcesStale(tx, chatId, messageId) {
+  const changed = await tx.prepare(
+    "UPDATE memory_topics AS topic SET status = 'stale', updated_at = NOW() " +
+    "WHERE topic.chat_id = ? AND EXISTS (" +
+    "SELECT 1 FROM memory_topic_messages AS source " +
+    "WHERE source.chat_id = topic.chat_id AND source.topic_id = topic.id AND source.message_id = ?)"
+  ).bind(chatId, messageId).run();
+  if (changed.meta?.changes) {
+    await tx.prepare(
+      "INSERT INTO chat_memory_state (chat_id, needs_rebuild, updated_at) VALUES (?, TRUE, NOW()) " +
+      "ON CONFLICT(chat_id) DO UPDATE SET needs_rebuild = TRUE, updated_at = NOW()"
+    ).bind(chatId).run();
+  }
+}
+
+async function removeEditedMessage(db, message) {
+  if (!message?.chat?.id || message.message_id == null) {
+    return { stored: false, reason: "invalid_message" };
+  }
+  return db.transaction(async tx => {
+    await withChatLock(tx, message.chat.id);
+    const existing = await tx.prepare(
+      "SELECT message_id FROM messages WHERE chat_id = ? AND message_id = ?"
+    ).bind(message.chat.id, message.message_id).first();
+    if (!existing) return { stored: false, reason: "not_found" };
+
+    await markEditedSourcesStale(tx, message.chat.id, message.message_id);
+    await tx.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = ?")
+      .bind(message.chat.id, message.message_id).run();
+    await tx.prepare(
+      "DELETE FROM memory_topics AS topic WHERE topic.chat_id = ? " +
+      "AND NOT EXISTS (SELECT 1 FROM memory_topic_messages AS source " +
+      "WHERE source.chat_id = topic.chat_id AND source.topic_id = topic.id)"
+    ).bind(message.chat.id).run();
+    return { stored: false, removed: true };
+  });
+}
+
+async function persistMessage(db, input) {
+  const { chat, messageId, user, text, contentKind, messageDate, editedAt,
+    replyToMessageId, senderType, isEdited } = input;
+  if (!chat?.id || !Number.isFinite(Number(messageId)) || !text || !contentKind) {
+    return { stored: false, reason: "no_text" };
+  }
+
+  return db.transaction(async tx => {
+    await withChatLock(tx, chat.id);
+    const now = new Date().toISOString();
+    await ensureChat(tx, chat, now);
+    if (senderType === "user") await ensureUser(tx, user, now);
+
+    const existing = await tx.prepare(
+      "SELECT user_id, message_date, content_kind FROM messages WHERE chat_id = ? AND message_id = ?"
+    ).bind(chat.id, messageId).first();
+
+    if (existing && !isEdited) return { stored: false, duplicate: true };
+
+    if (existing && isEdited) {
+      await tx.prepare(
+        "UPDATE messages SET edited_at = ?, text = ?, content_kind = ?, " +
+        "reply_to_message_id = ?, is_edited = TRUE WHERE chat_id = ? AND message_id = ?"
+      ).bind(editedAt || now, text, contentKind, replyToMessageId, chat.id, messageId).run();
+      await adjustContentKindStats(tx, {
+        chatId: chat.id,
+        userId: existing.user_id,
+        messageDate: new Date(existing.message_date),
+        oldKind: existing.content_kind,
+        newKind: contentKind,
+      });
+      await markEditedSourcesStale(tx, chat.id, messageId);
+      return { stored: true, edited: true };
+    }
+
+    const inserted = await tx.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, edited_at, " +
+      "text, content_kind, reply_to_message_id, is_edited) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(chat_id, message_id) DO NOTHING RETURNING message_id"
+    ).bind(chat.id, messageId, senderType === "user" ? user?.id ?? null : null,
+      senderType, messageDate, editedAt, text, contentKind, replyToMessageId, Boolean(isEdited)).first();
+
+    // RETURNING makes first-insert detection explicit and keeps duplicate updates idempotent.
+    const wasInserted = Boolean(inserted);
+    if (wasInserted && senderType === "user" && user?.id != null) {
+      await updateParticipantStats(tx, {
+        chatId: chat.id, userId: user.id, messageDate: new Date(messageDate), contentKind,
+      });
+    }
+    if (wasInserted) await enforceRetention(tx, chat.id);
+    return { stored: wasInserted, duplicate: !wasInserted };
+  });
+}
+
+export async function storeIncomingMessage(db, message, isEdited = false) {
+  const text = textValue(message?.text) || textValue(message?.caption);
+  if (!text || /^\s*\//.test(text)) {
+    if (isEdited) return removeEditedMessage(db, message);
+    return { stored: false, reason: "not_conversational_text" };
+  }
+  const contentKind = textValue(message?.text) ? "text" : "caption";
+  const messageDate = telegramDate(message.date);
+  const editedAt = isEdited && message.edit_date ? telegramDate(message.edit_date) : null;
+  return persistMessage(db, {
+    chat: message.chat, messageId: message.message_id, user: message.from, text,
+    contentKind, messageDate, editedAt,
+    replyToMessageId: message.reply_to_message?.message_id ?? null,
+    senderType: "user", isEdited,
+  });
+}
+
+export async function storeBotMessage(db, sentMessage) {
+  const text = textValue(sentMessage?.text);
+  if (!text) return { stored: false, reason: "no_text" };
+  return persistMessage(db, {
+    chat: sentMessage.chat,
+    messageId: sentMessage.message_id,
+    user: null,
+    text,
+    contentKind: "text",
+    messageDate: telegramDate(sentMessage.date || Math.floor(Date.now() / 1000)),
+    editedAt: null,
+    replyToMessageId: sentMessage.reply_to_message?.message_id ?? null,
+    senderType: "bot",
+    isEdited: false,
+  });
+}
+
+export async function getRecentDialogueContext(db, chatId, currentMessageId, limit = 50) {
+  const result = await db.prepare(
+    "SELECT message.message_id, message.message_date, message.text, " +
+    "CASE WHEN message.sender_type = 'bot' THEN 'Миб' " +
+    "WHEN u.username IS NOT NULL THEN '@' || u.username " +
+    "ELSE COALESCE(NULLIF(trim(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), ''), 'Участник') " +
+    "END AS author FROM messages AS message " +
+    "LEFT JOIN users AS u ON u.user_id = message.user_id " +
+    "WHERE message.chat_id = ? AND message.message_id <> ? " +
+    "ORDER BY message.message_date DESC, message.message_id DESC LIMIT ?"
+  ).bind(chatId, currentMessageId, limit).all();
+
+  return (result.results || []).reverse().map(row =>
+    "[" + row.author + "; message_id=" + row.message_id + "] " + String(row.text).slice(0, 1000)
+  ).join("\n");
+}
