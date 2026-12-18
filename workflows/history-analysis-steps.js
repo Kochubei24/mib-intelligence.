@@ -51,36 +51,42 @@ async function loadSnapshotRows(db, jobId, messageIds = null) {
 export async function prepareHistoryJobStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
-  const job = await getJob(db, jobId);
-  if (!job || !["queued", "running"].includes(job.status)) {
-    throw new FatalError("History analysis job is not queued");
-  }
-  if (job.status === "queued") {
-    await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'running', updated_at = NOW() " +
-      "WHERE id = ? AND status = 'queued'"
-    ).bind(jobId).run();
-  }
+  const initialJob = await getJob(db, jobId);
+  if (!initialJob) throw new FatalError("History analysis job not found");
 
-  const snapshot = await loadSnapshotRows(db, jobId);
-  const rows = snapshot.results || [];
-  if (rows.length !== Number(job.message_count)) {
-    await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'source_history_changed', " +
-      "updated_at = NOW() WHERE id = ?"
-    ).bind(jobId).run();
-    throw new FatalError("History source snapshot changed before analysis");
-  }
-  if (!rows.length) {
-    await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'empty_history', " +
-      "updated_at = NOW() WHERE id = ?"
-    ).bind(jobId).run();
-    throw new FatalError("There are no retained messages to analyze");
-  }
+  const prepared = await db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
+      .bind(initialJob.chat_id).run();
+    const job = await getJob(tx, jobId);
+    if (!job || !["queued", "running"].includes(job.status)) {
+      return { error: "History analysis job is no longer active" };
+    }
+    if (job.status === "queued") {
+      await tx.prepare(
+        "UPDATE history_analysis_jobs SET status = 'running', updated_at = NOW() " +
+        "WHERE id = ? AND status = 'queued'"
+      ).bind(jobId).run();
+    }
 
-  const chunks = chunkHistoryRowsWithMetadata(rows);
-  await db.transaction(async tx => {
+    const snapshot = await loadSnapshotRows(tx, jobId);
+    const rows = snapshot.results || [];
+    if (rows.length !== Number(job.message_count)) {
+      await tx.prepare(
+        "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'source_history_changed', " +
+        "question = '', updated_at = NOW() WHERE id = ?"
+      ).bind(jobId).run();
+      await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
+      return { error: "History source snapshot changed before analysis" };
+    }
+    if (!rows.length) {
+      await tx.prepare(
+        "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'empty_history', " +
+        "question = '', updated_at = NOW() WHERE id = ?"
+      ).bind(jobId).run();
+      return { error: "There are no retained messages to analyze" };
+    }
+
+    const chunks = chunkHistoryRowsWithMetadata(rows);
     for (let index = 0; index < chunks.length; index++) {
       const chunk = chunks[index];
       await tx.prepare(
@@ -98,11 +104,13 @@ export async function prepareHistoryJobStep(jobId) {
     await tx.prepare(
       "UPDATE history_analysis_jobs SET chunk_count = ?, updated_at = NOW() WHERE id = ?"
     ).bind(chunks.length, jobId).run();
+
+    return { chunkCount: chunks.length, messageCount: rows.length };
   });
 
-  return { chunkCount: chunks.length, messageCount: rows.length };
+  if (prepared.error) throw new FatalError(prepared.error);
+  return prepared;
 }
-
 export async function processHistoryChunkStep(jobId, chunkIndex) {
   "use step";
   const db = await getDatabase(process.env);
