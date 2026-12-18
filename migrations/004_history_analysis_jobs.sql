@@ -57,22 +57,24 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-  IF EXISTS (
-    SELECT 1 FROM history_analysis_jobs
-    WHERE id = OLD.job_id AND status IN ('queued', 'running')
-  ) THEN
-    UPDATE history_analysis_jobs
-       SET status = 'failed',
-           error_code = 'source_history_changed',
-           result_text = NULL,
-           question = '',
-           updated_at = NOW()
-     WHERE id = OLD.job_id
-       AND status IN ('queued', 'running');
+  UPDATE history_analysis_jobs
+     SET status = 'failed',
+         error_code = 'source_history_changed',
+         result_text = NULL,
+         question = '',
+         updated_at = NOW()
+   WHERE id = OLD.job_id
+     AND status IN ('queued', 'running');
 
-    DELETE FROM history_analysis_job_summaries
-     WHERE job_id = OLD.job_id;
-  END IF;
+  UPDATE history_analysis_jobs
+     SET question = '',
+         updated_at = NOW()
+   WHERE id = OLD.job_id
+     AND status IN ('completed', 'sending', 'sent')
+     AND question <> '';
+
+  DELETE FROM history_analysis_job_summaries
+   WHERE job_id = OLD.job_id;
 
   RETURN OLD;
 END;
