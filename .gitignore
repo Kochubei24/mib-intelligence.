@@ -5,3 +5,5 @@
 node_modules/
 .wrangler/
 .DS_Store
+d1-export.sql
+d1-data.json

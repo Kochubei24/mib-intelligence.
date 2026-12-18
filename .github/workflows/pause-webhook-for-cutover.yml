@@ -1,0 +1,40 @@
+name: Pause Telegram webhook for Vercel cutover
+
+on:
+  workflow_dispatch:
+
+jobs:
+  pause:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Pause webhook without dropping pending Telegram updates
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$TELEGRAM_BOT_TOKEN"
+
+          before="$(curl --silent --show-error --fail \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          echo "$before" | jq .
+          echo "$before" | jq -e '.ok == true' >/dev/null
+
+          response="$(curl --silent --show-error --fail-with-body \
+            --request POST \
+            --data-urlencode 'drop_pending_updates=false' \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/deleteWebhook")"
+          echo "$response" | jq .
+          echo "$response" | jq -e '.ok == true and .result == true' >/dev/null
+
+          after="$(curl --silent --show-error --fail \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo")"
+          echo "$after" | jq .
+          echo "$after" | jq -e '.ok == true and .result.url == ""' >/dev/null
+
+          {
+            echo "### Telegram webhook paused"
+            echo "Webhook URL is now empty."
+            echo "Pending updates were preserved (drop_pending_updates=false)."
+            echo "Complete the final D1 export and Neon import, then run **Connect Telegram webhook to Vercel**."
+          } >> "$GITHUB_STEP_SUMMARY"
