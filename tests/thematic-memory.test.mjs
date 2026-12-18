@@ -1,0 +1,99 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
+import { storeIncomingMessage } from "../src/message-memory.js";
+import { getRelevantTopicMemory, processChatMemory } from "../src/thematic-memory.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+
+test("thematic memory indexes batches, retrieves linked sources, and rebuilds edited topics", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000003;
+  const userId = 9000000000003;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const fakeModel = async (_env, input) => {
+    const prompt = input.messages.map(item => item.content).join("\n");
+    if (prompt.includes("Оставшиеся исходные сообщения")) {
+      return { choices: [{ message: { content: "Обновлённое резюме темы: график запуска дирижабля уточнён." } }] };
+    }
+    return {
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            topics: [{
+              key: "airship_planning",
+              title: "Планы по дирижаблю",
+              summary: "Участники обсуждали график запуска и задачи по дирижаблю.",
+              message_ids: [1, 2, 3],
+            }],
+          }),
+        },
+      }],
+    };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+
+    for (let id = 1; id <= 12; id++) {
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
+        from: { id: userId, username: "theme_tester", first_name: "Theme" },
+        message_id: id,
+        date: nowSeconds + id,
+        text: id <= 3
+          ? "Обсуждаем график запуска дирижабля и распределение задач."
+          : "Обычное тестовое сообщение без отдельной темы номер " + id,
+      });
+    }
+
+    const indexed = await processChatMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(indexed.indexed, 12);
+    assert.equal(indexed.topics, 1);
+
+    let memory = await getRelevantTopicMemory(db, chatId, "Что решили насчёт дирижаблей?");
+    assert.match(memory, /Планы по дирижаблю/);
+    assert.match(memory, /message_id=1/);
+    assert.match(memory, /график запуска/);
+
+    await storeIncomingMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
+      from: { id: userId, username: "theme_tester", first_name: "Theme" },
+      message_id: 1,
+      date: nowSeconds + 1,
+      edit_date: nowSeconds + 20,
+      text: "График запуска дирижабля перенесли на пятницу.",
+    }, true);
+
+    const rebuilt = await processChatMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(rebuilt.indexed, 0);
+
+    const topic = await db.prepare(
+      "SELECT summary, status FROM memory_topics WHERE chat_id = ? AND topic_key = ?"
+    ).bind(chatId, "airship_planning").first();
+    assert.equal(topic.status, "active");
+    assert.match(topic.summary, /Обновлённое резюме/);
+
+    const state = await db.prepare(
+      "SELECT needs_rebuild, last_processed_message_id FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(state.needs_rebuild, false);
+    assert.equal(Number(state.last_processed_message_id), 12);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
