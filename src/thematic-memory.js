@@ -123,7 +123,7 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner) {
 async function indexNewMessages(env, chatId, token, state, modelRunner) {
   const cursor = state.last_processed_message_id ?? null;
   const batch = await env.DB.prepare(
-    "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
+    "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, m.edited_at::text AS edited_at, " +
     "parent.text AS reply_text, u.username, u.first_name, u.last_name " +
     "FROM messages AS m " +
     "LEFT JOIN messages AS parent ON parent.chat_id = m.chat_id AND parent.message_id = m.reply_to_message_id " +
