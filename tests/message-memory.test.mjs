@@ -226,3 +226,53 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
     await db.close();
   }
 });
+
+
+test("history report part and durable delivery checkpoint are stored atomically", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000091;
+  const jobId = "00000000-0000-4000-8000-000000000091";
+  const sent = {
+    chat: { id: chatId, type: "supergroup", title: "Durable delivery test" },
+    message_id: 901,
+    date: Math.floor(Date.now() / 1000),
+    text: "Report part one",
+  };
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Durable delivery test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO history_analysis_jobs (id, chat_id, request_message_id, question, status, message_count, delivery_part_count) " +
+      "VALUES (?, ?, 900, '', 'sending', 0, 1)"
+    ).bind(jobId, chatId).run();
+
+    const options = {
+      skipHistoryJobInvalidationForJobId: jobId,
+      deferRetention: true,
+      historyDelivery: { jobId, partIndex: 0, partCount: 1 },
+    };
+    const first = await storeBotMessage(db, sent, options);
+    const retry = await storeBotMessage(db, sent, options);
+    assert.equal(first.stored, true);
+    assert.equal(retry.duplicate, true);
+
+    const stored = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 901"
+    ).bind(chatId).first();
+    const delivery = await db.prepare(
+      "SELECT part_index, part_count, telegram_message_id FROM history_analysis_job_deliveries WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(Number(stored.count), 1);
+    assert.equal(Number(delivery.part_index), 0);
+    assert.equal(Number(delivery.part_count), 1);
+    assert.equal(Number(delivery.telegram_message_id), 901);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});
