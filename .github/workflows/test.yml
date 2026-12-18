@@ -38,9 +38,5 @@ jobs:
           node-version: 24
       - name: Install dependencies
         run: npm install --ignore-scripts
-      - name: Check creator identity and reasoning modules
-        run: node --check src/identity.js && node --check src/intelligence-core.js && node --check src/ai-runtime.js && node --check src/postgres-db.js && node --check src/cloud-run.js
-      - name: Build Cloud Run container
-        run: docker build --tag mib-intelligence:test .
-      - name: Run automated tests
+      - name: Check application and Vercel adapters
         run: npm test
