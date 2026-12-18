@@ -187,6 +187,7 @@ export async function analyzeHistoryInChunks({
 
   return {
     answer: safeAnswer,
+    evidence: buildEvidenceQuotes(safeAnswer, rows),
     chunkCount: chunks.length,
     messageCount: rows.length,
   };
