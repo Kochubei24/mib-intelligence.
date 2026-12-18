@@ -72,7 +72,7 @@ try {
 } catch (error) {
   process.stderr.write(output.join(""));
   throw error;
- } finally {
+} finally {
   if (child?.pid) {
     try {
       if (process.platform !== "win32") process.kill(-child.pid, "SIGTERM");
