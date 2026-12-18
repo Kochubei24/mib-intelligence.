@@ -301,6 +301,14 @@ export async function sendHistoryJobResultStep(jobId) {
   ).bind(jobId).first();
   if (!claim?.result_text) return;
 
+  // Retention may invalidate a claimed report between the claim and delivery.
+  const deliveryState = await db.prepare(
+    "SELECT status, message_count = (" +
+    "SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = history_analysis_jobs.id) " +
+    "AS snapshot_intact FROM history_analysis_jobs WHERE id = ?"
+  ).bind(jobId).first();
+  if (deliveryState?.status !== "sending" || deliveryState.snapshot_intact !== true) return;
+
   try {
     await sendTelegramMessage({ ...process.env, DB: db }, claim.chat_id, claim.result_text, claim.request_message_id);
     await db.prepare(
