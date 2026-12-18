@@ -65,25 +65,14 @@ BEGIN
   END IF;
 
   UPDATE history_analysis_jobs
-     SET status = CASE
-           WHEN status IN ('queued', 'running') THEN 'failed'
-           ELSE status
-         END,
-         error_code = CASE
-           WHEN status IN ('queued', 'running') THEN 'source_history_changed'
-           ELSE error_code
-         END,
-         result_text = CASE
-           WHEN status IN ('queued', 'running') THEN NULL
-           ELSE result_text
-         END,
+     SET status = 'failed',
+         error_code = 'source_history_changed',
+         result_text = NULL,
          question = '',
+         send_claimed_at = NULL,
          updated_at = NOW()
    WHERE id = OLD.job_id
-     AND (
-       status IN ('queued', 'running') OR
-       (status IN ('completed', 'sending', 'sent') AND question <> '')
-     );
+     AND status IN ('queued', 'running', 'completed', 'sending');
 
   IF FOUND THEN
     DELETE FROM history_analysis_job_summaries
