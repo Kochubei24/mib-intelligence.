@@ -135,48 +135,63 @@ export function splitTelegramHtmlMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
   }
   return parts.length ? parts : [""];
 }
+async function sendTelegramPart(env, chatId, text, replyToMessageId) {
+  const payload = {
+    chat_id: chatId,
+    text,
+    parse_mode: "HTML",
+    disable_web_page_preview: true,
+  };
+  if (replyToMessageId) {
+    payload.reply_parameters = { message_id: replyToMessageId, allow_sending_without_reply: true };
+  }
+
+  const response = await fetch(
+    TELEGRAM_API + "/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error("Telegram sendMessage failed: " + response.status + " " + body);
+  }
+  const result = await response.json();
+  if (!result?.ok) {
+    throw new Error("Telegram sendMessage was not accepted: " + (result?.description || "unknown Telegram API error"));
+  }
+  const sent = result?.result;
+  if (sent?.message_id == null || typeof sent.text !== "string") {
+    throw new Error("Telegram sendMessage returned an incomplete success response");
+  }
+  return sent;
+}
+
+async function persistTelegramMessage(env, chatId, sent, replyToMessageId, options) {
+  await storeBotMessage(env.DB, {
+    ...sent,
+    chat: sent.chat || { id: chatId, type: "private" },
+    reply_to_message: sent.reply_to_message || (replyToMessageId
+      ? { message_id: replyToMessageId }
+      : null),
+  }, options);
+}
+
+export async function sendTelegramMessagePart(env, chatId, text, replyToMessageId, options = {}) {
+  const sent = await sendTelegramPart(env, chatId, text, replyToMessageId);
+  await persistTelegramMessage(env, chatId, sent, replyToMessageId, options);
+  return sent;
+}
+
 export async function sendTelegramMessage(env, chatId, text, replyToMessageId, options = {}) {
   const parts = splitTelegramHtmlMessage(text);
   const sentMessages = [];
 
   for (let index = 0; index < parts.length; index++) {
-    const payload = {
-      chat_id: chatId,
-      text: parts[index],
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-    };
-    if (index === 0 && replyToMessageId) {
-      payload.reply_parameters = { message_id: replyToMessageId, allow_sending_without_reply: true };
-    }
-
-    const response = await fetch(
-      TELEGRAM_API + "/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      },
-    );
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error("Telegram sendMessage failed: " + response.status + " " + body);
-    }
-    const result = await response.json();
-    if (!result?.ok) {
-      throw new Error("Telegram sendMessage was not accepted: " + (result?.description || "unknown Telegram API error"));
-    }
-    const sent = result?.result;
-    if (sent?.message_id == null || typeof sent.text !== "string") {
-      throw new Error("Telegram sendMessage returned an incomplete success response");
-    }
-    await storeBotMessage(env.DB, {
-      ...sent,
-      chat: sent.chat || { id: chatId, type: "private" },
-      reply_to_message: sent.reply_to_message || (index === 0 && replyToMessageId
-        ? { message_id: replyToMessageId }
-        : null),
-    }, options);
+    const replyId = index === 0 ? replyToMessageId : null;
+    const sent = await sendTelegramMessagePart(env, chatId, parts[index], replyId, options);
     sentMessages.push(sent);
   }
 
