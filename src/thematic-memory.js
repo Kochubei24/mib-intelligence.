@@ -364,14 +364,18 @@ export async function getRelevantTopicMemory(db, chatId, question) {
   const sections = [];
   for (const topic of topics.results || []) {
     const sources = await db.prepare(
+      "WITH source_rows AS (" +
       "SELECT m.message_id, m.message_date, m.text, m.sender_type, " +
-      "parent.text AS reply_text, u.username, u.first_name, u.last_name " +
+      "parent.text AS reply_text, u.username, u.first_name, u.last_name, " +
+      "ROW_NUMBER() OVER (ORDER BY m.message_date ASC, m.message_id ASC) AS earliest_rank, " +
+      "ROW_NUMBER() OVER (ORDER BY m.message_date DESC, m.message_id DESC) AS latest_rank " +
       "FROM memory_topic_messages AS link " +
       "JOIN messages AS m ON m.chat_id = link.chat_id AND m.message_id = link.message_id " +
       "LEFT JOIN messages AS parent ON parent.chat_id = m.chat_id AND parent.message_id = m.reply_to_message_id " +
       "LEFT JOIN users AS u ON u.user_id = m.user_id " +
-      "WHERE link.chat_id = ? AND link.topic_id = ? " +
-      "ORDER BY m.message_date DESC, m.message_id DESC LIMIT 12"
+      "WHERE link.chat_id = ? AND link.topic_id = ?) " +
+      "SELECT * FROM source_rows WHERE earliest_rank <= 10 OR latest_rank <= 10 " +
+      "ORDER BY message_date ASC, message_id ASC"
     ).bind(chatId, topic.id).all();
 
     const sourceLines = (sources.results || []).reverse().map(row => {
