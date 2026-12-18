@@ -135,7 +135,7 @@ export function splitTelegramHtmlMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
   }
   return parts.length ? parts : [""];
 }
-\nexport async function sendTelegramMessage(env, chatId, text, replyToMessageId, options = {}) {
+export async function sendTelegramMessage(env, chatId, text, replyToMessageId, options = {}) {
   const parts = splitTelegramHtmlMessage(text);
   const sentMessages = [];
 
