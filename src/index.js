@@ -60,7 +60,46 @@ export default {
         if (isPrivate) {
           await ensureAccessSchema(env.DB);
 
+          // Creator is exempt; blocked users receive no service replies and cannot reach storage or Gemini.
+          if (!creator && await isUserBlocked(env.DB, message.from.id)) return json({ ok: true });
+
           if (creator) {
+            if (command?.name === "block") {
+              const userId = parseTelegramUserId(command.args);
+              if (!userId) {
+                await sendMessage(env, message.chat.id, "Формат: /block TELEGRAM_ID", message.message_id);
+              } else if (userId === Number(env.CREATOR_TELEGRAM_ID)) {
+                await sendMessage(env, message.chat.id, "Творца нельзя добавить в чёрный список.", message.message_id);
+              } else {
+                await env.DB.prepare(
+                  `INSERT INTO blocked_users (user_id, blocked_by)
+                   VALUES (?, ?)
+                   ON CONFLICT(user_id) DO UPDATE SET
+                     blocked_by = excluded.blocked_by,
+                     blocked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+                ).bind(userId, message.from.id).run();
+                await sendMessage(env, message.chat.id, `Пользователь <code>${userId}</code> добавлен в чёрный список. 🖤`, message.message_id);
+              }
+              return json({ ok: true });
+            }
+
+            if (command?.name === "unblock") {
+              const userId = parseTelegramUserId(command.args);
+              if (!userId) {
+                await sendMessage(env, message.chat.id, "Формат: /unblock TELEGRAM_ID", message.message_id);
+              } else {
+                const result = await env.DB.prepare("DELETE FROM blocked_users WHERE user_id = ?").bind(userId).run();
+                await sendMessage(env, message.chat.id, result.meta?.changes
+                  ? `Пользователь <code>${userId}</code> удалён из чёрного списка. 🖤`
+                  : `Пользователь <code>${userId}</code> не найден в чёрном списке.`, message.message_id);
+              }
+              return json({ ok: true });
+            }
+
+            if (command?.name === "blocked") {
+              await sendMessage(env, message.chat.id, await listBlockedUsers(env.DB), message.message_id);
+              return json({ ok: true });
+            }
             if (command?.name === "zai_status") {
               const status = await checkZaiConnection(env);
               const stage = status.generation;
@@ -178,6 +217,9 @@ export default {
 
           const authorized = await isChatAuthorized(env.DB, message.chat.id);
           if (!authorized) return json({ ok: true });
+
+          // Blocked group members are neither stored as context nor answered.
+          if (!creator && await isUserBlocked(env.DB, message.from.id)) return json({ ok: true });
 
           if (command?.name === "revoke") {
             if (!creator) return json({ ok: true });
@@ -362,6 +404,13 @@ async function ensureAccessSchema(db) {
       authorized_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     )
   `).run();
+  await db.prepare(`
+    CREATE TABLE IF NOT EXISTS blocked_users (
+      user_id INTEGER PRIMARY KEY,
+      blocked_by INTEGER NOT NULL,
+      blocked_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    )
+  `).run();
   accessSchemaReady = true;
 }
 
@@ -375,6 +424,13 @@ async function isChatAuthorized(db, chatId) {
 async function isUserAuthorized(db, userId) {
   const row = await db.prepare(
     "SELECT user_id FROM authorized_users WHERE user_id = ?"
+  ).bind(userId).first();
+  return Boolean(row);
+}
+
+async function isUserBlocked(db, userId) {
+  const row = await db.prepare(
+    "SELECT user_id FROM blocked_users WHERE user_id = ?"
   ).bind(userId).first();
   return Boolean(row);
 }
@@ -398,6 +454,19 @@ async function listAuthorizedUsers(db) {
     lines.push(`• <code>${escapeHtml(row.user_id)}</code> — с ${escapeHtml(row.authorized_at)}`);
   }
   lines.push("", "Отозвать доступ: /deny TELEGRAM_ID");
+  return lines.join("\n");
+}
+
+async function listBlockedUsers(db) {
+  const result = await db.prepare(
+    "SELECT user_id, blocked_at FROM blocked_users ORDER BY blocked_at DESC"
+  ).all();
+  if (!result.results?.length) return "Чёрный список пока пуст. Добавить пользователя: /block TELEGRAM_ID.";
+  const lines = ["🖤 <b>Чёрный список MIB</b>"];
+  for (const row of result.results) {
+    lines.push(`• <code>${escapeHtml(row.user_id)}</code> — с ${escapeHtml(row.blocked_at)}`);
+  }
+  lines.push("", "Удалить пользователя из списка: /unblock TELEGRAM_ID");
   return lines.join("\n");
 }
 
