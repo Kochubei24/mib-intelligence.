@@ -257,6 +257,11 @@ export default {
           }
         }
 
+        const storedMessage = await storeIncomingMessage(env.DB, message, Boolean(update.edited_message));
+        if ((storedMessage.stored || storedMessage.removed) && typeof ctx?.waitUntil === "function") {
+          ctx.waitUntil(processChatMemory(env, message.chat.id));
+        }
+
         // Only messages actually addressed to MIB compete for the single global processing slot.
         // Group chatter that is not addressed to MIB is still stored as conversation context.
         const addressedQuestion = command ? null : extractAddressedQuestion(message, { isPrivate });
@@ -274,11 +279,6 @@ export default {
               console.warn("Could not refresh Telegram typing status:", error)
             );
           }, 4000);
-        }
-
-        const storedMessage = await storeIncomingMessage(env.DB, message, Boolean(update.edited_message));
-        if ((storedMessage.stored || storedMessage.removed) && typeof ctx?.waitUntil === "function") {
-          ctx.waitUntil(processChatMemory(env, message.chat.id));
         }
 
         if (command && command.name === "whoami") {
