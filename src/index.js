@@ -36,6 +36,8 @@ export default {
     }
 
     const messageReceivedAt = Date.now();
+    let memoryChatId = null;
+    let memoryNeedsProcessing = false;
     let processingLockToken = null;
     let typingInterval = null;
     let activeMessage = null;
@@ -258,8 +260,9 @@ export default {
         }
 
         const storedMessage = await storeIncomingMessage(env.DB, message, Boolean(update.edited_message));
-        if ((storedMessage.stored || storedMessage.removed) && typeof ctx?.waitUntil === "function") {
-          ctx.waitUntil(processChatMemory(env, message.chat.id));
+        if (storedMessage.stored || storedMessage.removed) {
+          memoryChatId = message.chat.id;
+          memoryNeedsProcessing = true;
         }
 
         // Only messages actually addressed to MIB compete for the single global processing slot.
@@ -371,6 +374,9 @@ export default {
         } catch (error) {
           console.error("Could not release MIB processing lock:", error);
         }
+      }
+      if (memoryNeedsProcessing && typeof ctx?.waitUntil === "function") {
+        ctx.waitUntil(processChatMemory(env, memoryChatId));
       }
     }
   },
