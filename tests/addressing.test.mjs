@@ -47,3 +47,13 @@ test("Z.ai status command is recognized, including bot-addressed form", () => {
   assert.deepEqual(parseCommand("/zai_status"), { name: "zai_status", args: "" });
   assert.deepEqual(parseCommand("/zai_status@mib_bot"), { name: "zai_status", args: "" });
 });
+
+
+test("creator ID lookup command is recognized with and without an argument", () => {
+  assert.deepEqual(parseCommand("/id"), { name: "id", args: "" });
+  assert.deepEqual(parseCommand("/id @username"), { name: "id", args: "@username" });
+  assert.deepEqual(parseCommand("/id https://t.me/username"), {
+    name: "id",
+    args: "https://t.me/username",
+  });
+});
