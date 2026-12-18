@@ -53,6 +53,11 @@ async function renewLease(db, chatId, token) {
   if (!result.meta?.changes) throw new Error("Thematic memory worker lease was lost");
 }
 
+async function lockChat(tx, chatId) {
+  await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
+    .bind(String(chatId)).run();
+}
+
 async function rebuildStaleTopics(env, chatId, token, modelRunner) {
   const stale = await env.DB.prepare(
     "SELECT id, topic_key, title, updated_at::text AS updated_at FROM memory_topics " +
@@ -93,19 +98,25 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner) {
     ], modelRunner);
     await renewLease(env.DB, chatId, token);
 
-    await env.DB.prepare(
-      "UPDATE memory_topics SET summary = ?, status = 'active', updated_at = NOW() " +
-      "WHERE chat_id = ? AND id = ? AND status = 'stale' AND updated_at = ?"
-    ).bind(summary.slice(0, 4000), chatId, topic.id, topic.updated_at).run();
+    await env.DB.transaction(async tx => {
+      await lockChat(tx, chatId);
+      await tx.prepare(
+        "UPDATE memory_topics SET summary = ?, status = 'active', updated_at = NOW() " +
+        "WHERE chat_id = ? AND id = ? AND status = 'stale' AND updated_at::text = ?"
+      ).bind(summary.slice(0, 4000), chatId, topic.id, topic.updated_at).run();
+    });
   }
 
-  const remaining = await env.DB.prepare(
-    "SELECT COUNT(*)::integer AS count FROM memory_topics WHERE chat_id = ? AND status = 'stale'"
-  ).bind(chatId).first();
-  await env.DB.prepare(
-    "UPDATE chat_memory_state SET needs_rebuild = ?, updated_at = NOW() " +
-    "WHERE chat_id = ? AND processing_token = ?"
-  ).bind(Number(remaining?.count || 0) > 0, chatId, token).run();
+  await env.DB.transaction(async tx => {
+    await lockChat(tx, chatId);
+    const remaining = await tx.prepare(
+      "SELECT COUNT(*)::integer AS count FROM memory_topics WHERE chat_id = ? AND status = 'stale'"
+    ).bind(chatId).first();
+    await tx.prepare(
+      "UPDATE chat_memory_state SET needs_rebuild = ?, updated_at = NOW() " +
+      "WHERE chat_id = ? AND processing_token = ?"
+    ).bind(Number(remaining?.count || 0) > 0, chatId, token).run();
+  });
 }
 
 
