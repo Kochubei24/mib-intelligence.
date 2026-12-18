@@ -1,7 +1,14 @@
 import pg from "pg";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
 const { Pool } = pg;
+
+export const MIGRATION_ASSETS = [
+  new URL("../migrations/001_postgres.sql", import.meta.url),
+  new URL("../migrations/002_text_only_memory.sql", import.meta.url),
+  new URL("../migrations/003_chat_memory_worker_lease.sql", import.meta.url),
+  new URL("../migrations/004_history_analysis_jobs.sql", import.meta.url),
+];
 
 export function toPostgresSql(sql) {
   let index = 0;
@@ -97,10 +104,9 @@ export function createPostgresDatabase(env = process.env) {
 }
 
 export async function initializePostgresDatabase(db) {
-  const migrationDirectory = new URL("../migrations/", import.meta.url);
-  const migrationFiles = (await readdir(migrationDirectory))
-    .filter(name => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
-    .sort();
+  const migrationFiles = MIGRATION_ASSETS
+    .map(url => ({ version: decodeURIComponent(url.pathname.split("/").pop()), url }))
+    .sort((left, right) => left.version.localeCompare(right.version));
   const client = await db.pool.connect();
 
   try {
@@ -114,14 +120,15 @@ export async function initializePostgresDatabase(db) {
       )
     `);
 
-    for (const version of migrationFiles) {
+    for (const migration of migrationFiles) {
+      const version = migration.version;
       const applied = await client.query(
         "SELECT version FROM schema_migrations WHERE version = $1",
         [version],
       );
       if (applied.rowCount) continue;
 
-      const sql = await readFile(new URL(version, migrationDirectory), "utf8");
+      const sql = await readFile(migration.url, "utf8");
       await client.query(sql);
       await client.query(
         "INSERT INTO schema_migrations (version) VALUES ($1)",
