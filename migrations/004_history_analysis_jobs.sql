@@ -60,7 +60,7 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-  IF current_setting('mib.skip_history_job_invalidation', true) = 'on' THEN
+  IF current_setting('mib.skip_history_job_invalidation', true) = OLD.job_id::text THEN
     RETURN OLD;
   END IF;
 
