@@ -3,7 +3,11 @@ import { isCreator } from "./identity.js";
 import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
-import { getRecentDialogueContext, storeBotMessage, storeIncomingMessage } from "./message-memory.js";
+import { getRecentDialogueContext, storeIncomingMessage } from "./message-memory.js";
+import { start } from "workflow/api";
+import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
+import { createHistoryAnalysisJob, failHistoryAnalysisStart, recordHistoryAnalysisWorkflowRun } from "./history-analysis-jobs.js";
+import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
 import { analyzeHistoryInChunks, isFullHistoryRequest } from "./history-analysis.js";
 
@@ -342,6 +346,7 @@ export default {
               chatAuthorized: true,
               speakerName: getDisplayName(message.from),
               isCreator: isCreator(message, env),
+              requesterUserId: message.from.id,
               replyContext: message.reply_to_message ? {
                 author: getDisplayName(message.reply_to_message.from),
                 text: message.reply_to_message.text ?? message.reply_to_message.caption ?? "",
@@ -900,6 +905,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
       speakerName: options.speakerName,
       isCreator: options.isCreator,
       replyContext: options.replyContext,
+      requesterUserId: options.requesterUserId,
     });
   }
 
@@ -1086,48 +1092,35 @@ ${String(options.replyContext.text).slice(0, 4000)}
   }
 
   if (isFullHistoryRequest(question)) {
-    const completeHistory = await env.DB.prepare(
-      `SELECT m.message_id, m.message_date, m.text, m.sender_type,
-              u.username, u.first_name, u.last_name
-         FROM messages m
-         LEFT JOIN users u ON u.user_id = m.user_id
-        WHERE m.chat_id = ? AND m.message_id <> ?
-        ORDER BY m.message_date ASC, m.message_id ASC`
-    ).bind(chatId, currentMessageId).all();
+    const job = await createHistoryAnalysisJob(env.DB, {
+      chatId,
+      requestMessageId: currentMessageId,
+      requesterUserId: options.requesterUserId,
+      question,
+      isCreator: options.isCreator,
+    });
 
-    const historyRows = completeHistory.results || [];
-    if (!historyRows.length) {
+    if (job.duplicate) {
+      if (job.status === "sent") return "Этот запрос на анализ истории уже был обработан. 🖤";
+      if (job.status === "failed") return "Предыдущая попытка анализа завершилась с ошибкой. Отправь новый запрос, чтобы повторить её. 🖤";
+      return "Этот анализ уже выполняется. Я пришлю результат отдельным сообщением, когда он будет готов. 🖤";
+    }
+
+    if (!Number(job.message_count)) {
+      await failHistoryAnalysisStart(env.DB, job.id);
       return "В сохранённой истории пока нет сообщений для анализа. 🖤";
     }
 
     try {
-      const analysis = await analyzeHistoryInChunks({
-        env,
-        rows: historyRows,
-        question,
-        isCreator: options.isCreator,
-        modelRunner: runChatModel,
+      const run = await start(runHistoryAnalysisWorkflow, [job.id], {
+        experimental_retention: 0,
       });
-      const checkedAnswer = await approveOutgoingAnswer(env, analysis.answer, { isCreator: options.isCreator });
-      return [
-        "🖤 <b>Анализ доступной истории</b>",
-        "Проанализировано сообщений: " + analysis.messageCount + ".",
-        "Последовательных фрагментов: " + analysis.chunkCount + ".",
-        "",
-        escapeHtml(checkedAnswer),
-        ...(analysis.evidence?.length ? [
-          "",
-          "<b>Подтверждающие сообщения</b>",
-          ...analysis.evidence.map(source =>
-            "<b>#" + escapeHtml(source.messageId) + " · " + escapeHtml(source.author) +
-            (source.timestamp ? " · " + escapeHtml(source.timestamp.slice(0, 16).replace("T", " ")) + " UTC" : "") +
-            "</b>\n“" + escapeHtml(source.quote) + "”"
-          ),
-        ] : []),
-      ].join("\n");
+      await recordHistoryAnalysisWorkflowRun(env.DB, job.id, run.runId);
+      return "Приняла запрос на полный анализ сохранённой истории. Обработаю её поэтапно и пришлю результат отдельным сообщением. 🖤";
     } catch (error) {
-      console.error("Full history analysis failed:", error);
-      return escapeHtml(formatAIProviderFailure(error, { isCreator: options.isCreator }));
+      console.error("[MIB] Could not start durable history analysis:", error);
+      await failHistoryAnalysisStart(env.DB, job.id);
+      return "Не удалось запустить анализ истории из-за технического сбоя. Попробуй отправить запрос ещё раз. 🖤";
     }
   }
 
@@ -1348,34 +1341,5 @@ async function sendChatAction(env, chatId, action) {
 }
 
 async function sendMessage(env, chatId, text, replyToMessageId) {
-  const payload = {
-    chat_id: chatId,
-    text,
-    parse_mode: "HTML",
-    disable_web_page_preview: true,
-  };
-  if (replyToMessageId) {
-    payload.reply_parameters = { message_id: replyToMessageId, allow_sending_without_reply: true };
-  }
-
-  const response = await fetch(`${TELEGRAM_API}/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`Telegram sendMessage failed: ${response.status} ${body}`);
-  }
-  const result = await response.json();
-  const sent = result?.result;
-  if (result?.ok && sent?.message_id != null && sent?.text) {
-    await storeBotMessage(env.DB, {
-      ...sent,
-      chat: sent.chat || { id: chatId, type: "private" },
-      reply_to_message: sent.reply_to_message || (replyToMessageId
-        ? { message_id: replyToMessageId }
-        : null),
-    });
-  }
+  return sendTelegramMessage(env, chatId, text, replyToMessageId);
 }
