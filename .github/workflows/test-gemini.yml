@@ -1,6 +1,9 @@
 name: Test Gemini API
 
 on:
+  push:
+    branches:
+      - feat/vercel-neon-migration
   workflow_dispatch:
 
 permissions:
