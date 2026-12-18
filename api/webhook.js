@@ -12,6 +12,10 @@ export function toWebRequest(req) {
   const protocol = req.headers?.["x-forwarded-proto"] || "https";
   const url = new URL(req.url || "/webhook", `${protocol}://${host}`);
 
+  // Vercel may expose the rewritten destination path to the function.
+  // The shared application expects Telegram updates at /webhook.
+  if (url.pathname === "/api/webhook") url.pathname = "/webhook";
+
   let body;
   if (req.method !== "GET" && req.method !== "HEAD" && req.body !== undefined) {
     body = Buffer.isBuffer(req.body)
