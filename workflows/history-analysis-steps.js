@@ -409,7 +409,7 @@ export async function completeHistoryJobDeliveryStep(jobId) {
 
   // Keep the source snapshot intact until every report part has a durable delivery record.
   if (outcome.sent && !outcome.alreadySent && outcome.chatId != null) {
-    await enforceMessageRetention(db, outcome.chatId).catch(error => {
+    await enforceMessageRetention(db, outcome.chatId, { force: true }).catch(error => {
       console.error("[MIB] Retention cleanup after history report delivery failed:", error);
     });
   }
