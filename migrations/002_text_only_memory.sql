@@ -39,7 +39,7 @@ SELECT
 FROM messages_legacy_001
 WHERE text IS NOT NULL
   AND btrim(text) <> ''
-  AND text !~ '^/';
+  AND text !~ '^[[:space:]]*/';
 
 -- Private Creator conversations were not represented in chats by the old
 -- group-only message writer. Create placeholders for bot-only chats before
