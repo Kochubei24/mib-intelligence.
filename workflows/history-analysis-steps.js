@@ -197,14 +197,28 @@ export async function reduceHistoryGroupStep(jobId, level, groupIndex, previousC
     modelRunner: runChatModel,
   });
 
-  await db.prepare(
-    "INSERT INTO history_analysis_job_summaries " +
-    "(job_id, level, item_index, message_ids, source_parts, summary) " +
-    "VALUES (?, ?, ?, ?::jsonb, '[]'::jsonb, ?) " +
-    "ON CONFLICT(job_id, level, item_index) DO UPDATE SET " +
-    "message_ids = excluded.message_ids, summary = COALESCE(history_analysis_job_summaries.summary, excluded.summary), " +
-    "updated_at = NOW()"
-  ).bind(jobId, level, groupIndex, JSON.stringify(result.messageIds), result.summary).run();
+  await db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
+      .bind(job.chat_id).run();
+    const currentJob = await getJob(tx, jobId);
+    if (currentJob?.status !== "running") {
+      throw new FatalError("History analysis job was invalidated during reduction");
+    }
+    const snapshotCount = await tx.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(jobId).first();
+    if (Number(snapshotCount?.count || 0) !== Number(currentJob.message_count)) {
+      throw new FatalError("History source messages expired during reduction");
+    }
+    await tx.prepare(
+      "INSERT INTO history_analysis_job_summaries " +
+      "(job_id, level, item_index, message_ids, source_parts, summary) " +
+      "VALUES (?, ?, ?, ?::jsonb, '[]'::jsonb, ?) " +
+      "ON CONFLICT(job_id, level, item_index) DO UPDATE SET " +
+      "message_ids = excluded.message_ids, summary = COALESCE(history_analysis_job_summaries.summary, excluded.summary), " +
+      "updated_at = NOW()"
+    ).bind(jobId, level, groupIndex, JSON.stringify(result.messageIds), result.summary).run();
+  });
 }
 
 export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount) {
