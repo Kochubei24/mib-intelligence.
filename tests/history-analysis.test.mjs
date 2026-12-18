@@ -108,8 +108,8 @@ test("full-history analysis validates source IDs against the exact chunk and fin
     },
   });
 
-  assert.match(calls[1].input.messages[1].content, /Разрешённые ID источников.*11/);
-  assert.doesNotMatch(calls[1].input.messages[1].content, /999/);
+  assert.match(calls[1].input.messages[1].content, /message_id=11/);
+  assert.doesNotMatch(calls[1].input.messages[1].content, /message_id=999/);
   assert.match(result.answer, /Подтверждённый вывод \[message_id=11\]/);
   assert.doesNotMatch(result.answer, /message_id=12|message_id=999/);
   assert.deepEqual(result.evidence, [{
@@ -134,4 +134,77 @@ test("the full retained 25,000-message window is preserved across analysis chunk
   assert.equal(referencedIds[0], "1");
   assert.equal(referencedIds.at(-1), "25000");
   assert.ok(chunks.length >= 25);
+});
+
+
+test("25,000-message history uses bounded hierarchical synthesis requests", async () => {
+  const rows = Array.from({ length: 25000 }, (_, index) => row(index + 1));
+  const calls = [];
+  const result = await analyzeHistoryInChunks({
+    env: { GEMINI_API_KEY: "test" },
+    rows,
+    question: "Проанализируй всю историю чата",
+    modelRunner: async (_env, input, options) => {
+      const content = input.messages.map(message => message.content).join("\n");
+      calls.push({
+        stage: options.stage,
+        maxTokens: input.max_tokens,
+        contentLength: content.length,
+        content,
+      });
+
+      if (options.stage === "history_chunk") {
+        const ids = [...content.matchAll(/message_id=(\d+)/g)].map(match => match[1]);
+        return "Сводка фрагмента [message_id=" + ids[0] + "] [message_id=" + ids.at(-1) + "]";
+      }
+      if (options.stage === "history_reduce") {
+        const ids = [...content.matchAll(/\[message_id=(\d+)\]/g)].map(match => match[1]);
+        return "Объединённая сводка [message_id=" + ids[0] + "] [message_id=" + ids.at(-1) + "]";
+      }
+      return "Итоговый анализ [message_id=1].";
+    },
+  });
+
+  const chunkCalls = calls.filter(call => call.stage === "history_chunk");
+  const reduceCalls = calls.filter(call => call.stage === "history_reduce");
+  const finalCalls = calls.filter(call => call.stage === "history_synthesis");
+
+  assert.equal(result.messageCount, 25000);
+  assert.equal(result.chunkCount, 25);
+  assert.equal(chunkCalls.length, 25);
+  assert.equal(reduceCalls.length, 5);
+  assert.equal(finalCalls.length, 1);
+  assert.equal(calls.length, 31);
+  assert.ok(chunkCalls.every(call => call.contentLength <= 61000));
+  assert.ok(reduceCalls.every(call => call.maxTokens === 700));
+  assert.ok(reduceCalls.every(call => call.contentLength < 30000));
+  assert.ok(finalCalls[0].contentLength < 30000);
+  assert.match(result.answer, /message_id=1/);
+});
+
+test("hierarchical reduction repeats until the final request contains at most five summaries", async () => {
+  const rows = Array.from({ length: 12000 }, (_, index) => row(index + 1));
+  const stages = [];
+  const result = await analyzeHistoryInChunks({
+    env: { GEMINI_API_KEY: "test" },
+    rows,
+    question: "Проанализируй всю историю чата",
+    modelRunner: async (_env, input, options) => {
+      stages.push(options.stage);
+      if (options.stage === "history_chunk") {
+        const ids = [...input.messages[1].content.matchAll(/message_id=(\d+)/g)].map(match => match[1]);
+        return "Сводка [message_id=" + ids[0] + "]";
+      }
+      if (options.stage === "history_reduce") {
+        const match = input.messages[1].content.match(/\[message_id=(\d+)\]/);
+        return "Сводка уровня [message_id=" + (match?.[1] || "1") + "]";
+      }
+      return "Готовый анализ.";
+    },
+  });
+
+  assert.ok(result.reductionLevels >= 1);
+  assert.equal(stages.at(-1), "history_synthesis");
+  assert.equal(stages.filter(stage => stage === "history_reduce").length, 3);
+  assert.equal(result.answer, "Готовый анализ.");
 });
