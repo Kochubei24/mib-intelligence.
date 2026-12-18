@@ -120,6 +120,44 @@ async function enforceRetention(tx, chatId) {
   return Number(deleted?.deleted_count || 0);
 }
 
+async function markEditedSourcesStale(tx, chatId, messageId) {
+  const changed = await tx.prepare(
+    "UPDATE memory_topics AS topic SET status = 'stale', updated_at = NOW() " +
+    "WHERE topic.chat_id = ? AND EXISTS (" +
+    "SELECT 1 FROM memory_topic_messages AS source " +
+    "WHERE source.chat_id = topic.chat_id AND source.topic_id = topic.id AND source.message_id = ?)"
+  ).bind(chatId, messageId).run();
+  if (changed.meta?.changes) {
+    await tx.prepare(
+      "INSERT INTO chat_memory_state (chat_id, needs_rebuild, updated_at) VALUES (?, TRUE, NOW()) " +
+      "ON CONFLICT(chat_id) DO UPDATE SET needs_rebuild = TRUE, updated_at = NOW()"
+    ).bind(chatId).run();
+  }
+}
+
+async function removeEditedMessage(db, message) {
+  if (!message?.chat?.id || message.message_id == null) {
+    return { stored: false, reason: "invalid_message" };
+  }
+  return db.transaction(async tx => {
+    await withChatLock(tx, message.chat.id);
+    const existing = await tx.prepare(
+      "SELECT message_id FROM messages WHERE chat_id = ? AND message_id = ?"
+    ).bind(message.chat.id, message.message_id).first();
+    if (!existing) return { stored: false, reason: "not_found" };
+
+    await markEditedSourcesStale(tx, message.chat.id, message.message_id);
+    await tx.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = ?")
+      .bind(message.chat.id, message.message_id).run();
+    await tx.prepare(
+      "DELETE FROM memory_topics AS topic WHERE topic.chat_id = ? " +
+      "AND NOT EXISTS (SELECT 1 FROM memory_topic_messages AS source " +
+      "WHERE source.chat_id = topic.chat_id AND source.topic_id = topic.id)"
+    ).bind(message.chat.id).run();
+    return { stored: false, removed: true };
+  });
+}
+
 async function persistMessage(db, input) {
   const { chat, messageId, user, text, contentKind, messageDate, editedAt,
     replyToMessageId, senderType, isEdited } = input;
@@ -151,6 +189,7 @@ async function persistMessage(db, input) {
         oldKind: existing.content_kind,
         newKind: contentKind,
       });
+      await markEditedSourcesStale(tx, chat.id, messageId);
       return { stored: true, edited: true };
     }
 
@@ -179,7 +218,8 @@ async function persistMessage(db, input) {
 
 export async function storeIncomingMessage(db, message, isEdited = false) {
   const text = textValue(message?.text) || textValue(message?.caption);
-  if (!text || /^\\s*\\//.test(text)) {
+  if (!text || /^\s*\//.test(text)) {
+    if (isEdited) return removeEditedMessage(db, message);
     return { stored: false, reason: "not_conversational_text" };
   }
   const contentKind = textValue(message?.text) ? "text" : "caption";
