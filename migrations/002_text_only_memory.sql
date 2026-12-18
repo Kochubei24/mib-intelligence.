@@ -35,7 +35,7 @@ SELECT
   text,
   CASE WHEN COALESCE(to_jsonb(messages_legacy_001)->>'content_type', 'text') = 'text' THEN 'text' ELSE 'caption' END,
   reply_to_message_id,
-  (is_edited <> 0)
+  (COALESCE(to_jsonb(messages_legacy_001)->>'is_edited', '0') IN ('1', 'true', 't', 'yes'))
 FROM messages_legacy_001
 WHERE text IS NOT NULL
   AND btrim(text) <> ''
