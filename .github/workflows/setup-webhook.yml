@@ -1,4 +1,4 @@
-name: Connect Telegram webhook to Cloud Run
+name: Connect Telegram webhook to Vercel
 
 on:
   workflow_dispatch:
@@ -12,18 +12,18 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
-          CLOUD_RUN_SERVICE_URL: ${{ vars.CLOUD_RUN_SERVICE_URL }}
+          VERCEL_PROJECT_URL: ${{ vars.VERCEL_PROJECT_URL }}
         run: |
           set -euo pipefail
           test -n "$TELEGRAM_BOT_TOKEN"
           test -n "$WEBHOOK_SECRET"
-          test -n "$CLOUD_RUN_SERVICE_URL"
-          health="$(curl --silent --show-error --fail "${CLOUD_RUN_SERVICE_URL%/}/")"
+          test -n "$VERCEL_PROJECT_URL"
+          health="$(curl --silent --show-error --fail "${VERCEL_PROJECT_URL%/}/")"
           echo "$health"
           echo "$health" | grep -q '"status":"running"'
           response="$(curl --silent --show-error --fail-with-body \
             --request POST \
-            --data-urlencode "url=${CLOUD_RUN_SERVICE_URL%/}/webhook" \
+            --data-urlencode "url=${VERCEL_PROJECT_URL%/}/webhook" \
             --data-urlencode "secret_token=$WEBHOOK_SECRET" \
             --data-urlencode 'allowed_updates=["message","edited_message"]' \
             "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook")"
