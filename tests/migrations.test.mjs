@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { initializePostgresDatabase } from "../src/postgres-db.js";
+import { initializePostgresDatabase, MIGRATION_ASSETS } from "../src/postgres-db.js";
 
 test("text-only memory migration consolidates human and MIB messages", async () => {
   const sql = await readFile(new URL("../migrations/002_text_only_memory.sql", import.meta.url), "utf8");
@@ -23,6 +23,13 @@ test("text-only memory migration consolidates human and MIB messages", async () 
   const workerSql = await readFile(new URL("../migrations/003_thematic_memory_worker.sql", import.meta.url), "utf8");
   assert.match(workerSql, /processing_token TEXT/);
   assert.match(workerSql, /processing_until TIMESTAMPTZ/);
+});
+
+test("migration assets enumerate every versioned SQL file for Nitro bundling", () => {
+  assert.deepEqual(
+    MIGRATION_ASSETS.map(url => decodeURIComponent(url.pathname.split("/").pop())),
+    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql"],
+  );
 });
 
 test("migration runner applies ordered migrations once under a transaction", async () => {
