@@ -61,6 +61,7 @@ BEGIN
      SET status = 'failed',
          error_code = 'source_history_changed',
          result_text = NULL,
+         question = '',
          updated_at = NOW()
    WHERE id = OLD.job_id
      AND status IN ('queued', 'running', 'completed', 'sending');
