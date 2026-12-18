@@ -64,7 +64,7 @@ BEGIN
          question = '',
          updated_at = NOW()
    WHERE id = OLD.job_id
-     AND status IN ('queued', 'running', 'completed', 'sending');
+     AND status IN ('queued', 'running');
 
   DELETE FROM history_analysis_job_summaries
    WHERE job_id = OLD.job_id;
