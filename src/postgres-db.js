@@ -80,7 +80,7 @@ export function createPostgresDatabase(env = process.env) {
 export async function initializePostgresDatabase(db) {
   const migrationDirectory = new URL("../migrations/", import.meta.url);
   const migrationFiles = (await readdir(migrationDirectory))
-    .filter(name => /^\\d+_[a-z0-9_-]+\\.sql$/i.test(name))
+    .filter(name => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
     .sort();
   const client = await db.pool.connect();
 
