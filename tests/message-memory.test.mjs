@@ -195,7 +195,7 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
     ).bind(deliveredJobId, chatId, activeJobId, chatId).run();
     await db.prepare(
       "INSERT INTO history_analysis_job_messages (job_id, ordinal, chat_id, message_id) " +
-      "VALUES (?, 1, ?, 1), (?, 1, ?, 1)"
+      "VALUES (?, 1, ?, 1), (?, 1, ?, 2)"
     ).bind(deliveredJobId, chatId, activeJobId, chatId).run();
 
     const stored = await storeBotMessage(db, {
@@ -211,7 +211,7 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "FROM messages WHERE chat_id = ?"
     ).bind(chatId).first();
     assert.equal(Number(count.count), 25000);
-    assert.equal(Number(count.oldest), 2001);
+    assert.equal(Number(count.oldest), 1);
     assert.equal(Number(count.newest), 27000);
 
     const jobs = await db.prepare(
