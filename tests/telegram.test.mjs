@@ -40,7 +40,7 @@ test("Telegram HTML splitting keeps tags balanced across message boundaries", ()
   const parts = splitTelegramHtmlMessage(original);
   assert.ok(parts.length > 1);
   for (const part of parts) {
-    assert.ok(Array.from(part.replace(/<[^>]*>/g, "").replace(/&(?:#\\d+|#x[\\da-f]+|[a-z][a-z\\d]+);/gi, "x")).length <= 3800);
+    assert.ok(Array.from(part.replace(/<[^>]*>/g, "").replace(/&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]+);/gi, "x")).length <= 3800);
     const stack = [];
     for (const token of part.match(/<\\/?[a-zA-Z0-9-]+(?:\\s+[^>]*)?>/g) || []) {
       const name = token.match(/^<\\/?([a-zA-Z0-9-]+)/)[1].toLowerCase();
