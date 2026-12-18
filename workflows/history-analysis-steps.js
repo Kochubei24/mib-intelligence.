@@ -300,7 +300,7 @@ export async function sendHistoryJobResultStep(jobId) {
   if (!claim?.result_text) return;
 
   try {
-    await sendTelegramMessage(process.env, claim.chat_id, claim.result_text, claim.request_message_id);
+    await sendTelegramMessage({ ...process.env, DB: db }, claim.chat_id, claim.result_text, claim.request_message_id);
     await db.prepare(
       "UPDATE history_analysis_jobs SET status = 'sent', result_text = NULL, question = '', send_claimed_at = NULL, " +
       "error_code = NULL, updated_at = NOW() WHERE id = ? AND status = 'sending'"
