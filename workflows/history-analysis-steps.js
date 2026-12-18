@@ -142,16 +142,28 @@ export async function processHistoryChunkStep(jobId, chunkIndex) {
     modelRunner: runChatModel,
   });
 
-  await db.prepare(
-    "UPDATE history_analysis_job_summaries " +
-    "SET summary = ?, message_ids = ?::jsonb, updated_at = NOW() " +
-    "WHERE job_id = ? AND level = 0 AND item_index = ? AND summary IS NULL"
-  ).bind(
-    result.summary,
-    JSON.stringify(result.messageIds),
-    jobId,
-    chunkIndex,
-  ).run();
+  await db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
+      .bind(job.chat_id).run();
+    const currentJob = await getJob(tx, jobId);
+    if (currentJob?.status !== "running") {
+      throw new FatalError("History analysis job was invalidated during chunk processing");
+    }
+    const currentSnapshot = await loadSnapshotRows(tx, jobId, messageIds);
+    if ((currentSnapshot.results || []).length !== messageIds.length) {
+      throw new FatalError("History source messages expired during chunk processing");
+    }
+    await tx.prepare(
+      "UPDATE history_analysis_job_summaries " +
+      "SET summary = ?, message_ids = ?::jsonb, updated_at = NOW() " +
+      "WHERE job_id = ? AND level = 0 AND item_index = ? AND summary IS NULL"
+    ).bind(
+      result.summary,
+      JSON.stringify(result.messageIds),
+      jobId,
+      chunkIndex,
+    ).run();
+  });
 }
 
 export async function reduceHistoryGroupStep(jobId, level, groupIndex, previousCount) {
