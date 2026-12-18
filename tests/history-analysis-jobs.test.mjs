@@ -55,7 +55,7 @@ test("durable history jobs snapshot source IDs and invalidate summaries when ret
     await db.prepare(
       "INSERT INTO history_analysis_job_summaries " +
       "(job_id, level, item_index, message_ids, source_parts, summary) " +
-      "VALUES (?, 0, 0, '[\"101\"]'::jsonb, '[{\"messageId\":\"101\",\"partIndex\":1}]'::jsonb, 'Temporary summary')"
+      `VALUES (?, 0, 0, '["201"]'::jsonb, '[{"messageId":"201","partIndex":1}]'::jsonb, 'Temporary summary')`
     ).bind(jobId).run();
 
     await db.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = 101")
