@@ -50,6 +50,15 @@ test("long messages are split into linked parts without losing their text", () =
     return line.slice(line.indexOf(": ", authorStart) + 2);
   }).join("");
   assert.equal(recovered, originalText);
+
+  const unicodeText = "🙂".repeat(1300);
+  const unicodeLines = chunkHistoryRows([row(78, unicodeText)], { maxMessages: 10, maxCharacters: 10000 }).flat();
+  const recoveredUnicode = unicodeLines.map(line => {
+    const authorStart = line.indexOf("] ") + 2;
+    return line.slice(line.indexOf(": ", authorStart) + 2);
+  }).join("");
+  assert.equal(recoveredUnicode, unicodeText);
+  assert.ok(unicodeLines.every(line => !line.includes("�")));
 });
 
 test("full-history analysis summarizes every chunk before final synthesis", async () => {
