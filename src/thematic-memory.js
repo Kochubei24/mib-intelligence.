@@ -195,15 +195,18 @@ async function indexNewMessages(env, chatId, token, state, modelRunner) {
       text: row.text,
       edited_at: row.edited_at,
       reply_to_message_id: row.reply_to_message_id == null ? null : String(row.reply_to_message_id),
+      reply_text: row.reply_text,
     }));
     const changed = await tx.prepare(
       "SELECT COUNT(*)::integer AS count FROM jsonb_to_recordset(?::jsonb) " +
-      "AS snapshot(message_id BIGINT, text TEXT, edited_at TEXT, reply_to_message_id BIGINT) " +
+      "AS snapshot(message_id BIGINT, text TEXT, edited_at TEXT, reply_to_message_id BIGINT, reply_text TEXT) " +
       "LEFT JOIN messages AS stored_message ON stored_message.chat_id = ? AND stored_message.message_id = snapshot.message_id " +
+      "LEFT JOIN messages AS parent ON parent.chat_id = ? AND parent.message_id = snapshot.reply_to_message_id " +
       "WHERE stored_message.message_id IS NULL OR stored_message.text IS DISTINCT FROM snapshot.text " +
       "OR stored_message.edited_at::text IS DISTINCT FROM snapshot.edited_at " +
-      "OR stored_message.reply_to_message_id IS DISTINCT FROM snapshot.reply_to_message_id"
-    ).bind(JSON.stringify(snapshot), chatId).first();
+      "OR stored_message.reply_to_message_id IS DISTINCT FROM snapshot.reply_to_message_id " +
+      "OR parent.text IS DISTINCT FROM snapshot.reply_text"
+    ).bind(JSON.stringify(snapshot), chatId, chatId).first();
     if (Number(changed?.count || 0) > 0) {
       batchChanged = true;
       return;
