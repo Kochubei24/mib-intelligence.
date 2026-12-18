@@ -67,6 +67,6 @@ export async function recordHistoryAnalysisWorkflowRun(db, jobId, runId) {
 export async function failHistoryAnalysisStart(db, jobId) {
   await db.prepare(
     "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_start_failed', " +
-    "result_text = NULL, updated_at = NOW() WHERE id = ? AND status = 'queued'"
+    "result_text = NULL, question = '', updated_at = NOW() WHERE id = ? AND status = 'queued'"
   ).bind(jobId).run();
 }
