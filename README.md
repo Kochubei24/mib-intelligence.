@@ -7,9 +7,8 @@ Telegram community assistant running as Vercel Functions with Neon PostgreSQL an
 - **Hosting:** Vercel Hobby, Node.js Functions with Fluid Compute.
 - **Database:** Neon PostgreSQL, pooled connection in Frankfurt.
 - **Function region:** Frankfurt (`fra1`), colocated with Neon.
-- **Primary AI provider:** Z.ai GLM-4.7-Flash.
-- **Fallback AI provider:** Google Gemini.
-- **Web search:** LangSearch.
+- **AI provider:** Google Gemini (the current deployment is configured to use Gemini only).
+- **Optional integrations:** Z.ai and LangSearch are disabled unless their respective API keys are configured.
 - **Messaging:** Telegram webhook at `/webhook`.
 
 Cloudflare Workers and D1 are not part of the target runtime architecture. Cloudflare D1 is used only for the one-time historical data export during migration.
@@ -19,9 +18,8 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. Cloud
 - Natural-language conversation with a stable MIB identity.
 - Creator recognition based only on the verified Telegram user ID.
 - Protection of internal instructions and credentials.
-- Model-directed public web search when current or verifiable information is needed.
+- Model-directed public web search when LangSearch is configured and current or verifiable information is needed.
 - Chat-scoped message history, activity statistics and discussion summaries.
-- Provider fallback from Z.ai to Gemini.
 
 ## Repository structure
 
@@ -31,7 +29,7 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. Cloud
 - `src/vercel-runtime.js` — reusable Neon connection and schema initialization.
 - `src/postgres-db.js` — PostgreSQL adapter preserving the D1-compatible query interface.
 - `migrations/001_postgres.sql` — PostgreSQL schema.
-- `src/ai-runtime.js` — Z.ai/Gemini inference and diagnostics.
+- `src/ai-runtime.js` — AI inference and provider diagnostics.
 - `src/identity.js` — creator identity verification.
 - `src/intelligence-core.js` — reasoning and evidence principles.
 - `src/output-guard.js` — outgoing disclosure guard.
@@ -43,16 +41,19 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. Cloud
 
 Import the repository through the Vercel GitHub integration. Use the Hobby plan and set the production branch to `main`. The repository's `vercel.json` configures the Telegram Function for up to 300 seconds and the Frankfurt region (`fra1`).
 
-Add these environment variables for **Production, Preview, and Development** as appropriate:
+Required environment variables:
 
 - `DATABASE_URL` — Neon pooled PostgreSQL connection string.
 - `DB_POOL_MAX` — set to `1` for the serverless connection pool.
 - `TELEGRAM_BOT_TOKEN`
 - `WEBHOOK_SECRET`
 - `CREATOR_TELEGRAM_ID`
-- `LANGSEARCH_API_KEY`
-- `ZAI_API_KEY`
 - `GEMINI_API_KEY`
+
+Optional integrations (leave unset when not used):
+
+- `ZAI_API_KEY` — enables the Z.ai provider.
+- `LANGSEARCH_API_KEY` — enables model-directed public web search.
 
 Keep all credentials in Vercel Environment Variables. Never commit them or paste them into chat. Redeploy after changing environment variables.
 
@@ -88,8 +89,8 @@ The importer creates the schema, imports the persistent application tables in a 
 - `/stats` — activity over the last 24 hours.
 - `/stats 6h`, `/stats 24h`, `/stats 7d`, `/stats 30d`.
 - `/stats YYYY-MM-DD YYYY-MM-DD` — inclusive UTC date range.
-- `/zai_status` — creator-only live Z.ai generation check.
 - `/gemini_status` — creator-only Gemini API access and generation check.
+- `/zai_status` — creator-only Z.ai diagnostic (available only when Z.ai is configured).
 - `/help` — available examples.
 
 The bot answers ordinary messages conversationally; commands are not required for general questions.
