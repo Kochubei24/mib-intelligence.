@@ -8,6 +8,7 @@ export const MIGRATION_ASSETS = [
   { version: "002_text_only_memory.sql", url: new URL("../migrations/002_text_only_memory.sql", import.meta.url) },
   { version: "003_thematic_memory_worker.sql", url: new URL("../migrations/003_thematic_memory_worker.sql", import.meta.url) },
   { version: "004_history_analysis_jobs.sql", url: new URL("../migrations/004_history_analysis_jobs.sql", import.meta.url) },
+  { version: "005_history_analysis_delivery.sql", url: new URL("../migrations/005_history_analysis_delivery.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {
