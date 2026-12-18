@@ -187,13 +187,23 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "FROM generate_series(1, 26999) AS n",
       [chatId, 26999],
     );
+    const deliveredJobId = "00000000-0000-4000-8000-000000000001";
+    const activeJobId = "00000000-0000-4000-8000-000000000002";
+    await db.prepare(
+      "INSERT INTO history_analysis_jobs (id, chat_id, request_message_id, question, status, message_count) " +
+      "VALUES (?, ?, 40001, '', 'sending', 1), (?, ?, 40002, '', 'running', 1)"
+    ).bind(deliveredJobId, chatId, activeJobId, chatId).run();
+    await db.prepare(
+      "INSERT INTO history_analysis_job_messages (job_id, ordinal, chat_id, message_id) " +
+      "VALUES (?, 1, ?, 1), (?, 1, ?, 1)"
+    ).bind(deliveredJobId, chatId, activeJobId, chatId).run();
 
     const stored = await storeBotMessage(db, {
       chat: { id: chatId, type: "supergroup", title: "Retention integration test" },
       message_id: 27000,
       date: nowSeconds,
       text: "High-water trigger",
-    });
+    }, { skipHistoryJobInvalidationForJobId: deliveredJobId });
     assert.equal(stored.stored, true);
 
     const count = await db.prepare(
@@ -203,6 +213,14 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
     assert.equal(Number(count.count), 25000);
     assert.equal(Number(count.oldest), 2001);
     assert.equal(Number(count.newest), 27000);
+
+    const jobs = await db.prepare(
+      "SELECT id, status, error_code FROM history_analysis_jobs WHERE id IN (?, ?)"
+    ).bind(deliveredJobId, activeJobId).all();
+    const byId = new Map(jobs.results.map(row => [row.id, row]));
+    assert.equal(byId.get(deliveredJobId).status, "sending");
+    assert.equal(byId.get(activeJobId).status, "failed");
+    assert.equal(byId.get(activeJobId).error_code, "source_history_changed");
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
