@@ -57,7 +57,7 @@ export function splitTelegramMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
   return parts;
 }
 
-export async function sendTelegramMessage(env, chatId, text, replyToMessageId) {
+export async function sendTelegramMessage(env, chatId, text, replyToMessageId, options = {}) {
   const parts = splitTelegramMessage(text);
   const sentMessages = [];
 
@@ -93,7 +93,7 @@ export async function sendTelegramMessage(env, chatId, text, replyToMessageId) {
         reply_to_message: sent.reply_to_message || (index === 0 && replyToMessageId
           ? { message_id: replyToMessageId }
           : null),
-      });
+      }, options);
       sentMessages.push(sent);
     }
   }
