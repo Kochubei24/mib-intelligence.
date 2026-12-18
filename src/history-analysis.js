@@ -21,7 +21,7 @@ function formatRow(row) {
 }
 
 export function chunkHistoryRows(rows, options = {}) {
-  const maxCharacters = Math.max(1000, Number(options.maxCharacters) || MAX_CHUNK_CHARS);
+  const maxCharacters = Math.max(100, Number(options.maxCharacters) || MAX_CHUNK_CHARS);
   const maxMessages = Math.max(1, Number(options.maxMessages) || MAX_CHUNK_MESSAGES);
   const chunks = [];
   let current = [];
