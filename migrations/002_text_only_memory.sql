@@ -181,7 +181,7 @@ CREATE INDEX idx_memory_topic_messages_source
 CREATE TABLE IF NOT EXISTS blocked_users (
   user_id BIGINT PRIMARY KEY,
   blocked_by BIGINT NOT NULL,
-  blocked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  blocked_at TEXT NOT NULL DEFAULT (to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
 );
 
 -- Keep the newest 25,000 text-bearing messages per chat after migration.
