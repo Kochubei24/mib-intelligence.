@@ -110,7 +110,7 @@ test("full-history analysis validates source IDs against the exact chunk and fin
 
   assert.match(calls[1].input.messages[1].content, /Разрешённые ID источников.*11/);
   assert.doesNotMatch(calls[1].input.messages[1].content, /999/);
-  assert.match(result.answer, /Подтверждённый вывод \\[message_id=11\\]/);
+  assert.match(result.answer, /Подтверждённый вывод \[message_id=11\]/);
   assert.doesNotMatch(result.answer, /message_id=12|message_id=999/);
   assert.match(result.answer, /не прошли проверку/);
 });
