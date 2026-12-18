@@ -154,6 +154,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner) {
     "Выделяй только содержательные темы: планы, решения, события, вопросы, споры и устойчивые обсуждения.",
     "Не создавай темы для приветствий, шуток и случайных коротких реплик.",
     "Если новые сообщения относятся к существующей теме, используй её прежний key и обнови summary с учётом прежнего резюме и новых сообщений.",
+    "Для споров и обсуждений решений включай источники, отражающие разные позиции, ключевые возражения и ответы на них.",
     "Не выдумывай факты и не приписывай сообщениям смысл, которого в них нет.",
     "Идентификаторы выбирай только из переданного пакета сообщений.",
     "Ключ темы — короткий ASCII slug на английском, в lower_snake_case.",
@@ -351,9 +352,14 @@ export async function getRelevantTopicMemory(db, chatId, question) {
     ") AS rank " +
     "FROM memory_topics WHERE chat_id = ? AND status = 'active' AND (" +
     "to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ to_tsquery('russian', ?) OR " +
-    "to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ to_tsquery('simple', ?)) " +
-    "ORDER BY rank DESC LIMIT 5"
-  ).bind(query, query, chatId, query, query).all();
+    "to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ to_tsquery('simple', ?) OR " +
+    "EXISTS (SELECT 1 FROM memory_topic_messages AS source_link " +
+    "JOIN messages AS source_message ON source_message.chat_id = source_link.chat_id AND source_message.message_id = source_link.message_id " +
+    "WHERE source_link.chat_id = memory_topics.chat_id AND source_link.topic_id = memory_topics.id AND (" +
+    "to_tsvector('russian', source_message.text) @@ to_tsquery('russian', ?) OR " +
+    "to_tsvector('simple', source_message.text) @@ to_tsquery('simple', ?)))) " +
+    "ORDER BY rank DESC, updated_at DESC LIMIT 5"
+  ).bind(query, query, chatId, query, query, query, query).all();
 
   const sections = [];
   for (const topic of topics.results || []) {
