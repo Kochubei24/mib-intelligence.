@@ -89,8 +89,11 @@ async function enforceRetention(tx, chatId) {
 
   const deleted = await tx.prepare(
     "WITH oldest AS MATERIALIZED (" +
-    " SELECT chat_id, message_id FROM messages WHERE chat_id = ? " +
-    " ORDER BY message_date ASC, message_id ASC LIMIT ? " +
+    " SELECT stored.chat_id, stored.message_id FROM messages AS stored WHERE stored.chat_id = ? " +
+    " AND NOT EXISTS (SELECT 1 FROM history_analysis_job_messages AS jm " +
+    " JOIN history_analysis_jobs AS job ON job.id = jm.job_id " +
+    " WHERE jm.chat_id = stored.chat_id AND jm.message_id = stored.message_id AND job.status = 'sending') " +
+    " ORDER BY stored.message_date ASC, stored.message_id ASC LIMIT ? " +
     "), affected_topics AS (" +
     " SELECT DISTINCT source.topic_id FROM memory_topic_messages AS source " +
     " JOIN oldest ON oldest.chat_id = source.chat_id AND oldest.message_id = source.message_id " +
