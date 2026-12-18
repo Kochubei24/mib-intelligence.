@@ -91,6 +91,7 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner) {
           transcriptFromRows(sources.results),
       },
     ], modelRunner);
+    await renewLease(env.DB, chatId, token);
 
     await env.DB.prepare(
       "UPDATE memory_topics SET summary = ?, status = 'active', updated_at = NOW() " +
@@ -157,6 +158,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner) {
         "\n\nНовые сообщения:\n" + JSON.stringify(inputMessages),
     },
   ], modelRunner);
+  await renewLease(env.DB, chatId, token);
 
   const parsed = parseJsonObject(raw);
   const validIds = new Set(rows.map(row => String(row.message_id)));
