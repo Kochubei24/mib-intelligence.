@@ -41,7 +41,7 @@ jobs:
       - name: Check application and Vercel adapters
         run: npm test
 
-      - name: Verify Gemini API key and model
+      - name: Verify Gemini 3.5 Flash-Lite API key and model
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         shell: bash
@@ -56,7 +56,7 @@ jobs:
             --header "Authorization: Bearer ${GEMINI_API_KEY}" \
             --header "Content-Type: application/json" \
             --data '{
-              "model": "gemini-3.8-flash",
+              "model": "gemini-3.5-flash-lite",
               "messages": [{"role": "user", "content": "Reply with exactly: MIB-GEMINI-OK"}],
               "max_tokens": 20,
               "reasoning_effort": "low",
