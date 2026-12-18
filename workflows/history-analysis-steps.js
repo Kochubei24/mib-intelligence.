@@ -11,7 +11,7 @@ import {
   summarizeHistoryChunk,
   synthesizeHistorySummaries,
 } from "../src/history-analysis.js";
-import { sendTelegramMessage } from "../src/telegram.js";
+import { sendTelegramMessage, sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"]/g, char => ({
@@ -288,52 +288,116 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount) {
   ).bind(formatted, Number(finalLevel), jobId).run();
 }
 
-export async function sendHistoryJobResultStep(jobId) {
+export async function prepareHistoryJobDeliveryStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
-  const claim = await db.prepare(
-    "UPDATE history_analysis_jobs SET status = 'sending', send_claimed_at = NOW(), updated_at = NOW() " +
-    "WHERE id = ? AND message_count = (" +
-    "SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = history_analysis_jobs.id) " +
-    "AND (status = 'completed' OR " +
-    "(status = 'sending' AND send_claimed_at < NOW() - INTERVAL '5 minutes')) " +
-    "RETURNING chat_id, request_message_id, result_text"
-  ).bind(jobId).first();
-  if (!claim?.result_text) return;
+  return db.transaction(async tx => {
+    const initial = await getJob(tx, jobId);
+    if (!initial || initial.status === "sent") return { partCount: 0, alreadySent: true };
+    if (!["completed", "sending"].includes(initial.status) || !initial.result_text) {
+      return { partCount: 0, inactive: true };
+    }
 
-  // Retention may invalidate a claimed report between the claim and delivery.
-  const deliveryState = await db.prepare(
-    "SELECT status, message_count = (" +
-    "SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = history_analysis_jobs.id) " +
-    "AS snapshot_intact FROM history_analysis_jobs WHERE id = ?"
-  ).bind(jobId).first();
-  if (deliveryState?.status !== "sending" || deliveryState.snapshot_intact !== true) return;
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
+      .bind(initial.chat_id).run();
+    const job = await getJob(tx, jobId);
+    if (!job || !["completed", "sending"].includes(job.status) || !job.result_text) {
+      return { partCount: 0, inactive: true };
+    }
 
-  try {
-    await sendTelegramMessage({ ...process.env, DB: db }, claim.chat_id, claim.result_text, claim.request_message_id, { skipHistoryJobInvalidationForJobId: jobId });
-    await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'sent', result_text = NULL, question = '', send_claimed_at = NULL, " +
-      "error_code = NULL, updated_at = NOW() WHERE id = ? AND " +
-      "(status = 'sending' OR (status = 'failed' AND error_code = 'source_history_changed'))"
-    ).bind(jobId).run();
-    await db.transaction(async tx => {
+    const snapshot = await tx.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(jobId).first();
+    if (Number(snapshot?.count || 0) !== Number(job.message_count)) {
       await tx.prepare(
-        "DELETE FROM history_analysis_job_summaries WHERE job_id = ?"
+        "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'source_history_changed', " +
+        "result_text = NULL, question = '', send_claimed_at = NULL, updated_at = NOW() WHERE id = ?"
       ).bind(jobId).run();
-      await tx.prepare(
-        "SELECT set_config('mib.skip_history_job_invalidation', 'on', true)"
-      ).run();
-      await tx.prepare(
-        "DELETE FROM history_analysis_job_messages WHERE job_id = ?"
-      ).bind(jobId).run();
-    });
-  } catch (error) {
-    await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'completed', send_claimed_at = NULL, updated_at = NOW() " +
-      "WHERE id = ? AND status = 'sending'"
-    ).bind(jobId).run().catch(() => {});
-    throw error;
+      await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
+      return { partCount: 0, invalidated: true };
+    }
+
+    const partCount = splitTelegramHtmlMessage(job.result_text).length;
+    await tx.prepare(
+      "UPDATE history_analysis_jobs SET status = 'sending', " +
+      "delivery_part_count = COALESCE(delivery_part_count, ?), " +
+      "send_claimed_at = COALESCE(send_claimed_at, NOW()), updated_at = NOW() WHERE id = ?"
+    ).bind(partCount, jobId).run();
+
+    const storedCount = Number(job.delivery_part_count || partCount);
+    if (storedCount !== partCount) {
+      throw new FatalError("History report changed after delivery was prepared");
+    }
+    return { partCount: storedCount };
+  });
+}
+
+export async function sendHistoryJobResultPartStep(jobId, partIndex) {
+  "use step";
+  const db = await getDatabase(process.env);
+  const job = await getJob(db, jobId);
+  if (!job || job.status !== "sending" || !job.result_text) {
+    throw new FatalError("History report is no longer available for delivery");
   }
+
+  const existing = await db.prepare(
+    "SELECT telegram_message_id FROM history_analysis_job_deliveries " +
+    "WHERE job_id = ? AND part_index = ?"
+  ).bind(jobId, partIndex).first();
+  if (existing) return { delivered: true, duplicate: true };
+
+  const snapshot = await db.prepare(
+    "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
+  ).bind(jobId).first();
+  if (Number(snapshot?.count || 0) !== Number(job.message_count)) {
+    throw new FatalError("History source snapshot changed before report delivery");
+  }
+
+  const parts = splitTelegramHtmlMessage(job.result_text);
+  if (parts.length !== Number(job.delivery_part_count) || partIndex < 0 || partIndex >= parts.length) {
+    throw new FatalError("History report delivery parts do not match the prepared report");
+  }
+
+  await sendTelegramMessagePart(
+    { ...process.env, DB: db },
+    job.chat_id,
+    parts[partIndex],
+    partIndex === 0 ? job.request_message_id : null,
+    {
+      skipHistoryJobInvalidationForJobId: jobId,
+      historyDelivery: { jobId, partIndex, partCount: parts.length },
+    },
+  );
+  return { delivered: true, duplicate: false };
+}
+
+export async function completeHistoryJobDeliveryStep(jobId) {
+  "use step";
+  const db = await getDatabase(process.env);
+  return db.transaction(async tx => {
+    const job = await getJob(tx, jobId);
+    if (!job) throw new FatalError("History analysis job not found");
+    if (job.status === "sent") return { sent: true, alreadySent: true };
+    if (job.status !== "sending") return { sent: false, inactive: true };
+
+    const delivered = await tx.prepare(
+      "SELECT COUNT(*)::integer AS count, MIN(part_count) AS min_count, MAX(part_count) AS max_count " +
+      "FROM history_analysis_job_deliveries WHERE job_id = ?"
+    ).bind(jobId).first();
+    const expected = Number(job.delivery_part_count || 0);
+    if (expected < 1 || Number(delivered?.count || 0) !== expected ||
+        Number(delivered?.min_count || 0) !== expected || Number(delivered?.max_count || 0) !== expected) {
+      throw new FatalError("History report delivery is incomplete");
+    }
+
+    await tx.prepare(
+      "UPDATE history_analysis_jobs SET status = 'sent', result_text = NULL, question = '', " +
+      "send_claimed_at = NULL, error_code = NULL, updated_at = NOW() WHERE id = ? AND status = 'sending'"
+    ).bind(jobId).run();
+    await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
+    await tx.prepare("DELETE FROM history_analysis_job_messages WHERE job_id = ?").bind(jobId).run();
+    return { sent: true };
+  });
 }
 
 export async function markHistoryJobFailedStep(jobId) {
