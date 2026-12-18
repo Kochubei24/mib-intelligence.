@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/text-only-memory-foundation
   workflow_dispatch:
 
 permissions:
