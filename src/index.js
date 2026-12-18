@@ -318,7 +318,7 @@ export default {
           } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
-            const report = await executeSkill(env, message.chat.id, message.message_id, question, { skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env) });
+            const report = await executeSkill(env, message.chat.id, message.message_id, question, { skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
           }
         } else if (command && command.name === "search") {
