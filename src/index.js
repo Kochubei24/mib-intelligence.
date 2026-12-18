@@ -1115,6 +1115,15 @@ ${String(options.replyContext.text).slice(0, 4000)}
         "Последовательных фрагментов: " + analysis.chunkCount + ".",
         "",
         escapeHtml(checkedAnswer),
+        ...(analysis.evidence?.length ? [
+          "",
+          "<b>Подтверждающие сообщения</b>",
+          ...analysis.evidence.map(source =>
+            "<b>#" + escapeHtml(source.messageId) + " · " + escapeHtml(source.author) +
+            (source.timestamp ? " · " + escapeHtml(source.timestamp.slice(0, 16).replace("T", " ")) + " UTC" : "") +
+            "</b>\n“" + escapeHtml(source.quote) + "”"
+          ),
+        ] : []),
       ].join("\n");
     } catch (error) {
       console.error("Full history analysis failed:", error);
