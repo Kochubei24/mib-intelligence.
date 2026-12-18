@@ -8,8 +8,8 @@ test("text-only memory migration consolidates human and MIB messages", async () 
 
   assert.match(sql, /ALTER TABLE messages RENAME TO messages_legacy_001/);
   assert.match(sql, /ALTER TABLE bot_messages RENAME TO bot_messages_legacy_001/);
-  assert.match(sql, /CASE WHEN authorized\\.chat_id IS NOT NULL THEN authorized\\.chat_type ELSE 'private' END/);
-  assert.match(sql, /LEFT JOIN authorized_chats AS authorized/);
+  assert.ok(sql.includes("CASE WHEN authorized.chat_id IS NOT NULL THEN authorized.chat_type ELSE 'private' END"));
+  assert.ok(sql.includes("LEFT JOIN authorized_chats AS authorized"));
   assert.match(sql, /sender_type TEXT NOT NULL CHECK \(sender_type IN \('user', 'bot'\)\)/);
   assert.match(sql, /WHERE text IS NOT NULL\s+AND btrim\(text\) <> ''/);
   assert.match(sql, /text !~ '\^\[\[:space:\]\]\*\//);
