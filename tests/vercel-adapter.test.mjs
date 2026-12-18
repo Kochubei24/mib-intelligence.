@@ -23,6 +23,17 @@ test("adapts Telegram JSON updates and preserves the webhook secret header", asy
   });
 });
 
+test("normalizes Vercel's rewritten API destination to the application webhook path", () => {
+  const request = toWebRequest({
+    method: "POST",
+    url: "/api/webhook?source=telegram",
+    headers: { host: "mib-example.vercel.app", "content-type": "application/json" },
+    body: { update_id: 789 },
+  });
+
+  assert.equal(request.url, "https://mib-example.vercel.app/webhook?source=telegram");
+});
+
 test("adapts a raw JSON string body without changing its contents", async () => {
   const request = toWebRequest({
     method: "POST",
