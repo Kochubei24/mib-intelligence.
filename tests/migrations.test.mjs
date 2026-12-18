@@ -18,6 +18,10 @@ test("text-only memory migration consolidates human and MIB messages", async () 
   assert.match(sql, /DROP TABLE messages_legacy_001/);
   assert.match(sql, /DROP TABLE bot_messages_legacy_001/);
   assert.doesNotMatch(sql, /media_file_id|file_id|file_size|media_url/i);
+
+  const workerSql = await readFile(new URL("../migrations/003_thematic_memory_worker.sql", import.meta.url), "utf8");
+  assert.match(workerSql, /processing_token TEXT/);
+  assert.match(workerSql, /processing_until TIMESTAMPTZ/);
 });
 
 test("migration runner applies ordered migrations once under a transaction", async () => {
@@ -35,7 +39,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
         applied.add(params[0]);
         return { rowCount: 1, rows: [] };
       }
-      if (statement.startsWith("-- PostgreSQL schema") || statement.startsWith("-- Unify human")) {
+      if (statement.startsWith("-- PostgreSQL schema") || statement.startsWith("-- Unify human") || statement.startsWith("-- Per-chat lease")) {
         migrationScripts.push(statement);
       }
       return { rowCount: 0, rows: [] };
@@ -45,14 +49,14 @@ test("migration runner applies ordered migrations once under a transaction", asy
   const db = { pool: { async connect() { return client; } } };
 
   await initializePostgresDatabase(db);
-  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql"]);
-  assert.equal(migrationScripts.length, 2);
+  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql"]);
+  assert.equal(migrationScripts.length, 3);
   assert.ok(statements.includes("BEGIN"));
   assert.ok(statements.includes("COMMIT"));
   assert.ok(statements.some(statement => statement.includes("pg_advisory_xact_lock")));
 
   await initializePostgresDatabase(db);
-  assert.equal(migrationScripts.length, 2, "already applied migrations must not execute again");
+  assert.equal(migrationScripts.length, 3, "already applied migrations must not execute again");
   assert.equal(statements.filter(statement => statement === "BEGIN").length, 2);
   assert.equal(statements.filter(statement => statement === "COMMIT").length, 2);
 });
