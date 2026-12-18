@@ -89,3 +89,28 @@ test("full-history analysis summarizes every chunk before final synthesis", asyn
   assert.match(calls[1].input.messages[0].content, /ссылки на исходные message_id/);
   assert.match(calls[1].input.messages[1].content, /пределах текущего лимита хранения/);
 });
+
+test("full-history analysis validates source IDs against the exact chunk and final evidence set", async () => {
+  const rows = [row(11), row(12)];
+  const calls = [];
+  const result = await analyzeHistoryInChunks({
+    env: { GEMINI_API_KEY: "test" },
+    rows,
+    question: "Проанализируй всю историю чата",
+    modelRunner: async (_env, input, options) => {
+      calls.push({ input, options });
+      if (options.stage === "history_chunk") {
+        return { choices: [{ message: { content:
+          "Участник предложил идею [message_id=11]. Несуществующий источник [message_id=999]." } }] };
+      }
+      return { choices: [{ message: { content:
+        "Подтверждённый вывод [message_id=11]. Выдуманный источник [message_id=12] и [message_id=999]." } }] };
+    },
+  });
+
+  assert.match(calls[1].input.messages[1].content, /Разрешённые ID источников.*11/);
+  assert.doesNotMatch(calls[1].input.messages[1].content, /999/);
+  assert.match(result.answer, /Подтверждённый вывод \\[message_id=11\\]/);
+  assert.doesNotMatch(result.answer, /message_id=12|message_id=999/);
+  assert.match(result.answer, /не прошли проверку/);
+});
