@@ -40,7 +40,7 @@ export function splitTelegramMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
   let current = "";
 
   for (const line of String(value ?? "").split("\n")) {
-    const segments = splitLongLine(line, limit);
+    const segments = splitLongLine(line, Math.max(1, limit - 1));
     for (let index = 0; index < segments.length; index++) {
       const separator = index === 0 && current ? "\n" : "";
       const candidate = current + separator + segments[index];
