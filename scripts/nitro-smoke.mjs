@@ -82,12 +82,13 @@ try {
       new Promise(resolve => child.once("exit", resolve)),
       delay(3000),
     ]);
-    if (child.exitCode === null && child.signalCode === null) {
-      try {
-        if (process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {}
-    }
+    // npx may exit while its detached Nitro child still owns PostgreSQL
+    // connections. Always terminate the process group before dropping the
+    // smoke database; checking only the npx process can leave that child alive.
+    try {
+      if (process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
+      else if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    } catch {}
   }
   await smokePool?.end().catch(() => {});
   await adminPool.query("DROP DATABASE IF EXISTS mib_nitro_smoke WITH (FORCE)").catch(() => {});
