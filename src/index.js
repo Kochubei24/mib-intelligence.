@@ -1115,7 +1115,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
         "Последовательных фрагментов: " + analysis.chunkCount + ".",
         "",
         escapeHtml(checkedAnswer),
-      ].join("\\n");
+      ].join("\n");
     } catch (error) {
       console.error("Full history analysis failed:", error);
       return escapeHtml(formatAIProviderFailure(error, { isCreator: options.isCreator }));
