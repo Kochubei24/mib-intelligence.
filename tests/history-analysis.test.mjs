@@ -125,7 +125,7 @@ test("the full retained 25,000-message window is preserved across analysis chunk
   const rows = Array.from({ length: 25000 }, (_, index) => row(index + 1));
   const chunks = chunkHistoryRows(rows);
   const referencedIds = chunks.flat().map(line => {
-    const match = line.match(/message_id=(\\d+)/);
+    const match = line.match(/message_id=(\d+)/);
     return match?.[1];
   }).filter(Boolean);
 
