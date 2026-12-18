@@ -17,7 +17,6 @@ export default defineConfig({
     functions: {
       maxDuration: 300,
       regions: ["fra1"],
-      includeFiles: "migrations/**/*.sql",
     },
     functionRules: {
       "/api/health": {
