@@ -81,11 +81,15 @@ async function adjustContentKindStats(tx, { chatId, userId, messageDate, oldKind
   ).bind(chatId, statDate).run();
 }
 
-async function enforceRetention(tx, chatId) {
+async function enforceRetention(tx, chatId, { force = false } = {}) {
   const count = await tx.prepare(
     "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ?"
   ).bind(chatId).first();
-  if (Number(count?.count || 0) < RETENTION_HIGH_WATER) return 0;
+  const currentCount = Number(count?.count || 0);
+  if (force ? currentCount <= RETENTION_TARGET : currentCount < RETENTION_HIGH_WATER) return 0;
+  const deleteLimit = force
+    ? Math.min(RETENTION_BATCH, currentCount - RETENTION_TARGET)
+    : RETENTION_BATCH;
 
   const deleted = await tx.prepare(
     "WITH oldest AS MATERIALIZED (" +
@@ -107,7 +111,7 @@ async function enforceRetention(tx, chatId) {
     " RETURNING stored.message_id " +
     ") SELECT COUNT(*)::integer AS deleted_count, " +
     "(SELECT COUNT(*)::integer FROM stale_topics) AS stale_count FROM removed"
-  ).bind(chatId, RETENTION_BATCH, chatId).first();
+  ).bind(chatId, deleteLimit, chatId).first();
 
   await tx.prepare(
     "DELETE FROM memory_topics AS topic WHERE topic.chat_id = ? " +
@@ -292,9 +296,9 @@ export async function getRecentDialogueContext(db, chatId, currentMessageId, lim
   ).join("\n");
 }
 
-export async function enforceMessageRetention(db, chatId) {
+export async function enforceMessageRetention(db, chatId, options = {}) {
   return db.transaction(async tx => {
     await withChatLock(tx, chatId);
-    return enforceRetention(tx, chatId);
+    return enforceRetention(tx, chatId, options);
   });
 }
