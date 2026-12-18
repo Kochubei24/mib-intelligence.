@@ -1,23 +1,24 @@
 # MIB Intelligence
 
-Telegram community assistant running on Node.js in Google Cloud Run, using PostgreSQL for persistent storage and external AI providers.
+Telegram community assistant running as Vercel Functions with Neon PostgreSQL and external AI providers.
 
 ## Architecture
 
-- **Hosting:** Google Cloud Run (Node.js container).
-- **Database:** PostgreSQL, intended for Google Cloud SQL.
+- **Hosting:** Vercel Hobby, Node.js Functions with Fluid Compute.
+- **Database:** Neon PostgreSQL, pooled connection in Frankfurt.
+- **Function region:** Frankfurt (`fra1`), colocated with Neon.
 - **Primary AI provider:** Z.ai GLM-4.7-Flash.
 - **Fallback AI provider:** Google Gemini.
 - **Web search:** LangSearch.
-- **Messaging:** Telegram webhook.
+- **Messaging:** Telegram webhook at `/webhook`.
 
-Cloudflare Workers, Workers AI, and D1 are not part of the target runtime architecture.
+Cloudflare Workers and D1 are not part of the target runtime architecture. Cloudflare D1 is used only for the one-time historical data export during migration.
 
 ## Capabilities
 
 - Natural-language conversation with a stable MIB identity.
 - Creator recognition based only on the verified Telegram user ID.
-- Local protection of internal instructions and credentials.
+- Protection of internal instructions and credentials.
 - Model-directed public web search when current or verifiable information is needed.
 - Chat-scoped message history, activity statistics and discussion summaries.
 - Provider fallback from Z.ai to Gemini.
@@ -25,80 +26,62 @@ Cloudflare Workers, Workers AI, and D1 are not part of the target runtime archit
 ## Repository structure
 
 - `src/index.js` — Telegram webhook and bot logic.
-- `src/cloud-run.js` — Node.js HTTP server adapter for Cloud Run.
-- `src/postgres-db.js` — PostgreSQL adapter preserving the database interface used by the bot.
+- `api/webhook.js` — Vercel Function adapter for Telegram updates.
+- `api/health.js` — health endpoint, including a database connectivity check.
+- `src/vercel-runtime.js` — reusable Neon connection and schema initialization.
+- `src/postgres-db.js` — PostgreSQL adapter preserving the D1-compatible query interface.
 - `migrations/001_postgres.sql` — PostgreSQL schema.
-- `src/ai-runtime.js` — Z.ai/Gemini inference, diagnostics and response normalization.
+- `src/ai-runtime.js` — Z.ai/Gemini inference and diagnostics.
 - `src/identity.js` — creator identity verification.
 - `src/intelligence-core.js` — reasoning and evidence principles.
-- `src/output-guard.js` — local outgoing disclosure guard.
-- `src/skills.js` — deterministic handlers for community statistics and summaries.
-- `src/source-quality.js` — validation and ranking of public search results.
-- `Dockerfile` — production container image.
+- `src/output-guard.js` — outgoing disclosure guard.
+- `src/skills.js` — community statistics and summaries.
+- `src/source-quality.js` — public search-result validation.
+- `scripts/convert-d1-export.py` and `scripts/import-postgres-data.js` — one-time historical data migration.
 
-## Required runtime configuration
+## Vercel project configuration
 
-The Cloud Run service expects these environment variables or Secret Manager-backed values:
+Import the repository through the Vercel GitHub integration. Use the Hobby plan and set the production branch to `main`. The repository's `vercel.json` configures the Telegram Function for up to 300 seconds and the Frankfurt region (`fra1`).
 
+Add these environment variables for **Production, Preview, and Development** as appropriate:
+
+- `DATABASE_URL` — Neon pooled PostgreSQL connection string.
+- `DB_POOL_MAX` — set to `1` for the serverless connection pool.
 - `TELEGRAM_BOT_TOKEN`
 - `WEBHOOK_SECRET`
 - `CREATOR_TELEGRAM_ID`
 - `LANGSEARCH_API_KEY`
 - `ZAI_API_KEY`
 - `GEMINI_API_KEY`
-- `INSTANCE_CONNECTION_NAME` — Cloud SQL connection name in `project:region:instance` form.
-- `DB_NAME`
-- `DB_USER`
-- `DB_PASS`
 
-The database adapter connects through the Cloud SQL Unix socket when `INSTANCE_CONNECTION_NAME` is set. Do not place credentials in source control or model prompts.
+Keep all credentials in Vercel Environment Variables. Never commit them or paste them into chat. Redeploy after changing environment variables.
 
-## Deployment
+The root health endpoint `/` checks both the Vercel Function and its Neon database connection. Telegram receives updates at `/webhook`.
 
-Google Cloud project, database, service-account, Workload Identity Federation, and Secret Manager setup: [docs/google-cloud-setup.md](docs/google-cloud-setup.md).
+## Telegram webhook cutover
 
-The GitHub Actions workflow **Deploy MIB Intelligence to Google Cloud Run** is manual. It expects the following repository variables:
+The GitHub Actions workflows are manual:
 
-- `GCP_PROJECT_ID`
-- `GCP_REGION`
-- `GCP_ARTIFACT_REPOSITORY`
-- `GCP_CLOUD_RUN_SERVICE`
-- `GCP_CLOUD_SQL_INSTANCE`
-- `GCP_DB_NAME`
-- `GCP_DB_USER`
-- `GCP_RUNTIME_SERVICE_ACCOUNT` — runtime identity with Secret Manager access and Cloud SQL Client permissions
+1. **Pause Telegram webhook for Vercel cutover** removes the existing webhook with `drop_pending_updates=false`, preserving Telegram's queued updates.
+2. Export the existing D1 database, convert it to JSON, and import it into Neon.
+3. Validate table row counts and test the Vercel health endpoint.
+4. Set the GitHub repository variable `VERCEL_PROJECT_URL` to the production URL shown by Vercel.
+5. Run **Connect Telegram webhook to Vercel**. It checks health before registering Telegram's webhook.
 
-And these repository secrets for Workload Identity Federation:
+Do not pause the live webhook until the Vercel deployment is healthy and the initial data import is ready. Keep the current Cloudflare Worker deployed as a rollback target until the Vercel bot has been verified.
 
-- `GCP_WORKLOAD_IDENTITY_PROVIDER`
-- `GCP_SERVICE_ACCOUNT`
+## One-time D1 to Neon data migration
 
-The deploy workflow also expects the application credentials to exist in Google Secret Manager under the names referenced in `.github/workflows/deploy.yml`.
+The export contains private chat history. Keep the SQL and JSON files private and do not commit them.
 
-The deployment service account needs `roles/run.admin`, `roles/artifactregistry.writer`, `roles/serviceusage.serviceUsageConsumer`, `roles/iam.serviceAccountUser` on the runtime identity, and `roles/secretmanager.secretVersionAdder` on the six application secrets. The runtime service account needs `roles/cloudsql.client` and `roles/secretmanager.secretAccessor` on the seven runtime secrets. Use Workload Identity Federation for GitHub Actions rather than a long-lived service-account key.
-
-The **Pause Telegram webhook for Cloud Run cutover** workflow temporarily stops webhook delivery without discarding Telegram's queued updates. Use it only after Cloud Run is deployed, healthy, and its database has been seeded. After pausing, wait for any in-flight processing to finish, perform one final D1 export and PostgreSQL import, and then run **Connect Telegram webhook to Cloud Run**. That workflow checks the Cloud Run health endpoint before changing Telegram's webhook. Pending Telegram updates are preserved because the pause explicitly uses `drop_pending_updates=false`.
-
-## Data migration status
-
-The PostgreSQL schema, integration-tested adapter, and one-time data migration utilities are included. The export is a local operation; the application itself does not use Cloudflare at runtime.
-
-1. Export the existing D1 database using the isolated migration config:
+1. Export D1 using the isolated Wrangler configuration:
    `npx wrangler --config migration/d1-export.wrangler.toml d1 export mib-intelligence-db --remote --output ./d1-export.sql --skip-confirmation`
-2. Convert the SQL dump to JSON:
+2. Convert the SQL dump:
    `python3 scripts/convert-d1-export.py d1-export.sql --output d1-data.json`
-3. Start the Cloud SQL Auth Proxy for the target instance:
-   `cloud-sql-proxy PROJECT:REGION:INSTANCE --port 5432`
-4. In another terminal, import the data into the already-created PostgreSQL database:
-   `DB_HOST=127.0.0.1 DB_PORT=5432 DB_NAME=YOUR_DB DB_USER=YOUR_USER DB_PASS=YOUR_PASSWORD node scripts/import-postgres-data.js d1-data.json`
+3. Import into Neon using the pooled connection string:
+   `DATABASE_URL='YOUR_NEON_CONNECTION_STRING' node scripts/import-postgres-data.js d1-data.json`
 
-The JSON and SQL exports contain private chat history and are ignored by Git. Keep them local and delete them after validating the import. The importer is transactional and safe to re-run; it upserts the persistent application tables. Compare source and destination row counts before switching the Telegram webhook. The existing Cloudflare-hosted bot remains the live endpoint only until the cutover. To avoid losing messages between the initial export and webhook switch, perform a final export/import while Telegram webhook delivery is paused. The pause workflow preserves pending updates; do not leave the bot paused longer than necessary.
-
-## Telegram setup
-
-The webhook endpoint is `/webhook`. Telegram must send the configured `WEBHOOK_SECRET` as its `secret_token`.
-
-To collect ordinary group messages, disable privacy in BotFather and re-add the bot to the group, or make the bot an administrator.
+The importer creates the schema, imports the persistent application tables in a transaction, and is safe to re-run. Compare source and destination row counts before cutover. For the final sync, pause webhook delivery without dropping queued updates, wait for in-flight processing to finish, export D1 again, and repeat the import.
 
 ## Commands
 
@@ -116,5 +99,4 @@ The bot answers ordinary messages conversationally; commands are not required fo
 ```bash
 npm install
 npm test
-docker build -t mib-intelligence .
 ```
