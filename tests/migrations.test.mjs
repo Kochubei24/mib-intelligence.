@@ -15,6 +15,7 @@ test("text-only memory migration consolidates human and MIB messages", async () 
   assert.match(sql, /text !~ '\^\[\[:space:\]\]\*\//);
   assert.match(sql, /content_kind IN \('text', 'caption'\)/);
   assert.ok(sql.includes("COALESCE(to_jsonb(messages_legacy_001)->>'content_type', 'text')"));
+  assert.ok(sql.includes("COALESCE(to_jsonb(messages_legacy_001)->>'is_edited', '0') IN ('1', 'true', 't', 'yes')"));
   assert.match(sql, /ON DELETE CASCADE/);
   assert.match(sql, /ranked\.position > 25000/);
   assert.match(sql, /DROP TABLE messages_legacy_001/);
