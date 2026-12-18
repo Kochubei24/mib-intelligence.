@@ -121,6 +121,7 @@ test("uses Gemini directly when Z.ai is not configured", async () => {
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /generativelanguage/);
     assert.equal(calls[0].body.model, "gemini-3.8-flash");
+    assert.equal(calls[0].body.reasoning_effort, "low");
     assert.equal("temperature" in calls[0].body, false);
   } finally {
     globalThis.fetch = originalFetch;
