@@ -518,29 +518,84 @@ function parsePeriod(args, defaultHours = 24) {
 }
 
 async function buildStats(db, chatId, period) {
-  const totals = await db.prepare(
-    `SELECT COUNT(*) AS messages,
-            COUNT(DISTINCT user_id) AS authors
-       FROM messages
-      WHERE chat_id = ? AND message_date >= ? AND message_date < ?`
-  ).bind(chatId, period.from, period.to).first();
+  const from = new Date(period.from);
+  const to = new Date(period.to);
+  const fromDayStart = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate());
+  const toDayStart = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
+  const fullFromMs = from.getTime() === fromDayStart ? fromDayStart : fromDayStart + 86400000;
+  const hasFullDays = fullFromMs < toDayStart;
+  const fullFrom = new Date(fullFromMs).toISOString().slice(0, 10);
+  const fullTo = new Date(toDayStart).toISOString().slice(0, 10);
 
-  const top = await db.prepare(
-    `SELECT m.user_id, u.username, u.first_name, u.last_name, COUNT(*) AS messages
-       FROM messages m
-       LEFT JOIN users u ON u.user_id = m.user_id
-      WHERE m.chat_id = ? AND m.message_date >= ? AND m.message_date < ?
-        AND m.user_id IS NOT NULL
-      GROUP BY m.user_id, u.username, u.first_name, u.last_name
-      ORDER BY messages DESC
-      LIMIT 5`
-  ).bind(chatId, period.from, period.to).all();
+  const fullTotals = hasFullDays
+    ? await db.prepare(
+        "SELECT COALESCE(SUM(total_messages), 0) AS messages " +
+        "FROM chat_daily_stats WHERE chat_id = ? AND stat_date >= ? AND stat_date < ?"
+      ).bind(chatId, fullFrom, fullTo).first()
+    : { messages: 0 };
 
+  const edgeCondition = hasFullDays
+    ? "AND (message_date < ? OR message_date >= ?)"
+    : "";
+  const edgeParams = hasFullDays
+    ? [chatId, period.from, period.to, fullFrom, fullTo]
+    : [chatId, period.from, period.to];
+
+  const edgeTotals = await db.prepare(
+    "SELECT COUNT(*) AS messages FROM messages " +
+    "WHERE chat_id = ? AND sender_type = 'user' AND message_date >= ? AND message_date < ? " +
+    edgeCondition
+  ).bind(...edgeParams).first();
+
+  const authorSql = hasFullDays
+    ? "SELECT user_id FROM user_daily_stats WHERE chat_id = ? AND stat_date >= ? AND stat_date < ? " +
+      "UNION SELECT user_id FROM messages WHERE chat_id = ? AND sender_type = 'user' " +
+      "AND message_date >= ? AND message_date < ? AND (message_date < ? OR message_date >= ?)"
+    : "SELECT user_id FROM messages WHERE chat_id = ? AND sender_type = 'user' " +
+      "AND message_date >= ? AND message_date < ?";
+  const authorParams = hasFullDays
+    ? [chatId, fullFrom, fullTo, ...edgeParams]
+    : [chatId, period.from, period.to];
+  const authors = await db.prepare(authorSql).bind(...authorParams).all();
+
+  const fullTop = hasFullDays
+    ? await db.prepare(
+        "SELECT user_id, SUM(total_messages) AS messages FROM user_daily_stats " +
+        "WHERE chat_id = ? AND stat_date >= ? AND stat_date < ? GROUP BY user_id"
+      ).bind(chatId, fullFrom, fullTo).all()
+    : { results: [] };
+  const edgeTop = await db.prepare(
+    "SELECT user_id, COUNT(*) AS messages FROM messages " +
+    "WHERE chat_id = ? AND sender_type = 'user' AND message_date >= ? AND message_date < ? " +
+    edgeCondition + " GROUP BY user_id"
+  ).bind(...edgeParams).all();
+
+  const counts = new Map();
+  for (const row of [...(fullTop.results || []), ...(edgeTop.results || [])]) {
+    counts.set(String(row.user_id), (counts.get(String(row.user_id)) || 0) + Number(row.messages || 0));
+  }
+  const topIds = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5);
+  let top = { results: [] };
+  if (topIds.length) {
+    const placeholders = topIds.map((_, index) => "$" + (index + 1)).join(", ");
+    const names = await db.pool.query(
+      "SELECT user_id, username, first_name, last_name FROM users WHERE user_id IN (" + placeholders + ")",
+      topIds.map(([id]) => id),
+    );
+    const byId = new Map(names.rows.map(row => [String(row.user_id), row]));
+    top = {
+      results: topIds.map(([id, messages]) => ({ ...(byId.get(id) || { user_id: id }), messages })),
+    };
+  }
+
+  const totalMessages = Number(fullTotals?.messages || 0) + Number(edgeTotals?.messages || 0);
   const lines = [
     "<b>📊 Статистика MIB Intelligence</b>",
     escapeHtml(period.label),
-    `Сообщений: <b>${Number(totals?.messages || 0)}</b>`,
-    `Активных участников: <b>${Number(totals?.authors || 0)}</b>`,
+    "Сообщений: <b>" + totalMessages + "</b>",
+    "Активных участников: <b>" + (authors.results || []).length + "</b>",
     "",
     "<b>Топ-5 по сообщениям:</b>",
   ];
@@ -550,9 +605,9 @@ async function buildStats(db, chatId, period) {
   } else {
     top.results.forEach((row, index) => {
       const name = row.username
-        ? `@${row.username}`
-        : [row.first_name, row.last_name].filter(Boolean).join(" ") || `ID ${row.user_id}`;
-      lines.push(`${index + 1}. ${escapeHtml(name)} — <b>${row.messages}</b>`);
+        ? "@" + row.username
+        : [row.first_name, row.last_name].filter(Boolean).join(" ") || "ID " + row.user_id;
+      lines.push((index + 1) + ". " + escapeHtml(name) + " — <b>" + Number(row.messages) + "</b>");
     });
   }
   return lines.join("\n");
