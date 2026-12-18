@@ -527,7 +527,7 @@ function parsePeriod(args, defaultHours = 24) {
   };
 }
 
-async function buildStats(db, chatId, period) {
+export async function buildStats(db, chatId, period) {
   const from = new Date(period.from);
   const to = new Date(period.to);
   const fromDayStart = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate());
