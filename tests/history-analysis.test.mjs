@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { analyzeHistoryInChunks, chunkHistoryRows, isFullHistoryRequest } from "../src/history-analysis.js";
+
+function row(id, text = "Сообщение " + id) {
+  return {
+    message_id: id,
+    message_date: new Date(Date.UTC(2026, 0, 1, 0, id)).toISOString(),
+    sender_type: id % 3 === 0 ? "bot" : "user",
+    username: id % 3 === 0 ? null : "member" + id,
+    first_name: "Участник",
+    last_name: null,
+    text,
+  };
+}
+
+test("full-history intent is explicit and does not capture ordinary period questions", () => {
+  assert.equal(isFullHistoryRequest("Проанализируй всю историю чата"), true);
+  assert.equal(isFullHistoryRequest("Что происходило с самого начала?"), true);
+  assert.equal(isFullHistoryRequest("Сделай полный анализ переписки за всё время"), true);
+  assert.equal(isFullHistoryRequest("Что обсуждали за последние 7 дней?"), false);
+  assert.equal(isFullHistoryRequest("Кто сегодня был активнее?"), false);
+});
+
+test("history rows are split in chronological order by message and character limits", () => {
+  const rows = Array.from({ length: 7 }, (_, index) => row(index + 1, "x".repeat(40)));
+  const chunks = chunkHistoryRows(rows, { maxMessages: 3, maxCharacters: 10000 });
+  assert.equal(chunks.length, 3);
+  assert.match(chunks[0][0], /message_id=1/);
+  assert.match(chunks[0][2], /message_id=3/);
+  assert.match(chunks[1][0], /message_id=4/);
+  assert.match(chunks[2][0], /message_id=7/);
+  assert.ok(chunks.every(chunk => chunk.length <= 3));
+
+  const byCharacters = chunkHistoryRows(rows, { maxMessages: 100, maxCharacters: 150 });
+  assert.ok(byCharacters.length > 1);
+  assert.ok(byCharacters.every(chunk => chunk.join("\n").length <= 150));
+});
+
+test("full-history analysis summarizes every chunk before final synthesis", async () => {
+  const rows = Array.from({ length: 5 }, (_, index) => row(index + 1));
+  const calls = [];
+  const result = await analyzeHistoryInChunks({
+    env: { GEMINI_API_KEY: "test" },
+    rows,
+    question: "Проанализируй всю историю чата",
+    isCreator: true,
+    modelRunner: async (_env, input, options) => {
+      calls.push({ input, options });
+      const stage = options.stage;
+      return { choices: [{ message: { content: stage === "history_synthesis"
+        ? "Итоговый анализ истории."
+        : "Сводка фрагмента." } }] };
+    },
+  });
+
+  assert.equal(result.messageCount, 5);
+  assert.equal(result.chunkCount, 1);
+  assert.equal(result.answer, "Итоговый анализ истории.");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].options.stage, "history_chunk");
+  assert.equal(calls[1].options.stage, "history_synthesis");
+  assert.match(calls[0].input.messages[1].content, /message_id=1/);
+  assert.match(calls[1].input.messages[1].content, /пределах текущего лимита хранения/);
+});
