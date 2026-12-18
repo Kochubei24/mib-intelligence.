@@ -359,6 +359,12 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex) {
     throw new FatalError("History report delivery parts do not match the prepared report");
   }
 
+  const renewedClaim = await db.prepare(
+    "UPDATE history_analysis_jobs SET send_claimed_at = NOW(), updated_at = NOW() " +
+    "WHERE id = ? AND status = 'sending' RETURNING id"
+  ).bind(jobId).first();
+  if (!renewedClaim) throw new FatalError("History report delivery was invalidated");
+
   await sendTelegramMessagePart(
     { ...process.env, DB: db },
     job.chat_id,
