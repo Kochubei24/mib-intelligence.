@@ -79,7 +79,7 @@ export function chunkHistoryRows(rows, options = {}) {
 function buildEvidenceQuotes(answer, rows) {
   const referencedIds = [...new Set(
     [...String(answer || "").matchAll(/\[message_id=(\d+)\]/g)].map(match => match[1])
-  )];
+  )].slice(0, 6);
   const rowsById = new Map((rows || []).map(row => [String(row.message_id), row]));
 
   return referencedIds.flatMap(id => {
@@ -89,8 +89,8 @@ function buildEvidenceQuotes(answer, rows) {
     const timestamp = Number.isNaN(date.getTime()) ? null : date.toISOString();
     const normalized = String(row.text).replace(/\s+/g, " ").trim();
     const characters = Array.from(normalized);
-    const quote = characters.length > 280
-      ? characters.slice(0, 277).join("") + "…"
+    const quote = characters.length > 220
+      ? characters.slice(0, 217).join("") + "…"
       : normalized;
     return [{
       messageId: id,
