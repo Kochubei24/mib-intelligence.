@@ -13,11 +13,34 @@ function authorName(row) {
   return [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник";
 }
 
-function formatRow(row) {
+function splitMessageText(value, maxCharacters) {
+  const characters = Array.from(String(value || "").replace(/\s+/g, " ").trim());
+  if (!characters.length) return [""];
+  const parts = [];
+
+  while (characters.length > maxCharacters) {
+    let end = maxCharacters;
+    for (let index = maxCharacters - 1; index >= Math.floor(maxCharacters * 0.6); index--) {
+      if (/\s/.test(characters[index])) {
+        end = index + 1;
+        break;
+      }
+    }
+    parts.push(characters.splice(0, end).join(""));
+  }
+
+  if (characters.length) parts.push(characters.join(""));
+  return parts;
+}
+
+function formatRowParts(row) {
   const date = new Date(row.message_date);
   const timestamp = Number.isNaN(date.getTime()) ? "время неизвестно" : date.toISOString();
-  const text = String(row.text || "").replace(/\s+/g, " ").slice(0, MAX_MESSAGE_CHARS);
-  return "[" + timestamp + "; message_id=" + row.message_id + "] " + authorName(row) + ": " + text;
+  const parts = splitMessageText(row.text, MAX_MESSAGE_CHARS);
+  return parts.map((text, index) => {
+    const partLabel = parts.length > 1 ? "; part=" + (index + 1) + "/" + parts.length : "";
+    return "[" + timestamp + "; message_id=" + row.message_id + partLabel + "] " + authorName(row) + ": " + text;
+  });
 }
 
 export function chunkHistoryRows(rows, options = {}) {
@@ -28,15 +51,16 @@ export function chunkHistoryRows(rows, options = {}) {
   let characters = 0;
 
   for (const row of rows || []) {
-    const line = formatRow(row);
-    const lineLength = line.length + 1;
-    if (current.length && (current.length >= maxMessages || characters + lineLength > maxCharacters)) {
-      chunks.push(current);
-      current = [];
-      characters = 0;
+    for (const line of formatRowParts(row)) {
+      const lineLength = line.length + 1;
+      if (current.length && (current.length >= maxMessages || characters + lineLength > maxCharacters)) {
+        chunks.push(current);
+        current = [];
+        characters = 0;
+      }
+      current.push(line);
+      characters += lineLength;
     }
-    current.push(line);
-    characters += lineLength;
   }
   if (current.length) chunks.push(current);
   return chunks;
