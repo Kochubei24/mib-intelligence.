@@ -225,11 +225,17 @@ export default {
           // Telegram Bot API cannot resolve arbitrary private users from @username/profile links.
           if (creator && command?.name === "id") {
             const targetMessage = message.reply_to_message;
+            const hasForwardOrigin = Boolean(targetMessage?.forward_origin);
             const forwardedUser = targetMessage?.forward_origin?.type === "user"
               ? targetMessage.forward_origin.sender_user
               : null;
-            const targetId = forwardedUser?.id ?? targetMessage?.from?.id;
-            const targetIsBot = forwardedUser?.is_bot ?? targetMessage?.from?.is_bot;
+            // If Telegram hides the original forward author, never mistake the forwarder for them.
+            const targetId = hasForwardOrigin
+              ? forwardedUser?.id
+              : targetMessage?.from?.id;
+            const targetIsBot = hasForwardOrigin
+              ? forwardedUser?.is_bot
+              : targetMessage?.from?.is_bot;
             if (targetId != null && !targetIsBot) {
               await sendMessage(env, message.chat.id, `Telegram ID: <code>${escapeHtml(targetId)}</code>`, message.message_id);
             } else if (command.args) {
