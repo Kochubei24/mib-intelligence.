@@ -36,7 +36,24 @@ test("Gemini status command is recognized, including bot-addressed form", () => 
   assert.deepEqual(parseCommand("/gemini_status@mib_bot"), { name: "gemini_status", args: "" });
 });
 
+
+test("creator blocklist commands are recognized with Telegram IDs", () => {
+  assert.deepEqual(parseCommand("/block 123456789"), { name: "block", args: "123456789" });
+  assert.deepEqual(parseCommand("/unblock 123456789"), { name: "unblock", args: "123456789" });
+  assert.deepEqual(parseCommand("/blocked"), { name: "blocked", args: "" });
+});
+
 test("Z.ai status command is recognized, including bot-addressed form", () => {
   assert.deepEqual(parseCommand("/zai_status"), { name: "zai_status", args: "" });
   assert.deepEqual(parseCommand("/zai_status@mib_bot"), { name: "zai_status", args: "" });
+});
+
+
+test("creator ID lookup command is recognized with and without an argument", () => {
+  assert.deepEqual(parseCommand("/id"), { name: "id", args: "" });
+  assert.deepEqual(parseCommand("/id @username"), { name: "id", args: "@username" });
+  assert.deepEqual(parseCommand("/id https://t.me/username"), {
+    name: "id",
+    args: "https://t.me/username",
+  });
 });
