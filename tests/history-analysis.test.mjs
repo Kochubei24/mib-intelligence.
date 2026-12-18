@@ -153,15 +153,17 @@ test("25,000-message history uses bounded hierarchical synthesis requests", asyn
         content,
       });
 
+      const userContent = input.messages[1].content;
       if (options.stage === "history_chunk") {
-        const ids = [...content.matchAll(/message_id=(\d+)/g)].map(match => match[1]);
+        const ids = [...userContent.matchAll(/message_id=(\d+)/g)].map(match => match[1]);
         return "Сводка фрагмента [message_id=" + ids[0] + "] [message_id=" + ids.at(-1) + "]";
       }
       if (options.stage === "history_reduce") {
-        const ids = [...content.matchAll(/\[message_id=(\d+)\]/g)].map(match => match[1]);
+        const ids = [...userContent.matchAll(/\[message_id=(\d+)\]/g)].map(match => match[1]);
         return "Объединённая сводка [message_id=" + ids[0] + "] [message_id=" + ids.at(-1) + "]";
       }
-      return "Итоговый анализ [message_id=1].";
+      const finalIds = [...userContent.matchAll(/\[message_id=(\d+)\]/g)].map(match => match[1]);
+      return "Итоговый анализ [message_id=" + finalIds[0] + "].";
     },
   });
 
