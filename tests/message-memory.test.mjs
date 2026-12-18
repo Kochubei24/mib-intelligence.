@@ -190,8 +190,8 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
     const deliveredJobId = "00000000-0000-4000-8000-000000000001";
     const activeJobId = "00000000-0000-4000-8000-000000000002";
     await db.prepare(
-      "INSERT INTO history_analysis_jobs (id, chat_id, request_message_id, question, status, message_count) " +
-      "VALUES (?, ?, 40001, '', 'sending', 1), (?, ?, 40002, '', 'running', 1)"
+      "INSERT INTO history_analysis_jobs (id, chat_id, request_message_id, question, status, message_count, send_claimed_at) " +
+      "VALUES (?, ?, 40001, '', 'sending', 1, NOW()), (?, ?, 40002, '', 'running', 1, NULL)"
     ).bind(deliveredJobId, chatId, activeJobId, chatId).run();
     await db.prepare(
       "INSERT INTO history_analysis_job_messages (job_id, ordinal, chat_id, message_id) " +
