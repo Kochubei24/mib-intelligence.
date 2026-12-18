@@ -85,6 +85,9 @@ export async function sendTelegramMessage(env, chatId, text, replyToMessageId, o
       throw new Error("Telegram sendMessage failed: " + response.status + " " + body);
     }
     const result = await response.json();
+    if (!result?.ok) {
+      throw new Error("Telegram sendMessage was not accepted: " + (result?.description || "unknown Telegram API error"));
+    }
     const sent = result?.result;
     if (result?.ok && sent?.message_id != null && sent?.text) {
       await storeBotMessage(env.DB, {
