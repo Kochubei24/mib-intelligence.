@@ -158,7 +158,7 @@ async function removeEditedMessage(db, message) {
   });
 }
 
-async function persistMessage(db, input, { skipHistoryJobInvalidation = false } = {}) {
+async function persistMessage(db, input, { skipHistoryJobInvalidationForJobId = null } = {}) {
   const { chat, messageId, user, text, contentKind, messageDate, editedAt,
     replyToMessageId, senderType, isEdited } = input;
   if (!chat?.id || !Number.isFinite(Number(messageId)) || !text || !contentKind) {
@@ -207,10 +207,10 @@ async function persistMessage(db, input, { skipHistoryJobInvalidation = false } 
         chatId: chat.id, userId: user.id, messageDate: new Date(messageDate), contentKind,
       });
     }
-    if (wasInserted && skipHistoryJobInvalidation) {
+    if (wasInserted && skipHistoryJobInvalidationForJobId) {
       await tx.prepare(
-        "SELECT set_config('mib.skip_history_job_invalidation', 'on', true)"
-      ).run();
+        "SELECT set_config('mib.skip_history_job_invalidation', ?, true)"
+      ).bind(String(skipHistoryJobInvalidationForJobId)).run();
     }
     if (wasInserted) await enforceRetention(tx, chat.id);
     return { stored: wasInserted, duplicate: !wasInserted };
