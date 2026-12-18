@@ -293,7 +293,9 @@ export async function sendHistoryJobResultStep(jobId) {
   const db = await getDatabase(process.env);
   const claim = await db.prepare(
     "UPDATE history_analysis_jobs SET status = 'sending', send_claimed_at = NOW(), updated_at = NOW() " +
-    "WHERE id = ? AND (status = 'completed' OR " +
+    "WHERE id = ? AND message_count = (" +
+    "SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = history_analysis_jobs.id) " +
+    "AND (status = 'completed' OR " +
     "(status = 'sending' AND send_claimed_at < NOW() - INTERVAL '5 minutes')) " +
     "RETURNING chat_id, request_message_id, result_text"
   ).bind(jobId).first();
