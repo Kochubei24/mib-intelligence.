@@ -11,6 +11,30 @@ export async function createHistoryAnalysisJob(db, {
 
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))").bind(chatId).run();
+
+    const staleJobs = await tx.prepare(
+      "SELECT id FROM history_analysis_jobs " +
+      "WHERE status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+      "AND updated_at < NOW() - INTERVAL '1 day'"
+    ).all();
+    const staleIds = (staleJobs.results || []).map(row => row.id);
+    if (staleIds.length) {
+      await tx.prepare(
+        "UPDATE history_analysis_jobs SET " +
+        "status = CASE WHEN status IN ('queued', 'running', 'completed', 'sending') THEN 'failed' ELSE status END, " +
+        "error_code = CASE WHEN error_code IS NULL AND status IN ('queued', 'running', 'completed', 'sending') " +
+        "THEN 'stale_job_expired' ELSE error_code END, " +
+        "question = '', result_text = NULL, send_claimed_at = NULL, updated_at = NOW() " +
+        "WHERE id = ANY(?::uuid[])"
+      ).bind(staleIds).run();
+      await tx.prepare(
+        "DELETE FROM history_analysis_job_summaries WHERE job_id = ANY(?::uuid[])"
+      ).bind(staleIds).run();
+      await tx.prepare(
+        "DELETE FROM history_analysis_job_messages WHERE job_id = ANY(?::uuid[])"
+      ).bind(staleIds).run();
+    }
+
     const inserted = await tx.prepare(
       "INSERT INTO history_analysis_jobs " +
       "(id, chat_id, request_message_id, requester_user_id, question, is_creator, status) " +
