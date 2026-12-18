@@ -8,6 +8,7 @@ test("text-only memory migration consolidates human and MIB messages", async () 
 
   assert.match(sql, /ALTER TABLE messages RENAME TO messages_legacy_001/);
   assert.match(sql, /ALTER TABLE bot_messages RENAME TO bot_messages_legacy_001/);
+  assert.match(sql, /SELECT DISTINCT legacy\\.chat_id, 'private'/);
   assert.match(sql, /sender_type TEXT NOT NULL CHECK \(sender_type IN \('user', 'bot'\)\)/);
   assert.match(sql, /WHERE text IS NOT NULL\s+AND btrim\(text\) <> ''/);
   assert.match(sql, /text !~ '\^\/'/);
