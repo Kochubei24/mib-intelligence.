@@ -1,0 +1,69 @@
+name: Test Gemini API
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gemini:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify Gemini API key and model
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "${GEMINI_API_KEY:-}" ]; then
+            echo "::error::GEMINI_API_KEY is not configured in GitHub Actions secrets."
+            exit 1
+          fi
+
+          status=$(curl --silent --show-error \
+            --output /tmp/gemini-response.json \
+            --write-out "%{http_code}" \
+            --max-time 45 \
+            --request POST \
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" \
+            --header "Authorization: Bearer ${GEMINI_API_KEY}" \
+            --header "Content-Type: application/json" \
+            --data '{
+              "model": "gemini-3.8-flash",
+              "messages": [
+                {"role": "user", "content": "Reply with exactly: MIB-GEMINI-OK"}
+              ],
+              "max_tokens": 20,
+              "stream": false
+            }')
+
+          echo "Gemini HTTP status: ${status}"
+
+          if [ "${status}" != "200" ]; then
+            node --input-type=module -e '
+              import fs from "node:fs";
+              const data = JSON.parse(fs.readFileSync("/tmp/gemini-response.json", "utf8"));
+              const error = data?.error || data;
+              console.error("Gemini API rejected the test:", JSON.stringify({
+                code: error?.code ?? null,
+                status: error?.status ?? null,
+                message: String(error?.message || "Unknown API error").slice(0, 500)
+              }));
+            '
+            exit 1
+          fi
+
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const data = JSON.parse(fs.readFileSync("/tmp/gemini-response.json", "utf8"));
+            const answer = data?.choices?.[0]?.message?.content;
+            if (typeof answer !== "string" || !answer.trim()) {
+              console.error("Gemini returned HTTP 200 but no text response.");
+              process.exit(1);
+            }
+            console.log("Gemini model:", data?.model || "response received");
+            console.log("Gemini reply:", answer.slice(0, 200));
+          '
