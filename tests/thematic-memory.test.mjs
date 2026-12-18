@@ -39,7 +39,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
 
-    for (let id = 1; id <= 12; id++) {
+    for (let id = 1; id <= 20; id++) {
       await storeIncomingMessage(db, {
         chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
         from: { id: userId, username: "theme_tester", first_name: "Theme" },
@@ -56,7 +56,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
       chatId,
       { modelRunner: fakeModel },
     );
-    assert.equal(indexed.indexed, 12);
+    assert.equal(indexed.indexed, 20);
     assert.equal(indexed.topics, 1);
 
     let memory = await getRelevantTopicMemory(db, chatId, "Что решили насчёт дирижаблей?");
@@ -90,7 +90,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
       "SELECT needs_rebuild, last_processed_message_id FROM chat_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
     assert.equal(state.needs_rebuild, false);
-    assert.equal(Number(state.last_processed_message_id), 12);
+    assert.equal(Number(state.last_processed_message_id), 20);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
