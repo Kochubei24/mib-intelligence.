@@ -158,7 +158,10 @@ async function removeEditedMessage(db, message) {
   });
 }
 
-async function persistMessage(db, input, { skipHistoryJobInvalidationForJobId = null } = {}) {
+async function persistMessage(db, input, {
+  skipHistoryJobInvalidationForJobId = null,
+  historyDelivery = null,
+} = {}) {
   const { chat, messageId, user, text, contentKind, messageDate, editedAt,
     replyToMessageId, senderType, isEdited } = input;
   if (!chat?.id || !Number.isFinite(Number(messageId)) || !text || !contentKind) {
@@ -175,7 +178,16 @@ async function persistMessage(db, input, { skipHistoryJobInvalidationForJobId = 
       "SELECT user_id, message_date, content_kind FROM messages WHERE chat_id = ? AND message_id = ?"
     ).bind(chat.id, messageId).first();
 
-    if (existing && !isEdited) return { stored: false, duplicate: true };
+    if (existing && !isEdited) {
+      if (historyDelivery && senderType === "bot") {
+        await tx.prepare(
+          "INSERT INTO history_analysis_job_deliveries " +
+          "(job_id, part_index, part_count, telegram_message_id) VALUES (?, ?, ?, ?) " +
+          "ON CONFLICT(job_id, part_index) DO NOTHING"
+        ).bind(historyDelivery.jobId, historyDelivery.partIndex, historyDelivery.partCount, messageId).run();
+      }
+      return { stored: false, duplicate: true };
+    }
 
     if (existing && isEdited) {
       await tx.prepare(
@@ -206,6 +218,13 @@ async function persistMessage(db, input, { skipHistoryJobInvalidationForJobId = 
       await updateParticipantStats(tx, {
         chatId: chat.id, userId: user.id, messageDate: new Date(messageDate), contentKind,
       });
+    }
+    if (historyDelivery && senderType === "bot") {
+      await tx.prepare(
+        "INSERT INTO history_analysis_job_deliveries " +
+        "(job_id, part_index, part_count, telegram_message_id) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(job_id, part_index) DO NOTHING"
+      ).bind(historyDelivery.jobId, historyDelivery.partIndex, historyDelivery.partCount, messageId).run();
     }
     if (wasInserted && skipHistoryJobInvalidationForJobId) {
       await tx.prepare(
