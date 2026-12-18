@@ -9,7 +9,7 @@ import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
 import { createHistoryAnalysisJob, failHistoryAnalysisStart, recordHistoryAnalysisWorkflowRun } from "./history-analysis-jobs.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
-import { analyzeHistoryInChunks, isFullHistoryRequest } from "./history-analysis.js";
+import { isFullHistoryRequest } from "./history-analysis.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
 export default {
