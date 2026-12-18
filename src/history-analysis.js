@@ -44,7 +44,7 @@ function formatRowParts(row) {
 }
 
 function extractMessageIds(value) {
-  return new Set([...String(value || "").matchAll(/\[message_id=(\d+)\]/g)].map(match => match[1]));
+  return new Set([...String(value || "").matchAll(/(?:^|[;\[])\s*message_id=(\d+)/g)].map(match => match[1]));
 }
 
 function keepOnlyKnownMessageReferences(value, allowedIds) {
