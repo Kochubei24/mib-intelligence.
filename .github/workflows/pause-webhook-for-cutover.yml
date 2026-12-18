@@ -36,5 +36,5 @@ jobs:
             echo "### Telegram webhook paused"
             echo "Webhook URL is now empty."
             echo "Pending updates were preserved (drop_pending_updates=false)."
-            echo "Complete the final D1 export and Neon import, then run **Connect Telegram webhook to Vercel**."
+            echo "The Neon database starts clean; no D1 history export or import is needed. Next run **Connect Telegram webhook to Vercel**."
           } >> "$GITHUB_STEP_SUMMARY"
