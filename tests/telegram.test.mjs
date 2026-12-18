@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sendTelegramMessage, splitTelegramMessage } from "../src/telegram.js";
+import { sendTelegramMessage, splitTelegramHtmlMessage, splitTelegramMessage } from "../src/telegram.js";
 
 test("Telegram message splitting respects the platform size limit", () => {
   const original = ("Содержательное сообщение с Unicode 🙂 и длинным текстом. ").repeat(180);
@@ -32,4 +32,24 @@ test("Telegram API ok=false is treated as a failed delivery", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("Telegram HTML splitting keeps tags balanced across message boundaries", () => {
+  const original = "<b>Заголовок</b> " + "<a href=\"https://example.com\">" + "🙂&amp;текст ".repeat(900) + "</a> <i>конец</i>";
+  const parts = splitTelegramHtmlMessage(original);
+  assert.ok(parts.length > 1);
+  for (const part of parts) {
+    assert.ok(Array.from(part.replace(/<[^>]*>/g, "").replace(/&(?:#\\d+|#x[\\da-f]+|[a-z][a-z\\d]+);/gi, "x")).length <= 3800);
+    const stack = [];
+    for (const token of part.match(/<\\/?[a-zA-Z0-9-]+(?:\\s+[^>]*)?>/g) || []) {
+      const name = token.match(/^<\\/?([a-zA-Z0-9-]+)/)[1].toLowerCase();
+      if (token.startsWith("</")) assert.equal(stack.pop(), name);
+      else if (!token.endsWith("/>")) stack.push(name);
+    }
+    assert.equal(stack.length, 0);
+  }
+  const visible = parts.join("").replace(/<[^>]*>/g, "").replace(/&amp;/g, "&");
+  const expected = original.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&");
+  assert.equal(visible, expected);
 });
