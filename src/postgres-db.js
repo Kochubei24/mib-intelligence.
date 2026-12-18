@@ -70,6 +70,25 @@ export function createPostgresDatabase(env = process.env) {
     prepare(sql) {
       return new PostgresStatement(pool, sql);
     },
+    async transaction(callback) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const transaction = {
+          prepare(sql) {
+            return new PostgresStatement(client, sql);
+          },
+        };
+        const result = await callback(transaction);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
     async close() {
       await pool.end();
     },
