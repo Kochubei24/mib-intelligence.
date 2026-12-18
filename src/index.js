@@ -579,14 +579,15 @@ async function buildStats(db, chatId, period) {
     .slice(0, 5);
   let top = { results: [] };
   if (topIds.length) {
-    const placeholders = topIds.map((_, index) => "$" + (index + 1)).join(", ");
-    const names = await db.pool.query(
-      "SELECT user_id, username, first_name, last_name FROM users WHERE user_id IN (" + placeholders + ")",
-      topIds.map(([id]) => id),
-    );
-    const byId = new Map(names.rows.map(row => [String(row.user_id), row]));
+    const names = await Promise.all(topIds.map(([id]) =>
+      db.prepare("SELECT user_id, username, first_name, last_name FROM users WHERE user_id = ?")
+        .bind(id).first()
+    ));
     top = {
-      results: topIds.map(([id, messages]) => ({ ...(byId.get(id) || { user_id: id }), messages })),
+      results: topIds.map(([id, messages], index) => ({
+        ...(names[index] || { user_id: id }),
+        messages,
+      })),
     };
   }
 
