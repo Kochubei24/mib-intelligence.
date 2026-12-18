@@ -92,11 +92,16 @@ export async function recordHistoryAnalysisWorkflowRun(db, jobId, runId) {
 }
 
 export async function failHistoryAnalysisStart(db, jobId) {
-  await db.prepare(
-    "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_start_failed', " +
-    "result_text = NULL, question = '', updated_at = NOW() WHERE id = ? AND status = 'queued'"
-  ).bind(jobId).run();
-  await db.prepare(
-    "DELETE FROM history_analysis_job_messages WHERE job_id = ?"
-  ).bind(jobId).run();
+  await db.transaction(async tx => {
+    await tx.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_start_failed', " +
+      "result_text = NULL, question = '', updated_at = NOW() WHERE id = ? AND status = 'queued'"
+    ).bind(jobId).run();
+    await tx.prepare(
+      "SELECT set_config('mib.skip_history_job_invalidation', 'on', true)"
+    ).run();
+    await tx.prepare(
+      "DELETE FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(jobId).run();
+  });
 }
