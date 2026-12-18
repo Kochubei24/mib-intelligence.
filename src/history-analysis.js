@@ -76,6 +76,31 @@ export function chunkHistoryRows(rows, options = {}) {
   return chunks;
 }
 
+function buildEvidenceQuotes(answer, rows) {
+  const referencedIds = [...new Set(
+    [...String(answer || "").matchAll(/\\[message_id=(\\d+)\\]/g)].map(match => match[1])
+  )];
+  const rowsById = new Map((rows || []).map(row => [String(row.message_id), row]));
+
+  return referencedIds.flatMap(id => {
+    const row = rowsById.get(id);
+    if (!row || !String(row.text || "").trim()) return [];
+    const date = new Date(row.message_date);
+    const timestamp = Number.isNaN(date.getTime()) ? null : date.toISOString();
+    const normalized = String(row.text).replace(/\\s+/g, " ").trim();
+    const characters = Array.from(normalized);
+    const quote = characters.length > 280
+      ? characters.slice(0, 277).join("") + "…"
+      : normalized;
+    return [{
+      messageId: id,
+      author: authorName(row),
+      timestamp,
+      quote,
+    }];
+  });
+}
+
 export async function analyzeHistoryInChunks({
   env,
   rows,
