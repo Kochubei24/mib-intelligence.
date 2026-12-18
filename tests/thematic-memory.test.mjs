@@ -24,8 +24,8 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
           content: JSON.stringify({
             topics: [{
               key: "airship_planning",
-              title: "Планы по дирижаблю",
-              summary: "Участники обсуждали график запуска и задачи по дирижаблю.",
+              title: "Планирование сообщества",
+              summary: "Участники согласовали сроки и распределение задач.",
               message_ids: [1, 2, 3],
             }],
           }),
@@ -60,7 +60,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     assert.equal(indexed.topics, 1);
 
     let memory = await getRelevantTopicMemory(db, chatId, "Что решили насчёт дирижаблей?");
-    assert.match(memory, /Планы по дирижаблю/);
+    assert.match(memory, /Планирование сообщества/);
     assert.match(memory, /message_id=1/);
     assert.match(memory, /график запуска/);
 
