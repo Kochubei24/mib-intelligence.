@@ -302,6 +302,7 @@ export async function processChatMemory(env, chatId, options = {}) {
       state = await env.DB.prepare(
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
       ).bind(chatId).first();
+      if (state?.needs_rebuild) return { waiting_for_rebuild: true };
     }
 
     let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner);
@@ -314,6 +315,7 @@ export async function processChatMemory(env, chatId, options = {}) {
         state = await env.DB.prepare(
           "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
         ).bind(chatId).first();
+        if (state?.needs_rebuild) return { waiting_for_rebuild: true };
       }
       result = await indexNewMessages(env, chatId, token, state || {}, modelRunner);
     }
