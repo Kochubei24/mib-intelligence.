@@ -49,6 +49,41 @@ function toOpenAITools(tools) {
   }));
 }
 
+function tokenCount(value) {
+  if (value == null) return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : undefined;
+}
+
+export function extractUsageMetrics(payload) {
+  const usage = payload?.usage || payload?.usageMetadata || payload?.usage_metadata || {};
+  const promptDetails = usage.prompt_tokens_details || usage.input_tokens_details || {};
+  const inputTokens = tokenCount(usage.prompt_tokens ?? usage.input_tokens ?? usage.promptTokenCount ?? usage.inputTokenCount);
+  const outputTokens = tokenCount(usage.completion_tokens ?? usage.output_tokens ?? usage.candidatesTokenCount ?? usage.outputTokenCount);
+  const totalTokens = tokenCount(usage.total_tokens ?? usage.totalTokenCount) ??
+    (inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined);
+  const cachedInputTokens = tokenCount(
+    promptDetails.cached_tokens ??
+    promptDetails.cachedTokens ??
+    usage.cached_content_token_count ??
+    usage.cachedContentTokenCount ??
+    usage.total_cached_tokens
+  );
+  const metrics = {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+  };
+  return Object.keys(metrics).length ? metrics : null;
+}
+
+function logUsageMetrics(provider, stage, model, payload) {
+  const usage = extractUsageMetrics(payload);
+  if (!usage) return;
+  console.info("[MIB AI] Token usage", JSON.stringify({ provider, stage, model, ...usage }));
+}
+
 async function runZaiModel(env, input, stage, timeoutMs = 20000) {
   if (!env?.ZAI_API_KEY) throw new Error("Z.ai API key is not configured");
   const body = { ...input, model: ZAI_MODEL, stream: false };
@@ -83,6 +118,7 @@ async function runZaiModel(env, input, stage, timeoutMs = 20000) {
   const payload = await response.json().catch(() => ({}));
   if (response.ok) {
     console.info("[MIB AI] Z.ai provider used", JSON.stringify({ stage, model: ZAI_MODEL }));
+    logUsageMetrics("zai", stage, ZAI_MODEL, payload);
     return payload;
   }
 
@@ -137,6 +173,7 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   const payload = await response.json().catch(() => ({}));
   if (response.ok) {
     console.info("[MIB AI] Gemini provider used", JSON.stringify({ stage, model: GEMINI_MODEL }));
+    logUsageMetrics("gemini", stage, GEMINI_MODEL, payload);
     return payload;
   }
 
