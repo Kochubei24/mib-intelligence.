@@ -40,6 +40,8 @@ jobs:
         run: npm install --ignore-scripts
       - name: Check application and Vercel adapters
         run: npm test
+      - name: Build Nitro and Workflow runtime
+        run: npm run build
 
       - name: Verify Gemini 3.5 Flash-Lite API key and model
         env:
