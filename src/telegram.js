@@ -59,26 +59,26 @@ export function splitTelegramMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
 
 
 function tagName(tag) {
-  return tag.match(/^<\\/?([a-zA-Z0-9-]+)/)?.[1]?.toLowerCase() || null;
+  return tag.match(/^<\/?([a-zA-Z0-9-]+)/)?.[1]?.toLowerCase() || null;
 }
 
 function isClosingTag(tag) {
-  return /^<\\//.test(tag);
+  return /^<\//.test(tag);
 }
 
 function isVoidTag(tag) {
-  return /\\/>$/.test(tag);
+  return /\/>$/.test(tag);
 }
 
 function visibleTokenLength(token) {
   if (token.startsWith("<")) return 0;
-  if (/^&(?:#\\d+|#x[\\da-f]+|[a-z][a-z\\d]+);$/i.test(token)) return 1;
+  if (/^&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]+);$/i.test(token)) return 1;
   return characterLength(token);
 }
 
 export function splitTelegramHtmlMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
   const source = String(value ?? "");
-  const tokens = source.match(/<[^>]*>|&(?:#\\d+|#x[\\da-f]+|[a-z][a-z\\d]+);|[^<&]+|[<&]/gi) || [];
+  const tokens = source.match(/<[^>]*>|&(?:#\d+|#x[\da-f]+|[a-z][a-z\d]+);|[^<&]+|[<&]/gi) || [];
   const parts = [];
   let current = "";
   let visibleLength = 0;
@@ -136,7 +136,7 @@ export function splitTelegramHtmlMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
   return parts.length ? parts : [""];
 }
 \nexport async function sendTelegramMessage(env, chatId, text, replyToMessageId, options = {}) {
-  const parts = splitTelegramMessage(text);
+  const parts = splitTelegramHtmlMessage(text);
   const sentMessages = [];
 
   for (let index = 0; index < parts.length; index++) {
