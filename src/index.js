@@ -5,6 +5,7 @@ import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { getRecentDialogueContext, storeBotMessage, storeIncomingMessage } from "./message-memory.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
+import { analyzeHistoryInChunks, isFullHistoryRequest } from "./history-analysis.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
 export default {
@@ -1080,6 +1081,43 @@ ${String(options.replyContext.text).slice(0, 4000)}
         : escapeHtml(checkedAnswer);
     } catch (error) {
       console.error("AI conversation failed:", error);
+      return escapeHtml(formatAIProviderFailure(error, { isCreator: options.isCreator }));
+    }
+  }
+
+  if (isFullHistoryRequest(question)) {
+    const completeHistory = await env.DB.prepare(
+      `SELECT m.message_id, m.message_date, m.text, m.sender_type,
+              u.username, u.first_name, u.last_name
+         FROM messages m
+         LEFT JOIN users u ON u.user_id = m.user_id
+        WHERE m.chat_id = ? AND m.message_id <> ?
+        ORDER BY m.message_date ASC, m.message_id ASC`
+    ).bind(chatId, currentMessageId).all();
+
+    const historyRows = completeHistory.results || [];
+    if (!historyRows.length) {
+      return "В сохранённой истории пока нет сообщений для анализа. 🖤";
+    }
+
+    try {
+      const analysis = await analyzeHistoryInChunks({
+        env,
+        rows: historyRows,
+        question,
+        isCreator: options.isCreator,
+        modelRunner: runChatModel,
+      });
+      const checkedAnswer = await approveOutgoingAnswer(env, analysis.answer, { isCreator: options.isCreator });
+      return [
+        "🖤 <b>Анализ доступной истории</b>",
+        "Проанализировано сообщений: " + analysis.messageCount + ".",
+        "Последовательных фрагментов: " + analysis.chunkCount + ".",
+        "",
+        escapeHtml(checkedAnswer),
+      ].join("\\n");
+    } catch (error) {
+      console.error("Full history analysis failed:", error);
       return escapeHtml(formatAIProviderFailure(error, { isCreator: options.isCreator }));
     }
   }
