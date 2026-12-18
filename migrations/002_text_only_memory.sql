@@ -45,9 +45,14 @@ WHERE text IS NOT NULL
 -- group-only message writer. Create placeholders for bot-only chats before
 -- copying bot replies; group chats already have their metadata row.
 INSERT INTO chats (chat_id, chat_type, title, username)
-SELECT DISTINCT legacy.chat_id, 'private', NULL, NULL
+SELECT DISTINCT
+  legacy.chat_id,
+  CASE WHEN authorized.chat_id IS NOT NULL THEN authorized.chat_type ELSE 'private' END,
+  authorized.title,
+  NULL
 FROM bot_messages_legacy_001 AS legacy
 LEFT JOIN chats AS known ON known.chat_id = legacy.chat_id
+LEFT JOIN authorized_chats AS authorized ON authorized.chat_id = legacy.chat_id
 WHERE known.chat_id IS NULL
 ON CONFLICT (chat_id) DO NOTHING;
 
