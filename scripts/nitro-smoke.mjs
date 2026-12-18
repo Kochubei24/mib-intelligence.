@@ -1,23 +1,38 @@
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
 
+const { Pool } = pg;
 const port = 3187;
 const output = [];
-const child = spawn("npx", ["nitro", "preview", "--host", "127.0.0.1", "--port", String(port)], {
-  env: {
-    ...process.env,
-    HOST: "127.0.0.1",
-    PORT: String(port),
-    NITRO_HOST: "127.0.0.1",
-    NITRO_PORT: String(port),
-  },
-  stdio: ["ignore", "pipe", "pipe"],
-});
-
-child.stdout.on("data", chunk => output.push(String(chunk)));
-child.stderr.on("data", chunk => output.push(String(chunk)));
+const adminUrl = new URL(process.env.DATABASE_URL);
+adminUrl.pathname = "/postgres";
+const smokeUrl = new URL(process.env.DATABASE_URL);
+smokeUrl.pathname = "/mib_nitro_smoke";
+const adminPool = new Pool({ connectionString: adminUrl.toString(), max: 1 });
+let smokePool;
+let child;
 
 try {
+  await adminPool.query("DROP DATABASE IF EXISTS mib_nitro_smoke WITH (FORCE)");
+  await adminPool.query("CREATE DATABASE mib_nitro_smoke");
+
+  child = spawn("npx", ["nitro", "preview", "--host", "127.0.0.1", "--port", String(port)], {
+    detached: process.platform !== "win32",
+    env: {
+      ...process.env,
+      DATABASE_URL: smokeUrl.toString(),
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      NITRO_HOST: "127.0.0.1",
+      NITRO_PORT: String(port),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  child.stdout.on("data", chunk => output.push(String(chunk)));
+  child.stderr.on("data", chunk => output.push(String(chunk)));
+
   let response = null;
   for (let attempt = 0; attempt < 40; attempt++) {
     if (child.exitCode !== null) {
@@ -37,15 +52,44 @@ try {
   if (health?.ok !== true || health?.status !== "running") {
     throw new Error("Nitro preview returned an unexpected health response");
   }
-  process.stdout.write("Nitro Vercel Node-handler smoke test passed.\n");
+
+  smokePool = new Pool({ connectionString: smokeUrl.toString(), max: 1 });
+  const migrations = await smokePool.query(
+    "SELECT version FROM schema_migrations ORDER BY version"
+  );
+  const versions = migrations.rows.map(row => row.version);
+  const expected = [
+    "001_postgres.sql",
+    "002_text_only_memory.sql",
+    "003_thematic_memory_worker.sql",
+    "004_history_analysis_jobs.sql",
+  ];
+  if (JSON.stringify(versions) !== JSON.stringify(expected)) {
+    throw new Error("Nitro preview did not apply the complete versioned migration set");
+  }
+
+  process.stdout.write("Nitro Vercel health route and clean-database migration smoke test passed.\n");
 } catch (error) {
   process.stderr.write(output.join(""));
   throw error;
 } finally {
-  child.kill("SIGTERM");
-  await Promise.race([
-    new Promise(resolve => child.once("exit", resolve)),
-    delay(3000),
-  ]);
-  if (child.exitCode === null) child.kill("SIGKILL");
+  if (child?.pid) {
+    try {
+      if (process.platform !== "win32") process.kill(-child.pid, "SIGTERM");
+      else child.kill("SIGTERM");
+    } catch {}
+    await Promise.race([
+      new Promise(resolve => child.once("exit", resolve)),
+      delay(3000),
+    ]);
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        if (process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {}
+    }
+  }
+  await smokePool?.end().catch(() => {});
+  await adminPool.query("DROP DATABASE IF EXISTS mib_nitro_smoke WITH (FORCE)").catch(() => {});
+  await adminPool.end();
 }
