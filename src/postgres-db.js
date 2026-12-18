@@ -126,8 +126,12 @@ export async function initializePostgresDatabase(db) {
         "SELECT version FROM schema_migrations WHERE version = $1",
         [version],
       );
-      if (applied.rowCount) continue;
+      if (applied.rowCount) {
+        console.info("[MIB] Database migration already applied:", version);
+        continue;
+      }
 
+      console.info("[MIB] Applying database migration:", version);
       const sql = await readFile(migration.url, "utf8");
       await client.query(sql);
       await client.query(
