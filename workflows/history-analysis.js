@@ -6,7 +6,9 @@ import {
   prepareHistoryJobStep,
   processHistoryChunkStep,
   reduceHistoryGroupStep,
-  sendHistoryJobResultStep,
+  prepareHistoryJobDeliveryStep,
+  sendHistoryJobResultPartStep,
+  completeHistoryJobDeliveryStep,
 } from "./history-analysis-steps.js";
 
 export async function runHistoryAnalysisWorkflow(jobId) {
@@ -35,7 +37,11 @@ export async function runHistoryAnalysisWorkflow(jobId) {
     }
 
     await finalizeHistoryJobStep(jobId, level, previousCount);
-    await sendHistoryJobResultStep(jobId);
+    const delivery = await prepareHistoryJobDeliveryStep(jobId);
+    for (let index = 0; index < delivery.partCount; index++) {
+      await sendHistoryJobResultPartStep(jobId, index);
+    }
+    if (delivery.partCount > 0) await completeHistoryJobDeliveryStep(jobId);
     await notifyHistoryJobFailureStep(jobId);
     return { status: "completed" };
   } catch {
