@@ -3,13 +3,9 @@ import { isCreator } from "./identity.js";
 import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
+import { getRecentDialogueContext, storeBotMessage, storeIncomingMessage } from "./message-memory.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
-let accessSchemaReady = false;
-let processingLockSchemaReady = false;
-let langSearchSchemaReady = false;
-
-
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -58,8 +54,6 @@ export default {
         const command = parseCommand(message.text || message.caption || "");
 
         if (isPrivate) {
-          await ensureAccessSchema(env.DB);
-
           // Creator is exempt; blocked users receive no service replies and cannot reach storage or Gemini.
           if (!creator && await isUserBlocked(env.DB, message.from.id)) return json({ ok: true });
 
@@ -197,8 +191,6 @@ export default {
         }
 
         if (isGroup) {
-          await ensureAccessSchema(env.DB);
-
           // Access-management commands are handled before storing any message.
           if (command?.name === "authorize") {
             if (!creator) return json({ ok: true });
@@ -283,7 +275,7 @@ export default {
           }, 4000);
         }
 
-        await storeMessage(env.DB, message, Boolean(update.edited_message));
+        await storeIncomingMessage(env.DB, message, Boolean(update.edited_message));
 
         if (command && command.name === "whoami") {
           await sendMessage(env, message.chat.id, `Твой Telegram ID: <code>${escapeHtml(message.from?.id ?? "не определён")}</code>`, message.message_id);
@@ -390,21 +382,8 @@ function json(data, status = 200) {
 
 const PROCESSING_LOCK_TTL_MS = 10 * 60 * 1000;
 
-async function ensureProcessingLockSchema(db) {
-  if (processingLockSchemaReady) return;
-  await db.prepare(`
-    CREATE TABLE IF NOT EXISTS mib_processing_lock (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      token TEXT NOT NULL,
-      lease_until INTEGER NOT NULL
-    )
-  `).run();
-  processingLockSchemaReady = true;
-}
-
 // A conditional UPSERT makes acquisition atomic across concurrent application requests.
 export async function acquireProcessingLock(db, token = crypto.randomUUID(), now = Date.now()) {
-  await ensureProcessingLockSchema(db);
   const result = await db.prepare(`
     INSERT INTO mib_processing_lock (id, token, lease_until)
     VALUES (1, ?, ?)
@@ -417,36 +396,7 @@ export async function acquireProcessingLock(db, token = crypto.randomUUID(), now
 }
 
 export async function releaseProcessingLock(db, token) {
-  await ensureProcessingLockSchema(db);
   await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(token).run();
-}
-
-async function ensureAccessSchema(db) {
-  if (accessSchemaReady) return;
-  await db.prepare(`
-    CREATE TABLE IF NOT EXISTS authorized_chats (
-      chat_id INTEGER PRIMARY KEY,
-      chat_type TEXT NOT NULL CHECK (chat_type IN ('group', 'supergroup')),
-      title TEXT,
-      authorized_by INTEGER NOT NULL,
-      authorized_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    )
-  `).run();
-  await db.prepare(`
-    CREATE TABLE IF NOT EXISTS authorized_users (
-      user_id INTEGER PRIMARY KEY,
-      authorized_by INTEGER NOT NULL,
-      authorized_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    )
-  `).run();
-  await db.prepare(`
-    CREATE TABLE IF NOT EXISTS blocked_users (
-      user_id INTEGER PRIMARY KEY,
-      blocked_by INTEGER NOT NULL,
-      blocked_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    )
-  `).run();
-  accessSchemaReady = true;
 }
 
 async function isChatAuthorized(db, chatId) {
@@ -517,117 +467,6 @@ async function listAuthorizedChats(db) {
     lines.push(`• ${escapeHtml(row.title || "Без названия")} — <code>${escapeHtml(row.chat_id)}</code>`);
   }  lines.push("", "Чтобы отключить группу, отправь в ней /revoke от имени Творца.");
   return lines.join("\\n");
-}
-
-let botMessagesSchemaReady = false;
-
-async function ensureBotMessagesSchema(db) {
-  if (botMessagesSchemaReady) return;
-  await db.prepare(`
-    CREATE TABLE IF NOT EXISTS bot_messages (
-      chat_id INTEGER NOT NULL,
-      message_id INTEGER NOT NULL,
-      message_date TEXT NOT NULL,
-      text TEXT NOT NULL,
-      reply_to_message_id INTEGER,
-      PRIMARY KEY (chat_id, message_id)
-    )
-  `).run();
-  await db.prepare("CREATE INDEX IF NOT EXISTS idx_bot_messages_chat_date ON bot_messages(chat_id, message_date)").run();
-  botMessagesSchemaReady = true;
-}
-
-async function storeMessage(db, message, isEdited) {
-  const chat = message.chat;
-  if (!chat || !["group", "supergroup"].includes(chat.type)) return;
-
-  const now = new Date().toISOString();
-  await db.prepare(
-    `INSERT INTO chats (chat_id, chat_type, title, username, updated_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(chat_id) DO UPDATE SET
-       chat_type = excluded.chat_type,
-       title = excluded.title,
-       username = excluded.username,
-       updated_at = excluded.updated_at`
-  ).bind(chat.id, chat.type, chat.title || null, chat.username || null, now).run();
-
-  const user = message.from;
-  if (user?.id != null) {
-    await db.prepare(
-      `INSERT INTO users (user_id, username, first_name, last_name, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET
-         username = excluded.username,
-         first_name = excluded.first_name,
-         last_name = excluded.last_name,
-         updated_at = excluded.updated_at`
-    ).bind(user.id, user.username || null, user.first_name || null, user.last_name || null, now).run();
-  }
-
-  const content = message.text ?? message.caption ?? null;
-  const contentType = detectContentType(message);
-  const messageDate = new Date(message.date * 1000).toISOString();
-  const editedAt = isEdited && message.edit_date
-    ? new Date(message.edit_date * 1000).toISOString()
-    : null;
-
-  await db.prepare(
-    `INSERT INTO messages
-       (message_id, chat_id, user_id, message_date, edited_at, text,
-        content_type, reply_to_message_id, is_edited)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(chat_id, message_id) DO UPDATE SET
-       user_id = excluded.user_id,
-       edited_at = excluded.edited_at,
-       text = excluded.text,
-       content_type = excluded.content_type,
-       reply_to_message_id = excluded.reply_to_message_id,
-       is_edited = excluded.is_edited`
-  ).bind(
-    message.message_id, chat.id, user?.id ?? null, messageDate, editedAt,
-    content, contentType, message.reply_to_message?.message_id ?? null,
-    isEdited ? 1 : 0,
-  ).run();
-}
-
-async function getRecentDialogueContext(db, chatId, currentMessageId) {
-  await ensureBotMessagesSchema(db);
-  const result = await db.prepare(`
-    SELECT message_id, message_date, text, author
-    FROM (
-      SELECT m.message_id, m.message_date, m.text,
-             CASE
-               WHEN u.username IS NOT NULL THEN '@' || u.username
-               ELSE COALESCE(NULLIF(trim(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), ''), 'Участник')
-             END AS author
-        FROM messages m
-        LEFT JOIN users u ON u.user_id = m.user_id
-       WHERE m.chat_id = ? AND m.message_id <> ?
-         AND m.text IS NOT NULL AND trim(m.text) <> ''
-         AND m.text NOT LIKE '/%'
-      UNION ALL
-      SELECT b.message_id, b.message_date, b.text, 'Миб' AS author
-        FROM bot_messages b
-       WHERE b.chat_id = ? AND b.text IS NOT NULL AND trim(b.text) <> ''
-    )
-    ORDER BY message_id DESC
-    LIMIT 12
-  `).bind(chatId, currentMessageId, chatId).all();
-  return (result.results || []).reverse().map((row) =>
-    `[${row.author}; message_id=${row.message_id}] ${String(row.text).slice(0, 1000)}`
-  ).join("\n");
-}
-
-function detectContentType(message) {
-  for (const key of [
-    "text", "photo", "video", "animation", "audio", "voice",
-    "video_note", "document", "sticker", "location", "venue",
-    "contact", "poll", "dice", "new_chat_members", "left_chat_member",
-  ]) {
-    if (message[key] !== undefined) return key;
-  }
-  return "other";
 }
 
 export function parseCommand(text) {
@@ -744,21 +583,8 @@ function getDisplayName(user) {
 }
 
 async function ensureLangSearchSchema(db) {
-  if (langSearchSchemaReady) return;
-  await db.prepare(`
-    CREATE TABLE IF NOT EXISTS langsearch_control (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      next_allowed_at INTEGER NOT NULL DEFAULT 0,
-      lease_until INTEGER NOT NULL DEFAULT 0,
-      blocked_until INTEGER NOT NULL DEFAULT 0,
-      blocked_reason TEXT,
-      usage_date TEXT,
-      input_tokens INTEGER NOT NULL DEFAULT 0,
-      output_tokens INTEGER NOT NULL DEFAULT 0
-    )
-  `).run();
+  // The table itself is created by a versioned migration; this only seeds its singleton row.
   await db.prepare("INSERT OR IGNORE INTO langsearch_control (id) VALUES (1)").run();
-  langSearchSchemaReady = true;
 }
 
 function utcDayKey(date = new Date()) {
@@ -1033,10 +859,9 @@ async function buildAnswer(env, chatId, currentMessageId, question, period, opti
 
   if (!options.historyMode) {
     const speakerName = options.isCreator ? "Творец" : (options.speakerName || "Участник");
-    const recentDialogue = await getRecentDialogueContext(env.DB, chatId, currentMessageId);
-    await ensureBotMessagesSchema(env.DB);
+    const recentDialogue = await getRecentDialogueContext(env.DB, chatId, currentMessageId, 50);
     const latestBotRow = await env.DB.prepare(
-      "SELECT text FROM bot_messages WHERE chat_id = ? ORDER BY message_id DESC LIMIT 1"
+      "SELECT text FROM messages WHERE chat_id = ? AND sender_type = 'bot' ORDER BY message_date DESC, message_id DESC LIMIT 1"
     ).bind(chatId).first();
     const latestBotMessage = String(latestBotRow?.text || "");
     const shouldOfferWebSearch = options.allowWebSearch === true && Boolean(env.LANGSEARCH_API_KEY);
@@ -1184,15 +1009,13 @@ ${String(options.replyContext.text).slice(0, 4000)}
   }
 
   const result = await env.DB.prepare(
-    `SELECT m.message_date, m.text, u.username, u.first_name, u.last_name
+    `SELECT m.message_date, m.text, m.sender_type, u.username, u.first_name, u.last_name
        FROM messages m
        LEFT JOIN users u ON u.user_id = m.user_id
       WHERE m.chat_id = ?
         AND m.message_id <> ?
         AND m.message_date >= ? AND m.message_date < ?
-        AND m.text IS NOT NULL AND trim(m.text) <> ''
-        AND m.text NOT LIKE '/%'
-      ORDER BY m.message_date DESC
+      ORDER BY m.message_date DESC, m.message_id DESC
       LIMIT 200`
   ).bind(chatId, currentMessageId, period.from, period.to).all();
 
@@ -1203,9 +1026,11 @@ ${String(options.replyContext.text).slice(0, 4000)}
 
   let transcript = "";
   for (const row of rows) {
-    const author = row.username
-      ? `@${row.username}`
-      : [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник";
+    const author = row.sender_type === "bot"
+      ? "Миб"
+      : row.username
+        ? `@${row.username}`
+        : [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник";
     const time = new Date(row.message_date).toISOString().slice(11, 16);
     const line = `[${time} UTC] ${author}: ${String(row.text).replace(/\s+/g, " ").slice(0, 500)}\n`;
     if (transcript.length + line.length > 20000) break;
@@ -1257,14 +1082,12 @@ async function approveOutgoingAnswer(env, candidate, options = {}) {
 
 async function buildSummary(env, chatId, period) {
   const result = await env.DB.prepare(
-    `SELECT m.message_date, m.text, u.username, u.first_name, u.last_name
+    `SELECT m.message_date, m.text, m.sender_type, u.username, u.first_name, u.last_name
        FROM messages m
        LEFT JOIN users u ON u.user_id = m.user_id
       WHERE m.chat_id = ?
         AND m.message_date >= ? AND m.message_date < ?
-        AND m.text IS NOT NULL AND trim(m.text) <> ''
-        AND m.text NOT LIKE '/%'
-      ORDER BY m.message_date DESC
+      ORDER BY m.message_date DESC, m.message_id DESC
       LIMIT 120`
   ).bind(chatId, period.from, period.to).all();
 
@@ -1275,9 +1098,11 @@ async function buildSummary(env, chatId, period) {
 
   let transcript = "";
   for (const row of rows) {
-    const author = row.username
-      ? `@${row.username}`
-      : [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник";
+    const author = row.sender_type === "bot"
+      ? "Миб"
+      : row.username
+        ? `@${row.username}`
+        : [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник";
     const time = new Date(row.message_date).toISOString().slice(11, 16);
     const line = `[${time} UTC] ${author}: ${String(row.text).replace(/\s+/g, " ").slice(0, 500)}\n`;
     if (transcript.length + line.length > 16000) break;
@@ -1392,7 +1217,6 @@ async function sendChatAction(env, chatId, action) {
 }
 
 async function sendMessage(env, chatId, text, replyToMessageId) {
-  await ensureBotMessagesSchema(env.DB);
   const payload = {
     chat_id: chatId,
     text,
@@ -1415,19 +1239,12 @@ async function sendMessage(env, chatId, text, replyToMessageId) {
   const result = await response.json();
   const sent = result?.result;
   if (result?.ok && sent?.message_id != null && sent?.text) {
-    await env.DB.prepare(`
-      INSERT INTO bot_messages (chat_id, message_id, message_date, text, reply_to_message_id)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(chat_id, message_id) DO UPDATE SET
-        message_date = excluded.message_date,
-        text = excluded.text,
-        reply_to_message_id = excluded.reply_to_message_id
-    `).bind(
-      chatId,
-      sent.message_id,
-      new Date((sent.date || Math.floor(Date.now() / 1000)) * 1000).toISOString(),
-      sent.text,
-      sent.reply_to_message?.message_id ?? replyToMessageId ?? null,
-    ).run();
+    await storeBotMessage(env.DB, {
+      ...sent,
+      chat: sent.chat || { id: chatId, type: "private" },
+      reply_to_message: sent.reply_to_message || (replyToMessageId
+        ? { message_id: replyToMessageId }
+        : null),
+    });
   }
 }
