@@ -10,6 +10,7 @@ export async function createHistoryAnalysisJob(db, {
   const id = randomUUID();
 
   return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))").bind(chatId).run();
     const inserted = await tx.prepare(
       "INSERT INTO history_analysis_jobs " +
       "(id, chat_id, request_message_id, requester_user_id, question, is_creator, status) " +
