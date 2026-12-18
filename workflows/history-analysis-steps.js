@@ -190,8 +190,9 @@ export async function reduceHistoryGroupStep(jobId, level, groupIndex, previousC
 export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount) {
   "use step";
   const db = await getDatabase(process.env);
+  const existingJob = await getJob(db, jobId);
+  if (existingJob?.status === "sent" || (existingJob?.status === "completed" && existingJob.result_text)) return;
   const job = await requireRunningJob(db, jobId);
-  if (job.result_text) return;
 
   const snapshotCount = await db.prepare(
     "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
