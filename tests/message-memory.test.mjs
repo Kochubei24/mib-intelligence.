@@ -135,7 +135,7 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "FROM messages WHERE chat_id = ?"
     ).bind(chatId).first();
     assert.equal(Number(count.count), 25000);
-    assert.equal(Number(count.oldest), 2000);
+    assert.equal(Number(count.oldest), 2001);
     assert.equal(Number(count.newest), 27000);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
