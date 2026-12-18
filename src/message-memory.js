@@ -193,19 +193,15 @@ async function persistMessage(db, input) {
       return { stored: true, edited: true };
     }
 
-    await tx.prepare(
+    const inserted = await tx.prepare(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, edited_at, " +
       "text, content_kind, reply_to_message_id, is_edited) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(chat_id, message_id) DO NOTHING"
+      "ON CONFLICT(chat_id, message_id) DO NOTHING RETURNING message_id"
     ).bind(chat.id, messageId, senderType === "user" ? user?.id ?? null : null,
-      senderType, messageDate, editedAt, text, contentKind, replyToMessageId, Boolean(isEdited)).run();
+      senderType, messageDate, editedAt, text, contentKind, replyToMessageId, Boolean(isEdited)).first();
 
-    const inserted = await tx.prepare(
-      "SELECT sender_type FROM messages WHERE chat_id = ? AND message_id = ?"
-    ).bind(chat.id, messageId).first();
-
-    // The chat advisory lock makes this existence check and insert idempotent.
-    const wasInserted = !existing && inserted?.sender_type === senderType;
+    // RETURNING makes first-insert detection explicit and keeps duplicate updates idempotent.
+    const wasInserted = Boolean(inserted);
     if (wasInserted && senderType === "user" && user?.id != null) {
       await updateParticipantStats(tx, {
         chatId: chat.id, userId: user.id, messageDate: new Date(messageDate), contentKind,
