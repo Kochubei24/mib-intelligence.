@@ -61,5 +61,7 @@ test("full-history analysis summarizes every chunk before final synthesis", asyn
   assert.equal(calls[0].options.stage, "history_chunk");
   assert.equal(calls[1].options.stage, "history_synthesis");
   assert.match(calls[0].input.messages[1].content, /message_id=1/);
+  assert.match(calls[0].input.messages[0].content, /сохраняй точные исходные message_id/);
+  assert.match(calls[1].input.messages[0].content, /ссылки на исходные message_id/);
   assert.match(calls[1].input.messages[1].content, /пределах текущего лимита хранения/);
 });
