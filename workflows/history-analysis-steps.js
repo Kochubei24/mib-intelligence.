@@ -346,7 +346,7 @@ export async function notifyHistoryJobFailureStep(jobId) {
   const message = job.error_code === "source_history_changed"
     ? "За время анализа часть исходных сообщений исчезла из сохранённой истории. Запусти анализ ещё раз — я возьму актуальную версию. 🖤"
     : "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤";
-  await sendTelegramMessage(process.env, job.chat_id, message, job.request_message_id);
+  await sendTelegramMessage({ ...process.env, DB: db }, job.chat_id, message, job.request_message_id);
   await db.prepare(
     "UPDATE history_analysis_jobs SET error_code = COALESCE(error_code, 'workflow_failed') || '_notified', " +
     "updated_at = NOW() WHERE id = ? AND status = 'failed'"
