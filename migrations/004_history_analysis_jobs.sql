@@ -23,6 +23,9 @@ CREATE TABLE history_analysis_jobs (
 CREATE INDEX idx_history_analysis_jobs_status
   ON history_analysis_jobs(status, created_at);
 
+CREATE INDEX idx_history_analysis_jobs_stale
+  ON history_analysis_jobs(status, updated_at);
+
 CREATE TABLE history_analysis_job_messages (
   job_id UUID NOT NULL REFERENCES history_analysis_jobs(id) ON DELETE CASCADE,
   ordinal INTEGER NOT NULL,
