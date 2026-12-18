@@ -113,7 +113,7 @@ test("source expiry clears completed-job summaries but preserves the finalized r
     await db.prepare(
       "INSERT INTO history_analysis_job_summaries " +
       "(job_id, level, item_index, message_ids, source_parts, summary) " +
-      "VALUES (?, 0, 0, '[\\"201\\"]'::jsonb, '[{\\"messageId\\":\\"201\\",\\"partIndex\\":1}]'::jsonb, 'Temporary summary')"
+      `VALUES (?, 0, 0, '["201"]'::jsonb, '[{"messageId":"201","partIndex":1}]'::jsonb, 'Temporary summary')`
     ).bind(jobId).run();
     await db.prepare(
       "UPDATE history_analysis_jobs SET status = 'completed', result_text = 'Final report' WHERE id = ?"
@@ -171,7 +171,7 @@ test("new history jobs expire abandoned jobs and remove their temporary artifact
     await db.prepare(
       "INSERT INTO history_analysis_job_summaries " +
       "(job_id, level, item_index, message_ids, source_parts, summary) " +
-      "VALUES (?, 0, 0, '[\\"301\\"]'::jsonb, '[{\\"messageId\\":\\"301\\",\\"partIndex\\":1}]'::jsonb, 'Old summary')"
+      `VALUES (?, 0, 0, '["301"]'::jsonb, '[{"messageId":"301","partIndex":1}]'::jsonb, 'Old summary')`
     ).bind(staleJobId).run();
     await db.prepare(
       "UPDATE history_analysis_jobs SET status = 'running', updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
