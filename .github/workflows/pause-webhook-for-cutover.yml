@@ -1,4 +1,4 @@
-name: Pause Telegram webhook for Cloud Run cutover
+name: Pause Telegram webhook for Vercel cutover
 
 on:
   workflow_dispatch:
@@ -36,5 +36,5 @@ jobs:
             echo "### Telegram webhook paused"
             echo "Webhook URL is now empty."
             echo "Pending updates were preserved (drop_pending_updates=false)."
-            echo "Complete the final D1 export and PostgreSQL import, then run **Connect Telegram webhook to Cloud Run**."
+            echo "Complete the final D1 export and Neon import, then run **Connect Telegram webhook to Vercel**."
           } >> "$GITHUB_STEP_SUMMARY"
