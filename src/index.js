@@ -1113,6 +1113,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
 
     try {
       const run = await start(runHistoryAnalysisWorkflow, [job.id], {
+        runtime: "quickjs",
         experimental_retention: 0,
       });
       await recordHistoryAnalysisWorkflowRun(env.DB, job.id, run.runId);
