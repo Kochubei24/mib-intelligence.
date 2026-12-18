@@ -1,4 +1,4 @@
--- PostgreSQL schema for MIB Intelligence on Google Cloud Run.
+-- PostgreSQL schema for MIB Intelligence on Neon.
 -- Telegram identifiers are BIGINT because chat IDs can exceed 32-bit integer range.
 
 CREATE TABLE IF NOT EXISTS chats (
