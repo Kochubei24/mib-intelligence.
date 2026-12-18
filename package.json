@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --check src/index.js && node --check src/skills.js && node --check src/source-quality.js && node --check src/postgres-db.js && node --check src/message-memory.js && node --check src/thematic-memory.js && node --check src/history-analysis.js && node --check src/vercel-runtime.js && node --check api/webhook.js && node --check api/health.js && node --test --test-concurrency=1 tests/*.test.mjs",
+    "test": "node --check src/index.js && node --check src/skills.js && node --check src/source-quality.js && node --check src/postgres-db.js && node --check src/message-memory.js && node --check src/thematic-memory.js && node --check src/history-analysis.js && node --check src/vercel-runtime.js && node --check api/webhook.js && node --check api/health.js && node --test --test-concurrency=1 tests/*.test.mjs && npm run build",
     "build": "nitro build",
     "dev": "nitro dev"
   },
