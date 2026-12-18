@@ -308,6 +308,9 @@ export async function sendHistoryJobResultStep(jobId) {
     await db.prepare(
       "DELETE FROM history_analysis_job_summaries WHERE job_id = ?"
     ).bind(jobId).run();
+    await db.prepare(
+      "DELETE FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(jobId).run();
   } catch (error) {
     await db.prepare(
       "UPDATE history_analysis_jobs SET status = 'completed', send_claimed_at = NULL, updated_at = NOW() " +
@@ -347,5 +350,8 @@ export async function notifyHistoryJobFailureStep(jobId) {
   await db.prepare(
     "UPDATE history_analysis_jobs SET error_code = COALESCE(error_code, 'workflow_failed') || '_notified', " +
     "updated_at = NOW() WHERE id = ? AND status = 'failed'"
+  ).bind(jobId).run();
+  await db.prepare(
+    "DELETE FROM history_analysis_job_messages WHERE job_id = ?"
   ).bind(jobId).run();
 }
