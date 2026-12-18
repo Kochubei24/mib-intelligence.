@@ -80,7 +80,7 @@ test("durable history jobs snapshot source IDs and invalidate summaries when ret
 });
 
 
-test("source expiry clears completed-job summaries but preserves the finalized report", {
+test("source expiry invalidates a completed report before it can be delivered", {
   skip: !databaseUrl,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
@@ -122,11 +122,12 @@ test("source expiry clears completed-job summaries but preserves the finalized r
     await db.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = 201").bind(chatId).run();
 
     const result = await db.prepare(
-      "SELECT status, question, result_text FROM history_analysis_jobs WHERE id = ?"
+      "SELECT status, error_code, question, result_text FROM history_analysis_jobs WHERE id = ?"
     ).bind(jobId).first();
-    assert.equal(result.status, "completed");
+    assert.equal(result.status, "failed");
+    assert.equal(result.error_code, "source_history_changed");
     assert.equal(result.question, "");
-    assert.equal(result.result_text, "Final report");
+    assert.equal(result.result_text, null);
     const summaries = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM history_analysis_job_summaries WHERE job_id = ?"
     ).bind(jobId).first();
