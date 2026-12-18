@@ -12,6 +12,7 @@ import {
   synthesizeHistorySummaries,
 } from "../src/history-analysis.js";
 import { sendTelegramMessage, sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
+import { enforceMessageRetention } from "../src/message-memory.js";
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"]/g, char => ({
@@ -366,6 +367,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex) {
     {
       skipHistoryJobInvalidationForJobId: jobId,
       historyDelivery: { jobId, partIndex, partCount: parts.length },
+      deferRetention: true,
     },
   );
   return { delivered: true, duplicate: false };
@@ -374,10 +376,10 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex) {
 export async function completeHistoryJobDeliveryStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
-  return db.transaction(async tx => {
+  const outcome = await db.transaction(async tx => {
     const job = await getJob(tx, jobId);
     if (!job) throw new FatalError("History analysis job not found");
-    if (job.status === "sent") return { sent: true, alreadySent: true };
+    if (job.status === "sent") return { sent: true, alreadySent: true, chatId: job.chat_id };
     if (job.status !== "sending") return { sent: false, inactive: true };
 
     const delivered = await tx.prepare(
@@ -396,8 +398,14 @@ export async function completeHistoryJobDeliveryStep(jobId) {
     ).bind(jobId).run();
     await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
     await tx.prepare("DELETE FROM history_analysis_job_messages WHERE job_id = ?").bind(jobId).run();
-    return { sent: true };
+    return { sent: true, chatId: job.chat_id };
   });
+
+  // Keep the source snapshot intact until every report part has a durable delivery record.
+  if (outcome.sent && !outcome.alreadySent && outcome.chatId != null) {
+    await enforceMessageRetention(db, outcome.chatId);
+  }
+  return { sent: outcome.sent, alreadySent: Boolean(outcome.alreadySent), inactive: Boolean(outcome.inactive) };
 }
 
 export async function markHistoryJobFailedStep(jobId) {
