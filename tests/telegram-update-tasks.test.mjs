@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { claimTelegramUpdate, pruneIgnoredTelegramUpdates } from "../src/telegram-update-receipts.js";
+import { createHistoryAnalysisJob } from "../src/history-analysis-jobs.js";
 import {
   claimTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask, getTelegramUpdateTask,
@@ -412,3 +413,80 @@ test("Telegram retry_after is stored separately from the delivery lease and bloc
   }
 });
 
+
+
+test("expired Telegram execution tasks do not release a still-active linked history Workflow lock", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const baseId = 900000000000310;
+  const cases = [
+    { updateId: baseId, token: "history-lock-cleanup-path", path: "cleanup" },
+    { updateId: baseId + 1, token: "history-lock-claim-path", path: "claim" },
+  ];
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+
+    for (const item of cases) {
+      await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(item.updateId).run();
+      assert.equal((await claimTelegramUpdate(db, item.updateId)).claimed, true);
+      await db.prepare(
+        "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+        "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+      ).bind(item.token, Date.now() + 60_000).run();
+
+      assert.equal((await claimTelegramUpdateTask(db, {
+        updateId: item.updateId, chatId: 12345, commandName: "ask",
+        persistHistory: false, processingLockToken: item.token, token: `telegram-${item.updateId}`,
+      })).claimed, true);
+      const job = await createHistoryAnalysisJob(db, {
+        chatId: 12345, requestMessageId: item.updateId,
+        requesterUserId: 123, question: "analyse history",
+        processingLockToken: item.token, telegramUpdateId: item.updateId,
+      });
+      assert.ok(job.id);
+
+      // The webhook acknowledgement task's five-minute processing deadline has
+      // elapsed, but its linked Workflow is already in the separate 30-second
+      // report-delivery stage and still owns the same global lock.
+      await db.prepare(
+        "UPDATE history_analysis_jobs SET status = 'sending', " +
+        "processing_deadline_at = NOW() - INTERVAL '1 second', " +
+        "delivery_deadline_at = NOW() + INTERVAL '20 seconds' WHERE id = ?"
+      ).bind(job.id).run();
+      await db.prepare(
+        "UPDATE mib_telegram_update_tasks SET processing_deadline_at = NOW() - INTERVAL '1 second' " +
+        "WHERE update_id = ?"
+      ).bind(item.updateId).run();
+
+      if (item.path === "cleanup") {
+        assert.equal(await failExpiredTelegramUpdateTasks(db), 1);
+      } else {
+        const terminal = await claimTelegramUpdateTask(db, {
+          updateId: item.updateId, chatId: 12345, token: "duplicate-webhook-observer",
+        });
+        assert.equal(terminal.terminal, true);
+        assert.equal(terminal.failed, true);
+      }
+
+      const lock = await db.prepare(
+        "SELECT token FROM mib_processing_lock WHERE id = 1"
+      ).first();
+      assert.equal(lock?.token, item.token, "an active linked Workflow must retain its global lock");
+      const activeJob = await db.prepare(
+        "SELECT processing_lock_token, status FROM history_analysis_jobs WHERE id = ?"
+      ).bind(job.id).first();
+      assert.equal(activeJob.status, "sending");
+      assert.equal(activeJob.processing_lock_token, item.token);
+
+      await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(item.token).run();
+      await db.prepare("UPDATE history_analysis_jobs SET status = 'failed', processing_lock_token = NULL WHERE id = ?").bind(job.id).run();
+    }
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(baseId, baseId + 1).run().catch(() => {});
+    await db.prepare("DELETE FROM history_analysis_jobs WHERE telegram_update_id IN (?, ?)").bind(baseId, baseId + 1).run().catch(() => {});
+    await db.close();
+  }
+});

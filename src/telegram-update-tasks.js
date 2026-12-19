@@ -50,13 +50,17 @@ export async function claimTelegramUpdateTask(db, {
     ).bind(id).first();
     if (historyJob?.id) {
       const terminalHistoryTask = await db.prepare(
-        "WITH released AS (DELETE FROM mib_processing_lock WHERE id = 1 AND token = " +
-        "(SELECT processing_lock_token FROM mib_telegram_update_tasks WHERE update_id = ?) RETURNING token) " +
+        "WITH released AS (DELETE FROM mib_processing_lock AS lock WHERE lock.id = 1 AND lock.token = " +
+        "(SELECT processing_lock_token FROM mib_telegram_update_tasks WHERE update_id = ?) " +
+        "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs AS job " +
+        "WHERE job.telegram_update_id = ? AND job.processing_lock_token = lock.token " +
+        "AND ((job.status IN ('queued', 'running') AND job.processing_deadline_at > NOW()) " +
+        "OR (job.status IN ('completed', 'sending') AND job.delivery_deadline_at > NOW()))) RETURNING token) " +
         "UPDATE mib_telegram_update_tasks SET status = 'failed', processing_lock_token = NULL, " +
         "response_parts = NULL, next_attempt_at = NULL, lease_token = NULL, lease_until = NULL, " +
         "last_error = 'History analysis Workflow owns this request', updated_at = NOW() " +
         "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() RETURNING *"
-      ).bind(id, id).first();
+      ).bind(id, id, id).first();
       if (terminalHistoryTask) return { claimed: false, terminal: true, failed: true, task: terminalHistoryTask };
     }
     if (new Date(existing.processing_deadline_at).getTime() + TELEGRAM_UPDATE_DELIVERY_DEADLINE_MS <= Date.now()) {
@@ -251,8 +255,12 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
     "WHERE (status = 'processing' AND (lease_until <= NOW() OR processing_deadline_at <= NOW())) " +
     "OR (status IN ('prepared', 'delivering') AND delivery_deadline_at <= NOW()) " +
     "ORDER BY COALESCE(processing_deadline_at, delivery_deadline_at) ASC, update_id ASC LIMIT ?), " +
-    "released AS (DELETE FROM mib_processing_lock WHERE id = 1 AND token IN " +
-    "(SELECT processing_lock_token FROM expired WHERE processing_lock_token IS NOT NULL) RETURNING token) " +
+    "released AS (DELETE FROM mib_processing_lock AS lock WHERE lock.id = 1 AND lock.token IN " +
+    "(SELECT processing_lock_token FROM expired WHERE processing_lock_token IS NOT NULL) " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs AS job JOIN expired AS task " +
+    "ON task.update_id = job.telegram_update_id WHERE job.processing_lock_token = lock.token " +
+    "AND ((job.status IN ('queued', 'running') AND job.processing_deadline_at > NOW()) " +
+    "OR (job.status IN ('completed', 'sending') AND job.delivery_deadline_at > NOW()))) RETURNING token) " +
     "UPDATE mib_telegram_update_tasks AS task SET " +
     "status = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
     "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
