@@ -102,8 +102,10 @@ export default {
 
         // Edited messages update stored history but must never execute a command or start a new MIB request.
         const command = isNewMessageUpdate ? parseCommand(message.text || message.caption || "") : null;
+        const incomingText = String(message.text || message.caption || "").trim();
+        const isSlashCommand = /^\/[a-zA-Z0-9_]+(?:@[a-zA-Z0-9_]+)?(?:\s|$)/.test(incomingText);
         activeResponseOptions = {
-          persistHistory: !command || command.name === "search",
+          persistHistory: !isSlashCommand || command?.name === "search",
           updateId: update.update_id,
         };
 
