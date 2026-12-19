@@ -19,6 +19,9 @@ test("webhook renews active Telegram execution leases until its invocation finis
   ]);
   assert.match(webhook, /renewTelegramUpdateTaskLease/);
   assert.match(webhook, /const startTelegramTaskHeartbeat = \(\) =>/);
+  assert.match(webhook, /command\?\.name === "ask"/);
+  assert.match(webhook, /processingDeadlineMs: activeResponseOptions\.processingDeadlineMs/);
+  assert.match(webhook, /updateId: update\.update_id/);
   assert.match(webhook, /startTelegramTaskHeartbeat\(\);/);
   assert.match(webhook, /clearInterval\(telegramTaskHeartbeat\)/);
   assert.ok(taskSource.includes("AND lease_token = ? AND lease_until > NOW() RETURNING update_id"));
