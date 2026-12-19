@@ -107,3 +107,21 @@ export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now())
     return true;
   });
 }
+
+export async function adoptHistoryJobProcessingLock(db, jobId, token, now = Date.now()) {
+  if (!token) return false;
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const renewed = await tx.prepare(
+      "UPDATE mib_processing_lock SET lease_until = ? " +
+      "WHERE id = 1 AND token = ? AND lease_until > ? RETURNING token"
+    ).bind(now + PROCESSING_LOCK_TTL_MS, token, now).first();
+    if (renewed?.token !== token) return false;
+
+    const adopted = await tx.prepare(
+      "UPDATE history_analysis_jobs SET processing_lock_token = ? " +
+      "WHERE id = ? AND status IN ('queued', 'running', 'completed', 'sending') RETURNING id"
+    ).bind(token, jobId).first();
+    return Boolean(adopted?.id);
+  });
+}
