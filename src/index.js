@@ -574,10 +574,13 @@ export default {
       }
       if (telegramTaskToken) {
         const task = await getTelegramUpdateTask(env.DB, update.update_id).catch(() => null);
-        if (task && ["prepared", "delivering"].includes(task.status)) {
-          // Keep the receipt and its foreign-keyed outbox task intact for Cron recovery.
-          return json({ ok: false, error: "Telegram response delivery is pending recovery" }, 503);
+        if (task?.status === "completed") {
+          return await acknowledgeUpdate(json({ ok: true, recovered: true }));
         }
+        // Keep the receipt and its foreign-keyed task intact. If execution is
+        // still uncertain, its expired lease becomes terminal; prepared delivery
+        // remains available to the scheduled recovery worker.
+        return json({ ok: false, error: "Telegram update task is pending recovery" }, 503);
       }
       await releaseTelegramUpdateClaim(env.DB, update.update_id).catch(releaseError =>
         console.error("Could not release failed Telegram update claim:", releaseError)
