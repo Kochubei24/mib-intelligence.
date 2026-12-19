@@ -440,6 +440,8 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex, executionTo
   if (claim.duplicate) return { delivered: true, duplicate: true };
 
   try {
+    // Re-check the immutable owner immediately before starting another external send.
+    await renewHistoryJobProcessingLock(db, jobId, executionToken, executionGeneration);
     await sendTelegramMessagePart(
       { ...process.env, DB: db },
       claim.chatId,
@@ -532,15 +534,21 @@ export async function completeHistoryJobDeliveryStep(jobId, executionToken, exec
 export async function markHistoryJobFailedStep(jobId, executionToken, executionGeneration) {
   "use step";
   const db = await getDatabase(process.env);
-  await db.prepare(
-    "UPDATE history_analysis_jobs SET status = 'failed', " +
-    "error_code = CASE WHEN error_code IS NULL OR error_code = '' THEN 'workflow_failed' ELSE error_code END, " +
-    "result_text = NULL, question = '', send_claimed_at = NULL, updated_at = NOW() " +
-    "WHERE id = ? AND status NOT IN ('sent', 'failed')"
-  ).bind(jobId).run();
-  await db.prepare(
-    "DELETE FROM history_analysis_job_summaries WHERE job_id = ?"
-  ).bind(jobId).run();
+  await db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const active = await hasActiveHistoryJobProcessingLock(tx, jobId, executionToken, executionGeneration);
+    if (!active) return;
+    const failed = await tx.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', " +
+      "error_code = CASE WHEN error_code IS NULL OR error_code = '' THEN 'workflow_failed' ELSE error_code END, " +
+      "result_text = NULL, question = '', send_claimed_at = NULL, updated_at = NOW() " +
+      "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? " +
+      "AND status NOT IN ('sent', 'failed') RETURNING id"
+    ).bind(jobId, executionToken, Number(executionGeneration)).first();
+    if (failed?.id) {
+      await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
+    }
+  });
 }
 
 export async function releaseHistoryJobProcessingLockStep(jobId, executionToken, executionGeneration) {
