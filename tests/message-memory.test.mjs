@@ -657,3 +657,66 @@ test("dialogue context and full-history snapshots exclude messages received afte
     await db.close();
   }
 });
+
+
+test("async history delivery checkpoints require the active Workflow lease and do not persist report text", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000098;
+  const jobId = "00000000-0000-4000-8000-000000000098";
+  const token = "history-delivery-owner";
+  const sent = {
+    chat: { id: chatId, type: "supergroup", title: "Workflow lease checkpoint test" },
+    message_id: 9801,
+    date: Math.floor(Date.now() / 1000),
+    text: "Private report text must not enter message history",
+  };
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Workflow lease checkpoint test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO history_analysis_jobs (id, chat_id, request_message_id, question, status, message_count, delivery_part_count, processing_lock_token) " +
+      "VALUES (?, ?, 9800, '', 'sending', 0, 2, ?)"
+    ).bind(jobId, chatId, token).run();
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, NOW() + INTERVAL '5 minutes') " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(token).run();
+
+    const options = {
+      persistHistory: false,
+      historyDelivery: { jobId, partIndex: 0, partCount: 2, processingLockToken: token },
+    };
+    const first = await storeBotMessage(db, sent, options);
+    assert.equal(first.deliveryCheckpointed, true);
+
+    const stored = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = ?"
+    ).bind(chatId, sent.message_id).first();
+    assert.equal(Number(stored.count), 0);
+
+    await db.prepare(
+      "UPDATE mib_processing_lock SET lease_until = NOW() - INTERVAL '1 second' WHERE id = 1 AND token = ?"
+    ).bind(token).run();
+    await assert.rejects(
+      storeBotMessage(db, { ...sent, message_id: 9802 }, {
+        persistHistory: false,
+        historyDelivery: { jobId, partIndex: 1, partCount: 2, processingLockToken: token },
+      }),
+      /lost its global processing lease/,
+    );
+
+    const checkpoints = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_deliveries WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(Number(checkpoints.count), 1);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(token).run();
+    await db.close();
+  }
+});
