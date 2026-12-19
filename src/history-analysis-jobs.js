@@ -197,33 +197,53 @@ export async function createHistoryAnalysisJob(db, {
 }
 
 export async function scheduleHistoryAnalysisWorkflowStartRetry(db, jobId, executionToken, executionGeneration) {
-  return db.prepare(
-    "UPDATE history_analysis_jobs SET " +
-    "workflow_start_attempts = workflow_start_attempts + 1, " +
-    "workflow_start_next_attempt_at = NOW() + " +
-    "CASE workflow_start_attempts " +
-    "WHEN 0 THEN INTERVAL '15 minutes' " +
-    "WHEN 1 THEN INTERVAL '30 minutes' " +
-    "WHEN 2 THEN INTERVAL '1 hour' " +
-    "WHEN 3 THEN INTERVAL '2 hours' " +
-    "WHEN 4 THEN INTERVAL '4 hours' " +
-    "ELSE INTERVAL '6 hours' END " +
-    "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? " +
-    "AND status IN ('queued', 'running', 'completed', 'sending') AND workflow_run_id IS NULL " +
-    "RETURNING workflow_start_attempts, workflow_start_next_attempt_at"
-  ).bind(jobId, executionToken, Number(executionGeneration)).first();
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const owner = await tx.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? " +
+      "AND lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
+    ).bind(executionToken).first();
+    if (owner?.token !== executionToken) return null;
+    return tx.prepare(
+      "UPDATE history_analysis_jobs SET " +
+      "workflow_start_attempts = workflow_start_attempts + 1, " +
+      "workflow_start_next_attempt_at = NOW() + " +
+      "CASE workflow_start_attempts " +
+      "WHEN 0 THEN INTERVAL '15 minutes' " +
+      "WHEN 1 THEN INTERVAL '30 minutes' " +
+      "WHEN 2 THEN INTERVAL '1 hour' " +
+      "WHEN 3 THEN INTERVAL '2 hours' " +
+      "WHEN 4 THEN INTERVAL '4 hours' " +
+      "ELSE INTERVAL '6 hours' END " +
+      "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? " +
+      "AND status IN ('queued', 'running', 'completed', 'sending') AND workflow_run_id IS NULL " +
+      "RETURNING workflow_start_attempts, workflow_start_next_attempt_at"
+    ).bind(jobId, executionToken, Number(executionGeneration)).first();
+  });
 }
 export async function recordHistoryAnalysisWorkflowRun(db, jobId, runId, executionToken, executionGeneration) {
-  const recorded = await db.prepare(
-    "UPDATE history_analysis_jobs SET workflow_run_id = ?, updated_at = NOW() " +
-    "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? " +
-    "RETURNING id"
-  ).bind(String(runId || ""), jobId, executionToken, Number(executionGeneration)).first();
-  return Boolean(recorded?.id);
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const owner = await tx.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? " +
+      "AND lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
+    ).bind(executionToken).first();
+    if (owner?.token !== executionToken) return false;
+    const recorded = await tx.prepare(
+      "UPDATE history_analysis_jobs SET workflow_run_id = ?, updated_at = NOW() " +
+      "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? RETURNING id"
+    ).bind(String(runId || ""), jobId, executionToken, Number(executionGeneration)).first();
+    return Boolean(recorded?.id);
+  });
 }
 export async function failHistoryAnalysisStart(db, jobId, executionToken, executionGeneration) {
   await db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const owner = await tx.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? " +
+      "AND lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
+    ).bind(executionToken).first();
+    if (owner?.token !== executionToken) return;
     const failed = await tx.prepare(
       "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_start_failed', " +
       "result_text = NULL, question = '', processing_lock_token = NULL, updated_at = NOW() " +
