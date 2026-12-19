@@ -24,6 +24,7 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
     let heartbeatTimer = null;
     let heartbeatInFlight = null;
     let lockLost = false;
+    let claimToken = null;
     const heartbeatEveryMs = Math.max(1, Math.trunc(heartbeatIntervalMs) || 60_000);
     heartbeatTimer = setInterval(() => {
       if (heartbeatInFlight || lockLost) return;
@@ -44,7 +45,7 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
     try {
       const existing = await getTelegramUpdateTask(db, updateId);
       if (!existing) continue;
-      const claimToken = crypto.randomUUID();
+      claimToken = crypto.randomUUID();
       const claim = await claimTelegramUpdateTask(db, {
         updateId,
         chatId: existing.chat_id,
@@ -93,14 +94,16 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
     } catch (error) {
       result.failed++;
       console.error("[MIB] Telegram response recovery failed for update", updateId, error);
-      const deferred = await deferTelegramUpdateTaskDelivery(
-        db, updateId, claimToken, error, error?.retryAfterSeconds,
-      ).catch(recordError => {
-        console.error("[MIB] Could not persist Telegram delivery retry metadata:", recordError);
-        return false;
-      });
-      if (!deferred) {
-        console.error("[MIB] Telegram delivery failure could not be recorded under the current task lease");
+      if (claimToken) {
+        const deferred = await deferTelegramUpdateTaskDelivery(
+          db, updateId, claimToken, error, error?.retryAfterSeconds,
+        ).catch(recordError => {
+          console.error("[MIB] Could not persist Telegram delivery retry metadata:", recordError);
+          return false;
+        });
+        if (!deferred) {
+          console.error("[MIB] Telegram delivery failure could not be recorded under the current task lease");
+        }
       }
       // Do not deliver a later request ahead of the oldest still-pending response.
       break;
