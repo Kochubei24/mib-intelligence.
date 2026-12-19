@@ -25,7 +25,7 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 - Chat-scoped message history and activity statistics.
 - Durable, resumable analysis of retained community history.
 - Durable webhook-response delivery: persist the complete reply before sending, checkpoint each Telegram fragment, and resume only the unsent fragments after an expired delivery lease.
-- Chat-history policy: ordinary conversation and `/search` requests/replies are stored in `messages`; other slash-command inputs and bot replies are excluded. Temporary Workflow state, update receipts, and delivery outbox fragments remain in service tables where required; completed response text is cleared immediately and stale task metadata is pruned after seven days.
+- Chat-history policy: ordinary conversation and `/search` requests/replies are stored in `messages`; other slash-command inputs and bot replies are excluded. Temporary Workflow state, update receipts, and delivery outbox fragments remain in service tables where required; completed response text is cleared immediately. Terminal task metadata and old receipts are pruned after seven days, while pending processing/delivery tasks and their receipts are retained for recovery.
 
 ## Repository structure
 
