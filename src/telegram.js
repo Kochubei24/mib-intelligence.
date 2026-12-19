@@ -181,7 +181,9 @@ async function sendTelegramPart(env, chatId, text, replyToMessageId) {
         signal: controller.signal,
       },
     );
-    const body = await response.text();
+    const body = typeof response.text === "function"
+      ? await response.text()
+      : JSON.stringify(await response.json());
     let result = null;
     try {
       result = body ? JSON.parse(body) : null;
