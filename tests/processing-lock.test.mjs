@@ -28,7 +28,7 @@ function createDb() {
           }
           return { meta: { changes: 0 } };
         }
-        if (sql.includes("SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? AND lease_until > NOW()")) {
+        if (sql.includes("SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ?") && sql.includes("EXTRACT(EPOCH FROM NOW())")) {
           const [token] = args;
           return lock && lock.token === token && lock.leaseUntil > Date.now() ? { token } : null;
         }
