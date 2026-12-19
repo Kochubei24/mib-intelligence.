@@ -48,20 +48,20 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
         if (delivered?.message_id == null) {
           throw new Error("Telegram did not return the delivered notification message ID");
         }
-        await db.prepare(
+        const saved = await db.prepare(
           "UPDATE history_analysis_job_notifications SET telegram_message_id = ?, updated_at = NOW() " +
           "WHERE job_id = ? AND status = 'sending' AND claimed_at = ? AND telegram_message_id IS NULL RETURNING job_id"
         ).bind(delivered.message_id, notification.job_id, notification.claimed_at).first();
         if (!saved?.job_id) throw new Error("History notification lease was lost after Telegram accepted the message");
       }
 
-      await db.transaction(async tx => {
-        const completed = await tx.prepare(
+      const completed = await db.transaction(async tx => {
+        const owned = await tx.prepare(
           "UPDATE history_analysis_job_notifications SET status = 'sent', sent_at = NOW(), " +
           "claimed_at = NULL, last_error = NULL, updated_at = NOW() " +
           "WHERE job_id = ? AND status = 'sending' AND claimed_at = ? RETURNING job_id"
         ).bind(notification.job_id, notification.claimed_at).first();
-        if (!completed?.job_id) return;
+        if (!owned?.job_id) return false;
         await tx.prepare(
           "UPDATE history_analysis_jobs SET error_code = " +
           "CASE WHEN RIGHT(error_code, 9) = '_notified' THEN error_code " +
@@ -71,8 +71,10 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
         await tx.prepare(
           "DELETE FROM history_analysis_job_messages WHERE job_id = ?"
         ).bind(notification.job_id).run();
+        return true;
       });
-      sent++;
+      if (completed) sent++;
+      else failed++;
     } catch (error) {
       const delayMinutes = Math.min(360, 15 * (2 ** Math.min(5, Number(notification.attempts || 1) - 1)));
       const nextAttempt = new Date(Date.now() + delayMinutes * 60_000).toISOString();
