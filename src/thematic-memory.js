@@ -319,7 +319,7 @@ export async function processChatMemory(env, chatId, options = {}) {
     ).bind(chatId).first();
 
     if (state?.needs_rebuild) {
-      await rebuildStaleTopics(env, chatId, token, modelRunner);
+      await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId);
       state = await env.DB.prepare(
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
       ).bind(chatId).first();
@@ -332,7 +332,7 @@ export async function processChatMemory(env, chatId, options = {}) {
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
       ).bind(chatId).first();
       if (state?.needs_rebuild) {
-        await rebuildStaleTopics(env, chatId, token, modelRunner);
+        await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId);
         state = await env.DB.prepare(
           "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
         ).bind(chatId).first();
