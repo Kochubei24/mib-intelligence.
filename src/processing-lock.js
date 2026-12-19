@@ -1,8 +1,31 @@
 export const PROCESSING_LOCK_TTL_MS = 30 * 60 * 1000;
 
-export async function acquireProcessingLock(db, token = crypto.randomUUID(), now = Date.now()) {
+export async function acquireProcessingLock(
+  db,
+  token = crypto.randomUUID(),
+  now = Date.now(),
+  { allowPendingTelegramTasks = false, allowPendingUpdateId = null } = {},
+) {
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    if (!allowPendingTelegramTasks) {
+      // A response that is still being prepared/delivered owns the single MIB
+      // response slot even if its webhook invocation has already returned.
+      // Expired execution-only tasks become terminal; they are never replayed.
+      await tx.prepare(
+        "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, " +
+        "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), updated_at = NOW() " +
+        "WHERE status = 'processing' AND lease_until <= NOW() " +
+        "AND (?::bigint IS NULL OR update_id <> ?::bigint)"
+      ).bind(allowPendingUpdateId, allowPendingUpdateId).run();
+
+      const pending = await tx.prepare(
+        "SELECT update_id FROM mib_telegram_update_tasks " +
+        "WHERE (status IN ('prepared', 'delivering') OR (status = 'processing' AND lease_until > NOW())) " +
+        "AND (?::bigint IS NULL OR update_id <> ?::bigint) LIMIT 1"
+      ).bind(allowPendingUpdateId, allowPendingUpdateId).first();
+      if (pending) return null;
+    }
     const result = await tx.prepare(
       "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
       "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until " +
@@ -53,6 +76,16 @@ export async function renewHistoryJobProcessingLock(db, jobId, now = Date.now())
 export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now()) {
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    await tx.prepare(
+      "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, " +
+      "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), updated_at = NOW() " +
+      "WHERE status = 'processing' AND lease_until <= NOW()"
+    ).run();
+    const pending = await tx.prepare(
+      "SELECT update_id FROM mib_telegram_update_tasks " +
+      "WHERE status IN ('prepared', 'delivering') OR (status = 'processing' AND lease_until > NOW()) LIMIT 1"
+    ).first();
+    if (pending) return false;
     const job = await tx.prepare(
       "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ? FOR UPDATE"
     ).bind(jobId).first();
