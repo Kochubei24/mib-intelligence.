@@ -56,7 +56,7 @@ export default {
         // If that invocation crashes, the lease eventually permits a safe retry.
         return json({ ok: false, error: "Update is already being processed" }, 503);
       }
-      return await acknowledgeUpdate(json({ ok: true, duplicate: true }))
+      return json({ ok: true, duplicate: true });
     }
 
     let completionReceiptWriteFailed = false;
