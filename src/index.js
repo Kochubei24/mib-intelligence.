@@ -5,7 +5,9 @@ import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { getRecentDialogueContext, hasStoredBotReply, storeIncomingMessage } from "./message-memory.js";
 import { createHistoryAnalysisJob, failHistoryAnalysisStart, findHistoryAnalysisJobForRequest } from "./history-analysis-jobs.js";
-import { startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
+import { recoverPendingHistoryAnalysisWorkflowStarts, startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
+import { processPendingHistoryJobFailureNotifications } from "./history-analysis-notifications.js";
+import { recoverPendingTelegramDeliveries } from "./telegram-update-recovery.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
@@ -456,6 +458,16 @@ export default {
         const addressedQuestion = isNewMessageUpdate && !command ? potentialAddressedQuestion : null;
         let ignoredWhileBusy = false;
         if ((command || addressedQuestion) && !processingLockToken) {
+          // An incoming addressed request is also a recovery opportunity. This
+          // keeps an expired task or Workflow from holding the single MIB slot
+          // until the next scheduled maintenance run.
+          try {
+            await recoverPendingTelegramDeliveries(env.DB, { ...env, DB: env.DB }, { limit: 5 });
+            await recoverPendingHistoryAnalysisWorkflowStarts(env.DB, { limit: 5 });
+            await processPendingHistoryJobFailureNotifications(env.DB, { ...env, DB: env.DB }, { limit: 5 });
+          } catch (error) {
+            console.warn("[MIB] Inline recovery before a new request was incomplete:", error);
+          }
           processingLockToken = await acquireProcessingLock(env.DB, undefined, undefined, { allowPendingUpdateId: update.update_id });
           ignoredWhileBusy = !processingLockToken;
           if (processingLockToken) startProcessingLockHeartbeat();
