@@ -9,6 +9,7 @@ import {
   listRecoverableTelegramUpdateTasks, pruneTelegramUpdateTasks,
   completeTelegramUpdateTaskWithoutResponse, markTelegramUpdateTaskFailed,
   failExpiredTelegramUpdateTasks, deferTelegramUpdateTaskDelivery,
+  hasActiveTelegramUpdateTaskLease,
 } from "../src/telegram-update-tasks.js";
 
 test("webhook renews active Telegram execution leases until its invocation finishes", async () => {
@@ -47,12 +48,16 @@ test("Telegram update task resumes prepared response at the first uncheckpointed
 
     assert.equal(await prepareTelegramUpdateResponse(db, updateId, "execution-owner", ["<b>Part one</b>", "Part two"]), true);
     assert.ok(await claimTelegramUpdateTaskDelivery(db, updateId, "execution-owner"));
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "execution-owner"), true);
     assert.equal(await advanceTelegramUpdateDelivery(db, updateId, "execution-owner", 0, 456), true);
     await db.prepare("UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?").bind(updateId).run();
 
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "execution-owner"), false);
     const resumed = await claimTelegramUpdateTask(db, { updateId, chatId: 12345, token: "recovery-owner" });
     assert.equal(resumed.claimed, true);
     assert.equal(resumed.resumeDelivery, true);
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "execution-owner"), false);
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "recovery-owner"), true);
     assert.equal(resumed.task.next_part_index, 1);
     assert.deepEqual(resumed.task.telegram_message_ids, [456]);
 
@@ -60,6 +65,7 @@ test("Telegram update task resumes prepared response at the first uncheckpointed
     assert.equal(await completeTelegramUpdateTask(db, updateId, "recovery-owner"), true);
     const completed = await getTelegramUpdateTask(db, updateId);
     assert.equal(completed.status, "completed");
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "recovery-owner"), false);
     assert.equal(completed.response_parts, null);
     assert.deepEqual(completed.telegram_message_ids, [456, 457]);
     const duplicateCompleted = await claimTelegramUpdateTask(db, {
