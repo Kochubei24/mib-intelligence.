@@ -587,7 +587,7 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
 });
 
 
-test("scheduled cleanup preserves failed jobs while their failure notice is pending", {
+test("scheduled cleanup prunes expired artifacts but preserves a pending failure notice", {
   skip: !databaseUrl,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
@@ -620,7 +620,7 @@ test("scheduled cleanup preserves failed jobs while their failure notice is pend
     ).bind(jobId).run();
 
     const cleanup = await pruneExpiredHistoryAnalysisJobs(db);
-    assert.equal(cleanup.jobsPruned, 0);
+    assert.equal(cleanup.jobsPruned, 1);
 
     const preserved = await db.prepare(
       "SELECT j.status, n.status AS notification_status, " +
@@ -630,7 +630,7 @@ test("scheduled cleanup preserves failed jobs while their failure notice is pend
     ).bind(jobId).first();
     assert.equal(preserved.status, "failed");
     assert.equal(preserved.notification_status, "pending");
-    assert.equal(Number(preserved.source_count), 1);
+    assert.equal(Number(preserved.source_count), 0);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
