@@ -37,7 +37,7 @@ test("scheduled Telegram recovery terminalizes expired execution tasks even when
     assert.equal(task.lease_until, null);
   } finally {
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
-    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(updateId, updateId + 1).run();
     await db.close();
   }
 });
@@ -281,6 +281,22 @@ test("Telegram 429 recovery persists retry_after and does not retry before the s
       "AND lease_until <= NOW() AND next_attempt_at > NOW() + INTERVAL '4 seconds'"
     ).bind(updateId).first());
     assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), []);
+    const longRetryUpdateId = updateId + 1;
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(longRetryUpdateId).run();
+    assert.equal((await claimTelegramUpdate(db, longRetryUpdateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId: longRetryUpdateId, chatId: 12345, token: "long-retry-owner",
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(
+      db, longRetryUpdateId, "long-retry-owner", ["Retry cannot fit"],
+    ), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, longRetryUpdateId, "long-retry-owner"));
+    assert.equal(await deferTelegramUpdateTaskDelivery(
+      db, longRetryUpdateId, "long-retry-owner", new Error("Retry exceeds deadline"), 45,
+    ), false);
+    const terminalRetry = await getTelegramUpdateTask(db, longRetryUpdateId);
+    assert.equal(terminalRetry.status, "failed");
+    assert.equal(terminalRetry.lease_token, null);
   } finally {
     globalThis.fetch = originalFetch;
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});

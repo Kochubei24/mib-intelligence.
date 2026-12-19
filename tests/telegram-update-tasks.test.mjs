@@ -255,6 +255,40 @@ test("expired Telegram task owners cannot prepare, advance, fail, or complete wo
 });
 
 
+
+
+
+test("absolute Telegram delivery deadline terminalizes a task even while its lease is active", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000240;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, token: "deadline-owner",
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(db, updateId, "deadline-owner", ["Late part"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, updateId, "deadline-owner"));
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET delivery_deadline_at = NOW() - INTERVAL '1 second', " +
+      "lease_until = NOW() + INTERVAL '5 minutes' WHERE update_id = ?"
+    ).bind(updateId).run();
+
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "deadline-owner"), false);
+    assert.equal(await failExpiredTelegramUpdateTasks(db), 1);
+    const expired = await getTelegramUpdateTask(db, updateId);
+    assert.equal(expired.status, "failed");
+    assert.equal(expired.lease_token, null);
+    assert.equal(expired.response_parts, null);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
+
 test("Telegram retry_after is stored separately from the delivery lease and blocks early recovery", {
   skip: !process.env.DATABASE_URL,
 }, async () => {
