@@ -15,7 +15,7 @@ export default defineHandler(async event => {
     const db = await getDatabase(process.env);
     const cleanup = await pruneExpiredHistoryAnalysisJobs(db);
     const telegramUpdateReceiptsPruned = await pruneIgnoredTelegramUpdates(db);
-    return Response.json({ ok: true, cleanup, ignoredUpdatesPruned });
+    return Response.json({ ok: true, cleanup, telegramUpdateReceiptsPruned });
   } catch (error) {
     console.error("[MIB] Scheduled history maintenance failed:", error);
     return Response.json({ ok: false, error: "History maintenance failed" }, { status: 500 });
