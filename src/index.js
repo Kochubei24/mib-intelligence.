@@ -9,6 +9,7 @@ import { startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
+import { acquireProcessingLock, releaseProcessingLock } from "./processing-lock.js";
 
 class HistoryWorkflowStartUncertainError extends Error {
   constructor(message, options) {
@@ -429,25 +430,6 @@ function json(data, status = 200) {
   });
 }
 
-
-const PROCESSING_LOCK_TTL_MS = 30 * 60 * 1000;
-
-// A conditional UPSERT makes acquisition atomic across concurrent application requests.
-export async function acquireProcessingLock(db, token = crypto.randomUUID(), now = Date.now()) {
-  const result = await db.prepare(`
-    INSERT INTO mib_processing_lock (id, token, lease_until)
-    VALUES (1, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      token = excluded.token,
-      lease_until = excluded.lease_until
-    WHERE mib_processing_lock.lease_until <= ?
-  `).bind(token, now + PROCESSING_LOCK_TTL_MS, now).run();
-  return result.meta?.changes ? token : null;
-}
-
-export async function releaseProcessingLock(db, token) {
-  await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(token).run();
-}
 
 async function isChatAuthorized(db, chatId) {
   const row = await db.prepare(
