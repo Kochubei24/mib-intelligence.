@@ -122,8 +122,12 @@ test("Telegram update receipt retention removes rows older than seven days", {
   try {
     await initializePostgresDatabase(db);
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
-    const claim = await claimTelegramUpdate(db, updateId);
-    assert.equal(claim.claimed, true);
+    const concurrentClaims = await Promise.all([
+      claimTelegramUpdate(db, updateId),
+      claimTelegramUpdate(db, updateId),
+    ]);
+    assert.equal(concurrentClaims.filter(result => result.claimed).length, 1);
+    assert.equal(concurrentClaims.filter(result => result.inProgress).length, 1);
     assert.equal(await ignoreTelegramUpdate(db, updateId), true);
     await db.prepare(
       "UPDATE mib_telegram_update_receipts SET updated_at = NOW() - INTERVAL '8 days' WHERE update_id = ?"
