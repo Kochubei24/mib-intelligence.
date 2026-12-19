@@ -69,6 +69,19 @@ export default {
 
         const command = parseCommand(message.text || message.caption || "");
 
+        const earlyAdminCommand = isPrivate && creator
+          ? ["block", "unblock", "blocked", "zai_status", "gemini_status", "allow", "deny", "users", "access"].includes(command?.name)
+          : isGroup && creator
+            ? ["authorize", "id", "revoke"].includes(command?.name)
+            : false;
+        if (earlyAdminCommand && !processingLockToken) {
+          processingLockToken = await acquireProcessingLock(env.DB);
+          if (!processingLockToken) {
+            return json({ ok: true, ignored: "mib_busy" });
+          }
+          activeMessage = message;
+        }
+
         if (isPrivate) {
           // Creator is exempt; blocked users receive no service replies and cannot reach storage or Gemini.
           if (!creator && await isUserBlocked(env.DB, message.from.id)) return json({ ok: true });
@@ -281,7 +294,7 @@ export default {
         // Only messages actually addressed to MIB compete for the single global processing slot.
         // Group chatter that is not addressed to MIB is still stored as conversation context.
         const addressedQuestion = command ? null : extractAddressedQuestion(message, { isPrivate });
-        if (command || addressedQuestion) {
+        if ((command || addressedQuestion) && !processingLockToken) {
           processingLockToken = await acquireProcessingLock(env.DB);
           if (!processingLockToken) {
             // The message has already been persisted to chat history. Acknowledge
@@ -413,7 +426,7 @@ function json(data, status = 200) {
 }
 
 
-const PROCESSING_LOCK_TTL_MS = 10 * 60 * 1000;
+const PROCESSING_LOCK_TTL_MS = 30 * 60 * 1000;
 
 // A conditional UPSERT makes acquisition atomic across concurrent application requests.
 export async function acquireProcessingLock(db, token = crypto.randomUUID(), now = Date.now()) {
