@@ -3,6 +3,7 @@ import { markTelegramUpdateResponseDelivered } from "./telegram-update-receipts.
 import {
   getTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask,
+  hasActiveTelegramUpdateTaskLease,
 } from "./telegram-update-tasks.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
@@ -254,6 +255,9 @@ async function sendDurableTelegramMessage(env, chatId, text, replyToMessageId, o
     : JSON.parse(String(task.response_parts || "[]"));
   let firstSent = null;
   for (let index = Number(task.next_part_index || 0); index < parts.length; index++) {
+    if (!await hasActiveTelegramUpdateTaskLease(env.DB, updateId, token)) {
+      throw new Error("Telegram response sender no longer owns the update task lease");
+    }
     const replyId = index === 0 ? task.reply_to_message_id ?? replyToMessageId : null;
     const sent = await sendTelegramMessagePart(env, chatId, parts[index], replyId, {
       persistHistory: Boolean(task.persist_history),
