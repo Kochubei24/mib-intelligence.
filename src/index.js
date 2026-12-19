@@ -86,13 +86,17 @@ export default {
       if (message?.chat && message.from) {
         // A previous invocation may have sent and persisted the reply but failed to
         // checkpoint the Telegram update receipt. Do not execute the update twice.
-        if (isNewMessageUpdate && await hasStoredBotReply(env.DB, message.chat.id, message.message_id)) {
+        if (isNewMessageUpdate && (command || potentialAddressedQuestion) &&
+            await hasStoredBotReply(env.DB, message.chat.id, message.message_id)) {
           return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));
         }
         const creator = isCreator(message, env);
         const chatType = message.chat.type;
         const isPrivate = chatType === "private";
         const isGroup = chatType === "group" || chatType === "supergroup";
+        const potentialAddressedQuestion = isNewMessageUpdate
+          ? extractAddressedQuestion(message, { isPrivate })
+          : null;
 
         // Only private chats, groups and supergroups are supported.
         if (!isPrivate && !isGroup) {
@@ -323,9 +327,7 @@ export default {
         // Reserve the response slot before persisting an addressed request. This closes
         // the gap in which a memory worker could otherwise snapshot that request as
         // ordinary history before the request acquired the global lock.
-        const addressedQuestion = isNewMessageUpdate && !command
-          ? extractAddressedQuestion(message, { isPrivate })
-          : null;
+        const addressedQuestion = isNewMessageUpdate && !command ? potentialAddressedQuestion : null;
         let ignoredWhileBusy = false;
         if ((command || addressedQuestion) && !processingLockToken) {
           processingLockToken = await acquireProcessingLock(env.DB);
