@@ -11,7 +11,7 @@ import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories }
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
-import { claimTelegramUpdateTask, completeTelegramUpdateTaskWithoutResponse, getTelegramUpdateTask, renewTelegramUpdateTaskLease } from "./telegram-update-tasks.js";
+import { claimTelegramUpdateTask, completeTelegramUpdateTaskWithoutResponse, deferTelegramUpdateTaskDelivery, getTelegramUpdateTask, renewTelegramUpdateTaskLease } from "./telegram-update-tasks.js";
 
 class HistoryWorkflowStartUncertainError extends Error {
   constructor(message, options) {
@@ -585,9 +585,21 @@ export default {
           return await acknowledgeUpdate(json({ ok: true, recovered: true }));
         }
         if (task && ["prepared", "delivering"].includes(task.status)) {
-          // Preserve the prepared response for the recovery worker. Retrying it
-          // inside this catch could resend a fragment whose Telegram acceptance
-          // succeeded but whose database checkpoint failed.
+          // Persist Telegram's retry_after separately from the ownership lease.
+          // The response remains at the head of the queue until recovery sends it.
+          if (task.status === "delivering") {
+            const deferred = await deferTelegramUpdateTaskDelivery(
+              env.DB, update.update_id, telegramTaskToken, error, error?.retryAfterSeconds,
+            ).catch(recordError => {
+              console.error("Could not persist Telegram delivery retry metadata:", recordError);
+              return false;
+            });
+            if (!deferred) {
+              console.error("Telegram delivery retry metadata was not saved under the active task lease");
+            }
+          }
+          // Never retry inside this catch: Telegram may have accepted a fragment
+          // whose database checkpoint failed.
           return json({ ok: false, error: "Telegram response delivery is pending recovery" }, 503);
         }
       } else {
