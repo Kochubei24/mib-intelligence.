@@ -67,8 +67,8 @@ export async function renewHistoryJobProcessingLock(db, jobId, now = Date.now())
       "UPDATE mib_processing_lock AS lock SET lease_until = ? " +
       "FROM history_analysis_jobs AS job " +
       "WHERE lock.id = 1 AND lock.token = job.processing_lock_token AND job.id = ? " +
-      "RETURNING lock.token"
-    ).bind(now + PROCESSING_LOCK_TTL_MS, jobId).first();
+      "AND lock.lease_until > ? RETURNING lock.token"
+    ).bind(now + PROCESSING_LOCK_TTL_MS, jobId, now).first();
     if (!renewed?.token) throw new Error("History analysis Workflow no longer owns the global MIB processing lock");
     return renewed.token;
   });
