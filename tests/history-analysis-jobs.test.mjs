@@ -1080,7 +1080,7 @@ test("scheduled Workflow recovery claims an expired job lock only when MIB is fr
     ).first();
     assert.equal(lock.token, reclaimed.token);
     const storedJob = await db.prepare(
-      "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+      "SELECT processing_lock_token, execution_generation FROM history_analysis_jobs WHERE id = ?"
     ).bind(jobId).first();
     assert.equal(storedJob.processing_lock_token, reclaimed.token);
     assert.equal(Number(storedJob.execution_generation), 2);
