@@ -36,8 +36,8 @@ function createDb() {
           return null;
         }
         if (sql.includes("UPDATE mib_processing_lock AS lock")) {
-          const [leaseUntil] = args;
-          if (lock && lock.token === jobToken) {
+          const [leaseUntil, _jobId, now] = args;
+          if (lock && lock.token === jobToken && lock.leaseUntil > now) {
             lock.leaseUntil = leaseUntil;
             return { token: lock.token };
           }
@@ -128,6 +128,21 @@ test("a history Workflow must prove ownership when renewing the global lock", as
   const renewed = await renewHistoryJobProcessingLock(db, "job-1", 2_000);
   assert.equal(renewed, "workflow-owner");
   assert.equal(db.getLock().leaseUntil, 30 * 60 * 1000 + 2_000);
+});
+
+
+
+test("a history Workflow cannot resurrect an expired processing lease", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "expired-workflow", 1_000);
+  db.setJobToken("expired-workflow");
+
+  await assert.rejects(
+    renewHistoryJobProcessingLock(db, "job-1", 1_801_001),
+    /no longer owns the global MIB processing lock/,
+  );
+  assert.equal(db.getLock().token, "expired-workflow");
+  assert.equal(db.getLock().leaseUntil, 1_000 + 30 * 60 * 1000);
 });
 
 test("a history Workflow stops when another request owns the global lock", async () => {
