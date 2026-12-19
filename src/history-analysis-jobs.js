@@ -209,7 +209,7 @@ export async function scheduleHistoryAnalysisWorkflowStartRetry(db, jobId, execu
     "WHEN 4 THEN INTERVAL '4 hours' " +
     "ELSE INTERVAL '6 hours' END " +
     "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? " +
-    "AND status IN ('queued', 'running') AND workflow_run_id IS NULL " +
+    "AND status IN ('queued', 'running', 'completed', 'sending') AND workflow_run_id IS NULL " +
     "RETURNING workflow_start_attempts, workflow_start_next_attempt_at"
   ).bind(jobId, executionToken, Number(executionGeneration)).first();
 }
