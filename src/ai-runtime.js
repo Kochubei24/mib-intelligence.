@@ -229,6 +229,9 @@ export async function runChatModel(env, input, options = {}) {
   }
 
   const normalizedInput = normalizeExternalToolHistory(input);
+  if (options.provider === "gemini") {
+    return runGeminiModel(env, normalizedInput, stage, options.timeoutMs ?? 20000);
+  }
   let zaiError = null;
 
   if (env?.ZAI_API_KEY) {

@@ -74,6 +74,7 @@ function createDeadlineBoundModelRunner(job) {
   return (env, input) => runChatModel(env, input, {
     timeoutMs: requireHistoryProcessingTime(job),
     stage: "history_analysis",
+    provider: "gemini",
   });
 }
 
