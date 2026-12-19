@@ -15,6 +15,7 @@ import { sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegr
 import { enforceMessageRetention } from "../src/message-memory.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { renewHistoryJobProcessingLock } from "../src/processing-lock.js";
+import { processChatMemory } from "../src/thematic-memory.js";
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"]/g, char => ({
@@ -509,4 +510,13 @@ export async function notifyHistoryJobFailureStep(jobId) {
     jobId,
     limit: 1,
   });
+}
+
+
+export async function processHistoryJobMemoryAfterReleaseStep(jobId) {
+  "use step";
+  const db = await getDatabase(process.env);
+  const job = await getJob(db, jobId);
+  if (!job?.chat_id) return { skipped: "missing_job" };
+  return processChatMemory({ ...process.env, DB: db }, job.chat_id);
 }
