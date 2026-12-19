@@ -7,6 +7,7 @@ import {
   advanceTelegramUpdateDelivery, getTelegramUpdateTask,
 } from "../src/telegram-update-tasks.js";
 import { recoverPendingTelegramDeliveries } from "../src/telegram-update-recovery.js";
+import { acquireProcessingLock, releaseProcessingLock } from "../src/processing-lock.js";
 
 test("Telegram recovery resumes only uncheckpointed response fragments under the global lock", {
   skip: !process.env.DATABASE_URL,
@@ -57,6 +58,17 @@ test("Telegram recovery resumes only uncheckpointed response fragments under the
         }),
       };
     };
+
+    const heldLock = await acquireProcessingLock(db);
+    assert.ok(heldLock);
+    const deferred = await recoverPendingTelegramDeliveries(
+      db, { DB: db, TELEGRAM_BOT_TOKEN: "test-token" }, { limit: 10 },
+    );
+    assert.deepEqual(deferred, {
+      found: 1, claimed: 0, completed: 0, skippedBusy: 1, failed: 0,
+    });
+    assert.equal(sentPayloads.length, 0);
+    await releaseProcessingLock(db, heldLock);
 
     const recovered = await recoverPendingTelegramDeliveries(
       db, { DB: db, TELEGRAM_BOT_TOKEN: "test-token" }, { limit: 10 },
