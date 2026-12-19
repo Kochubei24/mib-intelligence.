@@ -3,6 +3,7 @@ import {
   finalizeHistoryJobStep,
   markHistoryJobFailedStep,
   notifyHistoryJobFailureStep,
+  releaseHistoryJobProcessingLockStep,
   prepareHistoryJobStep,
   processHistoryChunkStep,
   reduceHistoryGroupStep,
@@ -43,10 +44,12 @@ export async function runHistoryAnalysisWorkflow(jobId) {
     }
     if (delivery.partCount > 0) await completeHistoryJobDeliveryStep(jobId);
     await notifyHistoryJobFailureStep(jobId);
+    await releaseHistoryJobProcessingLockStep(jobId);
     return { status: "completed" };
   } catch {
-    await markHistoryJobFailedStep(jobId);
+    await markHistoryJobFailedStep(jobId).catch(() => {});
     await notifyHistoryJobFailureStep(jobId).catch(() => {});
+    await releaseHistoryJobProcessingLockStep(jobId).catch(() => {});
     return { status: "failed" };
   }
 }
