@@ -185,7 +185,7 @@ test("workflow start recovery retries back off without extending the job expiry 
     const first = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId, "workflow-retry-owner", 1);
     assert.equal(Number(first.workflow_start_attempts), 1);
     const firstDelay = new Date(first.workflow_start_next_attempt_at).getTime() - Date.now();
-    assert.ok(firstDelay >= 14 * 60_000 && firstDelay <= 16 * 60_000);
+    assert.ok(firstDelay >= 4_000 && firstDelay <= 6_000);
 
     await db.prepare(
       "UPDATE history_analysis_jobs SET workflow_start_next_attempt_at = NOW() - INTERVAL '1 minute' WHERE id = ?"
@@ -193,7 +193,7 @@ test("workflow start recovery retries back off without extending the job expiry 
     const second = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId, "workflow-retry-owner", 1);
     assert.equal(Number(second.workflow_start_attempts), 2);
     const secondDelay = new Date(second.workflow_start_next_attempt_at).getTime() - Date.now();
-    assert.ok(secondDelay >= 29 * 60_000 && secondDelay <= 31 * 60_000);
+    assert.ok(secondDelay >= 9_000 && secondDelay <= 11_000);
 
     const after = await db.prepare(
       "SELECT updated_at FROM history_analysis_jobs WHERE id = ?"

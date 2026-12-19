@@ -210,16 +210,17 @@ export async function scheduleHistoryAnalysisWorkflowStartRetry(db, jobId, execu
     return tx.prepare(
       "UPDATE history_analysis_jobs SET " +
       "workflow_start_attempts = workflow_start_attempts + 1, " +
-      "workflow_start_next_attempt_at = NOW() + " +
+      "workflow_start_next_attempt_at = LEAST(NOW() + " +
       "CASE workflow_start_attempts " +
-      "WHEN 0 THEN INTERVAL '15 minutes' " +
-      "WHEN 1 THEN INTERVAL '30 minutes' " +
-      "WHEN 2 THEN INTERVAL '1 hour' " +
-      "WHEN 3 THEN INTERVAL '2 hours' " +
-      "WHEN 4 THEN INTERVAL '4 hours' " +
-      "ELSE INTERVAL '6 hours' END " +
+      "WHEN 0 THEN INTERVAL '5 seconds' " +
+      "WHEN 1 THEN INTERVAL '10 seconds' " +
+      "WHEN 2 THEN INTERVAL '20 seconds' " +
+      "WHEN 3 THEN INTERVAL '30 seconds' " +
+      "WHEN 4 THEN INTERVAL '45 seconds' " +
+      "ELSE INTERVAL '60 seconds' END, processing_deadline_at) " +
       "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? " +
       "AND status IN ('queued', 'running', 'completed', 'sending') AND workflow_run_id IS NULL " +
+      "AND processing_deadline_at > NOW() " +
       "RETURNING workflow_start_attempts, workflow_start_next_attempt_at"
     ).bind(jobId, executionToken, Number(executionGeneration)).first();
   });
