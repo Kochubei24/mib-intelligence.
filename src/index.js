@@ -143,6 +143,7 @@ export default {
         commandName: activeCommand?.name || null,
         persistHistory: activeResponseOptions.persistHistory,
         processingDeadlineMs: activeResponseOptions.processingDeadlineMs,
+        processingLockToken,
       });
       if (claimed.claimed) {
         telegramTaskToken = claimed.token;

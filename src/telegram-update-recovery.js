@@ -51,6 +51,7 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
       const claim = await claimTelegramUpdateTask(db, {
         updateId,
         chatId: existing.chat_id,
+        processingLockToken: lockToken,
         token: claimToken,
       });
       if (!claim.claimed || !claim.resumeDelivery) {

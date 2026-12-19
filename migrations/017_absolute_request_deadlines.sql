@@ -3,7 +3,8 @@
 -- new tasks set these values explicitly in application code.
 ALTER TABLE mib_telegram_update_tasks
   ADD COLUMN processing_deadline_at TIMESTAMPTZ,
-  ADD COLUMN delivery_deadline_at TIMESTAMPTZ;
+  ADD COLUMN delivery_deadline_at TIMESTAMPTZ,
+  ADD COLUMN processing_lock_token TEXT;
 
 UPDATE mib_telegram_update_tasks
    SET processing_deadline_at = created_at + INTERVAL '30 seconds',

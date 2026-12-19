@@ -20,17 +20,18 @@ function normalizeParts(parts) {
 // The durable task stores command metadata, never raw command arguments or message text.
 export async function claimTelegramUpdateTask(db, {
   updateId, chatId, replyToMessageId = null, commandName = null,
-  persistHistory = false, processingDeadlineMs = TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS, token = crypto.randomUUID(),
+  persistHistory = false, processingDeadlineMs = TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS,
+  processingLockToken = null, token = crypto.randomUUID(),
 } = {}) {
   const id = validUpdateId(updateId);
   if (id == null || chatId == null) throw new TypeError("A valid update ID and chat ID are required");
 
   const inserted = await db.prepare(
     "INSERT INTO mib_telegram_update_tasks " +
-    "(update_id, chat_id, reply_to_message_id, command_name, persist_history, status, lease_token, lease_until, processing_deadline_at) " +
-    "VALUES (?, ?, ?, ?, ?, 'processing', ?, NOW() + (? * INTERVAL '1 millisecond'), NOW() + (? * INTERVAL '1 millisecond')) " +
+    "(update_id, chat_id, reply_to_message_id, command_name, persist_history, status, lease_token, lease_until, processing_deadline_at, processing_lock_token) " +
+    "VALUES (?, ?, ?, ?, ?, 'processing', ?, NOW() + (? * INTERVAL '1 millisecond'), NOW() + (? * INTERVAL '1 millisecond'), ?) " +
     "ON CONFLICT(update_id) DO NOTHING RETURNING *"
-  ).bind(id, chatId, replyToMessageId, commandName, Boolean(persistHistory), token, TELEGRAM_UPDATE_TASK_LEASE_MS, Math.max(1, Math.trunc(Number(processingDeadlineMs) || TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS))).first();
+  ).bind(id, chatId, replyToMessageId, commandName, Boolean(persistHistory), token, TELEGRAM_UPDATE_TASK_LEASE_MS, Math.max(1, Math.trunc(Number(processingDeadlineMs) || TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS)), processingLockToken).first();
   if (inserted) return { claimed: true, token, task: inserted };
 
   const existing = await getTelegramUpdateTask(db, id);
@@ -47,11 +48,11 @@ export async function claimTelegramUpdateTask(db, {
     const preparedFailure = await db.prepare(
       "UPDATE mib_telegram_update_tasks SET status = 'delivering', response_parts = jsonb_build_array(?::text), " +
       "next_part_index = 0, next_attempt_at = NULL, delivery_deadline_at = NOW() + (? * INTERVAL '1 millisecond'), " +
-      "lease_token = ?, lease_until = NOW() + (? * INTERVAL '1 millisecond'), attempt_count = attempt_count + 1, " +
+      "lease_token = ?, lease_until = NOW() + (? * INTERVAL '1 millisecond'), processing_lock_token = ?, attempt_count = attempt_count + 1, " +
       "last_error = 'Processing deadline expired', updated_at = NOW() " +
       "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() RETURNING *"
     ).bind(TELEGRAM_PROCESSING_DEADLINE_RESPONSE, TELEGRAM_UPDATE_DELIVERY_DEADLINE_MS,
-      token, TELEGRAM_UPDATE_TASK_LEASE_MS, id).first();
+      token, TELEGRAM_UPDATE_TASK_LEASE_MS, processingLockToken, id).first();
     if (preparedFailure) return { claimed: true, resumeDelivery: true, token, task: preparedFailure };
   } else if (expiredDeadline) {
     const expired = await db.prepare(
@@ -65,9 +66,9 @@ export async function claimTelegramUpdateTask(db, {
   if (["prepared", "delivering"].includes(existing.status)) {
     const resumed = await db.prepare(
       "UPDATE mib_telegram_update_tasks SET status = 'delivering', lease_token = ?, next_attempt_at = NULL, " +
-      "lease_until = NOW() + (? * INTERVAL '1 millisecond'), attempt_count = attempt_count + 1, updated_at = NOW() " +
+      "lease_until = NOW() + (? * INTERVAL '1 millisecond'), processing_lock_token = ?, attempt_count = attempt_count + 1, updated_at = NOW() " +
       "WHERE update_id = ? AND status IN ('prepared', 'delivering') AND lease_until <= NOW() AND delivery_deadline_at > NOW() AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) RETURNING *"
-    ).bind(token, TELEGRAM_UPDATE_TASK_LEASE_MS, id).first();
+    ).bind(token, TELEGRAM_UPDATE_TASK_LEASE_MS, processingLockToken, id).first();
     return resumed
       ? { claimed: true, resumeDelivery: true, token, task: resumed }
       : { claimed: false, inProgress: true, task: existing };
@@ -176,7 +177,7 @@ export async function completeTelegramUpdateTaskWithoutResponse(db, updateId, to
   const id = validUpdateId(updateId);
   if (id == null || !token) return false;
   const result = await db.prepare(
-    "UPDATE mib_telegram_update_tasks SET status = 'completed', lease_token = NULL, " +
+    "UPDATE mib_telegram_update_tasks SET status = 'completed', processing_lock_token = NULL, lease_token = NULL, " +
     "lease_until = NULL, completed_at = NOW(), updated_at = NOW() " +
     "WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() " +
     "AND processing_deadline_at > NOW() RETURNING update_id"
@@ -218,10 +219,12 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
   const safeLimit = Math.max(1, Math.min(5000, Math.trunc(limit) || 500));
   const result = await db.prepare(
     "WITH expired AS MATERIALIZED (" +
-    "SELECT update_id FROM mib_telegram_update_tasks " +
+    "SELECT update_id, processing_lock_token FROM mib_telegram_update_tasks " +
     "WHERE (status = 'processing' AND (lease_until <= NOW() OR processing_deadline_at <= NOW())) " +
     "OR (status IN ('prepared', 'delivering') AND delivery_deadline_at <= NOW()) " +
-    "ORDER BY COALESCE(processing_deadline_at, delivery_deadline_at) ASC, update_id ASC LIMIT ?) " +
+    "ORDER BY COALESCE(processing_deadline_at, delivery_deadline_at) ASC, update_id ASC LIMIT ?), " +
+    "released AS (DELETE FROM mib_processing_lock WHERE id = 1 AND token IN " +
+    "(SELECT processing_lock_token FROM expired WHERE processing_lock_token IS NOT NULL) RETURNING token) " +
     "UPDATE mib_telegram_update_tasks AS task SET " +
     "status = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN 'prepared' ELSE 'failed' END, " +
     "response_parts = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
@@ -231,6 +234,7 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
     "THEN NOW() + INTERVAL '30 seconds' ELSE task.delivery_deadline_at END, " +
     "lease_until = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN NOW() ELSE NULL END, " +
     "lease_token = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN task.lease_token ELSE NULL END, " +
+    "processing_lock_token = NULL, " +
     "last_error = COALESCE(task.last_error, CASE " +
     "WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN 'Processing deadline expired' " +
     "WHEN task.status = 'processing' THEN 'Execution lease expired before a response was prepared' " +
@@ -246,7 +250,7 @@ export async function markTelegramUpdateTaskFailed(db, updateId, token, error) {
   const id = validUpdateId(updateId);
   if (id == null || !token) return false;
   const result = await db.prepare(
-    "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
+    "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, processing_lock_token = NULL, " +
     "lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = NOW() " +
     "WHERE update_id = ? AND status IN ('processing', 'prepared', 'delivering') AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
   ).bind(String(error || "unknown").slice(0, 1000), id, token).first();
@@ -270,7 +274,7 @@ export async function deferTelegramUpdateTaskDelivery(db, updateId, token, error
       }).slice(0, 1000)
     : rawMessage.slice(0, 1000);
   const terminal = await db.prepare(
-    "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
+    "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, processing_lock_token = NULL, " +
     "lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = NOW() " +
     "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() " +
     "AND (delivery_deadline_at <= NOW() OR NOW() + (? * INTERVAL '1 second') >= delivery_deadline_at) RETURNING update_id"
