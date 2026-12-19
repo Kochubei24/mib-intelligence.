@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireProcessingLock, releaseProcessingLock, renewHistoryJobProcessingLock, renewProcessingLock } from "../src/processing-lock.js";
+import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewHistoryJobProcessingLock, renewProcessingLock } from "../src/processing-lock.js";
 
 function createDb() {
   let lock = null;
   let jobToken = null;
+  let adoptedJobToken = null;
   let pendingTaskId = null;
   const db = {
     transaction: callback => callback(db),
@@ -35,6 +36,12 @@ function createDb() {
           }
           return null;
         }
+        if (sql.includes("UPDATE history_analysis_jobs SET processing_lock_token")) {
+          const [token, jobId] = args;
+          if (lock?.token !== token) return null;
+          adoptedJobToken = { token, jobId };
+          return { id: jobId };
+        }
         if (sql.includes("UPDATE mib_processing_lock AS lock")) {
           const [leaseUntil, _jobId, now] = args;
           if (lock && lock.token === jobToken && lock.leaseUntil > now) {
@@ -61,6 +68,7 @@ function createDb() {
     },
     getLock: () => lock,
     setJobToken: token => { jobToken = token; },
+    getAdoptedJobToken: () => adoptedJobToken,
     setPendingTask: id => { pendingTaskId = id; },
   };
   return db;
@@ -178,3 +186,33 @@ test("a stale webhook cannot renew an expired lease or overwrite a newer owner",
   assert.equal(staleRenewal, false);
   assert.equal(db.getLock().token, "new-owner");
 });
+
+test("a duplicate history job can adopt only an unexpired global processing lease", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "active-job-owner", 1_000);
+
+  const adopted = await adoptHistoryJobProcessingLock(db, "job-1", "active-job-owner", 2_000);
+
+  assert.equal(adopted, true);
+  assert.equal(db.getLock().token, "active-job-owner");
+  assert.equal(db.getLock().leaseUntil, 30 * 60 * 1000 + 2_000);
+  assert.deepEqual(db.getAdoptedJobToken(), {
+    token: "active-job-owner",
+    jobId: "job-1",
+  });
+});
+
+test("a duplicate history job cannot resurrect an expired global processing lease", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "expired-job-owner", 1_000);
+
+  const adopted = await adoptHistoryJobProcessingLock(
+    db, "job-1", "expired-job-owner", 1_801_001,
+  );
+
+  assert.equal(adopted, false);
+  assert.equal(db.getLock().token, "expired-job-owner");
+  assert.equal(db.getLock().leaseUntil, 1_000 + 30 * 60 * 1000);
+  assert.equal(db.getAdoptedJobToken(), null);
+});
+
