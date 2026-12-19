@@ -22,6 +22,11 @@ export default defineConfig({
       method: "GET",
       format: "web",
     },
+    "/api/cron/recover-history-jobs": {
+      handler: "./server/recover-history-jobs.js",
+      method: "GET",
+      format: "web",
+    },
   },
   vercel: {
     functions: {
