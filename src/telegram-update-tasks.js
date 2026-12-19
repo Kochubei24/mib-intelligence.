@@ -1,4 +1,6 @@
 export const TELEGRAM_UPDATE_TASK_LEASE_MS = 6 * 60 * 1000;
+export const TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS = 30 * 1000;
+export const TELEGRAM_UPDATE_DELIVERY_DEADLINE_MS = 30 * 1000;
 
 function validUpdateId(value) {
   const id = Number(value);
@@ -23,10 +25,10 @@ export async function claimTelegramUpdateTask(db, {
 
   const inserted = await db.prepare(
     "INSERT INTO mib_telegram_update_tasks " +
-    "(update_id, chat_id, reply_to_message_id, command_name, persist_history, status, lease_token, lease_until) " +
-    "VALUES (?, ?, ?, ?, ?, 'processing', ?, NOW() + (? * INTERVAL '1 millisecond')) " +
+    "(update_id, chat_id, reply_to_message_id, command_name, persist_history, status, lease_token, lease_until, processing_deadline_at) " +
+    "VALUES (?, ?, ?, ?, ?, 'processing', ?, NOW() + (? * INTERVAL '1 millisecond'), NOW() + (? * INTERVAL '1 millisecond')) " +
     "ON CONFLICT(update_id) DO NOTHING RETURNING *"
-  ).bind(id, chatId, replyToMessageId, commandName, Boolean(persistHistory), token, TELEGRAM_UPDATE_TASK_LEASE_MS).first();
+  ).bind(id, chatId, replyToMessageId, commandName, Boolean(persistHistory), token, TELEGRAM_UPDATE_TASK_LEASE_MS, TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS).first();
   if (inserted) return { claimed: true, token, task: inserted };
 
   const existing = await getTelegramUpdateTask(db, id);
