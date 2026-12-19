@@ -13,7 +13,11 @@ export async function acquireProcessingLock(db, token = crypto.randomUUID(), now
 }
 
 export async function releaseProcessingLock(db, token) {
-  await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(token).run();
+  await db.transaction(async tx => {
+    // Serialize release with pending-memory markers and competing lock claims.
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    await tx.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(token).run();
+  });
 }
 
 export async function renewHistoryJobProcessingLock(db, jobId, now = Date.now()) {
