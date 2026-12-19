@@ -91,6 +91,30 @@ export async function renewHistoryJobProcessingLock(db, jobId, now = Date.now())
   });
 }
 
+export async function extendHistoryJobProcessingLockForRetry(db, jobId, retryAfterMs, now = Date.now()) {
+  const delay = Number(retryAfterMs);
+  if (!Number.isSafeInteger(delay) || delay <= 0) {
+    throw new TypeError("A positive safe retry delay is required");
+  }
+  const leaseUntil = now + delay + PROCESSING_LOCK_TTL_MS;
+  if (!Number.isSafeInteger(leaseUntil)) {
+    throw new RangeError("The requested Workflow retry lease is outside the safe timestamp range");
+  }
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const renewed = await tx.prepare(
+      "UPDATE mib_processing_lock AS lock SET lease_until = GREATEST(lock.lease_until, ?) " +
+      "FROM history_analysis_jobs AS job " +
+      "WHERE lock.id = 1 AND lock.token = job.processing_lock_token AND job.id = ? " +
+      "AND job.status = 'sending' AND lock.lease_until > ? RETURNING lock.token"
+    ).bind(leaseUntil, jobId, now).first();
+    if (!renewed?.token) {
+      throw new Error("History analysis Workflow no longer owns the global MIB processing lock");
+    }
+    return renewed.token;
+  });
+}
+
 export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now()) {
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
