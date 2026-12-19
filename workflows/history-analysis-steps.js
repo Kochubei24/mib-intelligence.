@@ -336,43 +336,64 @@ export async function prepareHistoryJobDeliveryStep(jobId) {
 export async function sendHistoryJobResultPartStep(jobId, partIndex) {
   "use step";
   const db = await getDatabase(process.env);
-  const job = await getJob(db, jobId);
-  if (!job || job.status !== "sending" || !job.result_text) {
-    throw new FatalError("History report is no longer available for delivery");
-  }
+  const claim = await db.transaction(async tx => {
+    const initialJob = await getJob(tx, jobId);
+    if (!initialJob || initialJob.status !== "sending" || !initialJob.result_text) {
+      throw new FatalError("History report is no longer available for delivery");
+    }
 
-  const existing = await db.prepare(
-    "SELECT telegram_message_id FROM history_analysis_job_deliveries " +
-    "WHERE job_id = ? AND part_index = ?"
-  ).bind(jobId, partIndex).first();
-  if (existing) return { delivered: true, duplicate: true };
+    // Serialize the source-snapshot check and lease renewal with retention.
+    // Retention uses the same per-chat advisory lock before deleting old messages.
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
+      .bind(initialJob.chat_id).run();
+    const job = await getJob(tx, jobId);
+    if (!job || job.status !== "sending" || !job.result_text) {
+      throw new FatalError("History report delivery was invalidated");
+    }
 
-  const snapshot = await db.prepare(
-    "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
-  ).bind(jobId).first();
-  if (Number(snapshot?.count || 0) !== Number(job.message_count)) {
-    throw new FatalError("History source snapshot changed before report delivery");
-  }
+    const existing = await tx.prepare(
+      "SELECT telegram_message_id FROM history_analysis_job_deliveries " +
+      "WHERE job_id = ? AND part_index = ?"
+    ).bind(jobId, partIndex).first();
+    if (existing) return { duplicate: true };
 
-  const parts = splitTelegramHtmlMessage(job.result_text);
-  if (parts.length !== Number(job.delivery_part_count) || partIndex < 0 || partIndex >= parts.length) {
-    throw new FatalError("History report delivery parts do not match the prepared report");
-  }
+    const snapshot = await tx.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(jobId).first();
+    if (Number(snapshot?.count || 0) !== Number(job.message_count)) {
+      throw new FatalError("History source snapshot changed before report delivery");
+    }
 
-  const renewedClaim = await db.prepare(
-    "UPDATE history_analysis_jobs SET send_claimed_at = NOW(), updated_at = NOW() " +
-    "WHERE id = ? AND status = 'sending' RETURNING id"
-  ).bind(jobId).first();
-  if (!renewedClaim) throw new FatalError("History report delivery was invalidated");
+    const parts = splitTelegramHtmlMessage(job.result_text);
+    if (parts.length !== Number(job.delivery_part_count) || partIndex < 0 || partIndex >= parts.length) {
+      throw new FatalError("History report delivery parts do not match the prepared report");
+    }
+
+    const renewedClaim = await tx.prepare(
+      "UPDATE history_analysis_jobs SET send_claimed_at = NOW(), updated_at = NOW() " +
+      "WHERE id = ? AND status = 'sending' RETURNING id"
+    ).bind(jobId).first();
+    if (!renewedClaim) throw new FatalError("History report delivery was invalidated");
+
+    return {
+      duplicate: false,
+      chatId: job.chat_id,
+      requestMessageId: job.request_message_id,
+      partCount: parts.length,
+      part: parts[partIndex],
+    };
+  });
+
+  if (claim.duplicate) return { delivered: true, duplicate: true };
 
   await sendTelegramMessagePart(
     { ...process.env, DB: db },
-    job.chat_id,
-    parts[partIndex],
-    partIndex === 0 ? job.request_message_id : null,
+    claim.chatId,
+    claim.part,
+    partIndex === 0 ? claim.requestMessageId : null,
     {
       skipHistoryJobInvalidationForJobId: jobId,
-      historyDelivery: { jobId, partIndex, partCount: parts.length },
+      historyDelivery: { jobId, partIndex, partCount: claim.partCount },
       deferRetention: true,
     },
   );
