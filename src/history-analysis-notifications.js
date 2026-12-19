@@ -13,7 +13,6 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
   const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 20));
   const claimed = await db.transaction(async tx => {
     const filter = jobId ? "AND n.job_id = ?" : "";
-    const params = jobId ? [safeLimit, jobId] : [safeLimit];
     return tx.prepare(
       "WITH due AS (" +
       "SELECT n.job_id FROM history_analysis_job_notifications n " +
@@ -52,7 +51,7 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
         ).bind(notification.job_id).run();
         await tx.prepare(
           "UPDATE history_analysis_jobs SET error_code = " +
-          "CASE WHEN error_code LIKE '%\\_notified' ESCAPE '\\\\' THEN error_code " +
+          "CASE WHEN RIGHT(error_code, 9) = '_notified' THEN error_code " +
           "ELSE COALESCE(error_code, 'workflow_failed') || '_notified' END, updated_at = NOW() " +
           "WHERE id = ? AND status = 'failed'"
         ).bind(notification.job_id).run();
