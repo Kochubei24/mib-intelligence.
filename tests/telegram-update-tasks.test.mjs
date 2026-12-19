@@ -444,7 +444,7 @@ test("expired Telegram execution tasks do not release a still-active linked hist
       })).claimed, true);
       const job = await createHistoryAnalysisJob(db, {
         chatId, requestMessageId: item.updateId,
-        requesterUserId: 123, question: "analyse history",
+        requesterUserId: null, question: "analyse history",
         processingLockToken: item.token, telegramUpdateId: item.updateId,
       });
       assert.ok(job.id);
