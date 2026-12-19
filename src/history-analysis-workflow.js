@@ -59,9 +59,13 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, { limit = 
   const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 20));
   const candidates = await db.prepare(
     "SELECT id FROM history_analysis_jobs " +
-    "WHERE status IN ('queued', 'running', 'completed', 'sending') AND workflow_run_id IS NULL " +
+    "WHERE status IN ('queued', 'running', 'completed', 'sending') " +
     "AND updated_at >= NOW() - INTERVAL '1 day' " +
-    "AND workflow_start_next_attempt_at <= NOW() " +
+    "AND ((workflow_run_id IS NULL AND workflow_start_next_attempt_at <= NOW()) " +
+    "OR (workflow_run_id IS NOT NULL AND NOT EXISTS (" +
+    "SELECT 1 FROM mib_processing_lock AS active_lock WHERE active_lock.id = 1 " +
+    "AND active_lock.token = history_analysis_jobs.processing_lock_token " +
+    "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint))) " +
     "ORDER BY workflow_start_next_attempt_at ASC, created_at ASC, id ASC LIMIT ?"
   ).bind(safeLimit).all();
 
