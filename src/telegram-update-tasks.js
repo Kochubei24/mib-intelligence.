@@ -144,7 +144,8 @@ export async function prepareTelegramUpdateDeadlineFailureResponse(db, updateId,
     "UPDATE mib_telegram_update_tasks SET status = 'prepared', response_parts = jsonb_build_array(?::text), " +
     "next_part_index = 0, next_attempt_at = NULL, delivery_deadline_at = processing_deadline_at + INTERVAL '30 seconds', " +
     "lease_until = NOW() + (? * INTERVAL '1 millisecond'), last_error = 'Processing deadline expired', updated_at = NOW() " +
-    "WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() AND processing_deadline_at <= NOW() RETURNING update_id"
+    "WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() " +
+    "AND processing_deadline_at <= NOW() AND processing_deadline_at + INTERVAL '30 seconds' > NOW() RETURNING update_id"
   ).bind(TELEGRAM_PROCESSING_DEADLINE_RESPONSE, TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
   return Boolean(result?.update_id);
 }
