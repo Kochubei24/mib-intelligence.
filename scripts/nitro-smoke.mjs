@@ -53,6 +53,11 @@ try {
     throw new Error("Nitro preview returned an unexpected health response");
   }
 
+  const cleanupRoute = await fetch("http://127.0.0.1:" + port + "/api/cron/cleanup-history-jobs");
+  if (cleanupRoute.status !== 401) {
+    throw new Error("Scheduled cleanup route did not reject unauthenticated requests");
+  }
+
   const webhookRoute = await fetch("http://127.0.0.1:" + port + "/webhook");
   if (webhookRoute.status !== 405) {
     throw new Error("Nitro-native webhook route was not registered as POST-only");
@@ -69,6 +74,7 @@ try {
     "003_thematic_memory_worker.sql",
     "004_history_analysis_jobs.sql",
     "005_history_analysis_delivery.sql",
+    "006_history_analysis_failure_notifications.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
