@@ -84,6 +84,96 @@ test("non-history command replies checkpoint delivery per Telegram fragment with
   }
 });
 
+test("durable Telegram sender persists the full response before sending and checkpoints each fragment", async () => {
+  const originalFetch = globalThis.fetch;
+  const statements = [];
+  let telegramCalls = 0;
+  const task = {
+    update_id: 790,
+    chat_id: 123,
+    reply_to_message_id: 456,
+    persist_history: false,
+    status: "processing",
+    lease_token: "task-owner",
+    response_parts: null,
+    next_part_index: 0,
+    telegram_message_ids: [],
+  };
+  const DB = {
+    prepare(sql) {
+      let params = [];
+      const statement = {
+        bind(...values) { params = values; return statement; },
+        async first() {
+          statements.push({ sql, params });
+          if (sql.startsWith("SELECT * FROM mib_telegram_update_tasks")) return structuredClone(task);
+          if (sql.includes("SET status = 'prepared'")) {
+            task.status = "prepared";
+            task.response_parts = JSON.parse(params[0]);
+            task.next_part_index = 0;
+            return { update_id: task.update_id };
+          }
+          if (sql.includes("SET status = 'delivering'")) {
+            task.status = "delivering";
+            return structuredClone(task);
+          }
+          if (sql.includes("SET next_part_index = next_part_index + 1")) {
+            const expected = params[4];
+            if (task.next_part_index !== expected) return null;
+            task.next_part_index++;
+            task.telegram_message_ids.push(Number(params[0]));
+            return { next_part_index: task.next_part_index };
+          }
+          if (sql.includes("SET status = 'completed'")) {
+            task.status = "completed";
+            task.response_parts = null;
+            return { update_id: task.update_id };
+          }
+          return null;
+        },
+        async run() {
+          statements.push({ sql, params });
+          if (sql.includes("SET response_delivered = TRUE")) return { meta: { changes: 1 } };
+          return { meta: { changes: 1 } };
+        },
+      };
+      return statement;
+    },
+  };
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      ok: true,
+      result: {
+        message_id: ++telegramCalls,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: 123, type: "private" },
+        text: "Delivered fragment",
+      },
+    }),
+  });
+  try {
+    const response = "Durable response ".repeat(700);
+    await sendTelegramMessage(
+      { TELEGRAM_BOT_TOKEN: "test-token", DB },
+      123,
+      response,
+      456,
+      { persistHistory: false, updateId: 790, taskToken: "task-owner" },
+    );
+    assert.ok(telegramCalls > 1);
+    assert.equal(task.status, "completed");
+    assert.equal(task.response_parts, null);
+    assert.equal(task.next_part_index, telegramCalls);
+    assert.equal(task.telegram_message_ids.length, telegramCalls);
+    assert.equal(statements.filter(item => item.sql.includes("SET status = 'prepared'")).length, 1);
+    assert.equal(statements.filter(item => item.sql.includes("SET next_part_index = next_part_index + 1")).length, telegramCalls);
+    assert.ok(statements.every(item => !item.sql.includes("INSERT INTO messages")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Telegram HTML splitting keeps tags balanced across message boundaries", () => {
   const original = "<b>Заголовок</b> " + "<a href=\"https://example.com\">" + "🙂&amp;текст ".repeat(900) + "</a> <i>конец</i>";
   const parts = splitTelegramHtmlMessage(original);
