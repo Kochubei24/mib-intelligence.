@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
-import { claimTelegramUpdate } from "../src/telegram-update-receipts.js";
+import { claimTelegramUpdate, pruneIgnoredTelegramUpdates } from "../src/telegram-update-receipts.js";
 import {
   claimTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask, getTelegramUpdateTask,
@@ -13,6 +13,7 @@ test("Telegram update task resumes prepared response at the first uncheckpointed
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
   const updateId = 900000000000014;
+  const pendingUpdateId = updateId + 2;
   try {
     await initializePostgresDatabase(db);
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
@@ -84,14 +85,32 @@ test("Telegram update task resumes prepared response at the first uncheckpointed
     assert.equal(duplicateAbandoned.failed, true);
     assert.equal(duplicateAbandoned.claimed, false);
 
+    assert.equal((await claimTelegramUpdate(db, pendingUpdateId)).claimed, true);
+    const pending = await claimTelegramUpdateTask(db, {
+      updateId: pendingUpdateId, chatId: 12345, commandName: "summary",
+      persistHistory: false, token: "pending-delivery",
+    });
+    assert.equal(pending.claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(db, pendingUpdateId, "pending-delivery", ["Still pending"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, pendingUpdateId, "pending-delivery"));
+
     await db.prepare(
-      "UPDATE mib_telegram_update_tasks SET updated_at = NOW() - INTERVAL '8 days' WHERE update_id IN (?, ?)"
-    ).bind(updateId, uncertainUpdateId).run();
+      "UPDATE mib_telegram_update_tasks SET updated_at = NOW() - INTERVAL '8 days' WHERE update_id IN (?, ?, ?)"
+    ).bind(updateId, uncertainUpdateId, pendingUpdateId).run();
+    await db.prepare(
+      "UPDATE mib_telegram_update_receipts SET updated_at = NOW() - INTERVAL '8 days' WHERE update_id IN (?, ?, ?)"
+    ).bind(updateId, uncertainUpdateId, pendingUpdateId).run();
+
     assert.equal(await pruneTelegramUpdateTasks(db, { limit: 10 }), 2);
     assert.equal(await getTelegramUpdateTask(db, updateId), null);
     assert.equal(await getTelegramUpdateTask(db, uncertainUpdateId), null);
+    assert.equal((await getTelegramUpdateTask(db, pendingUpdateId)).status, "delivering");
+    assert.equal(await pruneIgnoredTelegramUpdates(db, { limit: 10 }), 2);
+    assert.ok(await db.prepare(
+      "SELECT update_id FROM mib_telegram_update_receipts WHERE update_id = ?"
+    ).bind(pendingUpdateId).first());
   } finally {
-    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(updateId, updateId + 1).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?, ?)").bind(updateId, updateId + 1, pendingUpdateId).run();
     await db.close();
   }
 });
