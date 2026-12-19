@@ -114,15 +114,12 @@ test("pending Telegram replies reserve the global slot until delivery recovery",
   assert.equal(await acquireProcessingLock(db, "recovery-worker", 1_002, { allowPendingTelegramTasks: true }), "recovery-worker");
 });
 
-test("pending failure notices reserve the global slot until delivered", async () => {
+test("pending failure notices do not reserve the global conversational processing slot", async () => {
   const db = createDb();
   db.setPendingFailureNotification(true);
-  assert.equal(await acquireProcessingLock(db, "unrelated-request", 1_000), null);
-  const worker = await acquireProcessingLock(db, "notification-worker", 1_001, { allowPendingHistoryFailureNotifications: true });
-  assert.equal(worker, "notification-worker");
-  await releaseProcessingLock(db, worker);
-  db.setPendingFailureNotification(false);
-  assert.equal(await acquireProcessingLock(db, "next-request", 1_002), "next-request");
+  const request = await acquireProcessingLock(db, "unrelated-request", 1_000);
+  assert.equal(request, "unrelated-request");
+  await releaseProcessingLock(db, request);
 });
 
 test("an expired synchronous lease can be recovered and stale release cannot clear its successor", async () => {
