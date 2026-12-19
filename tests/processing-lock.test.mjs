@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewHistoryJobProcessingLock, renewProcessingLock } from "../src/processing-lock.js";
+import { acquireProcessingLock, adoptHistoryJobProcessingLock, hasActiveHistoryJobProcessingLock, releaseProcessingLock, renewHistoryJobProcessingLock, renewProcessingLock } from "../src/processing-lock.js";
 
 function createDb() {
   let lock = null;
@@ -27,6 +27,10 @@ function createDb() {
             return { meta: { changes: 1 } };
           }
           return { meta: { changes: 0 } };
+        }
+        if (sql.includes("SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? AND lease_until > NOW()")) {
+          const [token] = args;
+          return lock && lock.token === token && lock.leaseUntil > Date.now() ? { token } : null;
         }
         if (sql.includes("UPDATE mib_processing_lock SET lease_until")) {
           const [leaseUntil, token, now] = args;
@@ -70,6 +74,7 @@ function createDb() {
     setJobToken: token => { jobToken = token; },
     getAdoptedJobToken: () => adoptedJobToken,
     setPendingTask: id => { pendingTaskId = id; },
+    expireLock: () => { if (lock) lock.leaseUntil = Date.now() - 1; },
   };
   return db;
 }
@@ -216,3 +221,22 @@ test("a duplicate history job cannot resurrect an expired global processing leas
   assert.equal(db.getAdoptedJobToken(), null);
 });
 
+
+
+test("history Workflow commits require the same active global lease owner", async () => {
+  const db = createDb();
+  const now = Date.now();
+  await acquireProcessingLock(db, "workflow-owner", now);
+  const job = { processing_lock_token: "workflow-owner" };
+
+  assert.equal(await hasActiveHistoryJobProcessingLock(db, job), true);
+
+  db.expireLock();
+  assert.equal(await hasActiveHistoryJobProcessingLock(db, job), false);
+
+  await acquireProcessingLock(db, "replacement-owner", Date.now());
+  assert.equal(await hasActiveHistoryJobProcessingLock(db, job), false);
+  assert.equal(await hasActiveHistoryJobProcessingLock(db, {
+    processing_lock_token: "replacement-owner",
+  }), true);
+});
