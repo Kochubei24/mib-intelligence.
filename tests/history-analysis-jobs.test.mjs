@@ -662,8 +662,8 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
 
     let fetchCount = 0;
     globalThis.fetch = async () => {
-      fetchCount++;
-      if (fetchCount === 1) {
+      const thisCall = ++fetchCount;
+      if (thisCall === 1) {
         // Simulate a notification send that outlives its ten-minute lease.
         // A recovery worker reclaims and completes the row before the old
         // Telegram request returns.
@@ -682,7 +682,7 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
         json: async () => ({
           ok: true,
           result: {
-            message_id: fetchCount === 1 ? 9701 : 9702,
+            message_id: thisCall === 1 ? 9701 : 9702,
             date: Math.floor(Date.now() / 1000),
             text: "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤",
             chat: { id: chatId, type: "private" },
