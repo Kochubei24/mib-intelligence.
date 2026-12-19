@@ -91,10 +91,13 @@ export async function prepareHistoryJobStep(jobId, executionToken, executionGene
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
       .bind(initialJob.chat_id).run();
     const job = await getJob(tx, jobId);
-    if (!job || !["queued", "running"].includes(job.status)) {
+    if (!job || !["queued", "running", "completed", "sending"].includes(job.status)) {
       return { error: "History analysis job is no longer active" };
     }
     await requireActiveHistoryProcessingLock(tx, jobId, executionToken, executionGeneration);
+    if (["completed", "sending"].includes(job.status)) {
+      return { chunkCount: 0, messageCount: Number(job.message_count), deliveryOnly: true };
+    }
     if (job.status === "queued") {
       await tx.prepare(
         "UPDATE history_analysis_jobs SET status = 'running', updated_at = NOW() " +
