@@ -1,7 +1,7 @@
 import { storeBotMessage } from "./message-memory.js";
 import { markTelegramUpdateResponseDelivered } from "./telegram-update-receipts.js";
 import {
-  getTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
+  getTelegramUpdateTask, prepareTelegramUpdateResponse, prepareTelegramUpdateDeadlineFailureResponse, claimTelegramUpdateTaskDelivery,
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask,
   hasActiveTelegramUpdateTaskLease,
 } from "./telegram-update-tasks.js";
@@ -239,7 +239,12 @@ async function sendDurableTelegramMessage(env, chatId, text, replyToMessageId, o
   if (task.status === "completed") return null;
   if (task.status === "processing") {
     const parts = splitTelegramHtmlMessage(text);
-    const prepared = await prepareTelegramUpdateResponse(env.DB, updateId, token, parts);
+    let prepared = await prepareTelegramUpdateResponse(env.DB, updateId, token, parts);
+    if (!prepared) {
+      // If generation crossed its absolute deadline, replace the late answer
+      // with a bounded timeout response and start a fresh 30-second delivery stage.
+      prepared = await prepareTelegramUpdateDeadlineFailureResponse(env.DB, updateId, token);
+    }
     if (!prepared) throw new Error("Could not persist Telegram response before delivery");
     task = await getTelegramUpdateTask(env.DB, updateId);
   }
