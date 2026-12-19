@@ -317,11 +317,21 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount) {
     ] : []),
   ].join("\n");
 
-  await db.prepare(
-    "UPDATE history_analysis_jobs SET status = 'completed', result_text = ?, " +
-    "reduction_levels = ?, completed_at = NOW(), updated_at = NOW() " +
-    "WHERE id = ? AND status = 'running'"
-  ).bind(formatted, Number(finalLevel), jobId).run();
+  await db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
+      .bind(job.chat_id).run();
+    const currentJob = await getJob(tx, jobId);
+    if (currentJob?.status !== "running") {
+      throw new FatalError("History analysis job was invalidated during final synthesis");
+    }
+    await requireActiveHistoryProcessingLock(tx, currentJob);
+    const completed = await tx.prepare(
+      "UPDATE history_analysis_jobs SET status = 'completed', result_text = ?, " +
+      "reduction_levels = ?, completed_at = NOW(), updated_at = NOW() " +
+      "WHERE id = ? AND status = 'running' RETURNING id"
+    ).bind(formatted, Number(finalLevel), jobId).first();
+    if (!completed?.id) throw new FatalError("History analysis job could not be finalized");
+  });
 }
 
 export async function prepareHistoryJobDeliveryStep(jobId) {
@@ -341,6 +351,7 @@ export async function prepareHistoryJobDeliveryStep(jobId) {
     if (!job || !["completed", "sending"].includes(job.status) || !job.result_text) {
       return { partCount: 0, inactive: true };
     }
+    await requireActiveHistoryProcessingLock(tx, job);
 
     const snapshot = await tx.prepare(
       "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
@@ -387,6 +398,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex) {
     if (!job || job.status !== "sending" || !job.result_text) {
       throw new FatalError("History report delivery was invalidated");
     }
+    await requireActiveHistoryProcessingLock(tx, job);
 
     const existing = await tx.prepare(
       "SELECT telegram_message_id FROM history_analysis_job_deliveries " +
@@ -452,6 +464,7 @@ export async function completeHistoryJobDeliveryStep(jobId) {
     if (!job) throw new FatalError("History analysis job not found");
     if (job.status === "sent") return { sent: true, alreadySent: true, chatId: job.chat_id };
     if (job.status !== "sending") return { sent: false, inactive: true };
+    await requireActiveHistoryProcessingLock(tx, job);
 
     const snapshot = await tx.prepare(
       "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
