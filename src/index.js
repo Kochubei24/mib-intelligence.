@@ -129,6 +129,15 @@ export default {
         return await acknowledgeUpdate(json({ ok: true, duplicateTask: true }));
       }
       if (claimed.failed) {
+        // A full-history Workflow may already own this request even if the
+        // webhook crashed before its short acknowledgement was delivered.
+        // Its own job/notification lifecycle must decide the final outcome.
+        const historyJob = await env.DB.prepare(
+          "SELECT id FROM history_analysis_jobs WHERE chat_id = ? AND request_message_id = ? LIMIT 1"
+        ).bind(activeMessage.chat.id, activeMessage.message_id).first();
+        if (historyJob) {
+          return await acknowledgeUpdate(json({ ok: true, historyWorkflowOwnsRequest: true }));
+        }
         await sendMessage(env, activeMessage.chat.id,
           "Предыдущая попытка обработки завершилась с неопределённым результатом. Я не стал запускать команду повторно. Отправь её ещё раз новым сообщением. 🖤",
           activeMessage.message_id,
