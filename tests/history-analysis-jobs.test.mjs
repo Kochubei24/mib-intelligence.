@@ -687,3 +687,38 @@ test("scheduled cleanup prunes expired artifacts but preserves a pending failure
     await db.close();
   }
 });
+
+test("history analysis jobs retain the global processing lock until durable delivery", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000099;
+  const userId = 9000000000099;
+  const token = "history-processing-lock-test";
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Processing lock handoff test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'lock_handoff', 'Lock')"
+    ).bind(userId).run();
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 9901,
+      requesterUserId: userId,
+      question: "Lock handoff",
+      processingLockToken: token,
+    });
+    const stored = await db.prepare(
+      "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+    ).bind(created.id).first();
+    assert.equal(stored.processing_lock_token, token);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
