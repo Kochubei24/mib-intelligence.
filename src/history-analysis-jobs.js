@@ -11,11 +11,16 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
     "SELECT id FROM history_analysis_jobs " +
     "WHERE chat_id = ? AND status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
     "AND updated_at < NOW() - INTERVAL '1 day' " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_job_notifications n " +
+    "WHERE n.job_id = history_analysis_jobs.id AND n.status <> 'sent') " +
     "ORDER BY updated_at ASC, id ASC" + limitSql
   ).bind(...(limitSql ? [chatId, limit] : [chatId])).all();
   const staleIds = (staleJobs.results || []).map(row => row.id);
   if (!staleIds.length) return 0;
 
+  await tx.prepare(
+    "SELECT set_config('mib.suppress_history_job_failure_notification', 'on', true)"
+  ).run();
   await tx.prepare(
     "UPDATE history_analysis_jobs SET " +
     "status = CASE WHEN status IN ('queued', 'running', 'completed', 'sending') THEN 'failed' ELSE status END, " +
@@ -29,6 +34,9 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
   ).bind(staleIds).run();
   await tx.prepare(
     "DELETE FROM history_analysis_job_deliveries WHERE job_id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "DELETE FROM history_analysis_job_notifications WHERE job_id = ANY(?::uuid[])"
   ).bind(staleIds).run();
   await tx.prepare(
     "DELETE FROM history_analysis_job_messages WHERE job_id = ANY(?::uuid[])"
@@ -48,6 +56,8 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
       "SELECT DISTINCT chat_id FROM history_analysis_jobs " +
       "WHERE status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
       "AND updated_at < NOW() - INTERVAL '1 day' " +
+      "AND NOT EXISTS (SELECT 1 FROM history_analysis_job_notifications n " +
+      "WHERE n.job_id = history_analysis_jobs.id AND n.status <> 'sent') " +
       "ORDER BY chat_id ASC LIMIT ?"
     ).bind(safeChatLimit).all();
 
@@ -69,7 +79,9 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
       "SELECT EXISTS (" +
       "SELECT 1 FROM history_analysis_jobs " +
       "WHERE status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
-      "AND updated_at < NOW() - INTERVAL '1 day'" +
+      "AND updated_at < NOW() - INTERVAL '1 day' " +
+      "AND NOT EXISTS (SELECT 1 FROM history_analysis_job_notifications n " +
+      "WHERE n.job_id = history_analysis_jobs.id AND n.status <> 'sent')" +
       ") AS pending"
     ).first();
 
