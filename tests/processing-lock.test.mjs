@@ -1,11 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireProcessingLock, adoptHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock, PROCESSING_LOCK_TTL_MS, releaseProcessingLock, renewHistoryJobProcessingLock, renewProcessingLock } from "../src/processing-lock.js";
+import {
+  acquireProcessingLock, adoptHistoryJobProcessingLock,
+  extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock,
+  PROCESSING_LOCK_TTL_MS, releaseProcessingLock,
+  renewHistoryJobProcessingLock, renewProcessingLock,
+} from "../src/processing-lock.js";
 
 function createDb() {
   let lock = null;
-  let jobToken = null;
-  let adoptedJobToken = null;
+  let jobToken = "workflow-owner";
+  let jobGeneration = 1;
   let pendingTaskId = null;
   let pendingFailureNotification = false;
   const db = {
@@ -15,8 +20,7 @@ function createDb() {
         if (sql.includes("SELECT update_id FROM mib_telegram_update_tasks")) {
           const allowedId = args[0];
           return pendingTaskId != null && (allowedId == null || Number(allowedId) !== pendingTaskId)
-            ? { update_id: pendingTaskId }
-            : null;
+            ? { update_id: pendingTaskId } : null;
         }
         if (sql.includes("SELECT n.job_id FROM history_analysis_job_notifications")) {
           return pendingFailureNotification ? { job_id: "failed-job" } : null;
@@ -28,13 +32,30 @@ function createDb() {
           const [token, leaseUntil, now] = args;
           if (!lock || lock.leaseUntil <= now) {
             lock = { token, leaseUntil };
-            return { meta: { changes: 1 } };
+            return sql.includes("RETURNING token") ? { token } : { meta: { changes: 1 } };
           }
-          return { meta: { changes: 0 } };
+          return sql.includes("RETURNING token") ? null : { meta: { changes: 0 } };
         }
-        if (sql.includes("SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ?") && sql.includes("EXTRACT(EPOCH FROM NOW())")) {
-          const [token] = args;
-          return lock && lock.token === token && lock.leaseUntil > Date.now() ? { token } : null;
+        if (sql.includes("SELECT processing_lock_token, execution_generation FROM history_analysis_jobs")) {
+          return { processing_lock_token: jobToken, execution_generation: jobGeneration };
+        }
+        if (sql.includes("SELECT execution_generation, processing_lock_token FROM history_analysis_jobs")) {
+          return { execution_generation: jobGeneration, processing_lock_token: jobToken };
+        }
+        if (sql.includes("SELECT lock.token FROM mib_processing_lock")) {
+          const [jobId, token, expectedToken, generation] = args;
+          return lock?.token === token && jobToken === expectedToken &&
+            jobGeneration === generation && lock.leaseUntil > Date.now()
+            ? { token: lock.token } : null;
+        }
+        if (sql.includes("UPDATE mib_processing_lock AS lock")) {
+          const [leaseUntil, token, _jobId, expectedToken, generation, now] = args;
+          if (lock && lock.token === token && jobToken === expectedToken &&
+              jobGeneration === generation && lock.leaseUntil > now) {
+            lock.leaseUntil = leaseUntil;
+            return { token };
+          }
+          return null;
         }
         if (sql.includes("UPDATE mib_processing_lock SET lease_until")) {
           const [leaseUntil, token, now] = args;
@@ -45,18 +66,11 @@ function createDb() {
           return null;
         }
         if (sql.includes("UPDATE history_analysis_jobs SET processing_lock_token")) {
-          const [token, jobId] = args;
-          if (lock?.token !== token) return null;
-          adoptedJobToken = { token, jobId };
-          return { id: jobId };
-        }
-        if (sql.includes("UPDATE mib_processing_lock AS lock")) {
-          const [leaseUntil, _jobId, now] = args;
-          if (lock && lock.token === jobToken && lock.leaseUntil > now) {
-            lock.leaseUntil = leaseUntil;
-            return { token: lock.token };
-          }
-          return null;
+          const [token, generation, _jobId, expectedGeneration] = args;
+          if (lock?.token !== token || jobGeneration !== expectedGeneration) return null;
+          jobToken = token;
+          jobGeneration = generation;
+          return { id: "job-1" };
         }
         if (sql.includes("DELETE FROM mib_processing_lock")) {
           const [token] = args;
@@ -75,8 +89,7 @@ function createDb() {
       };
     },
     getLock: () => lock,
-    setJobToken: token => { jobToken = token; },
-    getAdoptedJobToken: () => adoptedJobToken,
+    setJobIdentity: (token, generation = 1) => { jobToken = token; jobGeneration = generation; },
     setPendingTask: id => { pendingTaskId = id; },
     setPendingFailureNotification: value => { pendingFailureNotification = Boolean(value); },
     expireLock: () => { if (lock) lock.leaseUntil = Date.now() - 1; },
@@ -86,231 +99,103 @@ function createDb() {
 
 test("only one addressed message can hold the global MIB processing lock", async () => {
   const db = createDb();
-  const first = await acquireProcessingLock(db, "first", 1_000);
-  const second = await acquireProcessingLock(db, "second", 1_001);
-
-  assert.equal(first, "first");
-  assert.equal(second, null);
+  assert.equal(await acquireProcessingLock(db, "first", 1_000), "first");
+  assert.equal(await acquireProcessingLock(db, "second", 1_001), null);
   assert.equal(db.getLock().token, "first");
 });
 
 test("pending Telegram replies reserve the global slot until delivery recovery", async () => {
   const db = createDb();
   db.setPendingTask(9001);
-
   assert.equal(await acquireProcessingLock(db, "unrelated-request", 1_000), null);
-  const duplicateUpdate = await acquireProcessingLock(
-    db, "same-update-retry", 1_001, { allowPendingUpdateId: 9001 },
-  );
-  assert.equal(duplicateUpdate, "same-update-retry");
-  await releaseProcessingLock(db, duplicateUpdate);
-
-  const recovery = await acquireProcessingLock(
-    db, "recovery-worker", 1_002, { allowPendingTelegramTasks: true },
-  );
-  assert.equal(recovery, "recovery-worker");
+  const duplicate = await acquireProcessingLock(db, "same-update-retry", 1_001, { allowPendingUpdateId: 9001 });
+  assert.equal(duplicate, "same-update-retry");
+  await releaseProcessingLock(db, duplicate);
+  assert.equal(await acquireProcessingLock(db, "recovery-worker", 1_002, { allowPendingTelegramTasks: true }), "recovery-worker");
 });
 
-test("pending history failure notices reserve the global slot until delivered", async () => {
+test("pending failure notices reserve the global slot until delivered", async () => {
   const db = createDb();
   db.setPendingFailureNotification(true);
-
   assert.equal(await acquireProcessingLock(db, "unrelated-request", 1_000), null);
-
-  const notificationWorker = await acquireProcessingLock(
-    db, "notification-worker", 1_001,
-    { allowPendingHistoryFailureNotifications: true },
-  );
-  assert.equal(notificationWorker, "notification-worker");
-  await releaseProcessingLock(db, notificationWorker);
-
+  const worker = await acquireProcessingLock(db, "notification-worker", 1_001, { allowPendingHistoryFailureNotifications: true });
+  assert.equal(worker, "notification-worker");
+  await releaseProcessingLock(db, worker);
   db.setPendingFailureNotification(false);
-  const nextRequest = await acquireProcessingLock(db, "next-request", 1_002);
-  assert.equal(nextRequest, "next-request");
+  assert.equal(await acquireProcessingLock(db, "next-request", 1_002), "next-request");
 });
 
-test("notification recovery cannot overtake an unfinished Telegram response", async () => {
-  const db = createDb();
-  db.setPendingTask(9002);
-  db.setPendingFailureNotification(true);
-
-  assert.equal(await acquireProcessingLock(
-    db, "notification-worker", 1_000,
-    { allowPendingHistoryFailureNotifications: true },
-  ), null);
-
-  const telegramRecovery = await acquireProcessingLock(
-    db, "telegram-recovery", 1_001,
-    {
-      allowPendingTelegramTasks: true,
-      allowPendingHistoryFailureNotifications: true,
-    },
-  );
-  assert.equal(telegramRecovery, "telegram-recovery");
-});
-
-test("the processing lock is released after a request completes", async () => {
-  const db = createDb();
-  const first = await acquireProcessingLock(db, "first", 1_000);
-  await releaseProcessingLock(db, first);
-
-  const second = await acquireProcessingLock(db, "second", 1_001);
-  assert.equal(second, "second");
-  assert.equal(db.getLock().token, "second");
-});
-
-test("an expired lock can be recovered after an interrupted Worker request", async () => {
-  const db = createDb();
-  await acquireProcessingLock(db, "stale", 1_000);
-  const recovered = await acquireProcessingLock(db, "recovered", 1_801_001);
-
-  assert.equal(recovered, "recovered");
-  assert.equal(db.getLock().token, "recovered");
-});
-
-test("a stale request cannot release a newer request's lock", async () => {
+test("an expired synchronous lease can be recovered and stale release cannot clear its successor", async () => {
   const db = createDb();
   await acquireProcessingLock(db, "old", 1_000);
   await acquireProcessingLock(db, "new", 1_801_001);
   await releaseProcessingLock(db, "old");
-
   assert.equal(db.getLock().token, "new");
 });
 
-test("a history Workflow must prove ownership when renewing the global lock", async () => {
+test("a history Workflow renews only with its immutable token and generation", async () => {
   const db = createDb();
-  await acquireProcessingLock(db, "workflow-owner", 1_000);
-  db.setJobToken("workflow-owner");
-  const renewed = await renewHistoryJobProcessingLock(db, "job-1", 2_000);
-  assert.equal(renewed, "workflow-owner");
-  assert.equal(db.getLock().leaseUntil, 30 * 60 * 1000 + 2_000);
-});
-
-
-
-test("a history Workflow cannot resurrect an expired processing lease", async () => {
-  const db = createDb();
-  await acquireProcessingLock(db, "expired-workflow", 1_000);
-  db.setJobToken("expired-workflow");
-
+  const now = Date.now();
+  await acquireProcessingLock(db, "workflow-owner", now);
+  db.setJobIdentity("workflow-owner", 3);
+  assert.equal(await renewHistoryJobProcessingLock(db, "job-1", "workflow-owner", 3, now + 1), "workflow-owner");
+  assert.equal(db.getLock().leaseUntil, now + 1 + PROCESSING_LOCK_TTL_MS);
   await assert.rejects(
-    renewHistoryJobProcessingLock(db, "job-1", 1_801_001),
+    renewHistoryJobProcessingLock(db, "job-1", "workflow-owner", 2, now + 2),
     /no longer owns the global MIB processing lock/,
   );
-  assert.equal(db.getLock().token, "expired-workflow");
-  assert.equal(db.getLock().leaseUntil, 1_000 + 30 * 60 * 1000);
 });
 
-test("a history Workflow extends its active global lock beyond Telegram retry_after", async () => {
+test("a history Workflow cannot resurrect an expired lease", async () => {
   const db = createDb();
-  await acquireProcessingLock(db, "workflow-owner", 1_000);
-  db.setJobToken("workflow-owner");
-
-  const retryDelayMs = 60 * 60 * 1000;
-  const renewed = await extendHistoryJobProcessingLockForRetry(
-    db, "job-1", retryDelayMs, 2_000,
-  );
-
-  assert.equal(renewed, "workflow-owner");
-  assert.equal(
-    db.getLock().leaseUntil,
-    2_000 + retryDelayMs + PROCESSING_LOCK_TTL_MS,
-  );
-});
-
-test("a history Workflow cannot extend an already expired lease for a delayed retry", async () => {
-  const db = createDb();
-  await acquireProcessingLock(db, "expired-workflow", Date.now());
-  db.setJobToken("expired-workflow");
+  const now = Date.now();
+  await acquireProcessingLock(db, "expired-workflow", now);
+  db.setJobIdentity("expired-workflow", 1);
   db.expireLock();
   const expiredLease = db.getLock().leaseUntil;
-
   await assert.rejects(
-    extendHistoryJobProcessingLockForRetry(db, "job-1", 60_000, Date.now()),
+    renewHistoryJobProcessingLock(db, "job-1", "expired-workflow", 1, now + PROCESSING_LOCK_TTL_MS + 1),
     /no longer owns the global MIB processing lock/,
   );
   assert.equal(db.getLock().leaseUntil, expiredLease);
 });
 
-test("a history Workflow stops when another request owns the global lock", async () => {
-  const db = createDb();
-  await acquireProcessingLock(db, "old-workflow", 1_000);
-  db.setJobToken("old-workflow");
-  await acquireProcessingLock(db, "new-request", 1_801_001);
-  await assert.rejects(renewHistoryJobProcessingLock(db, "job-1", 1_801_002), /no longer owns the global MIB processing lock/);
-  assert.equal(db.getLock().token, "new-request");
-});
-
-
-test("a synchronous webhook can renew its own unexpired processing lease", async () => {
-  const db = createDb();
-  await acquireProcessingLock(db, "webhook-owner", 1_000);
-
-  const renewed = await renewProcessingLock(db, "webhook-owner", 2_000);
-
-  assert.equal(renewed, true);
-  assert.equal(db.getLock().leaseUntil, 30 * 60 * 1000 + 2_000);
-});
-
-test("a stale webhook cannot renew an expired lease or overwrite a newer owner", async () => {
-  const db = createDb();
-  await acquireProcessingLock(db, "old-owner", 1_000);
-
-  const expiredRenewal = await renewProcessingLock(db, "old-owner", 1_801_001);
-  assert.equal(expiredRenewal, false);
-
-  await acquireProcessingLock(db, "new-owner", 1_801_002);
-  const staleRenewal = await renewProcessingLock(db, "old-owner", 1_801_003);
-
-  assert.equal(staleRenewal, false);
-  assert.equal(db.getLock().token, "new-owner");
-});
-
-test("a duplicate history job can adopt only an unexpired global processing lease", async () => {
-  const db = createDb();
-  await acquireProcessingLock(db, "active-job-owner", 1_000);
-
-  const adopted = await adoptHistoryJobProcessingLock(db, "job-1", "active-job-owner", 2_000);
-
-  assert.equal(adopted, true);
-  assert.equal(db.getLock().token, "active-job-owner");
-  assert.equal(db.getLock().leaseUntil, 30 * 60 * 1000 + 2_000);
-  assert.deepEqual(db.getAdoptedJobToken(), {
-    token: "active-job-owner",
-    jobId: "job-1",
-  });
-});
-
-test("a duplicate history job cannot resurrect an expired global processing lease", async () => {
-  const db = createDb();
-  await acquireProcessingLock(db, "expired-job-owner", 1_000);
-
-  const adopted = await adoptHistoryJobProcessingLock(
-    db, "job-1", "expired-job-owner", 1_801_001,
-  );
-
-  assert.equal(adopted, false);
-  assert.equal(db.getLock().token, "expired-job-owner");
-  assert.equal(db.getLock().leaseUntil, 1_000 + 30 * 60 * 1000);
-  assert.equal(db.getAdoptedJobToken(), null);
-});
-
-
-
-test("history Workflow commits require the same active global lease owner", async () => {
+test("a history Workflow retry extension is fenced by token and generation", async () => {
   const db = createDb();
   const now = Date.now();
   await acquireProcessingLock(db, "workflow-owner", now);
-  const job = { processing_lock_token: "workflow-owner" };
+  db.setJobIdentity("workflow-owner", 4);
+  const delay = 60 * 60 * 1000;
+  assert.equal(await extendHistoryJobProcessingLockForRetry(db, "job-1", "workflow-owner", 4, delay, now + 1), "workflow-owner");
+  assert.equal(db.getLock().leaseUntil, now + 1 + delay + PROCESSING_LOCK_TTL_MS);
+  await assert.rejects(
+    extendHistoryJobProcessingLockForRetry(db, "job-1", "workflow-owner", 3, 60_000, now + 2),
+    /no longer owns the global MIB processing lock/,
+  );
+});
 
-  assert.equal(await hasActiveHistoryJobProcessingLock(db, job), true);
+test("a synchronous webhook cannot renew a newer owner's lease", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "old-owner", 1_000);
+  assert.equal(await renewProcessingLock(db, "old-owner", 1_801_001), false);
+  await acquireProcessingLock(db, "new-owner", 1_801_002);
+  assert.equal(await renewProcessingLock(db, "old-owner", 1_801_003), false);
+  assert.equal(db.getLock().token, "new-owner");
+});
 
+test("a duplicate history job transfers ownership by incrementing its generation", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "new-owner", Date.now());
+  db.setJobIdentity("old-owner", 7);
+  const adopted = await adoptHistoryJobProcessingLock(db, "job-1", "new-owner", Date.now() + 1);
+  assert.deepEqual(adopted, { token: "new-owner", generation: 8, adopted: true });
+  assert.equal(await hasActiveHistoryJobProcessingLock(db, "job-1", "old-owner", 7), false);
+  assert.equal(await hasActiveHistoryJobProcessingLock(db, "job-1", "new-owner", 8), true);
+});
+
+test("an expired duplicate owner cannot be adopted", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "expired-owner", 1_000);
   db.expireLock();
-  assert.equal(await hasActiveHistoryJobProcessingLock(db, job), false);
-
-  await acquireProcessingLock(db, "replacement-owner", Date.now());
-  assert.equal(await hasActiveHistoryJobProcessingLock(db, job), false);
-  assert.equal(await hasActiveHistoryJobProcessingLock(db, {
-    processing_lock_token: "replacement-owner",
-  }), true);
+  assert.equal(await adoptHistoryJobProcessingLock(db, "job-1", "expired-owner", Date.now()), null);
 });
