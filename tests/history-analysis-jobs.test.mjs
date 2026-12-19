@@ -777,6 +777,35 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     assert.ok(new Date(queued.next_attempt_at).getTime() > Date.now());
     assert.match(queued.last_error, /temporarily unavailable/);
 
+    // A Telegram 429 may specify a wait longer than the notification queue's
+    // exponential backoff. Never schedule an attempt before that deadline.
+    await db.prepare(
+      "UPDATE history_analysis_job_notifications SET next_attempt_at = NOW() WHERE job_id = ?"
+    ).bind(jobId).run();
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 429,
+      text: async () => JSON.stringify({
+        ok: false,
+        error_code: 429,
+        description: "Too Many Requests",
+        parameters: { retry_after: 3600 },
+      }),
+    });
+    const rateLimited = await processPendingHistoryJobFailureNotifications(
+      db,
+      { TELEGRAM_BOT_TOKEN: "test-token" },
+      { jobId, limit: 1 },
+    );
+    assert.deepEqual(rateLimited, { claimed: 1, sent: 0, failed: 1 });
+    const rateLimitedNotice = await db.prepare(
+      "SELECT status, attempts, next_attempt_at, last_error FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(rateLimitedNotice.status, "pending");
+    assert.equal(Number(rateLimitedNotice.attempts), 2);
+    assert.ok(new Date(rateLimitedNotice.next_attempt_at).getTime() > Date.now() + 3590_000);
+    assert.match(rateLimitedNotice.last_error, /Too Many Requests/);
+
     await db.prepare(
       "UPDATE history_analysis_job_notifications SET telegram_message_id = 9702 WHERE job_id = ?"
     ).bind(jobId).run();
@@ -801,7 +830,7 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
       "SELECT status, attempts FROM history_analysis_job_notifications WHERE job_id = ?"
     ).bind(jobId).first();
     assert.equal(completed.status, "sent");
-    assert.equal(Number(completed.attempts), 2);
+    assert.equal(Number(completed.attempts), 3);
   } finally {
     globalThis.fetch = originalFetch;
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
