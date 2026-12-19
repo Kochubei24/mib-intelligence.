@@ -364,8 +364,8 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
     await requireActiveHistoryProcessingLock(tx, jobId, executionToken, executionGeneration);
     const completed = await tx.prepare(
       "UPDATE history_analysis_jobs SET status = 'completed', result_text = ?, " +
-      "reduction_levels = ?, completed_at = NOW(), updated_at = NOW() " +
-      "WHERE id = ? AND status = 'running' AND processing_deadline_at > NOW() RETURNING id"
+      "reduction_levels = ?, completed_at = NOW(), delivery_deadline_at = COALESCE(delivery_deadline_at, NOW() + INTERVAL '30 seconds'), " +
+      "updated_at = NOW() WHERE id = ? AND status = 'running' AND processing_deadline_at > NOW() RETURNING id"
     ).bind(formatted, Number(finalLevel), jobId).first();
     if (!completed?.id) throw new FatalError("History analysis job could not be finalized");
   });

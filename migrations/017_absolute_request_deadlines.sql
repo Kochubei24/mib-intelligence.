@@ -31,7 +31,9 @@ UPDATE history_analysis_jobs
    SET processing_deadline_at = created_at + INTERVAL '5 minutes',
        delivery_deadline_at = CASE
          WHEN status = 'sending'
-           THEN COALESCE(send_claimed_at, updated_at) + INTERVAL '30 seconds'
+           THEN COALESCE(delivery_deadline_at, send_claimed_at, updated_at) + INTERVAL '30 seconds'
+         WHEN status = 'completed'
+           THEN COALESCE(completed_at, updated_at) + INTERVAL '30 seconds'
          ELSE NULL
        END;
 
@@ -41,4 +43,4 @@ CREATE INDEX idx_history_analysis_jobs_processing_deadline
 
 CREATE INDEX idx_history_analysis_jobs_delivery_deadline
   ON history_analysis_jobs (delivery_deadline_at)
-  WHERE status = 'sending';
+  WHERE status IN ('completed', 'sending');
