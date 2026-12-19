@@ -1,6 +1,6 @@
 import { start } from "workflow/api";
 import { HookConflictError } from "workflow/errors";
-import { claimHistoryJobProcessingLock } from "./processing-lock.js";
+import { claimHistoryJobProcessingLock, renewHistoryJobProcessingLock } from "./processing-lock.js";
 import {
   historyAnalysisWorkflowHookToken,
   recordHistoryAnalysisWorkflowRun,
@@ -19,6 +19,10 @@ export async function startHistoryAnalysisWorkflow(db, jobId, identity = null) {
   const executionToken = owner.token;
   const executionGeneration = Number(owner.generation);
   const token = historyAnalysisWorkflowHookToken(jobId, executionGeneration);
+  // The webhook's generic lock TTL is intentionally conservative. Once the
+  // durable /ask job exists, cap that initial lease at its absolute processing
+  // deadline before attempting to start the Workflow.
+  await renewHistoryJobProcessingLock(db, jobId, executionToken, executionGeneration);
   let lastError;
 
   for (let attempt = 0; attempt < 3; attempt++) {
