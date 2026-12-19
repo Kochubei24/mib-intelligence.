@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
-import { createHistoryAnalysisJob, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
+import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { claimHistoryJobProcessingLock } from "../src/processing-lock.js";
 
@@ -12,6 +12,37 @@ test("history workflow hook tokens are deterministic and scoped to a job", () =>
   assert.equal(historyAnalysisWorkflowHookToken(jobId), `mib-history-analysis:${jobId}`);
   assert.equal(historyAnalysisWorkflowHookToken(jobId), historyAnalysisWorkflowHookToken(jobId));
   assert.notEqual(historyAnalysisWorkflowHookToken(jobId), historyAnalysisWorkflowHookToken("another-job"));
+});
+
+test("an abandoned webhook can recognize that its full-history request already has a durable Workflow job", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000491;
+  const requestMessageId = 491;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Workflow handoff lookup test')"
+    ).bind(chatId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId,
+      question: "Analyze the full history",
+    });
+    jobId = created.id;
+
+    const found = await findHistoryAnalysisJobForRequest(db, chatId, requestMessageId);
+    assert.equal(found.id, jobId);
+    assert.equal(found.status, "queued");
+    assert.equal(await findHistoryAnalysisJobForRequest(db, chatId, requestMessageId + 1), null);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
 });
 
 
