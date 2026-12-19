@@ -233,7 +233,7 @@ export async function runChatModel(env, input, options = {}) {
 
   if (env?.ZAI_API_KEY) {
     try {
-      return await runZaiModel(env, normalizedInput, stage);
+      return await runZaiModel(env, normalizedInput, stage, options.timeoutMs ?? 20000);
     } catch (error) {
       zaiError = error;
       console.error("[MIB AI] Z.ai inference failed", JSON.stringify({
@@ -244,7 +244,7 @@ export async function runChatModel(env, input, options = {}) {
 
   if (env?.GEMINI_API_KEY) {
     try {
-      return await runGeminiModel(env, normalizedInput, stage);
+      return await runGeminiModel(env, normalizedInput, stage, options.timeoutMs ?? 20000);
     } catch (geminiError) {
       if (zaiError) geminiError.zaiError = safeErrorDetails(zaiError);
       console.error("[MIB AI] Gemini inference failed", JSON.stringify({

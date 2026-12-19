@@ -18,7 +18,7 @@ function normalizeParts(parts) {
 // The durable task stores command metadata, never raw command arguments or message text.
 export async function claimTelegramUpdateTask(db, {
   updateId, chatId, replyToMessageId = null, commandName = null,
-  persistHistory = false, token = crypto.randomUUID(),
+  persistHistory = false, processingDeadlineMs = TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS, token = crypto.randomUUID(),
 } = {}) {
   const id = validUpdateId(updateId);
   if (id == null || chatId == null) throw new TypeError("A valid update ID and chat ID are required");
@@ -28,7 +28,7 @@ export async function claimTelegramUpdateTask(db, {
     "(update_id, chat_id, reply_to_message_id, command_name, persist_history, status, lease_token, lease_until, processing_deadline_at) " +
     "VALUES (?, ?, ?, ?, ?, 'processing', ?, NOW() + (? * INTERVAL '1 millisecond'), NOW() + (? * INTERVAL '1 millisecond')) " +
     "ON CONFLICT(update_id) DO NOTHING RETURNING *"
-  ).bind(id, chatId, replyToMessageId, commandName, Boolean(persistHistory), token, TELEGRAM_UPDATE_TASK_LEASE_MS, TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS).first();
+  ).bind(id, chatId, replyToMessageId, commandName, Boolean(persistHistory), token, TELEGRAM_UPDATE_TASK_LEASE_MS, Math.max(1, Math.trunc(Number(processingDeadlineMs) || TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS))).first();
   if (inserted) return { claimed: true, token, task: inserted };
 
   const existing = await getTelegramUpdateTask(db, id);

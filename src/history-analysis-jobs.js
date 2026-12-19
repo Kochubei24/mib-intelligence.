@@ -138,6 +138,7 @@ export async function createHistoryAnalysisJob(db, {
   question,
   isCreator = false,
   processingLockToken = null,
+  telegramUpdateId = null,
 }) {
   const id = randomUUID();
 
@@ -148,8 +149,8 @@ export async function createHistoryAnalysisJob(db, {
 
     const inserted = await tx.prepare(
       "INSERT INTO history_analysis_jobs " +
-      "(id, chat_id, request_message_id, requester_user_id, question, is_creator, status, processing_lock_token) " +
-      "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?) " +
+      "(id, chat_id, request_message_id, requester_user_id, question, is_creator, status, processing_lock_token, telegram_update_id, processing_deadline_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, COALESCE((SELECT processing_deadline_at FROM mib_telegram_update_tasks WHERE update_id = ?), NOW() + INTERVAL '5 minutes')) " +
       "ON CONFLICT(chat_id, request_message_id) DO NOTHING " +
       "RETURNING id, status"
     ).bind(
@@ -160,6 +161,8 @@ export async function createHistoryAnalysisJob(db, {
       String(question || "").trim(),
       Boolean(isCreator),
       processingLockToken,
+      telegramUpdateId,
+      telegramUpdateId,
     ).first();
 
     if (!inserted) {

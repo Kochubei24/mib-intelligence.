@@ -128,6 +128,7 @@ export default {
         replyToMessageId: activeMessage?.message_id,
         commandName: activeCommand?.name || null,
         persistHistory: activeResponseOptions.persistHistory,
+        processingDeadlineMs: activeResponseOptions.processingDeadlineMs,
       });
       if (claimed.claimed) {
         telegramTaskToken = claimed.token;
@@ -191,6 +192,9 @@ export default {
         activeResponseOptions = {
           persistHistory: !isSlashCommand || command?.name === "search",
           updateId: update.update_id,
+          processingDeadlineMs: potentialAddressedQuestion && isFullHistoryRequest(potentialAddressedQuestion)
+            ? 5 * 60 * 1000
+            : 30 * 1000,
         };
 
         // A previous invocation may have sent a reply but failed to
@@ -1359,6 +1363,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       question,
       isCreator: options.isCreator,
       processingLockToken: options.processingLockToken,
+      telegramUpdateId: options.updateId,
     });
 
     let adoptedIdentity = null;
