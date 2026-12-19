@@ -59,7 +59,11 @@ test("Telegram recovery resumes only uncheckpointed response fragments under the
       };
     };
 
-    const heldLock = await acquireProcessingLock(db);
+    // A new request cannot take the slot while this reply is pending.
+    assert.equal(await acquireProcessingLock(db), null);
+    const heldLock = await acquireProcessingLock(
+      db, undefined, undefined, { allowPendingTelegramTasks: true },
+    );
     assert.ok(heldLock);
     const deferred = await recoverPendingTelegramDeliveries(
       db, { DB: db, TELEGRAM_BOT_TOKEN: "test-token" }, { limit: 10 },
