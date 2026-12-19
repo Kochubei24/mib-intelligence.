@@ -43,6 +43,7 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 - `src/history-analysis-jobs.js` — durable job state, source snapshots, and cleanup.
 - `src/telegram-update-receipts.js` — Telegram update deduplication and response-delivery receipts.
 - `src/telegram-update-tasks.js` — durable webhook execution tasks, prepared response fragments, delivery leases, and per-fragment checkpoints.
+- `src/telegram-update-recovery.js` — scheduled recovery of partially delivered webhook replies under the global processing lock.
 - `src/ai-runtime.js` — AI inference and provider diagnostics.
 - `src/identity.js` — creator identity verification.
 - `src/intelligence-core.js` — reasoning and evidence principles.
