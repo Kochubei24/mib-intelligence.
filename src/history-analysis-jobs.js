@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 
-export function historyAnalysisWorkflowHookToken(jobId) {
-  return `mib-history-analysis:${String(jobId)}`;
+export function historyAnalysisWorkflowHookToken(jobId, executionGeneration) {
+  if (!Number.isSafeInteger(Number(executionGeneration)) || Number(executionGeneration) < 1) {
+    throw new TypeError("A positive history execution generation is required");
+  }
+  return `mib-history-analysis:${String(jobId)}:${Number(executionGeneration)}`;
 }
 
 const HISTORY_JOB_NEEDS_PRUNING =
@@ -185,13 +188,15 @@ export async function createHistoryAnalysisJob(db, {
     return {
       id,
       status: "queued",
+      execution_generation: 1,
+      processing_lock_token: processingLockToken,
       message_count: Number(count?.message_count || 0),
       duplicate: false,
     };
   });
 }
 
-export async function scheduleHistoryAnalysisWorkflowStartRetry(db, jobId) {
+export async function scheduleHistoryAnalysisWorkflowStartRetry(db, jobId, executionToken, executionGeneration) {
   return db.prepare(
     "UPDATE history_analysis_jobs SET " +
     "workflow_start_attempts = workflow_start_attempts + 1, " +
@@ -203,17 +208,19 @@ export async function scheduleHistoryAnalysisWorkflowStartRetry(db, jobId) {
     "WHEN 3 THEN INTERVAL '2 hours' " +
     "WHEN 4 THEN INTERVAL '4 hours' " +
     "ELSE INTERVAL '6 hours' END " +
-    "WHERE id = ? AND status IN ('queued', 'running') AND workflow_run_id IS NULL " +
+    "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? " +
+    "AND status IN ('queued', 'running') AND workflow_run_id IS NULL " +
     "RETURNING workflow_start_attempts, workflow_start_next_attempt_at"
-  ).bind(jobId).first();
+  ).bind(jobId, executionToken, Number(executionGeneration)).first();
 }
-
-export async function recordHistoryAnalysisWorkflowRun(db, jobId, runId) {
-  await db.prepare(
-    "UPDATE history_analysis_jobs SET workflow_run_id = ?, updated_at = NOW() WHERE id = ?"
-  ).bind(String(runId || ""), jobId).run();
+export async function recordHistoryAnalysisWorkflowRun(db, jobId, runId, executionToken, executionGeneration) {
+  const recorded = await db.prepare(
+    "UPDATE history_analysis_jobs SET workflow_run_id = ?, updated_at = NOW() " +
+    "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? " +
+    "RETURNING id"
+  ).bind(String(runId || ""), jobId, executionToken, Number(executionGeneration)).first();
+  return Boolean(recorded?.id);
 }
-
 export async function failHistoryAnalysisStart(db, jobId) {
   await db.transaction(async tx => {
     await tx.prepare(
