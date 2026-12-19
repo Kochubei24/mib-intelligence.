@@ -15,7 +15,13 @@
   "schedules": {
     "history-artifact-cleanup": {
       "path": "/api/cron/cleanup-history-jobs",
-      "schedule": "*/15 * * * *",
+      "schedule": "0 */6 * * *",
+      "timezone": "Europe/Kyiv",
+      "requestMethod": "GET"
+    },
+    "history-workflow-recovery": {
+      "path": "/api/cron/recover-history-jobs",
+      "schedule": "*/30 * * * *",
       "timezone": "Europe/Kyiv",
       "requestMethod": "GET"
     }
