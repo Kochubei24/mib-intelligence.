@@ -1,9 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
-import { createHistoryAnalysisJob } from "../src/history-analysis-jobs.js";
+import { createHistoryAnalysisJob, historyAnalysisWorkflowHookToken } from "../src/history-analysis-jobs.js";
 
 const databaseUrl = process.env.DATABASE_URL;
+
+test("history workflow hook tokens are deterministic and scoped to a job", () => {
+  const jobId = "bcb190b3-bb3e-4e81-9749-9c2df7eca223";
+  assert.equal(historyAnalysisWorkflowHookToken(jobId), `mib-history-analysis:${jobId}`);
+  assert.equal(historyAnalysisWorkflowHookToken(jobId), historyAnalysisWorkflowHookToken(jobId));
+  assert.notEqual(historyAnalysisWorkflowHookToken(jobId), historyAnalysisWorkflowHookToken("another-job"));
+});
 
 test("durable history jobs snapshot source IDs and invalidate summaries when retained messages expire", {
   skip: !databaseUrl,
