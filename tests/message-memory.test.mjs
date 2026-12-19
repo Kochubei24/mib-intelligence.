@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { enforceMessageRetention, getRecentDialogueContext, storeBotMessage, storeIncomingMessage } from "../src/message-memory.js";
+import { createHistoryAnalysisJob } from "../src/history-analysis-jobs.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -227,6 +228,80 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
   }
 });
 
+
+
+test("editing a source message invalidates active history analysis snapshots", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000093;
+  const userId = 9000000000093;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Edited source test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'edited_source', 'Edited')"
+    ).bind(userId).run();
+    const original = {
+      chat: { id: chatId, type: "supergroup", title: "Edited source test" },
+      from: { id: userId, username: "edited_source", first_name: "Edited" },
+      message_id: 1001,
+      date: nowSeconds - 60,
+      text: "Original source text",
+    };
+    await storeIncomingMessage(db, original);
+    await storeIncomingMessage(db, {
+      ...original,
+      message_id: 1002,
+      date: nowSeconds,
+      text: "Analysis request",
+    });
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 1002,
+      requesterUserId: userId,
+      question: "Analyze the original message",
+    });
+    jobId = created.id;
+
+    const edited = await storeIncomingMessage(db, {
+      ...original,
+      text: "Corrected source text",
+      edit_date: nowSeconds + 1,
+    }, true);
+    assert.equal(edited.stored, true);
+    assert.equal(edited.edited, true);
+
+    const job = await db.prepare(
+      "SELECT status, error_code, question FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(job.status, "failed");
+    assert.equal(job.error_code, "source_history_changed");
+    assert.equal(job.question, "");
+
+    const artifacts = await db.prepare(
+      "SELECT " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = ?) AS sources, " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_notifications WHERE job_id = ?) AS notices, " +
+      "(SELECT status FROM history_analysis_job_notifications WHERE job_id = ?) AS notice_status, " +
+      "(SELECT text FROM messages WHERE chat_id = ? AND message_id = 1001) AS edited_text"
+    ).bind(jobId, jobId, jobId, chatId).first();
+    assert.equal(Number(artifacts.sources), 0);
+    assert.equal(Number(artifacts.notices), 1);
+    assert.equal(artifacts.notice_status, "pending");
+    assert.equal(artifacts.edited_text, "Corrected source text");
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
 
 test("history report part and durable delivery checkpoint are stored atomically", {
   skip: !databaseUrl,
