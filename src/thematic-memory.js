@@ -280,6 +280,36 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
   return { indexed: rows.length, topics: topics.length, needsRebuild };
 }
 
+async function markChatMemoryPending(db, chatId) {
+  await db.prepare(
+    "INSERT INTO chat_memory_state (chat_id, needs_processing, updated_at) VALUES (?, TRUE, NOW()) " +
+    "ON CONFLICT(chat_id) DO UPDATE SET needs_processing = TRUE, updated_at = NOW()"
+  ).bind(chatId).run();
+}
+
+export async function processPendingChatMemories(env, options = {}) {
+  if (!env?.DB || (!env.GEMINI_API_KEY && !env.ZAI_API_KEY)) {
+    return { processed: 0, skipped: "not_configured" };
+  }
+  const limit = Math.max(1, Math.min(10, Number(options.limit) || 3));
+  const excludeChatId = options.excludeChatId == null ? null : String(options.excludeChatId);
+  const pending = await env.DB.prepare(
+    "SELECT chat_id FROM chat_memory_state " +
+    "WHERE needs_processing = TRUE AND (processing_until IS NULL OR processing_until < NOW()) " +
+    "AND (?::text IS NULL OR chat_id::text <> ?) " +
+    "ORDER BY updated_at ASC LIMIT ?"
+  ).bind(excludeChatId, excludeChatId, limit).all();
+
+  const outcomes = [];
+  for (const row of pending.results || []) {
+    outcomes.push({
+      chatId: row.chat_id,
+      result: await processChatMemory(env, row.chat_id),
+    });
+  }
+  return { processed: outcomes.length, outcomes };
+}
+
 export async function processChatMemory(env, chatId, options = {}) {
   const modelRunner = options.modelRunner || runChatModel;
   if (!env?.DB || (!env.GEMINI_API_KEY && !env.ZAI_API_KEY)) {
@@ -300,18 +330,22 @@ export async function processChatMemory(env, chatId, options = {}) {
       "SELECT MAX(message_id) AS max_message_id FROM messages WHERE chat_id = ?"
     ).bind(chatId).first();
     const claimed = await tx.prepare(
-      "INSERT INTO chat_memory_state (chat_id, processing_token, processing_until, updated_at) " +
-      "VALUES (?, ?, NOW() + INTERVAL '" + LEASE_MINUTES + " minutes', NOW()) " +
+      "INSERT INTO chat_memory_state (chat_id, processing_token, processing_until, needs_processing, updated_at) " +
+      "VALUES (?, ?, NOW() + INTERVAL '" + LEASE_MINUTES + " minutes', FALSE, NOW()) " +
       "ON CONFLICT(chat_id) DO UPDATE SET processing_token = excluded.processing_token, " +
-      "processing_until = excluded.processing_until, updated_at = NOW() " +
+      "processing_until = excluded.processing_until, needs_processing = FALSE, updated_at = NOW() " +
       "WHERE chat_memory_state.processing_until IS NULL OR chat_memory_state.processing_until < NOW() " +
       "RETURNING processing_token"
     ).bind(chatId, token).first();
     return claimed ? { token: claimed.processing_token, maxMessageId: latest?.max_message_id ?? null } : null;
   });
 
-  if (!claim) return { skipped: "busy" };
+  if (!claim) {
+    await markChatMemoryPending(env.DB, chatId);
+    return { skipped: "busy" };
+  }
   const maxMessageId = claim.maxMessageId;
+  let shouldRetry = false;
 
   try {
     let state = await env.DB.prepare(
@@ -323,7 +357,10 @@ export async function processChatMemory(env, chatId, options = {}) {
       state = await env.DB.prepare(
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
       ).bind(chatId).first();
-      if (state?.needs_rebuild) return { waiting_for_rebuild: true };
+      if (state?.needs_rebuild) {
+        shouldRetry = true;
+        return { waiting_for_rebuild: true };
+      }
     }
 
     let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId);
@@ -336,19 +373,25 @@ export async function processChatMemory(env, chatId, options = {}) {
         state = await env.DB.prepare(
           "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
         ).bind(chatId).first();
-        if (state?.needs_rebuild) return { waiting_for_rebuild: true };
+        if (state?.needs_rebuild) {
+          shouldRetry = true;
+          return { waiting_for_rebuild: true };
+        }
       }
       result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId);
     }
+    shouldRetry = Boolean(result.retry || result.waiting_for_rebuild || result.error);
     return result;
   } catch (error) {
+    shouldRetry = true;
     console.warn("[MIB] Thematic memory processing failed:", error);
     return { error: true };
   } finally {
     await env.DB.prepare(
-      "UPDATE chat_memory_state SET processing_token = NULL, processing_until = NULL, updated_at = NOW() " +
+      "UPDATE chat_memory_state SET processing_token = NULL, processing_until = NULL, " +
+      "needs_processing = needs_processing OR ?, updated_at = NOW() " +
       "WHERE chat_id = ? AND processing_token = ?"
-    ).bind(chatId, token).run().catch(error => {
+    ).bind(shouldRetry, chatId, token).run().catch(error => {
       console.warn("[MIB] Could not release thematic memory lease:", error);
     });
   }
