@@ -31,8 +31,8 @@ export async function claimTelegramUpdateTask(db, {
 
   const existing = await getTelegramUpdateTask(db, id);
   if (!existing) return { claimed: false, missing: true };
-  if (existing.status === "completed" || existing.status === "ignored") {
-    return { claimed: false, terminal: true, task: existing };
+  if (["completed", "ignored", "failed"].includes(existing.status)) {
+    return { claimed: false, terminal: true, failed: existing.status === "failed", task: existing };
   }
 
   if (["prepared", "delivering"].includes(existing.status)) {
@@ -50,14 +50,15 @@ export async function claimTelegramUpdateTask(db, {
     return { claimed: false, inProgress: true, task: existing };
   }
 
-  const reclaimed = await db.prepare(
-    "UPDATE mib_telegram_update_tasks SET status = 'processing', lease_token = ?, " +
-    "lease_until = NOW() + (? * INTERVAL '1 millisecond'), attempt_count = attempt_count + 1, " +
-    "last_error = NULL, updated_at = NOW() " +
-    "WHERE update_id = ? AND (status = 'failed' OR (status = 'processing' AND lease_until <= NOW())) RETURNING *"
-  ).bind(token, TELEGRAM_UPDATE_TASK_LEASE_MS, id).first();
-  return reclaimed
-    ? { claimed: true, token, task: reclaimed, recoveredExecution: true }
+  // A crash during command execution leaves side effects uncertain. Never rerun
+  // the command automatically: only prepared/delivering responses are replay-safe.
+  const abandoned = await db.prepare(
+    "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, " +
+    "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), updated_at = NOW() " +
+    "WHERE update_id = ? AND status = 'processing' AND lease_until <= NOW() RETURNING *"
+  ).bind(id).first();
+  return abandoned
+    ? { claimed: false, terminal: true, failed: true, task: abandoned }
     : { claimed: false, inProgress: true, task: existing };
 }
 
