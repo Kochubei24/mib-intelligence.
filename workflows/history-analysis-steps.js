@@ -11,7 +11,7 @@ import {
   summarizeHistoryChunk,
   synthesizeHistorySummaries,
 } from "../src/history-analysis.js";
-import { sendTelegramMessage, sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
+import { sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
 import { enforceMessageRetention } from "../src/message-memory.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 
