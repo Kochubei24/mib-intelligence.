@@ -5,7 +5,7 @@ import { claimTelegramUpdate } from "../src/telegram-update-receipts.js";
 import {
   claimTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask, getTelegramUpdateTask,
-  listRecoverableTelegramUpdateTasks,
+  listRecoverableTelegramUpdateTasks, pruneTelegramUpdateTasks,
 } from "../src/telegram-update-tasks.js";
 
 test("Telegram update task resumes prepared response at the first uncheckpointed fragment", {
@@ -83,6 +83,13 @@ test("Telegram update task resumes prepared response at the first uncheckpointed
     assert.equal(duplicateAbandoned.terminal, true);
     assert.equal(duplicateAbandoned.failed, true);
     assert.equal(duplicateAbandoned.claimed, false);
+
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET updated_at = NOW() - INTERVAL '8 days' WHERE update_id IN (?, ?)"
+    ).bind(updateId, uncertainUpdateId).run();
+    assert.equal(await pruneTelegramUpdateTasks(db, { limit: 10 }), 2);
+    assert.equal(await getTelegramUpdateTask(db, updateId), null);
+    assert.equal(await getTelegramUpdateTask(db, uncertainUpdateId), null);
   } finally {
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(updateId, updateId + 1).run();
     await db.close();
