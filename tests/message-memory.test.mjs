@@ -121,6 +121,95 @@ test("unified memory stores only conversational text and captions, with idempote
   }
 });
 
+
+test("editing or deleting a reply parent invalidates topics linked through replies", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000521;
+  const userId = 9000000000521;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+
+    const chat = { id: chatId, type: "supergroup", title: "Reply dependency test" };
+    const from = { id: userId, username: "reply_dependency", first_name: "Reply" };
+    await storeIncomingMessage(db, {
+      chat, from, message_id: 1001, date: nowSeconds - 60, text: "Original parent",
+    });
+    await storeIncomingMessage(db, {
+      chat, from, message_id: 1002, date: nowSeconds - 30, text: "Reply source",
+      reply_to_message: { message_id: 1001 },
+    });
+    const editedTopic = await db.prepare(
+      "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status) " +
+      "VALUES (?, 'edited_parent_context', 'Edited parent', 'Summary with parent context', 'active') RETURNING id"
+    ).bind(chatId).first();
+    await db.prepare(
+      "INSERT INTO memory_topic_messages (chat_id, topic_id, message_id, relevance) VALUES (?, ?, 1002, 1)"
+    ).bind(chatId, editedTopic.id).run();
+    await db.prepare(
+      "INSERT INTO chat_memory_state (chat_id, needs_processing, needs_rebuild) VALUES (?, FALSE, FALSE) " +
+      "ON CONFLICT(chat_id) DO UPDATE SET needs_processing = FALSE, needs_rebuild = FALSE"
+    ).bind(chatId).run();
+
+    const edited = await storeIncomingMessage(db, {
+      chat, from, message_id: 1001, date: nowSeconds - 60, edit_date: nowSeconds,
+      text: "Corrected parent context",
+    }, true);
+    assert.equal(edited.edited, true);
+    let topicState = await db.prepare(
+      "SELECT status FROM memory_topics WHERE id = ?"
+    ).bind(editedTopic.id).first();
+    assert.equal(topicState.status, "stale");
+
+    await db.prepare(
+      "UPDATE memory_topics SET status = 'active' WHERE id = ?"
+    ).bind(editedTopic.id).run();
+    await db.prepare(
+      "UPDATE chat_memory_state SET needs_processing = FALSE, needs_rebuild = FALSE WHERE chat_id = ?"
+    ).bind(chatId).run();
+
+    await storeIncomingMessage(db, {
+      chat, from, message_id: 1003, date: nowSeconds + 1, text: "Parent to delete",
+    });
+    await storeIncomingMessage(db, {
+      chat, from, message_id: 1004, date: nowSeconds + 2, text: "Reply to deleted parent",
+      reply_to_message: { message_id: 1003 },
+    });
+    const deletedTopic = await db.prepare(
+      "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status) " +
+      "VALUES (?, 'deleted_parent_context', 'Deleted parent', 'Summary with deleted parent context', 'active') RETURNING id"
+    ).bind(chatId).first();
+    await db.prepare(
+      "INSERT INTO memory_topic_messages (chat_id, topic_id, message_id, relevance) VALUES (?, ?, 1004, 1)"
+    ).bind(chatId, deletedTopic.id).run();
+    await db.prepare(
+      "UPDATE chat_memory_state SET needs_processing = FALSE, needs_rebuild = FALSE WHERE chat_id = ?"
+    ).bind(chatId).run();
+
+    const removed = await storeIncomingMessage(db, {
+      chat, from, message_id: 1003, date: nowSeconds + 1,
+    }, true);
+    assert.equal(removed.removed, true);
+    topicState = await db.prepare(
+      "SELECT status FROM memory_topics WHERE id = ?"
+    ).bind(deletedTopic.id).first();
+    assert.equal(topicState.status, "stale");
+    const memoryState = await db.prepare(
+      "SELECT needs_processing, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(memoryState.needs_processing, true);
+    assert.equal(memoryState.needs_rebuild, true);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
 test("daily participant statistics survive message-history deletion and exclude MIB replies", {
   skip: !databaseUrl,
 }, async () => {
@@ -188,6 +277,17 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "FROM generate_series(1, 26999) AS n",
       [chatId, 26999],
     );
+    await db.prepare(
+      "UPDATE messages SET reply_to_message_id = 1 WHERE chat_id = ? AND message_id = 26999"
+    ).bind(chatId).run();
+    const replyTopic = await db.prepare(
+      "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status) " +
+      "VALUES (?, 'retention_reply_context', 'Reply context', 'Parent context', 'active') RETURNING id"
+    ).bind(chatId).first();
+    await db.prepare(
+      "INSERT INTO memory_topic_messages (chat_id, topic_id, message_id, relevance) VALUES (?, ?, 26999, 1)"
+    ).bind(chatId, replyTopic.id).run();
+
     const deliveredJobId = "00000000-0000-4000-8000-000000000001";
     const activeJobId = "00000000-0000-4000-8000-000000000002";
     await db.prepare(
@@ -222,6 +322,14 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
     assert.equal(byId.get(deliveredJobId).status, "sending");
     assert.equal(byId.get(activeJobId).status, "failed");
     assert.equal(byId.get(activeJobId).error_code, "source_history_changed");
+    const replyTopicState = await db.prepare(
+      "SELECT status FROM memory_topics WHERE id = ?"
+    ).bind(replyTopic.id).first();
+    assert.equal(replyTopicState.status, "stale");
+    const memoryState = await db.prepare(
+      "SELECT needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(memoryState.needs_rebuild, true);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
