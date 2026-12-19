@@ -61,6 +61,16 @@ try {
     if (unauthorized.status !== 401) {
       throw new Error("Scheduled " + name + " route did not reject unauthenticated requests");
     }
+    const invalidAuthorization = await fetch(url, {
+      headers: { authorization: "Bearer invalid-smoke-secret" },
+    });
+    if (invalidAuthorization.status !== 401) {
+      throw new Error("Scheduled " + name + " route did not reject an invalid bearer token");
+    }
+    const wrongMethod = await fetch(url, { method: "POST" });
+    if (wrongMethod.status !== 405) {
+      throw new Error("Scheduled " + name + " route accepted a non-GET request");
+    }
   }
 
   const authorization = { authorization: "Bearer mib-smoke-cron-secret" };
