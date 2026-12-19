@@ -31,9 +31,11 @@ async function releaseHistoryJobProcessingLock(db, jobId, executionToken, execut
       "AND execution_generation = ? FOR UPDATE"
     ).bind(jobId, executionToken, Number(executionGeneration)).first();
     if (!job) return;
-    await tx.prepare(
-      "DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?"
-    ).bind(executionToken).run();
+    const currentLock = await tx.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ?"
+    ).bind(executionToken).first();
+    if (currentLock?.token !== executionToken) return;
+    await tx.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(executionToken).run();
     await tx.prepare(
       "UPDATE history_analysis_jobs SET processing_lock_token = NULL WHERE id = ? " +
       "AND processing_lock_token = ? AND execution_generation = ?"
