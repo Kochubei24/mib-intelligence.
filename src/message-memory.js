@@ -110,7 +110,10 @@ async function enforceRetention(tx, chatId, { force = false } = {}) {
     " ORDER BY stored.message_date ASC, stored.message_id ASC LIMIT ? " +
     "), affected_topics AS (" +
     " SELECT DISTINCT source.topic_id FROM memory_topic_messages AS source " +
-    " JOIN oldest ON oldest.chat_id = source.chat_id AND oldest.message_id = source.message_id " +
+    " JOIN oldest ON oldest.chat_id = source.chat_id AND (" +
+    " oldest.message_id = source.message_id OR EXISTS (" +
+    " SELECT 1 FROM messages AS reply_source WHERE reply_source.chat_id = source.chat_id " +
+    " AND reply_source.message_id = source.message_id AND reply_source.reply_to_message_id = oldest.message_id)) " +
     "), stale_topics AS (" +
     " UPDATE memory_topics SET status = 'stale', updated_at = NOW() " +
     " WHERE chat_id = ? AND id IN (SELECT topic_id FROM affected_topics) RETURNING id " +
@@ -139,8 +142,11 @@ async function markEditedSourcesStale(tx, chatId, messageId) {
     "UPDATE memory_topics AS topic SET status = 'stale', updated_at = NOW() " +
     "WHERE topic.chat_id = ? AND EXISTS (" +
     "SELECT 1 FROM memory_topic_messages AS source " +
-    "WHERE source.chat_id = topic.chat_id AND source.topic_id = topic.id AND source.message_id = ?)"
-  ).bind(chatId, messageId).run();
+    "WHERE source.chat_id = topic.chat_id AND source.topic_id = topic.id AND (" +
+    "source.message_id = ? OR EXISTS (" +
+    "SELECT 1 FROM messages AS reply_source WHERE reply_source.chat_id = source.chat_id " +
+    "AND reply_source.message_id = source.message_id AND reply_source.reply_to_message_id = ?)))"
+  ).bind(chatId, messageId, messageId).run();
   if (changed.meta?.changes) {
     await markChatMemoryPending(tx, chatId, { needsRebuild: true });
   }
