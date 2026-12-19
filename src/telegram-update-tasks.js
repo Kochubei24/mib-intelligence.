@@ -167,7 +167,7 @@ export async function completeTelegramUpdateTask(db, updateId, token) {
   const id = validUpdateId(updateId);
   if (id == null || !token) return false;
   const result = await db.prepare(
-    "UPDATE mib_telegram_update_tasks SET status = 'completed', response_parts = NULL, next_attempt_at = NULL, " +
+    "UPDATE mib_telegram_update_tasks SET status = 'completed', response_parts = NULL, next_attempt_at = NULL, processing_lock_token = NULL, " +
     "lease_token = NULL, lease_until = NULL, completed_at = NOW(), updated_at = NOW() " +
     "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() " +
     "AND delivery_deadline_at > NOW() AND next_part_index = jsonb_array_length(response_parts) RETURNING update_id"

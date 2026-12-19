@@ -272,9 +272,15 @@ test("processing deadline creates a bounded error response instead of abandoning
   try {
     await initializePostgresDatabase(db);
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    const processingLockToken = "processing-lock-for-timeout";
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(processingLockToken, Date.now() + 60_000).run();
     assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
     assert.equal((await claimTelegramUpdateTask(db, {
-      updateId, chatId: 12345, token: "expired-processing-owner",
+      updateId, chatId: 12345, processingLockToken, token: "expired-processing-owner",
     })).claimed, true);
     await db.prepare(
       "UPDATE mib_telegram_update_tasks SET processing_deadline_at = NOW() - INTERVAL '1 second', " +
@@ -286,6 +292,10 @@ test("processing deadline creates a bounded error response instead of abandoning
     assert.equal(prepared.status, "prepared");
     assert.equal(prepared.last_error, "Processing deadline expired");
     assert.equal(prepared.lease_token, "expired-processing-owner");
+    assert.equal(prepared.processing_lock_token, null);
+    assert.equal(await db.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ?"
+    ).bind(processingLockToken).first(), null);
     assert.equal(prepared.next_part_index, 0);
     assert.deepEqual(prepared.response_parts, [
       "Извините, не удалось завершить обработку запроса в отведённое время. Попробуйте отправить его ещё раз. 🖤",
@@ -304,6 +314,7 @@ test("processing deadline creates a bounded error response instead of abandoning
     ), true);
     assert.equal(await completeTelegramUpdateTask(db, updateId, "timeout-response-delivery"), true);
   } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'processing-lock-for-timeout'").run();
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     await db.close();
   }
