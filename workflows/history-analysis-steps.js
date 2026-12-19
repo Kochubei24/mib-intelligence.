@@ -426,6 +426,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex) {
       duplicate: false,
       chatId: job.chat_id,
       requestMessageId: job.request_message_id,
+      processingLockToken: job.processing_lock_token,
       partCount: parts.length,
       part: parts[partIndex],
     };
@@ -440,7 +441,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex) {
     partIndex === 0 ? claim.requestMessageId : null,
     {
       skipHistoryJobInvalidationForJobId: jobId,
-      historyDelivery: { jobId, partIndex, partCount: claim.partCount },
+      historyDelivery: { jobId, partIndex, partCount: claim.partCount, processingLockToken: claim.processingLockToken },
       persistHistory: false,
       deferRetention: true,
     },
