@@ -4,6 +4,11 @@ export default defineConfig({
   preset: "vercel",
   modules: ["workflow/nitro"],
   routes: {
+    "/webhook": {
+      handler: "./server/webhook.js",
+      method: "POST",
+      format: "web",
+    },
     "/api/webhook": {
       handler: "./api/webhook.js",
       format: "node",
