@@ -256,6 +256,7 @@ test("memory workers defer database commits when a MIB request acquires the glob
       { modelRunner: fakeModel },
     );
     assert.equal(deferred.retry, true);
+    assert.equal(deferred.deferred, true);
     const deferredState = await db.prepare(
       "SELECT needs_processing, last_processed_message_id FROM chat_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
