@@ -17,7 +17,7 @@ export async function acquireProcessingLock(
   db,
   token = crypto.randomUUID(),
   now = Date.now(),
-  { allowPendingTelegramTasks = false, allowPendingHistoryFailureNotifications = false, allowPendingUpdateId = null } = {},
+  { allowPendingTelegramTasks = false, allowPendingUpdateId = null } = {},
 ) {
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
@@ -39,14 +39,6 @@ export async function acquireProcessingLock(
         "AND (?::bigint IS NULL OR update_id <> ?::bigint) LIMIT 1"
       ).bind(allowPendingUpdateId, allowPendingUpdateId).first();
       if (pending) return null;
-    }
-    if (!allowPendingHistoryFailureNotifications) {
-      const pendingNotice = await tx.prepare(
-        "SELECT n.job_id FROM history_analysis_job_notifications n " +
-        "JOIN history_analysis_jobs j ON j.id = n.job_id " +
-        "WHERE j.status = 'failed' AND n.status IN ('pending', 'sending') LIMIT 1"
-      ).first();
-      if (pendingNotice) return null;
     }
     const result = await tx.prepare(
       "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
@@ -125,11 +117,6 @@ export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now())
       "OR (status = 'processing' AND lease_until > NOW()) LIMIT 1"
     ).first();
     if (pending) return null;
-    const pendingNotice = await tx.prepare(
-      "SELECT n.job_id FROM history_analysis_job_notifications n JOIN history_analysis_jobs j ON j.id = n.job_id " +
-      "WHERE j.status = 'failed' AND n.status IN ('pending', 'sending') LIMIT 1"
-    ).first();
-    if (pendingNotice) return null;
     const job = await tx.prepare(
       "SELECT processing_lock_token, execution_generation FROM history_analysis_jobs WHERE id = ? FOR UPDATE"
     ).bind(jobId).first();
