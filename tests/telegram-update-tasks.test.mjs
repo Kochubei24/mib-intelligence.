@@ -46,6 +46,12 @@ test("Telegram update task resumes prepared response at the first uncheckpointed
     assert.equal(completed.status, "completed");
     assert.equal(completed.response_parts, null);
     assert.deepEqual(completed.telegram_message_ids, [456, 457]);
+    const duplicateCompleted = await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, token: "must-not-reexecute-completed",
+    });
+    assert.equal(duplicateCompleted.claimed, false);
+    assert.equal(duplicateCompleted.terminal, true);
+    assert.equal(duplicateCompleted.failed, false);
     assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), []);
 
     // If execution crashes before a response is prepared, side effects are
