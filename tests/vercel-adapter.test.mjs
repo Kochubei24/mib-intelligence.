@@ -55,7 +55,7 @@ test("creates GET requests without a request body", () => {
 test("Vercel cleanup and recovery schedules stay independently budgeted", async () => {
   const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
   assert.equal(config.schedules["history-artifact-cleanup"].schedule, "0 */6 * * *");
-  assert.equal(config.schedules["history-workflow-recovery"].schedule, "*/30 * * * *");
+  assert.equal(config.schedules["history-workflow-recovery"].schedule, "*/15 * * * *");
   assert.equal(config.schedules["history-artifact-cleanup"].path, "/api/cron/cleanup-history-jobs");
   assert.equal(config.schedules["history-workflow-recovery"].path, "/api/cron/recover-history-jobs");
   assert.equal(config.schedules["history-artifact-cleanup"].timezone, "Europe/Kyiv");
