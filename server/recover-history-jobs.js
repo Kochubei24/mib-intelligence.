@@ -3,6 +3,7 @@ import { getDatabase } from "../src/vercel-runtime.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { recoverPendingHistoryAnalysisWorkflowStarts } from "../src/history-analysis-workflow.js";
 import { acquireProcessingLock, releaseProcessingLock } from "../src/processing-lock.js";
+import { processPendingChatMemories } from "../src/thematic-memory.js";
 
 export default defineHandler(async event => {
   const secret = process.env.CRON_SECRET;
@@ -26,7 +27,14 @@ export default defineHandler(async event => {
         await releaseProcessingLock(db, notificationLock);
       }
     }
-    return Response.json({ ok: true, recovery, notifications });
+
+    // Reuse the existing 30-minute recovery schedule as a durable retry
+    // opportunity for thematic-memory work; no additional Vercel schedule.
+    const thematicMemory = await processPendingChatMemories(
+      { ...process.env, DB: db },
+      { limit: 2 },
+    );
+    return Response.json({ ok: true, recovery, notifications, thematicMemory });
   } catch (error) {
     console.error("[MIB] Scheduled history recovery failed:", error);
     return Response.json({ ok: false, error: "History recovery failed" }, { status: 500 });
