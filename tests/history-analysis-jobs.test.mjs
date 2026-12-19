@@ -553,3 +553,55 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     await db.close();
   }
 });
+
+
+test("scheduled cleanup preserves failed jobs while their failure notice is pending", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000464;
+  const userId = 9000000000464;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Pending notice retention test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_pending_notice', 'Pending')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 901, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 902, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 902, requesterUserId: userId, question: "Abandoned analysis",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
+    ).bind(jobId).run();
+
+    const cleanup = await pruneExpiredHistoryAnalysisJobs(db);
+    assert.equal(cleanup.jobsPruned, 0);
+
+    const preserved = await db.prepare(
+      "SELECT j.status, n.status AS notification_status, " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = j.id) AS source_count " +
+      "FROM history_analysis_jobs j JOIN history_analysis_job_notifications n ON n.job_id = j.id " +
+      "WHERE j.id = ?"
+    ).bind(jobId).first();
+    assert.equal(preserved.status, "failed");
+    assert.equal(preserved.notification_status, "pending");
+    assert.equal(Number(preserved.source_count), 1);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
