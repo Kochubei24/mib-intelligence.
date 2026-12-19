@@ -1257,7 +1257,8 @@ test("a delayed history report retry extends only its active PostgreSQL processi
     });
     jobId = created.id;
     await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'sending' WHERE id = ?"
+      "UPDATE history_analysis_jobs SET status = 'sending', " +
+      "delivery_deadline_at = NOW() + INTERVAL '2 hours' WHERE id = ?"
     ).bind(jobId).run();
     const now = Date.now();
     await db.prepare(
