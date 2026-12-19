@@ -121,6 +121,11 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
       text: "График запуска дирижабля перенесли на пятницу.",
     }, true);
 
+    const editPending = await db.prepare(
+      "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(editPending.needs_processing, true);
+
     const rebuilt = await processChatMemory(
       { DB: db, GEMINI_API_KEY: "test-key" },
       chatId,
@@ -142,6 +147,71 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+test("persisted messages durably enqueue memory work across multiple chats", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const fixtures = [
+    { chatId: -9000000000051, userId: 9000000000051, username: "memory_recovery_a" },
+    { chatId: -9000000000052, userId: 9000000000052, username: "memory_recovery_b" },
+  ];
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const fakeModel = async () => ({
+    choices: [{ message: { content: JSON.stringify({ topics: [] }) } }],
+  });
+
+  try {
+    await initializePostgresDatabase(db);
+    for (const fixture of fixtures) {
+      await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(fixture.chatId).run();
+      await db.prepare("DELETE FROM users WHERE user_id = ?").bind(fixture.userId).run();
+      for (let id = 1; id <= 20; id++) {
+        await storeIncomingMessage(db, {
+          chat: { id: fixture.chatId, type: "supergroup", title: "Memory recovery test" },
+          from: { id: fixture.userId, username: fixture.username, first_name: "Recovery" },
+          message_id: id,
+          date: nowSeconds + id,
+          text: "Durably stored conversational message " + id,
+        });
+      }
+    }
+
+    // Simulate a webhook interruption after message persistence but before
+    // its waitUntil callback could start the memory worker.
+    for (const fixture of fixtures) {
+      const pending = await db.prepare(
+        "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+      ).bind(fixture.chatId).first();
+      assert.equal(pending.needs_processing, true);
+    }
+
+    const recovered = await processPendingChatMemories(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      { limit: 3, modelRunner: fakeModel },
+    );
+    assert.equal(recovered.processed, 2);
+    assert.deepEqual(
+      recovered.outcomes.map(item => Number(item.totalIndexed)).sort((a, b) => a - b),
+      [20, 20],
+    );
+
+    for (const fixture of fixtures) {
+      const state = await db.prepare(
+        "SELECT needs_processing, last_processed_message_id FROM chat_memory_state WHERE chat_id = ?"
+      ).bind(fixture.chatId).first();
+      assert.equal(state.needs_processing, false);
+      assert.equal(Number(state.last_processed_message_id), 20);
+    }
+  } finally {
+    for (const fixture of fixtures) {
+      await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(fixture.chatId).run();
+      await db.prepare("DELETE FROM users WHERE user_id = ?").bind(fixture.userId).run();
+    }
     await db.close();
   }
 });
