@@ -215,3 +215,72 @@ test("persisted messages durably enqueue memory work across multiple chats", {
     await db.close();
   }
 });
+
+
+test("memory workers defer database commits when a MIB request acquires the global slot", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000053;
+  const userId = 9000000000053;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  let activateRequestLock = true;
+  const fakeModel = async () => {
+    if (activateRequestLock) {
+      activateRequestLock = false;
+      await db.prepare(
+        "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, 'memory-write-race', ?) " +
+        "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+      ).bind(Date.now() + 60_000).run();
+    }
+    return { choices: [{ message: { content: JSON.stringify({ topics: [] }) } }] };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    for (let id = 1; id <= 20; id++) {
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Memory write race test" },
+        from: { id: userId, username: "memory_write_race", first_name: "Race" },
+        message_id: id,
+        date: nowSeconds + id,
+        text: "Message for memory snapshot " + id,
+      });
+    }
+
+    const deferred = await processChatMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(deferred.retry, true);
+    const deferredState = await db.prepare(
+      "SELECT needs_processing, last_processed_message_id FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(deferredState.needs_processing, true);
+    assert.equal(deferredState.last_processed_message_id, null);
+
+    await db.prepare(
+      "DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'memory-write-race'"
+    ).run();
+    const recovered = await processPendingChatMemories(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      { limit: 2, modelRunner: fakeModel },
+    );
+    assert.equal(recovered.processed, 1);
+    assert.equal(recovered.outcomes[0].totalIndexed, 20);
+
+    const completedState = await db.prepare(
+      "SELECT needs_processing, last_processed_message_id FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(completedState.needs_processing, false);
+    assert.equal(Number(completedState.last_processed_message_id), 20);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'memory-write-race'").run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
