@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireProcessingLock, releaseProcessingLock } from "../src/index.js";
+import { acquireProcessingLock, releaseProcessingLock, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
 
 function createDb() {
   let lock = null;
+  let jobToken = null;
   return {
     prepare(sql) {
       const execute = async (...args) => {
@@ -14,6 +15,14 @@ function createDb() {
             return { meta: { changes: 1 } };
           }
           return { meta: { changes: 0 } };
+        }
+        if (sql.includes("UPDATE mib_processing_lock AS lock")) {
+          const [leaseUntil] = args;
+          if (lock && lock.token === jobToken) {
+            lock.leaseUntil = leaseUntil;
+            return { token: lock.token };
+          }
+          return null;
         }
         if (sql.includes("DELETE FROM mib_processing_lock")) {
           const [token] = args;
@@ -31,6 +40,7 @@ function createDb() {
       };
     },
     getLock: () => lock,
+    setJobToken: token => { jobToken = token; },
   };
 }
 
@@ -70,4 +80,22 @@ test("a stale request cannot release a newer request's lock", async () => {
   await releaseProcessingLock(db, "old");
 
   assert.equal(db.getLock().token, "new");
+});
+
+test("a history Workflow must prove ownership when renewing the global lock", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "workflow-owner", 1_000);
+  db.setJobToken("workflow-owner");
+  const renewed = await renewHistoryJobProcessingLock(db, "job-1", 2_000);
+  assert.equal(renewed, "workflow-owner");
+  assert.equal(db.getLock().leaseUntil, 30 * 60 * 1000 + 2_000);
+});
+
+test("a history Workflow stops when another request owns the global lock", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "old-workflow", 1_000);
+  db.setJobToken("old-workflow");
+  await acquireProcessingLock(db, "new-request", 1_801_001);
+  await assert.rejects(renewHistoryJobProcessingLock(db, "job-1", 1_801_002), /no longer owns the global MIB processing lock/);
+  assert.equal(db.getLock().token, "new-request");
 });
