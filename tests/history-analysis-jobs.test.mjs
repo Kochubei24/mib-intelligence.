@@ -735,6 +735,7 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
   const chatId = -9000000000463;
   const userId = 9000000000463;
   let jobId;
+  let waitingJobId;
   const originalFetch = globalThis.fetch;
   try {
     await initializePostgresDatabase(db);
