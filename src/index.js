@@ -1122,6 +1122,8 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
       isCreator: options.isCreator,
       replyContext: options.replyContext,
       requesterUserId: options.requesterUserId,
+      processingLockToken: options.processingLockToken,
+      onProcessingLockHandoff: options.onProcessingLockHandoff,
     });
   }
 
