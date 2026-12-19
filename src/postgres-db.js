@@ -3,6 +3,23 @@ import { readFile } from "node:fs/promises";
 
 const { Pool } = pg;
 
+export const MIGRATION_ASSETS = [
+  { version: "001_postgres.sql", url: new URL("../migrations/001_postgres.sql", import.meta.url) },
+  { version: "002_text_only_memory.sql", url: new URL("../migrations/002_text_only_memory.sql", import.meta.url) },
+  { version: "003_thematic_memory_worker.sql", url: new URL("../migrations/003_thematic_memory_worker.sql", import.meta.url) },
+  { version: "004_history_analysis_jobs.sql", url: new URL("../migrations/004_history_analysis_jobs.sql", import.meta.url) },
+  { version: "005_history_analysis_delivery.sql", url: new URL("../migrations/005_history_analysis_delivery.sql", import.meta.url) },
+  { version: "006_history_analysis_failure_notifications.sql", url: new URL("../migrations/006_history_analysis_failure_notifications.sql", import.meta.url) },
+  { version: "007_history_workflow_start_retries.sql", url: new URL("../migrations/007_history_workflow_start_retries.sql", import.meta.url) },
+  { version: "008_history_analysis_processing_lock.sql", url: new URL("../migrations/008_history_analysis_processing_lock.sql", import.meta.url) },
+  { version: "009_ignored_telegram_updates.sql", url: new URL("../migrations/009_ignored_telegram_updates.sql", import.meta.url) },
+  { version: "010_telegram_update_receipts.sql", url: new URL("../migrations/010_telegram_update_receipts.sql", import.meta.url) },
+  { version: "011_pending_thematic_memory.sql", url: new URL("../migrations/011_pending_thematic_memory.sql", import.meta.url) },
+  { version: "012_telegram_response_delivery.sql", url: new URL("../migrations/012_telegram_response_delivery.sql", import.meta.url) },
+  { version: "013_history_notification_delivery.sql", url: new URL("../migrations/013_history_notification_delivery.sql", import.meta.url) },
+  { version: "014_telegram_update_tasks.sql", url: new URL("../migrations/014_telegram_update_tasks.sql", import.meta.url) },
+];
+
 export function toPostgresSql(sql) {
   let index = 0;
   let query = String(sql).replace(/\?/g, () => `$${++index}`);
@@ -70,6 +87,25 @@ export function createPostgresDatabase(env = process.env) {
     prepare(sql) {
       return new PostgresStatement(pool, sql);
     },
+    async transaction(callback) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const transaction = {
+          prepare(sql) {
+            return new PostgresStatement(client, sql);
+          },
+        };
+        const result = await callback(transaction);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
     async close() {
       await pool.end();
     },
@@ -78,11 +114,41 @@ export function createPostgresDatabase(env = process.env) {
 }
 
 export async function initializePostgresDatabase(db) {
-  const schema = await readFile(new URL("../migrations/001_postgres.sql", import.meta.url), "utf8");
+  const migrationFiles = [...MIGRATION_ASSETS]
+    .sort((left, right) => left.version.localeCompare(right.version));
   const client = await db.pool.connect();
+
   try {
     await client.query("BEGIN");
-    await client.query(schema);
+    // Serialize cold starts so two Vercel instances cannot apply the same migration.
+    await client.query("SELECT pg_advisory_xact_lock(734921806251::bigint)");
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+
+    for (const migration of migrationFiles) {
+      const version = migration.version;
+      const applied = await client.query(
+        "SELECT version FROM schema_migrations WHERE version = $1",
+        [version],
+      );
+      if (applied.rowCount) {
+        console.info("[MIB] Database migration already applied:", version);
+        continue;
+      }
+
+      console.info("[MIB] Applying database migration:", version);
+      const sql = await readFile(migration.url, "utf8");
+      await client.query(sql);
+      await client.query(
+        "INSERT INTO schema_migrations (version) VALUES ($1)",
+        [version],
+      );
+    }
+
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

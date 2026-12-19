@@ -1,0 +1,832 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
+import { createHistoryAnalysisJob, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
+import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
+import { claimHistoryJobProcessingLock } from "../src/processing-lock.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+
+test("history workflow hook tokens are deterministic and scoped to a job", () => {
+  const jobId = "bcb190b3-bb3e-4e81-9749-9c2df7eca223";
+  assert.equal(historyAnalysisWorkflowHookToken(jobId), `mib-history-analysis:${jobId}`);
+  assert.equal(historyAnalysisWorkflowHookToken(jobId), historyAnalysisWorkflowHookToken(jobId));
+  assert.notEqual(historyAnalysisWorkflowHookToken(jobId), historyAnalysisWorkflowHookToken("another-job"));
+});
+
+
+test("workflow start recovery retries back off without extending the job expiry window", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000465;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Workflow retry test')"
+    ).bind(chatId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 1001,
+      question: "Retry workflow start",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET updated_at = NOW() - INTERVAL '2 hours' WHERE id = ?"
+    ).bind(jobId).run();
+    const before = await db.prepare(
+      "SELECT updated_at FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+
+    const first = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId);
+    assert.equal(Number(first.workflow_start_attempts), 1);
+    const firstDelay = new Date(first.workflow_start_next_attempt_at).getTime() - Date.now();
+    assert.ok(firstDelay >= 14 * 60_000 && firstDelay <= 16 * 60_000);
+
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET workflow_start_next_attempt_at = NOW() - INTERVAL '1 minute' WHERE id = ?"
+    ).bind(jobId).run();
+    const second = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId);
+    assert.equal(Number(second.workflow_start_attempts), 2);
+    const secondDelay = new Date(second.workflow_start_next_attempt_at).getTime() - Date.now();
+    assert.ok(secondDelay >= 29 * 60_000 && secondDelay <= 31 * 60_000);
+
+    const after = await db.prepare(
+      "SELECT updated_at FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(new Date(after.updated_at).getTime(), new Date(before.updated_at).getTime());
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});
+
+test("stale-job cleanup preserves an old history job while its Workflow lock lease is active", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000477;
+  const lockToken = "active-stale-workflow-lock";
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE token = ?").bind(lockToken).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Active stale workflow test')"
+    ).bind(chatId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 477,
+      question: "Long-running analysis",
+      processingLockToken: lockToken,
+    });
+    jobId = created.id;
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(lockToken, Date.now() + 60_000).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
+    ).bind(jobId).run();
+
+    const cleanup = await pruneExpiredHistoryAnalysisJobs(db);
+    assert.equal(cleanup.jobsPruned, 0);
+
+    const job = await db.prepare(
+      "SELECT status, processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(job.status, "queued");
+    assert.equal(job.processing_lock_token, lockToken);
+
+    const lock = await db.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1"
+    ).first();
+    assert.equal(lock.token, lockToken);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE token = ?").bind(lockToken).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});
+
+test("durable history jobs snapshot source IDs and invalidate summaries when retained messages expire", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000456;
+  const userId = 9000000000456;
+  const jobIdMessage = 102;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'History job test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_job_tester', 'History')"
+    ).bind(userId).run();
+
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 101, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 102, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: jobIdMessage,
+      requesterUserId: userId,
+      question: "Проанализируй всю историю чата",
+      isCreator: true,
+    });
+    jobId = created.id;
+    assert.equal(created.duplicate, false);
+    assert.equal(created.message_count, 1);
+
+    const duplicate = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: jobIdMessage,
+      requesterUserId: userId,
+      question: "Проанализируй всю историю чата",
+      isCreator: true,
+    });
+    assert.equal(duplicate.duplicate, true);
+    assert.equal(duplicate.id, jobId);
+
+    await db.prepare(
+      "INSERT INTO history_analysis_job_summaries " +
+      "(job_id, level, item_index, message_ids, source_parts, summary) " +
+      `VALUES (?, 0, 0, '["201"]'::jsonb, '[{"messageId":"201","partIndex":1}]'::jsonb, 'Temporary summary')`
+    ).bind(jobId).run();
+
+    await db.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = 101")
+      .bind(chatId).run();
+
+    const job = await db.prepare(
+      "SELECT status, error_code, result_text FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(job.status, "failed");
+    assert.equal(job.error_code, "source_history_changed");
+    assert.equal(job.result_text, null);
+
+    const summaries = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_summaries WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(Number(summaries.count), 0);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+test("source expiry invalidates a completed report before it can be delivered", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000457;
+  const userId = 9000000000457;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Completed history job test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_job_completed', 'Completed')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 201, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 202, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const job = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 202,
+      requesterUserId: userId,
+      question: "Проанализируй историю",
+    });
+    jobId = job.id;
+    await db.prepare(
+      "INSERT INTO history_analysis_job_summaries " +
+      "(job_id, level, item_index, message_ids, source_parts, summary) " +
+      `VALUES (?, 0, 0, '["201"]'::jsonb, '[{"messageId":"201","partIndex":1}]'::jsonb, 'Temporary summary')`
+    ).bind(jobId).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'completed', result_text = 'Final report' WHERE id = ?"
+    ).bind(jobId).run();
+
+    await db.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = 201").bind(chatId).run();
+
+    const result = await db.prepare(
+      "SELECT status, error_code, question, result_text FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(result.status, "failed");
+    assert.equal(result.error_code, "source_history_changed");
+    assert.equal(result.question, "");
+    assert.equal(result.result_text, null);
+    const summaries = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_summaries WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(Number(summaries.count), 0);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+test("new history jobs expire abandoned jobs and remove their temporary artifacts", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000458;
+  const userId = 9000000000458;
+  let staleJobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Stale history job test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_job_stale', 'Stale')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 301, ?, 'user', NOW() - INTERVAL '2 minutes', 'Old source', 'text'), " +
+      "(?, 302, ?, 'user', NOW() - INTERVAL '1 minute', 'Another source', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const stale = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 302,
+      requesterUserId: userId,
+      question: "Старый анализ",
+    });
+    staleJobId = stale.id;
+    await db.prepare(
+      "INSERT INTO history_analysis_job_summaries " +
+      "(job_id, level, item_index, message_ids, source_parts, summary) " +
+      `VALUES (?, 0, 0, '["301"]'::jsonb, '[{"messageId":"301","partIndex":1}]'::jsonb, 'Old summary')`
+    ).bind(staleJobId).run();
+    await db.prepare(
+      "INSERT INTO history_analysis_job_deliveries (job_id, part_index, part_count, telegram_message_id) VALUES (?, 0, 1, 987654)"
+    ).bind(staleJobId).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'running', updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
+    ).bind(staleJobId).run();
+
+    const fresh = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 303,
+      requesterUserId: userId,
+      question: "Новый анализ",
+    });
+    assert.equal(fresh.duplicate, false);
+
+    const expired = await db.prepare(
+      "SELECT status, error_code, question, result_text FROM history_analysis_jobs WHERE id = ?"
+    ).bind(staleJobId).first();
+    assert.equal(expired.status, "failed");
+    assert.equal(expired.error_code, "stale_job_expired");
+    assert.equal(expired.question, "");
+    assert.equal(expired.result_text, null);
+
+    const artifacts = await db.prepare(
+      "SELECT " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_summaries WHERE job_id = ?) AS summaries, " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = ?) AS sources"
+    ).bind(staleJobId, staleJobId).first();
+    assert.equal(Number(artifacts.summaries), 0);
+    assert.equal(Number(artifacts.sources), 0);
+    const deliveries = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_deliveries WHERE job_id = ?"
+    ).bind(staleJobId).first();
+    assert.equal(Number(deliveries.count), 0);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+test("source expiry invalidates a claimed report while it is awaiting delivery", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000459;
+  const userId = 9000000000459;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Sending history job test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_job_sending', 'Sending')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 401, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 402, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 402,
+      requesterUserId: userId,
+      question: "Проанализируй историю",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'sending', result_text = 'Final report', " +
+      "send_claimed_at = NOW() WHERE id = ?"
+    ).bind(jobId).run();
+
+    await db.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = 401")
+      .bind(chatId).run();
+
+    const result = await db.prepare(
+      "SELECT status, error_code, result_text, send_claimed_at FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(result.status, "failed");
+    assert.equal(result.error_code, "source_history_changed");
+    assert.equal(result.result_text, null);
+    assert.equal(result.send_claimed_at, null);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+test("delivery retention exemption applies only to the report being delivered", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000460;
+  const userId = 9000000000460;
+  let deliveredJobId;
+  let activeJobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Scoped retention exemption test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_job_scope', 'Scope')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 501, ?, 'user', NOW() - INTERVAL '2 minutes', 'Shared source', 'text'), " +
+      "(?, 502, ?, 'user', NOW() - INTERVAL '1 minute', 'First request', 'text'), " +
+      "(?, 503, ?, 'user', NOW(), 'Second request', 'text')"
+    ).bind(chatId, userId, chatId, userId, chatId, userId).run();
+
+    const delivered = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 502, requesterUserId: userId, question: "First report",
+    });
+    deliveredJobId = delivered.id;
+    const active = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 503, requesterUserId: userId, question: "Second report",
+    });
+    activeJobId = active.id;
+
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'sending' WHERE id = ?"
+    ).bind(deliveredJobId).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'running' WHERE id = ?"
+    ).bind(activeJobId).run();
+
+    await db.transaction(async tx => {
+      await tx.prepare(
+        "SELECT set_config('mib.skip_history_job_invalidation', ?, true)"
+      ).bind(deliveredJobId).run();
+      await tx.prepare(
+        "DELETE FROM messages WHERE chat_id = ? AND message_id = 501"
+      ).bind(chatId).run();
+    });
+
+    const states = await db.prepare(
+      "SELECT id, status, error_code FROM history_analysis_jobs WHERE id IN (?, ?)"
+    ).bind(deliveredJobId, activeJobId).all();
+    const byId = new Map(states.results.map(row => [row.id, row]));
+    assert.equal(byId.get(deliveredJobId).status, "sending");
+    assert.equal(byId.get(activeJobId).status, "failed");
+    assert.equal(byId.get(activeJobId).error_code, "source_history_changed");
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+
+test("scheduled cleanup prunes expired history artifacts without a new chat request", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000461;
+  const userId = 9000000000461;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Scheduled cleanup test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_job_cron', 'Cron')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 601, ?, 'user', NOW() - INTERVAL '2 minutes', 'Source message', 'text'), " +
+      "(?, 602, ?, 'user', NOW() - INTERVAL '1 minute', 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 602,
+      requesterUserId: userId,
+      question: "Abandoned analysis",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "INSERT INTO history_analysis_job_summaries " +
+      "(job_id, level, item_index, message_ids, source_parts, summary) " +
+      `VALUES (?, 0, 0, '["601"]'::jsonb, '[{"messageId":"601","partIndex":1}]'::jsonb, 'Temporary summary')`
+    ).bind(jobId).run();
+    await db.prepare(
+      "INSERT INTO history_analysis_job_deliveries (job_id, part_index, part_count, telegram_message_id) VALUES (?, 0, 1, 987655)"
+    ).bind(jobId).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'running', updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
+    ).bind(jobId).run();
+
+    const cleanup = await pruneExpiredHistoryAnalysisJobs(db);
+    assert.equal(cleanup.chatsProcessed, 1);
+    assert.equal(cleanup.jobsPruned, 1);
+    assert.equal(cleanup.morePending, false);
+
+    const expired = await db.prepare(
+      "SELECT status, error_code, question, result_text FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(expired.status, "failed");
+    assert.equal(expired.error_code, "stale_job_expired");
+    assert.equal(expired.question, "");
+    assert.equal(expired.result_text, null);
+
+    const artifacts = await db.prepare(
+      "SELECT " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_summaries WHERE job_id = ?) AS summaries, " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = ?) AS sources, " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_deliveries WHERE job_id = ?) AS deliveries"
+    ).bind(jobId, jobId, jobId).first();
+    assert.equal(Number(artifacts.summaries), 0);
+    assert.equal(Number(artifacts.sources), 0);
+    assert.equal(Number(artifacts.deliveries), 0);
+    const notification = await db.prepare(
+      "SELECT status FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(notification.status, "pending");
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+test("failed history jobs keep a durable notification until Telegram accepts it", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000462;
+  const userId = 9000000000462;
+  let jobId;
+  const originalFetch = globalThis.fetch;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'private', 'Failure notification test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_failure_notice', 'Notice')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 701, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 702, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 702, requesterUserId: userId, question: "Analyze history",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "question = '', updated_at = NOW() WHERE id = ?"
+    ).bind(jobId).run();
+
+    const queued = await db.prepare(
+      "SELECT status, attempts FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(queued.status, "pending");
+    assert.equal(Number(queued.attempts), 0);
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        result: {
+          message_id: 9701,
+          date: Math.floor(Date.now() / 1000),
+          text: "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤",
+          chat: { id: chatId, type: "private" },
+        },
+      }),
+    });
+
+    const outcome = await processPendingHistoryJobFailureNotifications(
+      db,
+      { TELEGRAM_BOT_TOKEN: "test-token" },
+      { jobId, limit: 1 },
+    );
+    assert.deepEqual(outcome, { claimed: 1, sent: 1, failed: 0 });
+
+    const delivered = await db.prepare(
+      "SELECT status, attempts, sent_at, telegram_message_id FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(delivered.status, "sent");
+    assert.equal(Number(delivered.attempts), 1);
+    assert.equal(Number(delivered.telegram_message_id), 9701);
+    assert.ok(delivered.sent_at);
+    const storedNotice = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND reply_to_message_id = 702 AND sender_type = 'bot'"
+    ).bind(chatId).first();
+    assert.equal(Number(storedNotice.count), 0);
+
+    const job = await db.prepare(
+      "SELECT error_code FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(job.error_code, "workflow_failed_notified");
+
+    const sourceCount = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(Number(sourceCount.count), 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+test("failed Telegram notices remain queued with backoff for the next maintenance run", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000463;
+  const userId = 9000000000463;
+  let jobId;
+  const originalFetch = globalThis.fetch;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'private', 'Failure retry test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_failure_retry', 'Retry')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 801, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 802, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 802, requesterUserId: userId, question: "Analyze history",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "question = '', updated_at = NOW() WHERE id = ?"
+    ).bind(jobId).run();
+
+    globalThis.fetch = async () => { throw new Error("Telegram temporarily unavailable"); };
+    const outcome = await processPendingHistoryJobFailureNotifications(
+      db,
+      { TELEGRAM_BOT_TOKEN: "test-token" },
+      { jobId, limit: 1 },
+    );
+    assert.deepEqual(outcome, { claimed: 1, sent: 0, failed: 1 });
+
+    const queued = await db.prepare(
+      "SELECT status, attempts, next_attempt_at, last_error, telegram_message_id FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(queued.status, "pending");
+    assert.equal(queued.telegram_message_id, null);
+    assert.equal(Number(queued.attempts), 1);
+    assert.ok(new Date(queued.next_attempt_at).getTime() > Date.now());
+    assert.match(queued.last_error, /temporarily unavailable/);
+
+    await db.prepare(
+      "UPDATE history_analysis_job_notifications SET telegram_message_id = 9702 WHERE job_id = ?"
+    ).bind(jobId).run();
+    await db.prepare(
+      "UPDATE history_analysis_job_notifications SET next_attempt_at = NOW() WHERE job_id = ?"
+    ).bind(jobId).run();
+
+    let telegramCalled = false;
+    globalThis.fetch = async () => {
+      telegramCalled = true;
+      throw new Error("A persisted notice must not be sent twice");
+    };
+    const recovered = await processPendingHistoryJobFailureNotifications(
+      db,
+      { TELEGRAM_BOT_TOKEN: "test-token" },
+      { jobId, limit: 1 },
+    );
+    assert.deepEqual(recovered, { claimed: 1, sent: 1, failed: 0 });
+    assert.equal(telegramCalled, false);
+
+    const completed = await db.prepare(
+      "SELECT status, attempts FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(completed.status, "sent");
+    assert.equal(Number(completed.attempts), 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+test("scheduled cleanup prunes expired artifacts but preserves a pending failure notice", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000464;
+  const userId = 9000000000464;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Pending notice retention test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_pending_notice', 'Pending')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 901, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 902, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 902, requesterUserId: userId, question: "Abandoned analysis",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
+    ).bind(jobId).run();
+
+    const cleanup = await pruneExpiredHistoryAnalysisJobs(db);
+    assert.equal(cleanup.jobsPruned, 1);
+
+    const preserved = await db.prepare(
+      "SELECT j.status, n.status AS notification_status, " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = j.id) AS source_count " +
+      "FROM history_analysis_jobs j JOIN history_analysis_job_notifications n ON n.job_id = j.id " +
+      "WHERE j.id = ?"
+    ).bind(jobId).first();
+    assert.equal(preserved.status, "failed");
+    assert.equal(preserved.notification_status, "pending");
+    assert.equal(Number(preserved.source_count), 0);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+test("history analysis jobs retain the global processing lock until durable delivery", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000099;
+  const userId = 9000000000099;
+  const token = "history-processing-lock-test";
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Processing lock handoff test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'lock_handoff', 'Lock')"
+    ).bind(userId).run();
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 9901,
+      requesterUserId: userId,
+      question: "Lock handoff",
+      processingLockToken: token,
+    });
+    const stored = await db.prepare(
+      "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+    ).bind(created.id).first();
+    assert.equal(stored.processing_lock_token, token);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+test("scheduled Workflow recovery claims an expired job lock only when MIB is free", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000499;
+  const staleToken = "recover-history-lock-token";
+  const busyToken = "other-active-request-token";
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Workflow lock recovery test')"
+    ).bind(chatId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 1499,
+      question: "Recover lock",
+      processingLockToken: staleToken,
+    });
+    jobId = created.id;
+
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(busyToken, Date.now() + 60 * 60 * 1000).run();
+
+    const blocked = await claimHistoryJobProcessingLock(db, jobId);
+    assert.equal(blocked, false);
+    const stillBusy = await db.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1"
+    ).first();
+    assert.equal(stillBusy.token, busyToken);
+
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    const reclaimed = await claimHistoryJobProcessingLock(db, jobId);
+    assert.equal(reclaimed, true);
+    const lock = await db.prepare(
+      "SELECT token, lease_until FROM mib_processing_lock WHERE id = 1"
+    ).first();
+    assert.equal(lock.token, staleToken);
+    const storedJob = await db.prepare(
+      "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(storedJob.processing_lock_token, staleToken);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE token IN (?, ?)").bind(staleToken, busyToken).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});

@@ -1,0 +1,206 @@
+import { randomUUID } from "node:crypto";
+
+export function historyAnalysisWorkflowHookToken(jobId) {
+  return `mib-history-analysis:${String(jobId)}`;
+}
+
+
+async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) {
+  // Serialize stale-job pruning with Workflow lock renewal and global lock claims.
+  await tx.prepare(
+    "SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))"
+  ).run();
+  const limitSql = Number.isInteger(limit) && limit > 0 ? " LIMIT ?" : "";
+  const staleJobs = await tx.prepare(
+    "SELECT job.id FROM history_analysis_jobs AS job " +
+    "WHERE job.chat_id = ? AND job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+    "AND job.updated_at < NOW() - INTERVAL '1 day' " +
+    "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
+    "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
+    "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
+    "ORDER BY job.updated_at ASC, job.id ASC" + limitSql + " FOR UPDATE"
+  ).bind(...(limitSql ? [chatId, limit] : [chatId])).all();
+  const staleIds = (staleJobs.results || []).map(row => row.id);
+  if (!staleIds.length) return 0;
+
+  await tx.prepare(
+    "DELETE FROM mib_processing_lock WHERE id = 1 AND token IN (" +
+    "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ANY(?::uuid[]))"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "UPDATE history_analysis_jobs SET processing_lock_token = NULL WHERE id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "UPDATE history_analysis_jobs SET " +
+    "status = CASE WHEN status IN ('queued', 'running', 'completed', 'sending') THEN 'failed' ELSE status END, " +
+    "error_code = CASE WHEN error_code IS NULL AND status IN ('queued', 'running', 'completed', 'sending') " +
+    "THEN 'stale_job_expired' ELSE error_code END, " +
+    "question = '', result_text = NULL, send_claimed_at = NULL, updated_at = NOW() " +
+    "WHERE id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "DELETE FROM history_analysis_job_summaries WHERE job_id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "DELETE FROM history_analysis_job_deliveries WHERE job_id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "DELETE FROM history_analysis_job_notifications WHERE job_id = ANY(?::uuid[]) AND status = 'sent'"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "DELETE FROM history_analysis_job_messages WHERE job_id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  return staleIds.length;
+}
+
+export async function pruneExpiredHistoryAnalysisJobs(db, {
+  chatLimit = 50,
+  jobLimitPerChat = 500,
+} = {}) {
+  const safeChatLimit = Math.max(1, Math.min(200, Math.trunc(chatLimit) || 50));
+  const safeJobLimit = Math.max(1, Math.min(2000, Math.trunc(jobLimitPerChat) || 500));
+
+  return db.transaction(async tx => {
+    const candidates = await tx.prepare(
+      "SELECT DISTINCT job.chat_id FROM history_analysis_jobs AS job " +
+      "WHERE job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+      "AND job.updated_at < NOW() - INTERVAL '1 day' " +
+      "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
+      "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
+      "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
+      "ORDER BY job.chat_id ASC LIMIT ?"
+    ).bind(safeChatLimit).all();
+
+    let jobsPruned = 0;
+    let chatsProcessed = 0;
+    for (const row of candidates.results || []) {
+      await tx.prepare(
+        "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))"
+      ).bind(row.chat_id).run();
+      jobsPruned += await pruneExpiredHistoryAnalysisJobsForChat(
+        tx,
+        row.chat_id,
+        safeJobLimit,
+      );
+      chatsProcessed++;
+    }
+
+    const remaining = await tx.prepare(
+      "SELECT EXISTS (" +
+      "SELECT 1 FROM history_analysis_jobs AS job " +
+      "WHERE job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+      "AND job.updated_at < NOW() - INTERVAL '1 day' " +
+      "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
+      "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
+      "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
+      ") AS pending"
+    ).first();
+
+    return {
+      chatsProcessed,
+      jobsPruned,
+      morePending: Boolean(remaining?.pending),
+    };
+  });
+}
+
+export async function createHistoryAnalysisJob(db, {
+  chatId,
+  requestMessageId,
+  requesterUserId,
+  question,
+  isCreator = false,
+  processingLockToken = null,
+}) {
+  const id = randomUUID();
+
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))").bind(chatId).run();
+
+    await pruneExpiredHistoryAnalysisJobsForChat(tx, chatId);
+
+    const inserted = await tx.prepare(
+      "INSERT INTO history_analysis_jobs " +
+      "(id, chat_id, request_message_id, requester_user_id, question, is_creator, status, processing_lock_token) " +
+      "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?) " +
+      "ON CONFLICT(chat_id, request_message_id) DO NOTHING " +
+      "RETURNING id, status"
+    ).bind(
+      id,
+      chatId,
+      requestMessageId,
+      requesterUserId ?? null,
+      String(question || "").trim(),
+      Boolean(isCreator),
+      processingLockToken,
+    ).first();
+
+    if (!inserted) {
+      const existing = await tx.prepare(
+        "SELECT id, status, message_count, chunk_count, workflow_run_id FROM history_analysis_jobs " +
+        "WHERE chat_id = ? AND request_message_id = ?"
+      ).bind(chatId, requestMessageId).first();
+      return { ...(existing || {}), duplicate: true };
+    }
+
+    await tx.prepare(
+      "INSERT INTO history_analysis_job_messages (job_id, ordinal, chat_id, message_id) " +
+      "SELECT ?, ROW_NUMBER() OVER (ORDER BY message_date ASC, message_id ASC)::integer, chat_id, message_id " +
+      "FROM messages WHERE chat_id = ? AND message_id < ? " +
+      "ORDER BY message_date ASC, message_id ASC"
+    ).bind(id, chatId, requestMessageId).run();
+
+    const count = await tx.prepare(
+      "SELECT COUNT(*)::integer AS message_count FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(id).first();
+
+    await tx.prepare(
+      "UPDATE history_analysis_jobs SET message_count = ?, updated_at = NOW() WHERE id = ?"
+    ).bind(Number(count?.message_count || 0), id).run();
+
+    return {
+      id,
+      status: "queued",
+      message_count: Number(count?.message_count || 0),
+      duplicate: false,
+    };
+  });
+}
+
+export async function scheduleHistoryAnalysisWorkflowStartRetry(db, jobId) {
+  return db.prepare(
+    "UPDATE history_analysis_jobs SET " +
+    "workflow_start_attempts = workflow_start_attempts + 1, " +
+    "workflow_start_next_attempt_at = NOW() + " +
+    "CASE workflow_start_attempts " +
+    "WHEN 0 THEN INTERVAL '15 minutes' " +
+    "WHEN 1 THEN INTERVAL '30 minutes' " +
+    "WHEN 2 THEN INTERVAL '1 hour' " +
+    "WHEN 3 THEN INTERVAL '2 hours' " +
+    "WHEN 4 THEN INTERVAL '4 hours' " +
+    "ELSE INTERVAL '6 hours' END " +
+    "WHERE id = ? AND status IN ('queued', 'running') AND workflow_run_id IS NULL " +
+    "RETURNING workflow_start_attempts, workflow_start_next_attempt_at"
+  ).bind(jobId).first();
+}
+
+export async function recordHistoryAnalysisWorkflowRun(db, jobId, runId) {
+  await db.prepare(
+    "UPDATE history_analysis_jobs SET workflow_run_id = ?, updated_at = NOW() WHERE id = ?"
+  ).bind(String(runId || ""), jobId).run();
+}
+
+export async function failHistoryAnalysisStart(db, jobId) {
+  await db.transaction(async tx => {
+    await tx.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_start_failed', " +
+      "result_text = NULL, question = '', processing_lock_token = NULL, updated_at = NOW() WHERE id = ? AND status = 'queued'"
+    ).bind(jobId).run();
+    await tx.prepare(
+      "SELECT set_config('mib.skip_history_job_invalidation', 'on', true)"
+    ).run();
+    await tx.prepare(
+      "DELETE FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(jobId).run();
+  });
+}

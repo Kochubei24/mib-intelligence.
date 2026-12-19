@@ -4,6 +4,7 @@ import {
   checkGeminiConnection,
   checkZaiConnection,
   extractModelText,
+  extractUsageMetrics,
   formatAIProviderFailure,
   runChatModel,
 } from "../src/ai-runtime.js";
@@ -20,6 +21,28 @@ test("extracts supported provider response shapes", () => {
   assert.equal(extractModelText({ result: { response: "three" } }), "three");
   assert.equal(extractModelText({ output: [{ type: "message", content: [{ type: "output_text", text: "four" }] }] }), "four");
   assert.equal(extractModelText({ output: [{ type: "reasoning", summary: [] }] }), null);
+});
+
+test("extracts provider token usage and cached-token metrics without storing prompt content", () => {
+  assert.deepEqual(extractUsageMetrics({
+    usage: {
+      prompt_tokens: 100,
+      completion_tokens: 20,
+      total_tokens: 120,
+      prompt_tokens_details: { cached_tokens: 60 },
+    },
+  }), { inputTokens: 100, outputTokens: 20, totalTokens: 120, cachedInputTokens: 60 });
+
+  assert.deepEqual(extractUsageMetrics({
+    usageMetadata: {
+      promptTokenCount: 200,
+      candidatesTokenCount: 30,
+      totalTokenCount: 230,
+      cachedContentTokenCount: 150,
+    },
+  }), { inputTokens: 200, outputTokens: 30, totalTokens: 230, cachedInputTokens: 150 });
+
+  assert.equal(extractUsageMetrics({ choices: [{ message: { content: "no usage" } }] }), null);
 });
 
 test("uses Z.ai as primary provider and preserves OpenAI tool calling", async () => {

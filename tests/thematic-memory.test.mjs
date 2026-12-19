@@ -1,0 +1,298 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
+import { storeIncomingMessage } from "../src/message-memory.js";
+import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "../src/thematic-memory.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+
+test("thematic memory indexes batches, retrieves linked sources, and rebuilds edited topics", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000003;
+  const userId = 9000000000003;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  let insertedDuringIndexing = false;
+  const fakeModel = async (_env, input) => {
+    const prompt = input.messages.map(item => item.content).join("\n");
+    if (prompt.includes("Новые сообщения:") && !insertedDuringIndexing) {
+      insertedDuringIndexing = true;
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
+        from: { id: userId, username: "theme_tester", first_name: "Theme" },
+        message_id: 21,
+        date: nowSeconds + 21,
+        text: "Сообщение появилось уже после снимка фоновой индексации.",
+      });
+      const overlapping = await processChatMemory(
+        { DB: db, GEMINI_API_KEY: "test-key" },
+        chatId,
+        { modelRunner: fakeModel },
+      );
+      assert.equal(overlapping.skipped, "busy");
+      const pendingDuringOverlap = await db.prepare(
+        "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+      ).bind(chatId).first();
+      assert.equal(pendingDuringOverlap.needs_processing, true);
+    }
+    if (prompt.includes("Оставшиеся исходные сообщения")) {
+      return { choices: [{ message: { content: "Обновлённое резюме темы: график запуска дирижабля уточнён." } }] };
+    }
+    return {
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            topics: [{
+              key: "airship_planning",
+              title: "Планирование сообщества",
+              summary: "Участники согласовали сроки и распределение задач.",
+              message_ids: [1, 2, 3],
+            }],
+          }),
+        },
+      }],
+    };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+
+    for (let id = 1; id <= 20; id++) {
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
+        from: { id: userId, username: "theme_tester", first_name: "Theme" },
+        message_id: id,
+        date: nowSeconds + id,
+        text: id <= 3
+          ? "Обсуждаем график запуска дирижабля и распределение задач."
+          : "Обычное тестовое сообщение без отдельной темы номер " + id,
+      });
+    }
+
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, 'active-request', ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(Date.now() + 60_000).run();
+    const skippedWhileBusy = await processChatMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(skippedWhileBusy.skipped, "busy");
+    const pendingAfterBusy = await db.prepare(
+      "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(pendingAfterBusy.needs_processing, true);
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'active-request'").run();
+
+    const indexedBatch = await processPendingChatMemories(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      { limit: 3, modelRunner: fakeModel },
+    );
+    assert.equal(indexedBatch.processed, 1);
+    const indexed = indexedBatch.outcomes[0];
+    assert.equal(indexed.totalIndexed, 20);
+    assert.equal(indexed.totalTopics, 1);
+    assert.equal(indexed.batchCount, 2);
+    assert.equal(indexed.result.waiting, 1);
+    const pendingAfterDrain = await db.prepare(
+      "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(pendingAfterDrain.needs_processing, false);
+    const duringIndexing = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 21"
+    ).bind(chatId).first();
+    assert.equal(Number(duringIndexing.count), 1);
+
+    let memory = await getRelevantTopicMemory(db, chatId, "Что решили насчёт дирижаблей?");
+    assert.match(memory, /Планирование сообщества/);
+    assert.match(memory, /message_id=1/);
+    assert.match(memory, /график запуска/);
+
+    await storeIncomingMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
+      from: { id: userId, username: "theme_tester", first_name: "Theme" },
+      message_id: 1,
+      date: nowSeconds + 1,
+      edit_date: nowSeconds + 20,
+      text: "График запуска дирижабля перенесли на пятницу.",
+    }, true);
+
+    const editPending = await db.prepare(
+      "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(editPending.needs_processing, true);
+
+    const rebuilt = await processChatMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(rebuilt.indexed, 0);
+
+    const topic = await db.prepare(
+      "SELECT summary, status FROM memory_topics WHERE chat_id = ? AND topic_key = ?"
+    ).bind(chatId, "airship_planning").first();
+    assert.equal(topic.status, "active");
+    assert.match(topic.summary, /Обновлённое резюме/);
+
+    const state = await db.prepare(
+      "SELECT needs_rebuild, last_processed_message_id FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(state.needs_rebuild, false);
+    assert.equal(Number(state.last_processed_message_id), 20);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+test("persisted messages durably enqueue memory work across multiple chats", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const fixtures = [
+    { chatId: -9000000000051, userId: 9000000000051, username: "memory_recovery_a" },
+    { chatId: -9000000000052, userId: 9000000000052, username: "memory_recovery_b" },
+  ];
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const fakeModel = async () => ({
+    choices: [{ message: { content: JSON.stringify({ topics: [] }) } }],
+  });
+
+  try {
+    await initializePostgresDatabase(db);
+    for (const fixture of fixtures) {
+      await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(fixture.chatId).run();
+      await db.prepare("DELETE FROM users WHERE user_id = ?").bind(fixture.userId).run();
+      for (let id = 1; id <= 20; id++) {
+        await storeIncomingMessage(db, {
+          chat: { id: fixture.chatId, type: "supergroup", title: "Memory recovery test" },
+          from: { id: fixture.userId, username: fixture.username, first_name: "Recovery" },
+          message_id: id,
+          date: nowSeconds + id,
+          text: "Durably stored conversational message " + id,
+        });
+      }
+    }
+
+    // Simulate one worker crashing after claim: its pending marker must
+    // survive while the lease expires, so the 30-minute recovery can reclaim it.
+    await db.prepare(
+      "UPDATE chat_memory_state SET processing_token = 'abandoned-memory-worker', " +
+      "processing_until = NOW() - INTERVAL '1 minute', needs_processing = TRUE WHERE chat_id = ?"
+    ).bind(fixtures[0].chatId).run();
+
+    // Simulate a webhook interruption after message persistence but before
+    // its waitUntil callback could start the memory worker.
+    for (const fixture of fixtures) {
+      const pending = await db.prepare(
+        "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+      ).bind(fixture.chatId).first();
+      assert.equal(pending.needs_processing, true);
+    }
+
+    const recovered = await processPendingChatMemories(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      { limit: 3, modelRunner: fakeModel },
+    );
+    assert.equal(recovered.processed, 2);
+    assert.deepEqual(
+      recovered.outcomes.map(item => Number(item.totalIndexed)).sort((a, b) => a - b),
+      [20, 20],
+    );
+
+    for (const fixture of fixtures) {
+      const state = await db.prepare(
+        "SELECT needs_processing, last_processed_message_id FROM chat_memory_state WHERE chat_id = ?"
+      ).bind(fixture.chatId).first();
+      assert.equal(state.needs_processing, false);
+      assert.equal(Number(state.last_processed_message_id), 20);
+    }
+  } finally {
+    for (const fixture of fixtures) {
+      await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(fixture.chatId).run();
+      await db.prepare("DELETE FROM users WHERE user_id = ?").bind(fixture.userId).run();
+    }
+    await db.close();
+  }
+});
+
+
+test("memory workers defer database commits when a MIB request acquires the global slot", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000053;
+  const userId = 9000000000053;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  let activateRequestLock = true;
+  const fakeModel = async () => {
+    const inFlight = await db.prepare(
+      "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(inFlight.needs_processing, true);
+    if (activateRequestLock) {
+      activateRequestLock = false;
+      await db.prepare(
+        "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, 'memory-write-race', ?) " +
+        "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+      ).bind(Date.now() + 60_000).run();
+    }
+    return { choices: [{ message: { content: JSON.stringify({ topics: [] }) } }] };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    for (let id = 1; id <= 20; id++) {
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Memory write race test" },
+        from: { id: userId, username: "memory_write_race", first_name: "Race" },
+        message_id: id,
+        date: nowSeconds + id,
+        text: "Message for memory snapshot " + id,
+      });
+    }
+
+    const deferred = await processChatMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(deferred.retry, true);
+    assert.equal(deferred.deferred, true);
+    const deferredState = await db.prepare(
+      "SELECT needs_processing, last_processed_message_id FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(deferredState.needs_processing, true);
+    assert.equal(deferredState.last_processed_message_id, null);
+
+    await db.prepare(
+      "DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'memory-write-race'"
+    ).run();
+    const recovered = await processPendingChatMemories(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      { limit: 2, modelRunner: fakeModel },
+    );
+    assert.equal(recovered.processed, 1);
+    assert.equal(recovered.outcomes[0].totalIndexed, 20);
+
+    const completedState = await db.prepare(
+      "SELECT needs_processing, last_processed_message_id FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(completedState.needs_processing, false);
+    assert.equal(Number(completedState.last_processed_message_id), 20);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'memory-write-race'").run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractAddressedQuestion, parseCommand } from "../src/index.js";
+import { extractAddressedQuestion, isNewTelegramMessageUpdate, parseCommand } from "../src/index.js";
 
 test("every ordinary text message in a private chat is addressed to MIB", () => {
   assert.equal(
@@ -56,4 +56,11 @@ test("creator ID lookup command is recognized with and without an argument", () 
     name: "id",
     args: "https://t.me/username",
   });
+});
+
+test("only new Telegram messages can trigger requests", () => {
+  assert.equal(isNewTelegramMessageUpdate({ message: { text: "Миб, привет" } }), true);
+  assert.equal(isNewTelegramMessageUpdate({ edited_message: { text: "Миб, новый вопрос" } }), false);
+  assert.equal(isNewTelegramMessageUpdate({ edited_message: { text: "/ask новый вопрос" } }), false);
+  assert.equal(isNewTelegramMessageUpdate({ callback_query: { id: "callback-1" } }), false);
 });

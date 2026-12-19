@@ -1,25 +1,29 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": {
-    "api/webhook.js": {
-      "maxDuration": 300,
-      "regions": ["fra1"],
-      "includeFiles": "migrations/001_postgres.sql"
-    },
-    "api/health.js": {
-      "maxDuration": 30,
-      "regions": ["fra1"],
-      "includeFiles": "migrations/001_postgres.sql"
+  "framework": "nitro",
+  "git": {
+    "deploymentEnabled": {
+      "feat/**": false
     }
   },
   "rewrites": [
     {
       "source": "/",
       "destination": "/api/health"
-    },
-    {
-      "source": "/webhook",
-      "destination": "/api/webhook"
     }
-  ]
+  ],
+  "schedules": {
+    "history-artifact-cleanup": {
+      "path": "/api/cron/cleanup-history-jobs",
+      "schedule": "0 */6 * * *",
+      "timezone": "Europe/Kyiv",
+      "requestMethod": "GET"
+    },
+    "history-workflow-recovery": {
+      "path": "/api/cron/recover-history-jobs",
+      "schedule": "*/30 * * * *",
+      "timezone": "Europe/Kyiv",
+      "requestMethod": "GET"
+    }
+  }
 }

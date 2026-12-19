@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireProcessingLock, releaseProcessingLock } from "../src/index.js";
+import { acquireProcessingLock, releaseProcessingLock, renewHistoryJobProcessingLock, renewProcessingLock } from "../src/processing-lock.js";
 
 function createDb() {
   let lock = null;
-  return {
+  let jobToken = null;
+  const db = {
+    transaction: callback => callback(db),
     prepare(sql) {
       const execute = async (...args) => {
         if (sql.includes("INSERT INTO mib_processing_lock")) {
@@ -14,6 +16,22 @@ function createDb() {
             return { meta: { changes: 1 } };
           }
           return { meta: { changes: 0 } };
+        }
+        if (sql.includes("UPDATE mib_processing_lock SET lease_until")) {
+          const [leaseUntil, token, now] = args;
+          if (lock && lock.token === token && lock.leaseUntil > now) {
+            lock.leaseUntil = leaseUntil;
+            return { token };
+          }
+          return null;
+        }
+        if (sql.includes("UPDATE mib_processing_lock AS lock")) {
+          const [leaseUntil] = args;
+          if (lock && lock.token === jobToken) {
+            lock.leaseUntil = leaseUntil;
+            return { token: lock.token };
+          }
+          return null;
         }
         if (sql.includes("DELETE FROM mib_processing_lock")) {
           const [token] = args;
@@ -27,11 +45,14 @@ function createDb() {
       };
       return {
         run: () => execute(),
-        bind: (...args) => ({ run: () => execute(...args) }),
+        first: () => execute(),
+        bind: (...args) => ({ run: () => execute(...args), first: () => execute(...args) }),
       };
     },
     getLock: () => lock,
+    setJobToken: token => { jobToken = token; },
   };
+  return db;
 }
 
 test("only one addressed message can hold the global MIB processing lock", async () => {
@@ -57,7 +78,7 @@ test("the processing lock is released after a request completes", async () => {
 test("an expired lock can be recovered after an interrupted Worker request", async () => {
   const db = createDb();
   await acquireProcessingLock(db, "stale", 1_000);
-  const recovered = await acquireProcessingLock(db, "recovered", 601_001);
+  const recovered = await acquireProcessingLock(db, "recovered", 1_801_001);
 
   assert.equal(recovered, "recovered");
   assert.equal(db.getLock().token, "recovered");
@@ -66,8 +87,51 @@ test("an expired lock can be recovered after an interrupted Worker request", asy
 test("a stale request cannot release a newer request's lock", async () => {
   const db = createDb();
   await acquireProcessingLock(db, "old", 1_000);
-  await acquireProcessingLock(db, "new", 601_001);
+  await acquireProcessingLock(db, "new", 1_801_001);
   await releaseProcessingLock(db, "old");
 
   assert.equal(db.getLock().token, "new");
+});
+
+test("a history Workflow must prove ownership when renewing the global lock", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "workflow-owner", 1_000);
+  db.setJobToken("workflow-owner");
+  const renewed = await renewHistoryJobProcessingLock(db, "job-1", 2_000);
+  assert.equal(renewed, "workflow-owner");
+  assert.equal(db.getLock().leaseUntil, 30 * 60 * 1000 + 2_000);
+});
+
+test("a history Workflow stops when another request owns the global lock", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "old-workflow", 1_000);
+  db.setJobToken("old-workflow");
+  await acquireProcessingLock(db, "new-request", 1_801_001);
+  await assert.rejects(renewHistoryJobProcessingLock(db, "job-1", 1_801_002), /no longer owns the global MIB processing lock/);
+  assert.equal(db.getLock().token, "new-request");
+});
+
+
+test("a synchronous webhook can renew its own unexpired processing lease", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "webhook-owner", 1_000);
+
+  const renewed = await renewProcessingLock(db, "webhook-owner", 2_000);
+
+  assert.equal(renewed, true);
+  assert.equal(db.getLock().leaseUntil, 30 * 60 * 1000 + 2_000);
+});
+
+test("a stale webhook cannot renew an expired lease or overwrite a newer owner", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "old-owner", 1_000);
+
+  const expiredRenewal = await renewProcessingLock(db, "old-owner", 1_801_001);
+  assert.equal(expiredRenewal, false);
+
+  await acquireProcessingLock(db, "new-owner", 1_801_002);
+  const staleRenewal = await renewProcessingLock(db, "old-owner", 1_801_003);
+
+  assert.equal(staleRenewal, false);
+  assert.equal(db.getLock().token, "new-owner");
 });
