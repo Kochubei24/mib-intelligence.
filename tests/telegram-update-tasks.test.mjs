@@ -8,6 +8,7 @@ import {
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask, getTelegramUpdateTask,
   listRecoverableTelegramUpdateTasks, pruneTelegramUpdateTasks,
   completeTelegramUpdateTaskWithoutResponse, markTelegramUpdateTaskFailed,
+  failExpiredTelegramUpdateTasks,
 } from "../src/telegram-update-tasks.js";
 
 test("webhook renews active Telegram execution leases until its invocation finishes", async () => {
@@ -129,6 +130,46 @@ test("Telegram update task resumes prepared response at the first uncheckpointed
   }
 });
 
+
+
+test("scheduled recovery terminalizes expired execution-only tasks without replaying them", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000180;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    const execution = await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, commandName: "ask", persistHistory: false,
+      token: "orphaned-execution",
+    });
+    assert.equal(execution.claimed, true);
+
+    assert.equal(await failExpiredTelegramUpdateTasks(db), 0);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(updateId).run();
+
+    assert.equal(await failExpiredTelegramUpdateTasks(db), 1);
+    const failed = await getTelegramUpdateTask(db, updateId);
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.lease_token, null);
+    assert.equal(failed.lease_until, null);
+    assert.match(failed.last_error, /Execution lease expired/);
+    assert.equal(await failExpiredTelegramUpdateTasks(db), 0);
+
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET updated_at = NOW() - INTERVAL '8 days' WHERE update_id = ?"
+    ).bind(updateId).run();
+    assert.equal(await pruneTelegramUpdateTasks(db), 1);
+    assert.equal(await getTelegramUpdateTask(db, updateId), null);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
 
 test("expired Telegram task owners cannot prepare, advance, fail, or complete work", {
   skip: !process.env.DATABASE_URL,
