@@ -97,6 +97,7 @@ export default {
     };
     let typingInterval = null;
     let activeMessage = null;
+    let activeCommand = null;
     let activeResponseOptions = {};
     const sendUpdateMessage = (_env, chatId, text, replyToMessageId, options = {}) =>
       sendMessage(env, chatId, text, replyToMessageId, { ...options, ...activeResponseOptions });
@@ -105,9 +106,9 @@ export default {
       if (telegramTaskToken) return null;
       const claimed = await claimTelegramUpdateTask(env.DB, {
         updateId: update.update_id,
-        chatId: message.chat.id,
-        replyToMessageId: message.message_id,
-        commandName: command?.name || null,
+        chatId: activeMessage?.chat?.id,
+        replyToMessageId: activeMessage?.message_id,
+        commandName: activeCommand?.name || null,
         persistHistory: activeResponseOptions.persistHistory,
       });
       if (claimed.claimed) {
@@ -121,13 +122,13 @@ export default {
       if (claimed.resumeDelivery) {
         telegramTaskToken = claimed.token;
         activeResponseOptions = { ...activeResponseOptions, taskToken: telegramTaskToken };
-        await sendUpdateMessage(env, message.chat.id, "", message.message_id);
+        await sendUpdateMessage(env, activeMessage.chat.id, "", activeMessage.message_id);
         return await acknowledgeUpdate(json({ ok: true, resumedDelivery: true }));
       }
       if (claimed.failed) {
-        await sendMessage(env, message.chat.id,
+        await sendMessage(env, activeMessage.chat.id,
           "Предыдущая попытка обработки завершилась с неопределённым результатом. Я не стал запускать команду повторно. Отправь её ещё раз новым сообщением. 🖤",
-          message.message_id,
+          activeMessage.message_id,
           { persistHistory: false, updateId: update.update_id });
         return await acknowledgeUpdate(json({ ok: true, executionFailed: true }));
       }
@@ -152,6 +153,7 @@ export default {
 
         // Edited messages update stored history but must never execute a command or start a new MIB request.
         const command = isNewMessageUpdate ? parseCommand(message.text || message.caption || "") : null;
+        activeCommand = command;
         const incomingText = String(message.text || message.caption || "").trim();
         const isSlashCommand = /^\/[a-zA-Z0-9_]+(?:@[a-zA-Z0-9_]+)?(?:\s|$)/.test(incomingText);
         activeResponseOptions = {
