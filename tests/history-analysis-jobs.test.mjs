@@ -64,6 +64,56 @@ test("workflow start recovery retries back off without extending the job expiry 
   }
 });
 
+test("stale-job cleanup preserves an old history job while its Workflow lock lease is active", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000477;
+  const lockToken = "active-stale-workflow-lock";
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE token = ?").bind(lockToken).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Active stale workflow test')"
+    ).bind(chatId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 477,
+      question: "Long-running analysis",
+      processingLockToken: lockToken,
+    });
+    jobId = created.id;
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(lockToken, Date.now() + 60_000).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
+    ).bind(jobId).run();
+
+    const cleanup = await pruneExpiredHistoryAnalysisJobs(db);
+    assert.equal(cleanup.jobsPruned, 0);
+
+    const job = await db.prepare(
+      "SELECT status, processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(job.status, "queued");
+    assert.equal(job.processing_lock_token, lockToken);
+
+    const lock = await db.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1"
+    ).first();
+    assert.equal(lock.token, lockToken);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE token = ?").bind(lockToken).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});
+
 test("durable history jobs snapshot source IDs and invalidate summaries when retained messages expire", {
   skip: !databaseUrl,
 }, async () => {
