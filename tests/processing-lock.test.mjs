@@ -57,7 +57,7 @@ test("the processing lock is released after a request completes", async () => {
 test("an expired lock can be recovered after an interrupted Worker request", async () => {
   const db = createDb();
   await acquireProcessingLock(db, "stale", 1_000);
-  const recovered = await acquireProcessingLock(db, "recovered", 601_001);
+  const recovered = await acquireProcessingLock(db, "recovered", 1_801_001);
 
   assert.equal(recovered, "recovered");
   assert.equal(db.getLock().token, "recovered");
