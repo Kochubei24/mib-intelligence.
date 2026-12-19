@@ -175,6 +175,7 @@ test("durable Telegram sender persists the full response before sending and chec
           if (sql.includes("SET status = 'prepared'")) {
             task.status = "prepared";
             task.response_parts = JSON.parse(params[0]);
+            task.delivery_deadline_at = new Date(Date.now() + 30_000).toISOString();
             task.next_part_index = 0;
             return { update_id: task.update_id };
           }
