@@ -107,6 +107,54 @@ test("full-history jobs inherit the originating Telegram task's five-minute abso
 
 
 
+
+
+
+test("a finalized history report is not redelivered after its absolute delivery deadline", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000432;
+  const ownerToken = "expired-history-delivery-owner";
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Expired report delivery test')"
+    ).bind(chatId).run();
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 432, question: "Deliver this report",
+      processingLockToken: ownerToken,
+    });
+    jobId = created.id;
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(ownerToken, Date.now() + 60_000).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'completed', result_text = 'Prepared report', " +
+      "completed_at = NOW() - INTERVAL '1 minute', delivery_deadline_at = NOW() - INTERVAL '1 second' " +
+      "WHERE id = ?"
+    ).bind(jobId).run();
+
+    await recoverPendingHistoryAnalysisWorkflowStarts(db);
+    const job = await db.prepare(
+      "SELECT status, error_code, processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(job.status, "failed");
+    assert.equal(job.error_code, "delivery_deadline_exceeded");
+    assert.equal(job.processing_lock_token, null);
+    assert.equal(await db.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ?"
+    ).bind(ownerToken).first(), null);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(ownerToken).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});
+
 test("full-history timeout is handed to its Workflow notice without a duplicate generic task reply", {
   skip: !databaseUrl,
 }, async () => {
