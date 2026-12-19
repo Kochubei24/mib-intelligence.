@@ -36,12 +36,20 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
   let failed = 0;
   for (const notification of claimed.results || []) {
     try {
-      await sendTelegramMessage(
-        { ...env, DB: db },
-        notification.chat_id,
-        failureMessage(notification.error_code),
-        notification.request_message_id,
-      );
+      const message = failureMessage(notification.error_code);
+      const alreadyDelivered = await db.prepare(
+        "SELECT message_id FROM messages WHERE chat_id = ? AND sender_type = 'bot' " +
+        "AND reply_to_message_id = ? AND text = ? ORDER BY message_date DESC LIMIT 1"
+      ).bind(notification.chat_id, notification.request_message_id, message).first();
+
+      if (!alreadyDelivered) {
+        await sendTelegramMessage(
+          { ...env, DB: db },
+          notification.chat_id,
+          message,
+          notification.request_message_id,
+        );
+      }
 
       await db.transaction(async tx => {
         await tx.prepare(
