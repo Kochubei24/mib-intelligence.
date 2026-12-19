@@ -269,7 +269,13 @@ test("Telegram 429 recovery persists retry_after and does not retry before the s
     });
     const deferred = await getTelegramUpdateTask(db, updateId);
     assert.equal(deferred.status, "delivering");
-    assert.match(deferred.last_error, /Too Many Requests/);
+    const diagnostic = JSON.parse(deferred.last_error);
+    assert.equal(diagnostic.type, "telegram_api");
+    assert.equal(diagnostic.message.includes("Too Many Requests"), true);
+    assert.equal(diagnostic.httpStatus, 429);
+    assert.equal(diagnostic.errorCode, 429);
+    assert.equal(diagnostic.retryAfterSeconds, 90);
+    assert.equal(diagnostic.migrateToChatId, null);
     assert.ok(await db.prepare(
       "SELECT update_id FROM mib_telegram_update_tasks WHERE update_id = ? " +
       "AND lease_until <= NOW() AND next_attempt_at > NOW() + INTERVAL '80 seconds'"
