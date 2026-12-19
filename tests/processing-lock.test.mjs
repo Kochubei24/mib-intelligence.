@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   acquireProcessingLock, adoptHistoryJobProcessingLock,
-  extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock,
+  claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock,
   PROCESSING_LOCK_TTL_MS, releaseProcessingLock,
   renewHistoryJobProcessingLock, renewProcessingLock,
 } from "../src/processing-lock.js";
@@ -13,10 +13,18 @@ function createDb() {
   let jobGeneration = 1;
   let pendingTaskId = null;
   let pendingFailureNotification = false;
+  let expiredTaskCleanupCalls = 0;
+  let jobStatus = 'queued';
+  let jobProcessingDeadline = new Date(Date.now() + 60_000).toISOString();
+  let jobDeliveryDeadline = new Date(Date.now() + 60_000).toISOString();
   const db = {
     transaction: callback => callback(db),
     prepare(sql) {
       const execute = async (...args) => {
+        if (sql.includes("WITH expired AS MATERIALIZED") && sql.includes("mib_telegram_update_tasks")) {
+          expiredTaskCleanupCalls++;
+          return { results: [] };
+        }
         if (sql.includes("SELECT update_id FROM mib_telegram_update_tasks")) {
           const allowedId = args[0];
           return pendingTaskId != null && (allowedId == null || Number(allowedId) !== pendingTaskId)
@@ -35,6 +43,9 @@ function createDb() {
             return sql.includes("RETURNING token") ? { token } : { meta: { changes: 1 } };
           }
           return sql.includes("RETURNING token") ? null : { meta: { changes: 0 } };
+        }
+        if (sql.includes("SELECT processing_lock_token, execution_generation, status, processing_deadline_at, delivery_deadline_at FROM history_analysis_jobs")) {
+          return { processing_lock_token: jobToken, execution_generation: jobGeneration, status: jobStatus, processing_deadline_at: jobProcessingDeadline, delivery_deadline_at: jobDeliveryDeadline };
         }
         if (sql.includes("SELECT processing_lock_token, execution_generation FROM history_analysis_jobs")) {
           return { processing_lock_token: jobToken, execution_generation: jobGeneration };
@@ -85,11 +96,11 @@ function createDb() {
       return {
         run: () => execute(),
         first: () => execute(),
-        all: async () => ({ results: [] }),
+        all: async () => execute(),
         bind: (...args) => ({
           run: () => execute(...args),
           first: () => execute(...args),
-          all: async () => ({ results: [] }),
+          all: async () => execute(...args),
         }),
       };
     },
@@ -97,6 +108,8 @@ function createDb() {
     setJobIdentity: (token, generation = 1) => { jobToken = token; jobGeneration = generation; },
     setPendingTask: id => { pendingTaskId = id; },
     setPendingFailureNotification: value => { pendingFailureNotification = Boolean(value); },
+    getExpiredTaskCleanupCalls: () => expiredTaskCleanupCalls,
+    setJobDeadlines: ({ status = jobStatus, processing = jobProcessingDeadline, delivery = jobDeliveryDeadline } = {}) => { jobStatus = status; jobProcessingDeadline = processing; jobDeliveryDeadline = delivery; },
     expireLock: () => { if (lock) lock.leaseUntil = Date.now() - 1; },
   };
   return db;
@@ -133,6 +146,23 @@ test("an expired synchronous lease can be recovered and stale release cannot cle
   await acquireProcessingLock(db, "new", 1_801_001);
   await releaseProcessingLock(db, "old");
   assert.equal(db.getLock().token, "new");
+});
+
+test("history recovery uses shared expired-task cleanup before claiming its global slot", async () => {
+  const db = createDb();
+  const now = Date.now();
+  const claimed = await claimHistoryJobProcessingLock(db, "job-1", now);
+  assert.equal(claimed?.token, db.getLock().token);
+  assert.equal(db.getExpiredTaskCleanupCalls(), 1);
+});
+
+test("history recovery refuses to claim a job after its absolute processing deadline", async () => {
+  const db = createDb();
+  const now = Date.now();
+  db.setJobDeadlines({ status: "running", processing: new Date(now - 1_000).toISOString() });
+  const claimed = await claimHistoryJobProcessingLock(db, "job-1", now);
+  assert.equal(claimed, null);
+  assert.equal(db.getLock(), null);
 });
 
 test("a history Workflow renews only with its immutable token and generation", async () => {

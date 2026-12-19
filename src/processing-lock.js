@@ -103,18 +103,20 @@ export async function extendHistoryJobProcessingLockForRetry(db, jobId, executio
 export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now()) {
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
-    await tx.prepare(
-      "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, " +
-      "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), updated_at = NOW() " +
-      "WHERE status = 'processing' AND lease_until <= NOW()"
-    ).run();
+    // Use the shared terminalization path so expired Telegram tasks cannot
+    // leave their corresponding global processing lock behind.
+    await failExpiredTelegramUpdateTasks(tx);
     const pending = await tx.prepare(
-      "SELECT update_id FROM mib_telegram_update_tasks WHERE status IN ('prepared', 'delivering') " +
-      "OR (status = 'processing' AND lease_until > NOW()) LIMIT 1"
+      "SELECT update_id FROM mib_telegram_update_tasks " +
+      "WHERE (status IN ('prepared', 'delivering') AND delivery_deadline_at > NOW()) " +
+      "OR (status = 'processing' AND lease_until > NOW() AND processing_deadline_at > NOW()) LIMIT 1"
     ).first();
     if (pending) return null;
     const job = await tx.prepare(
-      "SELECT processing_lock_token, execution_generation FROM history_analysis_jobs WHERE id = ? FOR UPDATE"
+      "SELECT processing_lock_token, execution_generation, status, processing_deadline_at, delivery_deadline_at " +
+      "FROM history_analysis_jobs WHERE id = ? AND status IN ('queued', 'running', 'completed', 'sending') " +
+      "AND ((status IN ('queued', 'running') AND processing_deadline_at > NOW()) " +
+      "OR (status IN ('completed', 'sending') AND delivery_deadline_at > NOW())) FOR UPDATE"
     ).bind(jobId).first();
     if (!job) return null;
     const token = crypto.randomUUID();
@@ -128,7 +130,9 @@ export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now())
     const updated = await tx.prepare(
       "UPDATE history_analysis_jobs SET processing_lock_token = ?, execution_generation = ?, " +
       "workflow_run_id = NULL, workflow_start_next_attempt_at = NOW(), updated_at = NOW() " +
-      "WHERE id = ? AND execution_generation = ? RETURNING id"
+      "WHERE id = ? AND execution_generation = ? AND status IN ('queued', 'running', 'completed', 'sending') " +
+      "AND ((status IN ('queued', 'running') AND processing_deadline_at > NOW()) " +
+      "OR (status IN ('completed', 'sending') AND delivery_deadline_at > NOW())) RETURNING id"
     ).bind(token, generation, jobId, Number(job.execution_generation || 1)).first();
     if (!updated?.id) {
       await tx.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(token).run();
