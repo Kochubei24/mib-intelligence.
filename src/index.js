@@ -11,6 +11,7 @@ import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories }
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
+import { claimTelegramUpdateTask, completeTelegramUpdateTaskWithoutResponse, getTelegramUpdateTask } from "./telegram-update-tasks.js";
 
 class HistoryWorkflowStartUncertainError extends Error {
   constructor(message, options) {
@@ -99,6 +100,39 @@ export default {
     let activeResponseOptions = {};
     const sendUpdateMessage = (_env, chatId, text, replyToMessageId, options = {}) =>
       sendMessage(env, chatId, text, replyToMessageId, { ...options, ...activeResponseOptions });
+    let telegramTaskToken = null;
+    const ensureTelegramTask = async () => {
+      if (telegramTaskToken) return null;
+      const claimed = await claimTelegramUpdateTask(env.DB, {
+        updateId: update.update_id,
+        chatId: message.chat.id,
+        replyToMessageId: message.message_id,
+        commandName: command?.name || null,
+        persistHistory: activeResponseOptions.persistHistory,
+      });
+      if (claimed.claimed) {
+        telegramTaskToken = claimed.token;
+        activeResponseOptions = { ...activeResponseOptions, taskToken: telegramTaskToken };
+        return null;
+      }
+      if (claimed.inProgress) {
+        return json({ ok: false, error: "Update task is already being processed" }, 503);
+      }
+      if (claimed.resumeDelivery) {
+        telegramTaskToken = claimed.token;
+        activeResponseOptions = { ...activeResponseOptions, taskToken: telegramTaskToken };
+        await sendUpdateMessage(env, message.chat.id, "", message.message_id);
+        return await acknowledgeUpdate(json({ ok: true, resumedDelivery: true }));
+      }
+      if (claimed.failed) {
+        await sendMessage(env, message.chat.id,
+          "Предыдущая попытка обработки завершилась с неопределённым результатом. Я не стал запускать команду повторно. Отправь её ещё раз новым сообщением. 🖤",
+          message.message_id,
+          { persistHistory: false, updateId: update.update_id });
+        return await acknowledgeUpdate(json({ ok: true, executionFailed: true }));
+      }
+      return json({ ok: false, error: "Could not claim Telegram update task" }, 503);
+    };
     try {
       const isNewMessageUpdate = isNewTelegramMessageUpdate(update);
       const message = update.message || update.edited_message;
@@ -152,6 +186,10 @@ export default {
         if (isPrivate) {
           // Creator is exempt; blocked users receive no service replies and cannot reach storage or Gemini.
           if (!creator && await isUserBlocked(env.DB, message.from.id)) return await acknowledgeUpdate(json({ ok: true }))
+          if (earlyAdminCommand) {
+            const taskStop = await ensureTelegramTask();
+            if (taskStop) return taskStop;
+          }
 
           if (creator) {
             if (command?.name === "block") {
@@ -290,6 +328,8 @@ export default {
           // Access-management commands are handled before storing any message.
           if (command?.name === "authorize") {
             if (!creator) return await acknowledgeUpdate(json({ ok: true }))
+            const taskStop = await ensureTelegramTask();
+            if (taskStop) return taskStop;
             await env.DB.prepare(
               `INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by)
                VALUES (?, ?, ?, ?)
@@ -308,6 +348,10 @@ export default {
 
           // Blocked group members are neither stored as context nor answered.
           if (!creator && await isUserBlocked(env.DB, message.from.id)) return await acknowledgeUpdate(json({ ok: true }))
+          if (creator && (command?.name === "id" || command?.name === "revoke")) {
+            const taskStop = await ensureTelegramTask();
+            if (taskStop) return taskStop;
+          }
 
           // Creator can identify a participant by replying to their message.
           // Telegram Bot API cannot resolve arbitrary private users from @username/profile links.
@@ -373,6 +417,11 @@ export default {
               console.warn("Could not refresh Telegram typing status:", error)
             );
           }, 4000);
+        }
+
+        if ((command || addressedQuestion) && processingLockToken) {
+          const taskStop = await ensureTelegramTask();
+          if (taskStop) return taskStop;
         }
 
         const storedMessage = await storeIncomingMessage(env.DB, message, Boolean(update.edited_message), {
@@ -466,6 +515,17 @@ export default {
         }
       }
 
+      if (telegramTaskToken) {
+        const task = await getTelegramUpdateTask(env.DB, update.update_id);
+        if (task?.status === "processing") {
+          const completedWithoutResponse = await completeTelegramUpdateTaskWithoutResponse(
+            env.DB, update.update_id, telegramTaskToken,
+          );
+          if (!completedWithoutResponse) {
+            throw new Error("Could not complete Telegram update task without a response");
+          }
+        }
+      }
       return await acknowledgeUpdate(json({ ok: true }))
     } catch (error) {
       console.error("Webhook processing failed:", error);
