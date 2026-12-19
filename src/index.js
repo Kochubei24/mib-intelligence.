@@ -10,6 +10,7 @@ import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, releaseProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
+import { isIgnoredTelegramUpdate, recordIgnoredTelegramUpdate } from "./telegram-update-receipts.js";
 
 class HistoryWorkflowStartUncertainError extends Error {
   constructor(message, options) {
@@ -46,6 +47,10 @@ export default {
       update = await request.json();
     } catch {
       return json({ ok: false, error: "Invalid JSON" }, 400);
+    }
+
+    if (await isIgnoredTelegramUpdate(env.DB, update.update_id)) {
+      return json({ ok: true, ignored: "previously_ignored_while_busy" });
     }
 
     const messageReceivedAt = Date.now();
@@ -299,8 +304,9 @@ export default {
         if ((command || addressedQuestion) && !processingLockToken) {
           processingLockToken = await acquireProcessingLock(env.DB);
           if (!processingLockToken) {
-            // The message has already been persisted to chat history. Acknowledge
-            // this update so Telegram does not redeliver it after MIB becomes free.
+            // The message has already been persisted to chat history. Persist this
+            // update ID too, so a lost HTTP acknowledgement cannot replay it later.
+            await recordIgnoredTelegramUpdate(env.DB, update.update_id);
             return json({ ok: true, ignored: "mib_busy" });
           }
           activeMessage = message;
