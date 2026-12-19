@@ -54,16 +54,23 @@ test("unified memory stores only conversational text and captions, with idempote
     });
     assert.equal(mediaOnly.stored, false);
 
-    const command = await storeIncomingMessage(db, {
+    const conversationalCommand = await storeIncomingMessage(db, {
       ...incoming,
       message_id: 104,
+      text: "/ask What did we decide about the airship?",
+    });
+    assert.equal(conversationalCommand.stored, true);
+
+    const command = await storeIncomingMessage(db, {
+      ...incoming,
+      message_id: 105,
       text: "/authorize",
     });
     assert.equal(command.stored, false);
 
     const bot = await storeBotMessage(db, {
       chat: incoming.chat,
-      message_id: 105,
+      message_id: 106,
       date: nowSeconds + 2,
       text: "MIB reply",
       reply_to_message: { message_id: 101 },
@@ -76,26 +83,28 @@ test("unified memory stores only conversational text and captions, with idempote
     assert.deepEqual(rows.results.map(row => [Number(row.message_id), row.sender_type, row.text, row.content_kind]), [
       [101, "user", "Edited participant message", "text"],
       [102, "user", "A caption, without its photo payload", "caption"],
-      [105, "bot", "MIB reply", "text"],
+      [104, "user", "/ask What did we decide about the airship?", "text"],
+      [106, "bot", "MIB reply", "text"],
     ]);
 
     const stats = await db.prepare(
       "SELECT total_messages, text_messages, caption_messages, unique_users FROM chat_daily_stats WHERE chat_id = ?"
     ).bind(chatId).first();
-    assert.equal(Number(stats.total_messages), 2);
-    assert.equal(Number(stats.text_messages), 1);
+    assert.equal(Number(stats.total_messages), 3);
+    assert.equal(Number(stats.text_messages), 2);
     assert.equal(Number(stats.caption_messages), 1);
     assert.equal(Number(stats.unique_users), 1);
 
     const userStats = await db.prepare(
       "SELECT total_messages FROM user_daily_stats WHERE chat_id = ? AND user_id = ?"
     ).bind(chatId, userId).first();
-    assert.equal(Number(userStats.total_messages), 2);
+    assert.equal(Number(userStats.total_messages), 3);
 
     const context = await getRecentDialogueContext(db, chatId, 999, 50);
     assert.match(context, /Edited participant message/);
     assert.match(context, /A caption, without its photo payload/);
-    assert.match(context, /Миб; message_id=105/);
+    assert.match(context, /\/ask What did we decide about the airship\?/);
+    assert.match(context, /Миб; message_id=106/);
     assert.doesNotMatch(context, /must-not-be-stored|\/authorize/);
 
     const privateMessage = await storeIncomingMessage(db, {
