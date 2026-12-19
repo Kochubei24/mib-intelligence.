@@ -297,8 +297,11 @@ export default {
         // the gap in which a memory worker could otherwise snapshot that request as
         // ordinary history before the request acquired the global lock.
         const addressedQuestion = command ? null : extractAddressedQuestion(message, { isPrivate });
-        const ignoredWhileBusy = Boolean((command || addressedQuestion) && !processingLockToken &&
-          !(processingLockToken = await acquireProcessingLock(env.DB)));
+        let ignoredWhileBusy = false;
+        if ((command || addressedQuestion) && !processingLockToken) {
+          processingLockToken = await acquireProcessingLock(env.DB);
+          ignoredWhileBusy = !processingLockToken;
+        }
 
         if ((command || addressedQuestion) && processingLockToken) {
           activeMessage = message;
