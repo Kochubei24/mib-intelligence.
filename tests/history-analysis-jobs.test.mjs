@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
-import { createHistoryAnalysisJob, historyAnalysisWorkflowHookToken } from "../src/history-analysis-jobs.js";
+import { createHistoryAnalysisJob, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs } from "../src/history-analysis-jobs.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -333,6 +333,79 @@ test("delivery retention exemption applies only to the report being delivered", 
     assert.equal(byId.get(deliveredJobId).status, "sending");
     assert.equal(byId.get(activeJobId).status, "failed");
     assert.equal(byId.get(activeJobId).error_code, "source_history_changed");
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+
+test("scheduled cleanup prunes expired history artifacts without a new chat request", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000461;
+  const userId = 9000000000461;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Scheduled cleanup test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_job_cron', 'Cron')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 601, ?, 'user', NOW() - INTERVAL '2 minutes', 'Source message', 'text'), " +
+      "(?, 602, ?, 'user', NOW() - INTERVAL '1 minute', 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 602,
+      requesterUserId: userId,
+      question: "Abandoned analysis",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "INSERT INTO history_analysis_job_summaries " +
+      "(job_id, level, item_index, message_ids, source_parts, summary) " +
+      `VALUES (?, 0, 0, '["601"]'::jsonb, '[{"messageId":"601","partIndex":1}]'::jsonb, 'Temporary summary')`
+    ).bind(jobId).run();
+    await db.prepare(
+      "INSERT INTO history_analysis_job_deliveries (job_id, part_index, part_count, telegram_message_id) VALUES (?, 0, 1, 987655)"
+    ).bind(jobId).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'running', updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
+    ).bind(jobId).run();
+
+    const cleanup = await pruneExpiredHistoryAnalysisJobs(db);
+    assert.equal(cleanup.chatsProcessed, 1);
+    assert.equal(cleanup.jobsPruned, 1);
+    assert.equal(cleanup.morePending, false);
+
+    const expired = await db.prepare(
+      "SELECT status, error_code, question, result_text FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(expired.status, "failed");
+    assert.equal(expired.error_code, "stale_job_expired");
+    assert.equal(expired.question, "");
+    assert.equal(expired.result_text, null);
+
+    const artifacts = await db.prepare(
+      "SELECT " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_summaries WHERE job_id = ?) AS summaries, " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = ?) AS sources, " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_deliveries WHERE job_id = ?) AS deliveries"
+    ).bind(jobId, jobId, jobId).first();
+    assert.equal(Number(artifacts.summaries), 0);
+    assert.equal(Number(artifacts.sources), 0);
+    assert.equal(Number(artifacts.deliveries), 0);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
