@@ -13,7 +13,7 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
     "AND updated_at < NOW() - INTERVAL '1 day' " +
     "AND NOT EXISTS (SELECT 1 FROM history_analysis_job_notifications n " +
     "WHERE n.job_id = history_analysis_jobs.id AND n.status <> 'sent') " +
-    "ORDER BY updated_at ASC, id ASC" + limitSql
+    "ORDER BY updated_at ASC, id ASC" + limitSql + " FOR UPDATE"
   ).bind(...(limitSql ? [chatId, limit] : [chatId])).all();
   const staleIds = (staleJobs.results || []).map(row => row.id);
   if (!staleIds.length) return 0;
