@@ -11,6 +11,7 @@ export const MIGRATION_ASSETS = [
   { version: "005_history_analysis_delivery.sql", url: new URL("../migrations/005_history_analysis_delivery.sql", import.meta.url) },
   { version: "006_history_analysis_failure_notifications.sql", url: new URL("../migrations/006_history_analysis_failure_notifications.sql", import.meta.url) },
   { version: "007_history_workflow_start_retries.sql", url: new URL("../migrations/007_history_workflow_start_retries.sql", import.meta.url) },
+  { version: "008_history_analysis_processing_lock.sql", url: new URL("../migrations/008_history_analysis_processing_lock.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {
