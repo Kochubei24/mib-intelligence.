@@ -6,7 +6,7 @@ Telegram community assistant running on Vercel with the Nitro v3 Vercel preset, 
 
 - **Hosting:** Vercel Hobby, Nitro v3 Vercel preset, Node.js 24 runtime.
 - **HTTP runtime:** Nitro-native Telegram POST handler at `/webhook`; the Workflow SDK is compiled into the same server bundle.
-- **Durable processing:** Vercel Workflow SDK for resumable full-history analysis and per-fragment report delivery.
+- **Durable processing:** Vercel Workflow SDK for resumable full-history analysis; a PostgreSQL response outbox also checkpoints synchronous Telegram webhook replies fragment by fragment.
 - **Database:** Neon PostgreSQL, pooled connection in Frankfurt.
 - **Function region:** Frankfurt (`fra1`), colocated with Neon.
 - **AI provider:** Google Gemini 3.5 Flash-Lite; Z.ai can be configured as an additional provider.
@@ -24,14 +24,15 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 - Optional model-directed public web search when LangSearch is configured.
 - Chat-scoped message history and activity statistics.
 - Durable, resumable analysis of retained community history.
-- Chat-history policy: ordinary conversation and `/search` requests/replies are stored in `messages`; other slash-command inputs and bot replies are excluded. Temporary Workflow state, update receipts, and delivery checkpoints remain in service tables where required.
+- Durable webhook-response delivery: persist the complete reply before sending, checkpoint each Telegram fragment, and resume only the unsent fragments after an expired delivery lease.
+- Chat-history policy: ordinary conversation and `/search` requests/replies are stored in `messages`; other slash-command inputs and bot replies are excluded. Temporary Workflow state, update receipts, and delivery outbox fragments remain in service tables where required; completed response text is cleared immediately and stale task metadata is pruned after seven days.
 
 ## Repository structure
 
 - `nitro.config.ts` — Nitro routes, Vercel preset, and Workflow module registration.
 - `server/webhook.js` — public Nitro-native Telegram webhook and Vercel `waitUntil` integration.
-- `server/cleanup-history-jobs.js` — authenticated scheduled cleanup of expired Workflow artifacts and old Telegram receipts.
-- `server/recover-history-jobs.js` — authenticated recovery of Workflow starts, failure notifications, and pending thematic memory.
+- `server/cleanup-history-jobs.js` — authenticated six-hour cleanup of expired Workflow artifacts, Telegram response tasks, and old update receipts.
+- `server/recover-history-jobs.js` — authenticated 30-minute recovery of Workflow starts, failure notifications, pending thematic memory, and abandoned Telegram response deliveries.
 - `api/webhook.js` — legacy Node adapter retained as a fallback for `/api/webhook`.
 - `api/health.js` — health endpoint, including a database connectivity check.
 - `src/index.js` — Telegram command handling and bot logic.
@@ -41,6 +42,7 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 - `workflows/history-analysis.js` and `workflows/history-analysis-steps.js` — resumable full-history analysis and report delivery.
 - `src/history-analysis-jobs.js` — durable job state, source snapshots, and cleanup.
 - `src/telegram-update-receipts.js` — Telegram update deduplication and response-delivery receipts.
+- `src/telegram-update-tasks.js` — durable webhook execution tasks, prepared response fragments, delivery leases, and per-fragment checkpoints.
 - `src/ai-runtime.js` — AI inference and provider diagnostics.
 - `src/identity.js` — creator identity verification.
 - `src/intelligence-core.js` — reasoning and evidence principles.
@@ -81,7 +83,7 @@ The static schedules in `vercel.json` are:
 | `history-artifact-cleanup` | `/api/cron/cleanup-history-jobs` | Every 6 hours |
 | `history-workflow-recovery` | `/api/cron/recover-history-jobs` | Every 30 minutes |
 
-Both use `GET` and the `Europe/Kyiv` timezone. On Vercel Preview deployments, static schedules start inactive; invoke them manually from the Vercel Schedules view after confirming the Preview `CRON_SECRET` is configured. Production schedules become active when the configuration is deployed to Production. Vercel Schedules is currently a Beta feature; check the team plan's shared monthly run allowance before adding more schedules.
+The recovery route also resumes abandoned webhook replies from their saved response fragments without re-running the command. Expired execution leases are marked terminal rather than replaying commands with uncertain side effects. Both schedules use `GET` and the `Europe/Kyiv` timezone. On Vercel Preview deployments, static schedules start inactive; invoke them manually from the Vercel Schedules view after confirming the Preview `CRON_SECRET` is configured. Production schedules become active when the configuration is deployed to Production. Vercel Schedules is currently a Beta feature; check the team plan's shared monthly run allowance before adding more schedules.
 
 ## Fresh database migration — no conversation history
 
