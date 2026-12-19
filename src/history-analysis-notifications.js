@@ -77,7 +77,11 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
       else failed++;
     } catch (error) {
       const delayMinutes = Math.min(360, 15 * (2 ** Math.min(5, Number(notification.attempts || 1) - 1)));
-      const nextAttempt = new Date(Date.now() + delayMinutes * 60_000).toISOString();
+      const retryAfter = Number(error?.retryAfterSeconds);
+      const retryAfterMs = Number.isSafeInteger(retryAfter) && retryAfter > 0
+        ? (retryAfter + 1) * 1000
+        : 0;
+      const nextAttempt = new Date(Date.now() + Math.max(delayMinutes * 60_000, retryAfterMs)).toISOString();
       await db.prepare(
         "UPDATE history_analysis_job_notifications SET status = 'pending', claimed_at = NULL, " +
         "next_attempt_at = ?, last_error = ?, updated_at = NOW() " +
