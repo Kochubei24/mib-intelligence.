@@ -45,6 +45,20 @@ export async function claimTelegramUpdateTask(db, {
     : ["prepared", "delivering"].includes(existing.status) &&
       existing.delivery_deadline_at && new Date(existing.delivery_deadline_at).getTime() <= Date.now();
   if (expiredDeadline && existing.status === "processing") {
+    const historyJob = await db.prepare(
+      "SELECT id FROM history_analysis_jobs WHERE telegram_update_id = ? LIMIT 1"
+    ).bind(id).first();
+    if (historyJob?.id) {
+      const terminalHistoryTask = await db.prepare(
+        "WITH released AS (DELETE FROM mib_processing_lock WHERE id = 1 AND token = " +
+        "(SELECT processing_lock_token FROM mib_telegram_update_tasks WHERE update_id = ?) RETURNING token) " +
+        "UPDATE mib_telegram_update_tasks SET status = 'failed', processing_lock_token = NULL, " +
+        "response_parts = NULL, next_attempt_at = NULL, lease_token = NULL, lease_until = NULL, " +
+        "last_error = 'History analysis Workflow owns this request', updated_at = NOW() " +
+        "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() RETURNING *"
+      ).bind(id, id).first();
+      if (terminalHistoryTask) return { claimed: false, terminal: true, failed: true, task: terminalHistoryTask };
+    }
     const preparedFailure = await db.prepare(
       "UPDATE mib_telegram_update_tasks SET status = 'delivering', response_parts = jsonb_build_array(?::text), " +
       "next_part_index = 0, next_attempt_at = NULL, delivery_deadline_at = NOW() + (? * INTERVAL '1 millisecond'), " +
@@ -228,16 +242,24 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
     "released AS (DELETE FROM mib_processing_lock WHERE id = 1 AND token IN " +
     "(SELECT processing_lock_token FROM expired WHERE processing_lock_token IS NOT NULL) RETURNING token) " +
     "UPDATE mib_telegram_update_tasks AS task SET " +
-    "status = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN 'prepared' ELSE 'failed' END, " +
+    "status = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
+    "THEN 'prepared' ELSE 'failed' END, " +
     "response_parts = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
     "THEN jsonb_build_array('Извините, не удалось завершить обработку запроса в отведённое время. Попробуйте отправить его ещё раз. 🖤') ELSE NULL END, " +
     "next_part_index = 0, next_attempt_at = NULL, " +
     "delivery_deadline_at = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
     "THEN NOW() + INTERVAL '30 seconds' ELSE task.delivery_deadline_at END, " +
-    "lease_until = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN NOW() ELSE NULL END, " +
-    "lease_token = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN task.lease_token ELSE NULL END, " +
+    "lease_until = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) THEN NOW() ELSE NULL END, " +
+    "lease_token = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) THEN task.lease_token ELSE NULL END, " +
     "processing_lock_token = NULL, " +
     "last_error = COALESCE(task.last_error, CASE " +
+    "WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
+    "AND EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) THEN 'History analysis Workflow owns this request' " +
     "WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN 'Processing deadline expired' " +
     "WHEN task.status = 'processing' THEN 'Execution lease expired before a response was prepared' " +
     "ELSE 'Absolute delivery deadline expired' END), updated_at = NOW() " +
