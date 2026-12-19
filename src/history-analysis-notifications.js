@@ -25,7 +25,7 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
       "FOR UPDATE OF n SKIP LOCKED" +
       ") " +
       "UPDATE history_analysis_job_notifications n SET status = 'sending', " +
-      "attempts = n.attempts + 1, claimed_at = NOW(), updated_at = NOW() " +
+      "attempts = n.attempts + 1, claimed_at = date_trunc('milliseconds', NOW()), updated_at = NOW() " +
       "FROM due, history_analysis_jobs j " +
       "WHERE n.job_id = due.job_id AND j.id = n.job_id " +
       "RETURNING n.job_id, n.attempts, n.claimed_at, n.telegram_message_id, j.chat_id, j.request_message_id, j.error_code"
