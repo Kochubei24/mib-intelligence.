@@ -9,6 +9,39 @@ import {
 import { recoverPendingTelegramDeliveries } from "../src/telegram-update-recovery.js";
 import { acquireProcessingLock, releaseProcessingLock } from "../src/processing-lock.js";
 
+
+test("scheduled Telegram recovery terminalizes expired execution tasks even when no delivery is pending", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000080;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, commandName: "summary", token: "orphaned-summary",
+    })).claimed, true);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(updateId).run();
+
+    const result = await recoverPendingTelegramDeliveries(db, { DB: db }, { limit: 10 });
+    assert.deepEqual(result, {
+      found: 0, abandonedExecutions: 1, claimed: 0, completed: 0, skippedBusy: 0, failed: 0,
+    });
+    const task = await getTelegramUpdateTask(db, updateId);
+    assert.equal(task.status, "failed");
+    assert.equal(task.lease_token, null);
+    assert.equal(task.lease_until, null);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
+
 test("Telegram recovery resumes only uncheckpointed response fragments under the global lock", {
   skip: !process.env.DATABASE_URL,
 }, async () => {
@@ -90,7 +123,7 @@ test("Telegram recovery resumes only uncheckpointed response fragments under the
       db, { DB: db, TELEGRAM_BOT_TOKEN: "test-token" }, { limit: 10 },
     );
     assert.deepEqual(deferred, {
-      found: 1, claimed: 0, completed: 0, skippedBusy: 1, failed: 0,
+      found: 1, abandonedExecutions: 0, claimed: 0, completed: 0, skippedBusy: 1, failed: 0,
     });
     assert.equal(sentPayloads.length, 0);
     await releaseProcessingLock(db, heldLock);
@@ -99,7 +132,7 @@ test("Telegram recovery resumes only uncheckpointed response fragments under the
       db, { DB: db, TELEGRAM_BOT_TOKEN: "test-token" }, { limit: 10 },
     );
     assert.deepEqual(recovered, {
-      found: 1, claimed: 1, completed: 1, skippedBusy: 0, failed: 0,
+      found: 1, abandonedExecutions: 0, claimed: 1, completed: 1, skippedBusy: 0, failed: 0,
     });
     assert.equal(sentPayloads.length, 1);
     assert.equal(sentPayloads[0].text, "Must be resumed");
