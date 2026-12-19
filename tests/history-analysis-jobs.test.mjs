@@ -660,32 +660,50 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     assert.equal(queued.status, "pending");
     assert.equal(Number(queued.attempts), 0);
 
-    globalThis.fetch = async () => ({
-      ok: true,
-      json: async () => ({
+    let fetchCount = 0;
+    globalThis.fetch = async () => {
+      fetchCount++;
+      if (fetchCount === 1) {
+        // Simulate a notification send that outlives its ten-minute lease.
+        // A recovery worker reclaims and completes the row before the old
+        // Telegram request returns.
+        await db.prepare(
+          "UPDATE history_analysis_job_notifications SET claimed_at = NOW() - INTERVAL '11 minutes' WHERE job_id = ?"
+        ).bind(jobId).run();
+        const recovered = await processPendingHistoryJobFailureNotifications(
+          db,
+          { TELEGRAM_BOT_TOKEN: "test-token" },
+          { jobId, limit: 1 },
+        );
+        assert.deepEqual(recovered, { claimed: 1, sent: 1, failed: 0 });
+      }
+      return {
         ok: true,
-        result: {
-          message_id: 9701,
-          date: Math.floor(Date.now() / 1000),
-          text: "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤",
-          chat: { id: chatId, type: "private" },
-        },
-      }),
-    });
+        json: async () => ({
+          ok: true,
+          result: {
+            message_id: fetchCount === 1 ? 9701 : 9702,
+            date: Math.floor(Date.now() / 1000),
+            text: "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤",
+            chat: { id: chatId, type: "private" },
+          },
+        }),
+      };
+    };
 
     const outcome = await processPendingHistoryJobFailureNotifications(
       db,
       { TELEGRAM_BOT_TOKEN: "test-token" },
       { jobId, limit: 1 },
     );
-    assert.deepEqual(outcome, { claimed: 1, sent: 1, failed: 0 });
+    assert.deepEqual(outcome, { claimed: 1, sent: 0, failed: 1 });
 
     const delivered = await db.prepare(
       "SELECT status, attempts, sent_at, telegram_message_id FROM history_analysis_job_notifications WHERE job_id = ?"
     ).bind(jobId).first();
     assert.equal(delivered.status, "sent");
-    assert.equal(Number(delivered.attempts), 1);
-    assert.equal(Number(delivered.telegram_message_id), 9701);
+    assert.equal(Number(delivered.attempts), 2);
+    assert.equal(Number(delivered.telegram_message_id), 9702);
     assert.ok(delivered.sent_at);
     const storedNotice = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND reply_to_message_id = 702 AND sender_type = 'bot'"
