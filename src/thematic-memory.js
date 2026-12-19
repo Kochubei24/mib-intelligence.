@@ -94,8 +94,13 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId)
     ).bind(chatId, topic.id, maxMessageId, maxMessageId, MAX_TOPIC_SOURCES).all();
 
     if (!sources.results?.length) {
-      await env.DB.prepare("DELETE FROM memory_topics WHERE chat_id = ? AND id = ?")
-        .bind(chatId, topic.id).run();
+      const deleted = await env.DB.transaction(async tx => {
+        if (!await canCommitMemoryWork(tx, chatId)) return false;
+        await tx.prepare("DELETE FROM memory_topics WHERE chat_id = ? AND id = ?")
+          .bind(chatId, topic.id).run();
+        return true;
+      });
+      if (!deleted) break;
       continue;
     }
 
