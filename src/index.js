@@ -10,7 +10,7 @@ import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, releaseProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
-import { isIgnoredTelegramUpdate, recordIgnoredTelegramUpdate } from "./telegram-update-receipts.js";
+import { claimTelegramUpdate, completeTelegramUpdate, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
 
 class HistoryWorkflowStartUncertainError extends Error {
   constructor(message, options) {
@@ -26,7 +26,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/") {
-      return json({ ok: true, service: "MIB Intelligence", status: "running" });
+      return await acknowledgeUpdate(json({ ok: true, service: "MIB Intelligence", status: "running" }))
     }
 
     if (request.method !== "POST" || url.pathname !== "/webhook") {
@@ -49,9 +49,29 @@ export default {
       return json({ ok: false, error: "Invalid JSON" }, 400);
     }
 
-    if (await isIgnoredTelegramUpdate(env.DB, update.update_id)) {
-      return json({ ok: true, ignored: "previously_ignored_while_busy" });
+    const receiptClaim = await claimTelegramUpdate(env.DB, update.update_id);
+    if (!receiptClaim.claimed) {
+      if (receiptClaim.inProgress) {
+        // Keep Telegram retrying while the original delivery owns this update.
+        // If that invocation crashes, the lease eventually permits a safe retry.
+        return json({ ok: false, error: "Update is already being processed" }, 503);
+      }
+      return await acknowledgeUpdate(json({ ok: true, duplicate: true }))
     }
+
+    let completionReceiptWriteFailed = false;
+    const acknowledgeUpdate = async response => {
+      if (receiptClaim.tracked) {
+        try {
+          const completed = await completeTelegramUpdate(env.DB, update.update_id);
+          if (!completed) throw new Error("Telegram update receipt was not completed by its owner");
+        } catch (error) {
+          completionReceiptWriteFailed = true;
+          throw error;
+        }
+      }
+      return response;
+    };
 
     const messageReceivedAt = Date.now();
     let memoryChatId = null;
@@ -70,7 +90,7 @@ export default {
 
         // Only private chats, groups and supergroups are supported.
         if (!isPrivate && !isGroup) {
-          return json({ ok: true });
+          return await acknowledgeUpdate(json({ ok: true }))
         }
 
         const command = parseCommand(message.text || message.caption || "");
@@ -84,7 +104,7 @@ export default {
         if (earlyAdminCommand && !processingLockToken) {
           processingLockToken = await acquireProcessingLock(env.DB);
           if (!processingLockToken) {
-            await recordIgnoredTelegramUpdate(env.DB, update.update_id);
+            await ignoreTelegramUpdate(env.DB, update.update_id);
             return json({ ok: true, ignored: "mib_busy" });
           }
           activeMessage = message;
@@ -92,7 +112,7 @@ export default {
 
         if (isPrivate) {
           // Creator is exempt; blocked users receive no service replies and cannot reach storage or Gemini.
-          if (!creator && await isUserBlocked(env.DB, message.from.id)) return json({ ok: true });
+          if (!creator && await isUserBlocked(env.DB, message.from.id)) return await acknowledgeUpdate(json({ ok: true }))
 
           if (creator) {
             if (command?.name === "block") {
@@ -111,7 +131,7 @@ export default {
                 ).bind(userId, message.from.id).run();
                 await sendMessage(env, message.chat.id, `Пользователь <code>${userId}</code> добавлен в чёрный список. 🖤`, message.message_id);
               }
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
 
             if (command?.name === "unblock") {
@@ -124,12 +144,12 @@ export default {
                   ? `Пользователь <code>${userId}</code> удалён из чёрного списка. 🖤`
                   : `Пользователь <code>${userId}</code> не найден в чёрном списке.`, message.message_id);
               }
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
 
             if (command?.name === "blocked") {
               await sendMessage(env, message.chat.id, await listBlockedUsers(env.DB), message.message_id);
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
             if (command?.name === "zai_status") {
               const status = await checkZaiConnection(env);
@@ -147,7 +167,7 @@ export default {
                     status.ok ? "Z.ai доступен и готов быть основным провайдером. 🖤" : "Проверка не пройдена.",
                   ].join("\n");
               await sendMessage(env, message.chat.id, report, message.message_id);
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
 
             if (command?.name === "gemini_status") {
@@ -169,7 +189,7 @@ export default {
                     status.ok ? "Обе проверки пройдены. Gemini доступен. 🖤" : "Проверка не пройдена.",
                   ].join("\n");
               await sendMessage(env, message.chat.id, report, message.message_id);
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
 
             if (command?.name === "allow") {
@@ -186,7 +206,7 @@ export default {
                 ).bind(userId, message.from.id).run();
                 await sendMessage(env, message.chat.id, `🖤 Доступ к личному общению открыт для пользователя <code>${userId}</code>.`, message.message_id);
               }
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
 
             if (command?.name === "deny") {
@@ -199,17 +219,17 @@ export default {
                   ? `Доступ для пользователя <code>${userId}</code> отозван.`
                   : `Пользователь <code>${userId}</code> не найден в списке доступа.`, message.message_id);
               }
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
 
             if (command?.name === "users") {
               await sendMessage(env, message.chat.id, await listAuthorizedUsers(env.DB), message.message_id);
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
 
             if (command?.name === "access") {
               await sendMessage(env, message.chat.id, await listAuthorizedChats(env.DB), message.message_id);
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
           } else {
             if (command?.name === "whoami" || command?.name === "start" || command?.name === "help") {
@@ -218,11 +238,11 @@ export default {
                 ? `Твой Telegram ID: <code>${escapeHtml(message.from.id)}</code>. Доступ к личному общению открыт. 🖤`
                 : `Привет! Мой Творец управляет доступом к личному общению. Твой Telegram ID: <code>${escapeHtml(message.from.id)}</code>. Передай его Творцу, чтобы он мог открыть тебе доступ. 🖤`;
               await sendMessage(env, message.chat.id, response, message.message_id);
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
 
             if (!(await isUserAuthorized(env.DB, message.from.id))) {
-              return json({ ok: true });
+              return await acknowledgeUpdate(json({ ok: true }))
             }
           }
         }
@@ -230,7 +250,7 @@ export default {
         if (isGroup) {
           // Access-management commands are handled before storing any message.
           if (command?.name === "authorize") {
-            if (!creator) return json({ ok: true });
+            if (!creator) return await acknowledgeUpdate(json({ ok: true }))
             await env.DB.prepare(
               `INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by)
                VALUES (?, ?, ?, ?)
@@ -241,14 +261,14 @@ export default {
                  authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
             ).bind(message.chat.id, chatType, message.chat.title || "Без названия", message.from.id).run();
             await sendMessage(env, message.chat.id, "🖤 Эта группа добавлена в список разрешённых. Теперь я могу здесь работать и сохранять историю.", message.message_id);
-            return json({ ok: true });
+            return await acknowledgeUpdate(json({ ok: true }))
           }
 
           const authorized = await isChatAuthorized(env.DB, message.chat.id);
-          if (!authorized) return json({ ok: true });
+          if (!authorized) return await acknowledgeUpdate(json({ ok: true }))
 
           // Blocked group members are neither stored as context nor answered.
-          if (!creator && await isUserBlocked(env.DB, message.from.id)) return json({ ok: true });
+          if (!creator && await isUserBlocked(env.DB, message.from.id)) return await acknowledgeUpdate(json({ ok: true }))
 
           // Creator can identify a participant by replying to their message.
           // Telegram Bot API cannot resolve arbitrary private users from @username/profile links.
@@ -282,14 +302,14 @@ export default {
                 message.message_id,
               );
             }
-            return json({ ok: true });
+            return await acknowledgeUpdate(json({ ok: true }))
           }
 
           if (command?.name === "revoke") {
-            if (!creator) return json({ ok: true });
+            if (!creator) return await acknowledgeUpdate(json({ ok: true }))
             await env.DB.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(message.chat.id).run();
             await sendMessage(env, message.chat.id, "Доступ для этой группы отключён. Новые сообщения больше не будут обрабатываться или сохраняться.", message.message_id);
-            return json({ ok: true });
+            return await acknowledgeUpdate(json({ ok: true }))
           }
         }
 
@@ -324,7 +344,7 @@ export default {
         if (ignoredWhileBusy) {
           // The update is deliberately ignored as a request, but its message remains
           // in history and its receipt prevents a later Telegram redelivery replay.
-          await recordIgnoredTelegramUpdate(env.DB, update.update_id);
+          await ignoreTelegramUpdate(env.DB, update.update_id);
           return json({ ok: true, ignored: "mib_busy" });
         }
 
@@ -401,25 +421,41 @@ export default {
         }
       }
 
-      return json({ ok: true });
+      return await acknowledgeUpdate(json({ ok: true }))
     } catch (error) {
       console.error("Webhook processing failed:", error);
       if (error instanceof HistoryWorkflowStartUncertainError) {
         // Telegram retries non-2xx webhook deliveries. Do not acknowledge an
         // uncertain Workflow start or send a success-shaped fallback message.
+        await releaseTelegramUpdateClaim(env.DB, update.update_id).catch(releaseError =>
+          console.error("Could not release uncertain Telegram update claim:", releaseError)
+        );
         return json({ ok: false, error: "History workflow start is pending retry" }, 503);
       }
       // If processing failed after accepting an addressed message, tell the
       // participant instead of leaving the typing indicator to disappear silently.
-      if (activeMessage?.chat?.id != null) {
-        await sendMessage(
-          env,
-          activeMessage.chat.id,
-          "Не удалось завершить ответ из-за технического сбоя. Попробуй отправить сообщение ещё раз. 🖤",
-          activeMessage.message_id,
-        ).catch(sendError => console.error("Could not send webhook failure notice:", sendError));
-        return json({ ok: true, recovered: true });
+      if (completionReceiptWriteFailed) {
+        await releaseTelegramUpdateClaim(env.DB, update.update_id).catch(releaseError =>
+          console.error("Could not release Telegram update after receipt write failure:", releaseError)
+        );
+        return json({ ok: false, error: "Could not persist Telegram update receipt" }, 500);
       }
+      if (activeMessage?.chat?.id != null) {
+        try {
+          await sendMessage(
+            env,
+            activeMessage.chat.id,
+            "Не удалось завершить ответ из-за технического сбоя. Попробуй отправить сообщение ещё раз. 🖤",
+            activeMessage.message_id,
+          );
+          return await acknowledgeUpdate(json({ ok: true, recovered: true }));
+        } catch (sendError) {
+          console.error("Could not send webhook failure notice:", sendError);
+        }
+      }
+      await releaseTelegramUpdateClaim(env.DB, update.update_id).catch(releaseError =>
+        console.error("Could not release failed Telegram update claim:", releaseError)
+      );
       return json({ ok: false, error: "Update processing failed" }, 500);
     } finally {
       if (typingInterval !== null) clearInterval(typingInterval);
