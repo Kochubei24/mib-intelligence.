@@ -142,6 +142,26 @@ test("delivered response marker prevents replay even when receipt completion mus
   assert.equal(redelivery.status, "completed");
 });
 
+test("a delivered response keeps its receipt terminal if completion must be retried", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000002;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal(await markTelegramUpdateResponseDelivered(db, updateId), true);
+    assert.equal(await hasTelegramUpdateResponseDelivered(db, updateId), true);
+    assert.equal(await releaseTelegramUpdateClaim(db, updateId), true);
+    assert.equal(await isTelegramUpdateProcessed(db, updateId), true);
+    assert.equal((await claimTelegramUpdate(db, updateId)).duplicate, true);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
+
 test("Telegram update receipt retention removes rows older than seven days", {
   skip: !process.env.DATABASE_URL,
 }, async () => {
