@@ -7,54 +7,11 @@ import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobP
 
 const databaseUrl = process.env.DATABASE_URL;
 
-test("history workflow hook tokens are deterministic and scoped to an execution generation", () => {
+test("history workflow hook tokens are deterministic and scoped to a job", () => {
   const jobId = "bcb190b3-bb3e-4e81-9749-9c2df7eca223";
-  assert.equal(historyAnalysisWorkflowHookToken(jobId, 1), `mib-history-analysis:${jobId}:1`);
-  assert.equal(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken(jobId, 1));
-  assert.notEqual(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken(jobId, 2));
-  assert.notEqual(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken("another-job", 1));
-});
-
-test("an abandoned webhook can recognize that its full-history request already has a durable Workflow job", {
-  skip: !databaseUrl,
-}, async () => {
-  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
-  const chatId = -9000000000491;
-  const requestMessageId = 491;
-  let jobId;
-  try {
-    await initializePostgresDatabase(db);
-    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
-    await db.prepare(
-      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Workflow handoff lookup test')"
-    ).bind(chatId).run();
-
-    const created = await createHistoryAnalysisJob(db, {
-      chatId,
-      requestMessageId,
-      question: "Analyze the full history",
-    });
-    jobId = created.id;
-
-    const found = await findHistoryAnalysisJobForRequest(db, chatId, requestMessageId);
-    assert.equal(found.id, jobId);
-    assert.equal(found.status, "queued");
-    assert.equal(await findHistoryAnalysisJobForRequest(db, chatId, requestMessageId + 1), null);
-import test from "node:test";
-import assert from "node:assert/strict";
-import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
-import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
-import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
-import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, releaseProcessingLock } from "../src/processing-lock.js";
-
-const databaseUrl = process.env.DATABASE_URL;
-
-test("history workflow hook tokens are deterministic and scoped to an execution generation", () => {
-  const jobId = "bcb190b3-bb3e-4e81-9749-9c2df7eca223";
-  assert.equal(historyAnalysisWorkflowHookToken(jobId, 1), `mib-history-analysis:${jobId}:1`);
-  assert.equal(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken(jobId, 1));
-  assert.notEqual(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken(jobId, 2));
-  assert.notEqual(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken("another-job", 1));
+  assert.equal(historyAnalysisWorkflowHookToken(jobId), `mib-history-analysis:${jobId}`);
+  assert.equal(historyAnalysisWorkflowHookToken(jobId), historyAnalysisWorkflowHookToken(jobId));
+  assert.notEqual(historyAnalysisWorkflowHookToken(jobId), historyAnalysisWorkflowHookToken("another-job"));
 });
 
 test("an abandoned webhook can recognize that its full-history request already has a durable Workflow job", {
@@ -83,7 +40,6 @@ test("an abandoned webhook can recognize that its full-history request already h
     assert.equal(found.status, "queued");
     assert.equal(await findHistoryAnalysisJobForRequest(db, chatId, requestMessageId + 1), null);
   } finally {
-    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'workflow-retry-owner'").run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
   }
@@ -107,7 +63,6 @@ test("workflow start recovery retries back off without extending the job expiry 
       chatId,
       requestMessageId: 1001,
       question: "Retry workflow start",
-      processingLockToken: "workflow-retry-owner",
     });
     jobId = created.id;
     await db.prepare(
@@ -121,7 +76,7 @@ test("workflow start recovery retries back off without extending the job expiry 
       "SELECT updated_at FROM history_analysis_jobs WHERE id = ?"
     ).bind(jobId).first();
 
-    const first = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId, "workflow-retry-owner", 1);
+    const first = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId);
     assert.equal(Number(first.workflow_start_attempts), 1);
     const firstDelay = new Date(first.workflow_start_next_attempt_at).getTime() - Date.now();
     assert.ok(firstDelay >= 14 * 60_000 && firstDelay <= 16 * 60_000);
@@ -129,7 +84,7 @@ test("workflow start recovery retries back off without extending the job expiry 
     await db.prepare(
       "UPDATE history_analysis_jobs SET workflow_start_next_attempt_at = NOW() - INTERVAL '1 minute' WHERE id = ?"
     ).bind(jobId).run();
-    const second = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId, "workflow-retry-owner", 1);
+    const second = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId);
     assert.equal(Number(second.workflow_start_attempts), 2);
     const secondDelay = new Date(second.workflow_start_next_attempt_at).getTime() - Date.now();
     assert.ok(secondDelay >= 29 * 60_000 && secondDelay <= 31 * 60_000);
@@ -139,6 +94,7 @@ test("workflow start recovery retries back off without extending the job expiry 
     ).bind(jobId).first();
     assert.equal(new Date(after.updated_at).getTime(), new Date(before.updated_at).getTime());
   } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'workflow-retry-owner'").run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
   }
@@ -835,7 +791,7 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
     assert.equal(await acquireProcessingLock(db), null,
       "a new request must not overtake an undelivered failure notice");
-    assert.equal(await claimHistoryJobProcessingLock(db, waitingJobId), null,
+    assert.equal(await claimHistoryJobProcessingLock(db, waitingJobId), false,
       "scheduled Workflow recovery must also wait for the failure notice");
     const notificationLock = await acquireProcessingLock(
       db, undefined, undefined, { allowPendingHistoryFailureNotifications: true },
@@ -898,10 +854,8 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     assert.equal(completed.status, "sent");
     assert.equal(Number(completed.attempts), 3);
 
-    const claimedWaitingJob = await claimHistoryJobProcessingLock(db, waitingJobId);
-    assert.equal(claimedWaitingJob.generation, 2);
-    assert.ok(claimedWaitingJob.token);
-    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    assert.equal(await claimHistoryJobProcessingLock(db, waitingJobId), true,
+      "a new Workflow may claim the slot after the failure notice is delivered");
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
   } finally {
     globalThis.fetch = originalFetch;
@@ -1012,7 +966,7 @@ test("history analysis jobs retain the global processing lock until durable deli
       processingLockToken: token,
     });
     const stored = await db.prepare(
-      "SELECT processing_lock_token, execution_generation FROM history_analysis_jobs WHERE id = ?"
+      "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ?"
     ).bind(created.id).first();
     assert.equal(stored.processing_lock_token, token);
   } finally {
@@ -1050,7 +1004,7 @@ test("a delayed history report retry extends only its active PostgreSQL processi
     ).bind(token, now + 30 * 60 * 1000).run();
 
     assert.equal(await extendHistoryJobProcessingLockForRetry(
-      db, jobId, token, 1, 60 * 60 * 1000, now,
+      db, jobId, 60 * 60 * 1000, now,
     ), token);
     const extended = await db.prepare(
       "SELECT lease_until FROM mib_processing_lock WHERE id = 1 AND token = ?"
@@ -1064,7 +1018,7 @@ test("a delayed history report retry extends only its active PostgreSQL processi
       "SELECT lease_until FROM mib_processing_lock WHERE id = 1 AND token = ?"
     ).bind(token).first();
     await assert.rejects(
-      extendHistoryJobProcessingLockForRetry(db, jobId, token, 1, 60_000, Date.now()),
+      extendHistoryJobProcessingLockForRetry(db, jobId, 60_000, Date.now()),
       /no longer owns the global MIB processing lock/,
     );
     const unchanged = await db.prepare(
@@ -1107,7 +1061,7 @@ test("scheduled Workflow recovery claims an expired job lock only when MIB is fr
     ).bind(busyToken, Date.now() + 60 * 60 * 1000).run();
 
     const blocked = await claimHistoryJobProcessingLock(db, jobId);
-    assert.equal(blocked, null);
+    assert.equal(blocked, false);
     const stillBusy = await db.prepare(
       "SELECT token FROM mib_processing_lock WHERE id = 1"
     ).first();
@@ -1115,18 +1069,15 @@ test("scheduled Workflow recovery claims an expired job lock only when MIB is fr
 
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
     const reclaimed = await claimHistoryJobProcessingLock(db, jobId);
-    assert.equal(reclaimed.generation, 2);
-    assert.ok(reclaimed.token);
-    assert.notEqual(reclaimed.token, staleToken);
+    assert.equal(reclaimed, true);
     const lock = await db.prepare(
       "SELECT token, lease_until FROM mib_processing_lock WHERE id = 1"
     ).first();
-    assert.equal(lock.token, reclaimed.token);
+    assert.equal(lock.token, staleToken);
     const storedJob = await db.prepare(
       "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ?"
     ).bind(jobId).first();
-    assert.equal(storedJob.processing_lock_token, reclaimed.token);
-    assert.equal(Number(storedJob.execution_generation), 2);
+    assert.equal(storedJob.processing_lock_token, staleToken);
   } finally {
     await db.prepare("DELETE FROM mib_processing_lock WHERE token IN (?, ?)").bind(staleToken, busyToken).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
