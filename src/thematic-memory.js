@@ -378,9 +378,9 @@ export async function processChatMemory(env, chatId, options = {}) {
     ).bind(chatId).first();
     const claimed = await tx.prepare(
       "INSERT INTO chat_memory_state (chat_id, processing_token, processing_until, needs_processing, updated_at) " +
-      "VALUES (?, ?, NOW() + INTERVAL '" + LEASE_MINUTES + " minutes', FALSE, NOW()) " +
+      "VALUES (?, ?, NOW() + INTERVAL '" + LEASE_MINUTES + " minutes', TRUE, NOW()) " +
       "ON CONFLICT(chat_id) DO UPDATE SET processing_token = excluded.processing_token, " +
-      "processing_until = excluded.processing_until, needs_processing = FALSE, updated_at = NOW() " +
+      "processing_until = excluded.processing_until, needs_processing = TRUE, updated_at = NOW() " +
       "WHERE chat_memory_state.processing_until IS NULL OR chat_memory_state.processing_until < NOW() " +
       "RETURNING processing_token"
     ).bind(chatId, token).first();
@@ -439,11 +439,35 @@ export async function processChatMemory(env, chatId, options = {}) {
     console.warn("[MIB] Thematic memory processing failed:", error);
     return { error: true };
   } finally {
-    await env.DB.prepare(
-      "UPDATE chat_memory_state SET processing_token = NULL, processing_until = NULL, " +
-      "needs_processing = needs_processing OR ?, updated_at = NOW() " +
-      "WHERE chat_id = ? AND processing_token = ?"
-    ).bind(shouldRetry, chatId, token).run().catch(error => {
+    await env.DB.transaction(async tx => {
+      // Keep the pending marker set until this worker has proved that its
+      // snapshot is current. The marker therefore survives a crash after claim.
+      await lockChat(tx, chatId);
+      await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+      const state = await tx.prepare(
+        "SELECT needs_rebuild FROM chat_memory_state WHERE chat_id = ? AND processing_token = ?"
+      ).bind(chatId, token).first();
+      if (!state) return;
+
+      const newerMessages = await tx.prepare(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE chat_id = ? " +
+        "AND (?::bigint IS NULL OR message_id > ?::bigint)) AS pending"
+      ).bind(chatId, maxMessageId, maxMessageId).first();
+      const activeRequest = await tx.prepare(
+        "SELECT token FROM mib_processing_lock WHERE id = 1 AND lease_until > ?"
+      ).bind(Date.now()).first();
+      const keepPending = Boolean(
+        shouldRetry || state.needs_rebuild || newerMessages?.pending || activeRequest
+      );
+
+      await tx.prepare(
+        "UPDATE chat_memory_state SET processing_token = NULL, processing_until = NULL, " +
+        "needs_processing = ?, updated_at = NOW() " +
+        "WHERE chat_id = ? AND processing_token = ?"
+      ).bind(keepPending, chatId, token).run();
+    }).catch(error => {
+      // If finalization itself fails, the marker remains TRUE and the lease
+      // expires naturally, allowing the scheduled recovery worker to retry.
       console.warn("[MIB] Could not release thematic memory lease:", error);
     });
   }
