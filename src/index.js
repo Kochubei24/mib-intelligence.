@@ -81,7 +81,7 @@ export default {
     let typingInterval = null;
     let activeMessage = null;
     try {
-      const isNewMessageUpdate = Boolean(update.message) && !update.edited_message;
+      const isNewMessageUpdate = isNewTelegramMessageUpdate(update);
       const message = update.message || update.edited_message;
       if (message?.chat && message.from) {
         const creator = isCreator(message, env);
@@ -706,6 +706,10 @@ export async function buildStats(db, chatId, period) {
     });
   }
   return lines.join("\n");
+}
+
+export function isNewTelegramMessageUpdate(update) {
+  return Boolean(update?.message) && !update?.edited_message;
 }
 
 export function extractAddressedQuestion(message, { isPrivate = false } = {}) {
