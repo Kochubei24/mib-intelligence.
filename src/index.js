@@ -3,7 +3,7 @@ import { isCreator } from "./identity.js";
 import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
-import { getRecentDialogueContext, storeIncomingMessage } from "./message-memory.js";
+import { getRecentDialogueContext, hasStoredBotReply, storeIncomingMessage } from "./message-memory.js";
 import { createHistoryAnalysisJob, failHistoryAnalysisStart } from "./history-analysis-jobs.js";
 import { startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
 import { sendTelegramMessage } from "./telegram.js";
@@ -343,6 +343,13 @@ export default {
         if (storedMessage.stored || storedMessage.removed) {
           memoryChatId = message.chat.id;
           memoryNeedsProcessing = true;
+        }
+
+        // A previous invocation may have sent and persisted the reply but failed to
+        // checkpoint the Telegram update receipt. Do not answer that same message twice.
+        if (isNewMessageUpdate && !ignoredWhileBusy && (command || addressedQuestion) &&
+            await hasStoredBotReply(env.DB, message.chat.id, message.message_id)) {
+          return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));
         }
 
         // Telegram edits are history-maintenance events, not fresh user requests.
