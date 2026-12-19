@@ -547,6 +547,18 @@ export default {
         );
         return json({ ok: false, error: "Could not persist Telegram update receipt" }, 500);
       }
+      if (telegramTaskToken) {
+        const task = await getTelegramUpdateTask(env.DB, update.update_id).catch(() => null);
+        if (task?.status === "completed") {
+          return await acknowledgeUpdate(json({ ok: true, recovered: true }));
+        }
+        if (task && ["prepared", "delivering"].includes(task.status)) {
+          // Preserve the prepared response for the recovery worker. Retrying it
+          // inside this catch could resend a fragment whose Telegram acceptance
+          // succeeded but whose database checkpoint failed.
+          return json({ ok: false, error: "Telegram response delivery is pending recovery" }, 503);
+        }
+      }
       if (activeMessage?.chat?.id != null) {
         try {
           await sendUpdateMessage(
