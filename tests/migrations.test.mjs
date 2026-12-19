@@ -30,7 +30,7 @@ test("text-only memory migration consolidates human and MIB messages", async () 
 test("migration assets enumerate every versioned SQL file for Nitro bundling", () => {
   assert.deepEqual(
     MIGRATION_ASSETS.map(asset => asset.version),
-    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql"],
+    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql"],
   );
 });
 
@@ -49,7 +49,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
         applied.add(params[0]);
         return { rowCount: 1, rows: [] };
       }
-      if (statement.startsWith("-- PostgreSQL schema") || statement.startsWith("-- Unify human") || statement.startsWith("-- Per-chat lease") || statement.startsWith("CREATE TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE history_analysis_job_deliveries") || statement.startsWith("CREATE TABLE history_analysis_job_notifications") || statement.startsWith("ALTER TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE IF NOT EXISTS mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE chat_memory_state") || statement.startsWith("ALTER TABLE mib_telegram_update_receipts") || statement.startsWith("ALTER TABLE history_analysis_job_notifications")) {
+      if (statement.startsWith("-- PostgreSQL schema") || statement.startsWith("-- Unify human") || statement.startsWith("-- Per-chat lease") || statement.startsWith("CREATE TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE history_analysis_job_deliveries") || statement.startsWith("CREATE TABLE history_analysis_job_notifications") || statement.startsWith("ALTER TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE IF NOT EXISTS mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE chat_memory_state") || statement.startsWith("ALTER TABLE mib_telegram_update_receipts") || statement.startsWith("ALTER TABLE history_analysis_job_notifications") || statement.startsWith("CREATE TABLE mib_telegram_update_tasks")) {
         migrationScripts.push(statement);
       }
       return { rowCount: 0, rows: [] };
@@ -60,13 +60,13 @@ test("migration runner applies ordered migrations once under a transaction", asy
 
   await initializePostgresDatabase(db);
   assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql"]);
-  assert.equal(migrationScripts.length, 13);
+  assert.equal(migrationScripts.length, 14);
   assert.ok(statements.includes("BEGIN"));
   assert.ok(statements.includes("COMMIT"));
   assert.ok(statements.some(statement => statement.includes("pg_advisory_xact_lock")));
 
   await initializePostgresDatabase(db);
-  assert.equal(migrationScripts.length, 13, "already applied migrations must not execute again");
+  assert.equal(migrationScripts.length, 14, "already applied migrations must not execute again");
   assert.equal(statements.filter(statement => statement === "BEGIN").length, 2);
   assert.equal(statements.filter(statement => statement === "COMMIT").length, 2);
 });
