@@ -5,11 +5,32 @@ import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { getRecentDialogueContext, storeIncomingMessage } from "./message-memory.js";
 import { start } from "workflow/api";
+import { HookConflictError } from "workflow/errors";
 import { createHistoryAnalysisJob, failHistoryAnalysisStart, recordHistoryAnalysisWorkflowRun } from "./history-analysis-jobs.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
+
+async function startHistoryAnalysisWorkflow(db, jobId) {
+  const token = historyAnalysisWorkflowHookToken(jobId);
+  try {
+    const run = await start(runHistoryAnalysisWorkflow, [jobId], {
+      runtime: "quickjs",
+      experimental_retention: 0,
+      experimental_hook: { token },
+      experimental_minRetention: "2 days",
+    });
+    await recordHistoryAnalysisWorkflowRun(db, jobId, run.runId);
+    return { runId: run.runId, started: true, duplicate: false };
+  } catch (error) {
+    if (!HookConflictError.is(error)) throw error;
+    const runId = error.conflictingRunId;
+    if (!runId) throw error;
+    await recordHistoryAnalysisWorkflowRun(db, jobId, runId);
+    return { runId, started: false, duplicate: true };
+  }
+}
 
 const TELEGRAM_API = "https://api.telegram.org";
 export default {
@@ -1103,6 +1124,17 @@ ${String(options.replyContext.text).slice(0, 4000)}
     if (job.duplicate) {
       if (job.status === "sent") return "Этот запрос на анализ истории уже был обработан. 🖤";
       if (job.status === "failed") return "Предыдущая попытка анализа завершилась с ошибкой. Отправь новый запрос, чтобы повторить её. 🖤";
+
+      // A previous webhook may have persisted the job but lost the response
+      // while starting its Workflow. Retry with the same atomic hook token.
+      if (["queued", "running"].includes(job.status) && !job.workflow_run_id) {
+        try {
+          await startHistoryAnalysisWorkflow(env.DB, job.id);
+        } catch (error) {
+          console.error("[MIB] Could not recover durable history analysis start:", error);
+          return "Запрос на анализ сохранён. Запуск пока не удалось подтвердить; повторная доставка события безопасно продолжит попытку. 🖤";
+        }
+      }
       return "Этот анализ уже выполняется. Я пришлю результат отдельным сообщением, когда он будет готов. 🖤";
     }
 
@@ -1112,16 +1144,13 @@ ${String(options.replyContext.text).slice(0, 4000)}
     }
 
     try {
-      const run = await start(runHistoryAnalysisWorkflow, [job.id], {
-        runtime: "quickjs",
-        experimental_retention: 0,
-      });
-      await recordHistoryAnalysisWorkflowRun(env.DB, job.id, run.runId);
+      await startHistoryAnalysisWorkflow(env.DB, job.id);
       return "Приняла запрос на полный анализ сохранённой истории. Обработаю её поэтапно и пришлю результат отдельным сообщением. 🖤";
     } catch (error) {
       console.error("[MIB] Could not start durable history analysis:", error);
-      await failHistoryAnalysisStart(env.DB, job.id);
-      return "Не удалось запустить анализ истории из-за технического сбоя. Попробуй отправить запрос ещё раз. 🖤";
+      // Keep the queued job and its source snapshot. A retried webhook can
+      // safely admit the run or discover the run admitted before a lost response.
+      return "Запрос на анализ сохранён, но запуск пока не удалось подтвердить. При повторной доставке события я безопасно восстановлю запуск. 🖤";
     }
   }
 
