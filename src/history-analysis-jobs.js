@@ -90,6 +90,7 @@ export async function createHistoryAnalysisJob(db, {
   requesterUserId,
   question,
   isCreator = false,
+  processingLockToken = null,
 }) {
   const id = randomUUID();
 
@@ -100,8 +101,8 @@ export async function createHistoryAnalysisJob(db, {
 
     const inserted = await tx.prepare(
       "INSERT INTO history_analysis_jobs " +
-      "(id, chat_id, request_message_id, requester_user_id, question, is_creator, status) " +
-      "VALUES (?, ?, ?, ?, ?, ?, 'queued') " +
+      "(id, chat_id, request_message_id, requester_user_id, question, is_creator, status, processing_lock_token) " +
+      "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?) " +
       "ON CONFLICT(chat_id, request_message_id) DO NOTHING " +
       "RETURNING id, status"
     ).bind(
@@ -111,6 +112,7 @@ export async function createHistoryAnalysisJob(db, {
       requesterUserId ?? null,
       String(question || "").trim(),
       Boolean(isCreator),
+      processingLockToken,
     ).first();
 
     if (!inserted) {
