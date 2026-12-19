@@ -11,5 +11,11 @@
       "source": "/",
       "destination": "/api/health"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/cleanup-history-jobs",
+      "schedule": "17 3 * * *"
+    }
   ]
 }
