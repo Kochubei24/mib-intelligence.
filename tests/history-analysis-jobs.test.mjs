@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { claimTelegramUpdate } from "../src/telegram-update-receipts.js";
 import { claimTelegramUpdateTask } from "../src/telegram-update-tasks.js";
+import { recoverPendingHistoryAnalysisWorkflowStarts } from "../src/history-analysis-workflow.js";
 import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, releaseProcessingLock } from "../src/processing-lock.js";
@@ -95,6 +96,56 @@ test("full-history jobs inherit the originating Telegram task's five-minute abso
     assert.ok(remaining > 4 * 60 * 1000 && remaining <= 5 * 60 * 1000);
   } finally {
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});
+
+
+
+
+test("history workflow recovery terminalizes expired analysis and releases its global slot", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000430;
+  const ownerToken = "expired-history-deadline-owner";
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Expired history recovery test')"
+    ).bind(chatId).run();
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 430,
+      question: "Expire this analysis",
+      processingLockToken: ownerToken,
+    });
+    jobId = created.id;
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(ownerToken, Date.now() + 60_000).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'running', workflow_run_id = 'expired-run', " +
+      "processing_deadline_at = NOW() - INTERVAL '1 second' WHERE id = ?"
+    ).bind(jobId).run();
+
+    const recovered = await recoverPendingHistoryAnalysisWorkflowStarts(db);
+    assert.deepEqual(recovered, { checked: 0, recovered: 0, failed: 0, skippedBusy: 0 });
+    const job = await db.prepare(
+      "SELECT status, error_code, processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(job.status, "failed");
+    assert.equal(job.error_code, "processing_deadline_exceeded");
+    assert.equal(job.processing_lock_token, null);
+    assert.equal(await db.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ?"
+    ).bind(ownerToken).first(), null);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(ownerToken).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
   }
