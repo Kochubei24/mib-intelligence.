@@ -289,7 +289,18 @@ export async function storeIncomingMessage(db, message, isEdited = false) {
 }
 
 export async function storeBotMessage(db, sentMessage, options = {}) {
-  if (options.persistHistory === false) return { stored: false, reason: "history_persistence_disabled" };
+  if (options.persistHistory === false) {
+    if (options.historyDelivery) {
+      const { jobId, partIndex, partCount } = options.historyDelivery;
+      await db.prepare(
+        "INSERT INTO history_analysis_job_deliveries " +
+        "(job_id, part_index, part_count, telegram_message_id) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(job_id, part_index) DO NOTHING"
+      ).bind(jobId, partIndex, partCount, sentMessage?.message_id).run();
+      return { stored: false, reason: "history_persistence_disabled", deliveryCheckpointed: true };
+    }
+    return { stored: false, reason: "history_persistence_disabled" };
+  }
   const text = textValue(sentMessage?.text);
   if (!text) return { stored: false, reason: "no_text" };
   return persistMessage(db, {
