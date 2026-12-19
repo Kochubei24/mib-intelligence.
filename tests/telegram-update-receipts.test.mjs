@@ -6,6 +6,8 @@ import {
   completeTelegramUpdate,
   ignoreTelegramUpdate,
   releaseTelegramUpdateClaim,
+  markTelegramUpdateResponseDelivered,
+  hasTelegramUpdateResponseDelivered,
   isTelegramUpdateProcessed,
   pruneIgnoredTelegramUpdates,
 } from "../src/telegram-update-receipts.js";
@@ -23,7 +25,7 @@ function createReceiptDb() {
           if (sql.includes("INSERT INTO mib_telegram_update_receipts")) {
             const existing = rows.get(Number(id));
             if (!existing) {
-              rows.set(Number(id), { status: "processing", leaseUntil: Date.now() + 1000 });
+              rows.set(Number(id), { status: "processing", leaseUntil: Date.now() + 1000, responseDelivered: false });
               return { update_id: Number(id) };
             }
             if (existing.status === "processing" && existing.leaseUntil <= Date.now()) {
@@ -31,6 +33,10 @@ function createReceiptDb() {
               return { update_id: Number(id) };
             }
             return null;
+          }
+          if (sql.includes("response_delivered = TRUE")) {
+            const row = rows.get(Number(id));
+            return row?.responseDelivered ? { update_id: Number(id) } : null;
           }
           if (sql.includes("SELECT status, lease_until")) {
             const row = rows.get(Number(id));
@@ -46,7 +52,10 @@ function createReceiptDb() {
           const [id] = params;
           const row = rows.get(Number(id));
           if (!row || row.status !== "processing") return { meta: { changes: 0 } };
-          if (sql.includes("SET status = 'completed'")) row.status = "completed";
+          if (sql.includes("SET response_delivered = TRUE")) {
+            if (row.responseDelivered) return { meta: { changes: 0 } };
+            row.responseDelivered = true;
+          } else if (sql.includes("SET status = 'completed'")) row.status = "completed";
           else if (sql.includes("SET status = 'ignored'")) row.status = "ignored";
           else if (sql.includes("DELETE FROM mib_telegram_update_receipts")) rows.delete(Number(id));
           else return { meta: { changes: 0 } };
@@ -112,6 +121,20 @@ test("an expired processing lease can be reclaimed after an interrupted invocati
 test("untracked updates without a valid Telegram update_id can still be handled", async () => {
   const db = createReceiptDb();
   assert.deepEqual(await claimTelegramUpdate(db, undefined), { claimed: true, tracked: false });
+});
+
+
+test("delivered response marker prevents replay even when receipt completion must be recovered", async () => {
+  const db = createReceiptDb();
+  assert.equal((await claimTelegramUpdate(db, 1005)).claimed, true);
+  assert.equal(await markTelegramUpdateResponseDelivered(db, 1005), true);
+  assert.equal(await hasTelegramUpdateResponseDelivered(db, 1005), true);
+  assert.equal(await releaseTelegramUpdateClaim(db, 1005), true);
+  assert.equal(await isTelegramUpdateProcessed(db, 1005), true);
+  const redelivery = await claimTelegramUpdate(db, 1005);
+  assert.equal(redelivery.claimed, false);
+  assert.equal(redelivery.duplicate, true);
+  assert.equal(redelivery.status, "completed");
 });
 
 test("Telegram update receipt retention removes rows older than seven days", {
