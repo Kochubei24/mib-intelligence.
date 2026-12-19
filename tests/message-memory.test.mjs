@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
-import { enforceMessageRetention, getRecentDialogueContext, storeBotMessage, storeIncomingMessage } from "../src/message-memory.js";
+import { enforceMessageRetention, getRecentDialogueContext, hasStoredBotReply, storeBotMessage, storeIncomingMessage } from "../src/message-memory.js";
 import { createHistoryAnalysisJob } from "../src/history-analysis-jobs.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -76,6 +76,8 @@ test("unified memory stores only conversational text and captions, with idempote
       reply_to_message: { message_id: 101 },
     });
     assert.equal(bot.stored, true);
+    assert.equal(await hasStoredBotReply(db, chatId, 101), true);
+    assert.equal(await hasStoredBotReply(db, chatId, 102), false);
 
     const rows = await db.prepare(
       "SELECT message_id, sender_type, text, content_kind FROM messages WHERE chat_id = ? ORDER BY message_id"
