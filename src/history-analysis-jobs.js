@@ -6,12 +6,19 @@ export function historyAnalysisWorkflowHookToken(jobId) {
 
 
 async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) {
+  // Serialize stale-job pruning with Workflow lock renewal and global lock claims.
+  await tx.prepare(
+    "SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))"
+  ).run();
   const limitSql = Number.isInteger(limit) && limit > 0 ? " LIMIT ?" : "";
   const staleJobs = await tx.prepare(
-    "SELECT id FROM history_analysis_jobs " +
-    "WHERE chat_id = ? AND status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
-    "AND updated_at < NOW() - INTERVAL '1 day' " +
-    "ORDER BY updated_at ASC, id ASC" + limitSql + " FOR UPDATE"
+    "SELECT job.id FROM history_analysis_jobs AS job " +
+    "WHERE job.chat_id = ? AND job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+    "AND job.updated_at < NOW() - INTERVAL '1 day' " +
+    "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
+    "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
+    "AND active_lock.lease_until > NOW()) " +
+    "ORDER BY job.updated_at ASC, job.id ASC" + limitSql + " FOR UPDATE"
   ).bind(...(limitSql ? [chatId, limit] : [chatId])).all();
   const staleIds = (staleJobs.results || []).map(row => row.id);
   if (!staleIds.length) return 0;
@@ -55,10 +62,13 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
 
   return db.transaction(async tx => {
     const candidates = await tx.prepare(
-      "SELECT DISTINCT chat_id FROM history_analysis_jobs " +
-      "WHERE status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
-      "AND updated_at < NOW() - INTERVAL '1 day' " +
-      "ORDER BY chat_id ASC LIMIT ?"
+      "SELECT DISTINCT job.chat_id FROM history_analysis_jobs AS job " +
+      "WHERE job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+      "AND job.updated_at < NOW() - INTERVAL '1 day' " +
+      "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
+      "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
+      "AND active_lock.lease_until > NOW()) " +
+      "ORDER BY job.chat_id ASC LIMIT ?"
     ).bind(safeChatLimit).all();
 
     let jobsPruned = 0;
@@ -77,9 +87,12 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
 
     const remaining = await tx.prepare(
       "SELECT EXISTS (" +
-      "SELECT 1 FROM history_analysis_jobs " +
-      "WHERE status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
-      "AND updated_at < NOW() - INTERVAL '1 day' " +
+      "SELECT 1 FROM history_analysis_jobs AS job " +
+      "WHERE job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+      "AND job.updated_at < NOW() - INTERVAL '1 day' " +
+      "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
+      "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
+      "AND active_lock.lease_until > NOW()) " +
       ") AS pending"
     ).first();
 
