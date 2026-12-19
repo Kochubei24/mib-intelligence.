@@ -334,6 +334,9 @@ export async function processChatMemory(env, chatId, options = {}) {
   // Capture a fixed message boundary while serialized with request-lock acquisition.
   // A worker that starts during an active MIB response must wait for the next release.
   const claim = await env.DB.transaction(async tx => {
+    // Match message-write lock order so the snapshot and pending marker cannot
+    // race with a newly persisted message between MAX(message_id) and claim.
+    await lockChat(tx, chatId);
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
     const activeRequest = await tx.prepare(
       "SELECT token FROM mib_processing_lock WHERE id = 1 AND lease_until > ?"
