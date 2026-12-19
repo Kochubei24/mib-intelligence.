@@ -178,6 +178,9 @@ async function persistTelegramMessage(env, chatId, sent, replyToMessageId, optio
       ? { message_id: replyToMessageId }
       : null),
   }, options);
+  if (options.updateId != null) {
+    await markTelegramUpdateResponseDelivered(env.DB, options.updateId);
+  }
 }
 
 export async function sendTelegramMessagePart(env, chatId, text, replyToMessageId, options = {}) {
@@ -194,10 +197,6 @@ export async function sendTelegramMessage(env, chatId, text, replyToMessageId, o
     const replyId = index === 0 ? replyToMessageId : null;
     const sent = await sendTelegramMessagePart(env, chatId, parts[index], replyId, options);
     sentMessages.push(sent);
-  }
-
-  if (sentMessages.length > 0 && options.updateId != null) {
-    await markTelegramUpdateResponseDelivered(env.DB, options.updateId);
   }
 
   return sentMessages[0] || null;
