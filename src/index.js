@@ -13,6 +13,20 @@ import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessing
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
 import { claimTelegramUpdateTask, completeTelegramUpdateTaskWithoutResponse, deferTelegramUpdateTaskDelivery, getTelegramUpdateTask, renewTelegramUpdateTaskLease } from "./telegram-update-tasks.js";
 
+async function runTaskBoundChatModel(env, input, updateId, stage = "chat") {
+  const task = updateId == null ? null : await getTelegramUpdateTask(env.DB, updateId);
+  if (updateId != null && !task) throw new Error("Telegram request task is no longer available");
+  const remainingMs = task?.processing_deadline_at
+    ? new Date(task.processing_deadline_at).getTime() - Date.now()
+    : 20_000;
+  if (remainingMs <= 0) throw new Error("Telegram request processing deadline expired");
+  return runChatModel(env, input, {
+    stage,
+    provider: "gemini",
+    timeoutMs: Math.max(1, Math.min(20_000, Math.floor(remainingMs))),
+  });
+}
+
 class HistoryWorkflowStartUncertainError extends Error {
   constructor(message, options) {
     super(message, options);
@@ -1156,7 +1170,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
     return buildStats(env.DB, chatId, period);
   }
   if (skill.executor === "summary") {
-    return buildSummary(env, chatId, period);
+    return buildSummary(env, chatId, period, options.updateId);
   }
   if (skill.executor === "answer") {
     return buildAnswer(env, chatId, currentMessageId, question, period, {
@@ -1170,6 +1184,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
       requesterUserId: options.requesterUserId,
       processingLockToken: options.processingLockToken,
       onProcessingLockHandoff: options.onProcessingLockHandoff,
+      updateId: options.updateId,
     });
   }
 
@@ -1249,12 +1264,12 @@ ${String(options.replyContext.text).slice(0, 4000)}
         },
       }] : undefined;
 
-      let aiResult = await runChatModel(env, {
+      let aiResult = await runTaskBoundChatModel(env, {
         messages,
         ...(tools ? { tools, tool_choice: options.forceWebSearch ? "required" : "auto" } : {}),
         max_tokens: 1800,
         temperature: 0.5,
-      });
+      }, options.updateId, "conversation");
 
       const responseOutput = aiResult?.output ?? aiResult?.result?.output ?? [];
       const responseToolCalls = Array.isArray(responseOutput)
@@ -1314,7 +1329,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
             content: String(toolOutput?.context || "Поиск не вернул содержательных материалов."),
           },
         );
-        aiResult = await runChatModel(env, { messages, max_tokens: 1800, temperature: 0.25 });
+        aiResult = await runTaskBoundChatModel(env, { messages, max_tokens: 1800, temperature: 0.25 }, options.updateId, "conversation-tool-followup");
       }
 
       let answer = extractAnswer(aiResult);
@@ -1329,11 +1344,11 @@ ${String(options.replyContext.text).slice(0, 4000)}
           { role: "user", content:
             "Исправь предыдущий ответ, сохранив только утверждения, подтверждённые переданными материалами. Обязательно поставь после каждого фактического утверждения точную ссылку-метку [1], [2] или [3], используя только существующие номера источников. Не вставляй URL. Если материалы не подтверждают новость, прямо скажи, что подтверждения недостаточно. Верни только исправленный ответ." },
         ];
-        aiResult = await runChatModel(env, {
+        aiResult = await runTaskBoundChatModel(env, {
           messages: retryMessages,
           max_tokens: 1800,
           temperature: 0.2,
-        });
+        }, options.updateId, "conversation-citation-retry");
         answer = extractAnswer(aiResult);
       }
 
@@ -1471,7 +1486,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
   ].join(" ");
 
   try {
-    const aiResult = await runChatModel(env, {
+    const aiResult = await runTaskBoundChatModel(env, {
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: [
@@ -1485,7 +1500,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       ],
       max_tokens: 1800,
       temperature: 0.2,
-    });
+    }, options.updateId, "history-answer");
 
     const answer = extractModelText(aiResult);
     if (!answer || typeof answer !== "string") {
@@ -1511,7 +1526,7 @@ async function approveOutgoingAnswer(env, candidate, options = {}) {
   return text;
 }
 
-async function buildSummary(env, chatId, period) {
+async function buildSummary(env, chatId, period, updateId = null) {
   const result = await env.DB.prepare(
     `SELECT m.message_date, m.text, m.sender_type, u.username, u.first_name, u.last_name
        FROM messages m
@@ -1552,14 +1567,14 @@ async function buildSummary(env, chatId, period) {
   ].join(" ");
 
   try {
-    const result = await runChatModel(env, {
+    const result = await runTaskBoundChatModel(env, {
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: `Период: ${period.label}. Время указано в UTC.\n\nПереписка:\n${transcript}` },
       ],
       max_tokens: 600,
       temperature: 0.2,
-    });
+    }, updateId, "summary");
 
     // AI providers return OpenAI-compatible choices[0].message.content.
     // Keep support for the legacy response field and plain-string results too.
