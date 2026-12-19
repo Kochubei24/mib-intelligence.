@@ -9,7 +9,7 @@ import { startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
-import { acquireProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
+import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
 import { claimTelegramUpdateTask, completeTelegramUpdateTaskWithoutResponse, getTelegramUpdateTask, renewTelegramUpdateTaskLease } from "./telegram-update-tasks.js";
 
@@ -1351,20 +1351,9 @@ ${String(options.replyContext.text).slice(0, 4000)}
 
     if (job.duplicate && ["queued", "running", "completed", "sending"].includes(job.status) &&
         options.processingLockToken) {
-      const adopted = await env.DB.transaction(async tx => {
-        const lock = await tx.prepare(
-          "SELECT token FROM mib_processing_lock WHERE id = 1 FOR UPDATE"
-        ).first();
-        if (lock?.token !== options.processingLockToken) return false;
-        await tx.prepare(
-          "UPDATE mib_processing_lock SET lease_until = ? WHERE id = 1 AND token = ?"
-        ).bind(Date.now() + PROCESSING_LOCK_TTL_MS, options.processingLockToken).run();
-        const updated = await tx.prepare(
-          "UPDATE history_analysis_jobs SET processing_lock_token = ? " +
-          "WHERE id = ? AND status IN ('queued', 'running', 'completed', 'sending') RETURNING id"
-        ).bind(options.processingLockToken, job.id).first();
-        return Boolean(updated);
-      });
+      const adopted = await adoptHistoryJobProcessingLock(
+        env.DB, job.id, options.processingLockToken,
+      );
       if (adopted) options.onProcessingLockHandoff?.();
     }
 
