@@ -36,6 +36,10 @@ function createReceiptDb() {
             const row = rows.get(Number(id));
             return row ? { status: row.status, lease_until: row.leaseUntil } : null;
           }
+          if (sql.includes("SELECT update_id") && sql.includes("status IN")) {
+            const row = rows.get(Number(id));
+            return row && ["completed", "ignored"].includes(row.status) ? { update_id: Number(id) } : null;
+          }
           return null;
         },
         async run() {
