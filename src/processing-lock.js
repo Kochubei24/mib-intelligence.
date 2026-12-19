@@ -1,12 +1,15 @@
 export const PROCESSING_LOCK_TTL_MS = 30 * 60 * 1000;
 
 export async function acquireProcessingLock(db, token = crypto.randomUUID(), now = Date.now()) {
-  const result = await db.prepare(
-    "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
-    "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until " +
-    "WHERE mib_processing_lock.lease_until <= ?"
-  ).bind(token, now + PROCESSING_LOCK_TTL_MS, now).run();
-  return result.meta?.changes ? token : null;
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const result = await tx.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until " +
+      "WHERE mib_processing_lock.lease_until <= ?"
+    ).bind(token, now + PROCESSING_LOCK_TTL_MS, now).run();
+    return result.meta?.changes ? token : null;
+  });
 }
 
 export async function releaseProcessingLock(db, token) {
