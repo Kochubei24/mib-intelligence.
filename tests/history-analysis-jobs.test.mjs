@@ -391,7 +391,9 @@ test("new history jobs expire abandoned jobs and remove their temporary artifact
     assert.equal(fresh.duplicate, false);
 
     const expired = await db.prepare(
-      "SELECT status, error_code, question, result_text FROM history_analysis_jobs WHERE id = ?"
+      "SELECT status, error_code, question, result_text, requester_user_id, workflow_run_id, " +
+      "is_creator, message_count, chunk_count, reduction_levels, delivery_part_count " +
+      "FROM history_analysis_jobs WHERE id = ?"
     ).bind(staleJobId).first();
     assert.equal(expired.status, "failed");
     assert.equal(expired.error_code, "stale_job_expired");
