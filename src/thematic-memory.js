@@ -48,9 +48,10 @@ async function callMemoryModel(env, messages, modelRunner) {
 async function renewLease(db, chatId, token) {
   const result = await db.prepare(
     "UPDATE chat_memory_state SET processing_until = NOW() + INTERVAL '" + LEASE_MINUTES +
-    " minutes', updated_at = NOW() WHERE chat_id = ? AND processing_token = ?"
+    " minutes', updated_at = NOW() WHERE chat_id = ? AND processing_token = ? " +
+    "AND processing_until > NOW()"
   ).bind(chatId, token).run();
-  if (!result.meta?.changes) throw new Error("Thematic memory worker lease was lost");
+  if (!result.meta?.changes) throw new Error("Thematic memory worker lease was lost or expired");
 }
 
 async function lockChat(tx, chatId) {
