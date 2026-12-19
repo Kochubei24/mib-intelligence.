@@ -5,7 +5,6 @@ import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { getRecentDialogueContext, storeIncomingMessage } from "./message-memory.js";
 import { start } from "workflow/api";
-import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
 import { createHistoryAnalysisJob, failHistoryAnalysisStart, recordHistoryAnalysisWorkflowRun } from "./history-analysis-jobs.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
@@ -1112,7 +1111,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
     }
 
     try {
-      const run = await start(runHistoryAnalysisWorkflow, [job.id], {
+      const run = await start("workflow//workflows/history-analysis.js//runHistoryAnalysisWorkflow", [job.id], {
         runtime: "quickjs",
         experimental_retention: 0,
       });
