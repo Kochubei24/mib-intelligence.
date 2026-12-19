@@ -155,6 +155,23 @@ export async function listRecoverableTelegramUpdateTasks(db, limit = 20) {
   return (result.results || []).map(row => Number(row.update_id));
 }
 
+export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
+  const safeLimit = Math.max(1, Math.min(5000, Math.trunc(limit) || 500));
+  const result = await db.prepare(
+    "WITH expired AS MATERIALIZED (" +
+    "SELECT update_id FROM mib_telegram_update_tasks " +
+    "WHERE status = 'processing' AND lease_until <= NOW() " +
+    "ORDER BY lease_until ASC, update_id ASC LIMIT ?) " +
+    "UPDATE mib_telegram_update_tasks AS task SET status = 'failed', " +
+    "lease_token = NULL, lease_until = NULL, " +
+    "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), " +
+    "updated_at = NOW() FROM expired " +
+    "WHERE task.update_id = expired.update_id AND task.status = 'processing' " +
+    "AND task.lease_until <= NOW() RETURNING task.update_id"
+  ).bind(safeLimit).all();
+  return result.results?.length || 0;
+}
+
 export async function markTelegramUpdateTaskFailed(db, updateId, token, error) {
   const id = validUpdateId(updateId);
   if (id == null || !token) return false;
