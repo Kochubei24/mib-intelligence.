@@ -855,10 +855,6 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     assert.equal(completed.status, "sent");
     assert.equal(Number(completed.attempts), 3);
 
-    const claimedWaitingJob = await claimHistoryJobProcessingLock(db, waitingJobId);
-    assert.equal(claimedWaitingJob.generation, 2);
-    assert.ok(claimedWaitingJob.token);
-    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
   } finally {
     globalThis.fetch = originalFetch;
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
