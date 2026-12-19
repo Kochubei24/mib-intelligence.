@@ -1132,6 +1132,25 @@ ${String(options.replyContext.text).slice(0, 4000)}
       processingLockToken: options.processingLockToken,
     });
 
+    if (job.duplicate && ["queued", "running", "completed", "sending"].includes(job.status) &&
+        options.processingLockToken) {
+      const adopted = await env.DB.transaction(async tx => {
+        const lock = await tx.prepare(
+          "SELECT token FROM mib_processing_lock WHERE id = 1 FOR UPDATE"
+        ).first();
+        if (lock?.token !== options.processingLockToken) return false;
+        await tx.prepare(
+          "UPDATE mib_processing_lock SET lease_until = ? WHERE id = 1 AND token = ?"
+        ).bind(Date.now() + 30 * 60 * 1000, options.processingLockToken).run();
+        const updated = await tx.prepare(
+          "UPDATE history_analysis_jobs SET processing_lock_token = ? " +
+          "WHERE id = ? AND status IN ('queued', 'running', 'completed', 'sending') RETURNING id"
+        ).bind(options.processingLockToken, job.id).first();
+        return Boolean(updated);
+      });
+      if (adopted) options.onProcessingLockHandoff?.();
+    }
+
     if (job.duplicate) {
       if (job.status === "sent") return "Этот запрос на анализ истории уже был обработан. 🖤";
       if (job.status === "failed") return "Предыдущая попытка анализа завершилась с ошибкой. Отправь новый запрос, чтобы повторить её. 🖤";
