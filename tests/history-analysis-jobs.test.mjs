@@ -855,6 +855,29 @@ test("scheduled cleanup prunes expired artifacts but preserves a pending failure
     assert.equal(preserved.status, "failed");
     assert.equal(preserved.notification_status, "pending");
     assert.equal(Number(preserved.source_count), 0);
+
+    const firstPrune = await db.prepare(
+      "SELECT updated_at FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    const repeatedCleanup = await pruneExpiredHistoryAnalysisJobs(db);
+    assert.deepEqual(repeatedCleanup, { chatsProcessed: 0, jobsPruned: 0, morePending: false });
+    const afterRepeatedCleanup = await db.prepare(
+      "SELECT updated_at FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(afterRepeatedCleanup.updated_at.getTime(), firstPrune.updated_at.getTime());
+
+    await db.prepare(
+      "UPDATE history_analysis_job_notifications SET status = 'sent', sent_at = NOW() - INTERVAL '2 days' WHERE job_id = ?"
+    ).bind(jobId).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
+    ).bind(jobId).run();
+    const sentNoticeCleanup = await pruneExpiredHistoryAnalysisJobs(db);
+    assert.equal(sentNoticeCleanup.jobsPruned, 1);
+    const removedNotice = await db.prepare(
+      "SELECT job_id FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(removedNotice, null);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
