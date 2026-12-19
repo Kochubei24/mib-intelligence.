@@ -35,7 +35,9 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
     "status = CASE WHEN status IN ('queued', 'running', 'completed', 'sending') THEN 'failed' ELSE status END, " +
     "error_code = CASE WHEN error_code IS NULL AND status IN ('queued', 'running', 'completed', 'sending') " +
     "THEN 'stale_job_expired' ELSE error_code END, " +
-    "question = '', result_text = NULL, send_claimed_at = NULL, updated_at = NOW() " +
+    "question = '', result_text = NULL, requester_user_id = NULL, workflow_run_id = NULL, " +
+    "is_creator = FALSE, message_count = 0, chunk_count = 0, reduction_levels = 0, " +
+    "delivery_part_count = NULL, send_claimed_at = NULL, updated_at = NOW() " +
     "WHERE id = ANY(?::uuid[])"
   ).bind(staleIds).run();
   await tx.prepare(
