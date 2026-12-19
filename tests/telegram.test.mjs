@@ -10,6 +10,7 @@ test("history report Workflow retries respect Telegram retry_after", async () =>
   );
   assert.match(source, /import \{ FatalError, RetryableError \} from "workflow"/);
   assert.match(source, /retryAfter: \(retryAfter \+ 1\) \* 1000/);
+  assert.match(source, /extendHistoryJobProcessingLockForRetry\(db, jobId, retryAfterMs\)/);
 });
 
 test("Telegram message splitting respects the platform size limit", () => {
