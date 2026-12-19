@@ -37,6 +37,10 @@ UPDATE history_analysis_jobs
          ELSE NULL
        END;
 
+CREATE INDEX idx_history_analysis_jobs_telegram_update
+  ON history_analysis_jobs (telegram_update_id)
+  WHERE telegram_update_id IS NOT NULL;
+
 CREATE INDEX idx_history_analysis_jobs_processing_deadline
   ON history_analysis_jobs (processing_deadline_at)
   WHERE status IN ('queued', 'running');
