@@ -14,6 +14,7 @@ export const MIGRATION_ASSETS = [
   { version: "008_history_analysis_processing_lock.sql", url: new URL("../migrations/008_history_analysis_processing_lock.sql", import.meta.url) },
   { version: "009_ignored_telegram_updates.sql", url: new URL("../migrations/009_ignored_telegram_updates.sql", import.meta.url) },
   { version: "010_telegram_update_receipts.sql", url: new URL("../migrations/010_telegram_update_receipts.sql", import.meta.url) },
+  { version: "011_pending_thematic_memory.sql", url: new URL("../migrations/011_pending_thematic_memory.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {
