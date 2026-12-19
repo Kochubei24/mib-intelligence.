@@ -515,8 +515,13 @@ export async function notifyHistoryJobFailureStep(jobId) {
 
 export async function processHistoryJobMemoryAfterReleaseStep(jobId) {
   "use step";
-  const db = await getDatabase(process.env);
-  const job = await getJob(db, jobId);
-  if (!job?.chat_id) return { skipped: "missing_job" };
-  return processChatMemory({ ...process.env, DB: db }, job.chat_id);
+  try {
+    const db = await getDatabase(process.env);
+    const job = await getJob(db, jobId);
+    if (!job?.chat_id) return { skipped: "missing_job" };
+    return await processChatMemory({ ...process.env, DB: db }, job.chat_id);
+  } catch (error) {
+    console.warn("[MIB] Post-workflow thematic memory processing failed:", error);
+    return { error: true };
+  }
 }
