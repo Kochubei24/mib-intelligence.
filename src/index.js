@@ -84,6 +84,11 @@ export default {
       const isNewMessageUpdate = isNewTelegramMessageUpdate(update);
       const message = update.message || update.edited_message;
       if (message?.chat && message.from) {
+        // A previous invocation may have sent and persisted the reply but failed to
+        // checkpoint the Telegram update receipt. Do not execute the update twice.
+        if (isNewMessageUpdate && await hasStoredBotReply(env.DB, message.chat.id, message.message_id)) {
+          return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));
+        }
         const creator = isCreator(message, env);
         const chatType = message.chat.type;
         const isPrivate = chatType === "private";
@@ -343,13 +348,6 @@ export default {
         if (storedMessage.stored || storedMessage.removed) {
           memoryChatId = message.chat.id;
           memoryNeedsProcessing = true;
-        }
-
-        // A previous invocation may have sent and persisted the reply but failed to
-        // checkpoint the Telegram update receipt. Do not answer that same message twice.
-        if (isNewMessageUpdate && !ignoredWhileBusy && (command || addressedQuestion) &&
-            await hasStoredBotReply(env.DB, message.chat.id, message.message_id)) {
-          return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));
         }
 
         // Telegram edits are history-maintenance events, not fresh user requests.
