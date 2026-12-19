@@ -128,6 +128,31 @@ test("reports both provider failures to the creator without exposing them to ord
   }
 });
 
+
+
+
+test("history analysis explicitly selects Gemini and respects the caller's request timeout", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), signal: init.signal });
+    return jsonResponse({ choices: [{ message: { content: "Gemini only" } }] });
+  };
+  try {
+    const result = await runChatModel(
+      { ZAI_API_KEY: "unused-zai-key", GEMINI_API_KEY: "gemini-test-key" },
+      { messages: [{ role: "user", content: "Analyze history" }] },
+      { provider: "gemini", timeoutMs: 4321, stage: "history_analysis" },
+    );
+    assert.equal(result.choices[0].message.content, "Gemini only");
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /generativelanguage/);
+    assert.equal(calls[0].signal instanceof AbortSignal, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("uses Gemini directly when Z.ai is not configured", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];

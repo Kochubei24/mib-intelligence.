@@ -215,6 +215,7 @@ export async function processHistoryChunkStep(jobId, chunkIndex, executionToken,
     if (currentJob?.status !== "running") {
       throw new FatalError("History analysis job was invalidated during chunk processing");
     }
+    requireHistoryProcessingTime(currentJob);
     await requireActiveHistoryProcessingLock(tx, jobId, executionToken, executionGeneration);
     const currentSnapshot = await loadSnapshotRows(tx, jobId, messageIds);
     if ((currentSnapshot.results || []).length !== messageIds.length) {
@@ -272,6 +273,7 @@ export async function reduceHistoryGroupStep(jobId, level, groupIndex, previousC
     if (currentJob?.status !== "running") {
       throw new FatalError("History analysis job was invalidated during reduction");
     }
+    requireHistoryProcessingTime(currentJob);
     await requireActiveHistoryProcessingLock(tx, jobId, executionToken, executionGeneration);
     const snapshotCount = await tx.prepare(
       "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
@@ -358,6 +360,7 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
     if (currentJob?.status !== "running") {
       throw new FatalError("History analysis job was invalidated during final synthesis");
     }
+    requireHistoryProcessingTime(currentJob);
     await requireActiveHistoryProcessingLock(tx, jobId, executionToken, executionGeneration);
     const completed = await tx.prepare(
       "UPDATE history_analysis_jobs SET status = 'completed', result_text = ?, " +
