@@ -167,6 +167,11 @@ test("durable Telegram sender persists the full response before sending and chec
         async first() {
           statements.push({ sql, params });
           if (sql.startsWith("SELECT * FROM mib_telegram_update_tasks")) return structuredClone(task);
+          if (sql.includes("SELECT update_id FROM mib_telegram_update_tasks")) {
+            return task.status === "delivering" && task.lease_token === params[1]
+              ? { update_id: task.update_id }
+              : null;
+          }
           if (sql.includes("SET status = 'prepared'")) {
             task.status = "prepared";
             task.response_parts = JSON.parse(params[0]);
