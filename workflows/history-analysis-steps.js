@@ -261,7 +261,7 @@ export async function reduceHistoryGroupStep(jobId, level, groupIndex, previousC
     level,
     batchIndex: groupIndex + 1,
     batchCount: Math.ceil(previousCount / 5),
-    modelRunner: runChatModel,
+    modelRunner: createDeadlineBoundModelRunner(job),
   });
 
   await db.transaction(async tx => {
@@ -319,7 +319,7 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
     summaries,
     messageCount: Number(job.message_count),
     isCreator: Boolean(job.is_creator),
-    modelRunner: runChatModel,
+    modelRunner: createDeadlineBoundModelRunner(job),
   });
   const checkedAnswer = !rawAnswer || rawAnswer.length > 12000 ||
     shouldBlockOutgoingAnswer(rawAnswer, { isCreator: Boolean(job.is_creator) })
@@ -498,7 +498,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex, executionTo
       const retryAfterMs = (retryAfter + 1) * 1000;
       const remainingMs = remainingDeadlineMs(claim.deliveryDeadlineAt);
       if (remainingMs <= retryAfterMs) {
-        throw new FatalError("Telegram retry_after exceeds the absolute history delivery deadline", { cause: error });
+        throw new FatalError("Telegram retry_after exceeds the absolute history delivery deadline");
       }
       // The Workflow step may sleep longer than the normal 30-minute lock TTL.
       // Extend only the currently active job lease before yielding to the scheduler.
