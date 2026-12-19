@@ -407,3 +407,49 @@ test("post-delivery retention trims only the excess above the 25,000-message tar
     await db.close();
   }
 });
+
+test("dialogue context and full-history snapshots exclude messages received after the request", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000498;
+  const userId = 9000000000498;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Request boundary test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'request_boundary', 'Boundary')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 1001, ?, 'user', NOW() - INTERVAL '2 minutes', 'Before the request', 'text'), " +
+      "(?, 1002, ?, 'user', NOW() - INTERVAL '1 minute', 'The request itself', 'text'), " +
+      "(?, 1003, ?, 'user', NOW(), 'Arrived while MIB was busy', 'text')"
+    ).bind(chatId, userId, chatId, userId, chatId, userId).run();
+
+    const context = await getRecentDialogueContext(db, chatId, 1002);
+    assert.match(context, /Before the request/);
+    assert.doesNotMatch(context, /Arrived while MIB was busy/);
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 1002,
+      requesterUserId: userId,
+      question: "Analyze history before this request",
+    });
+    jobId = created.id;
+    const snapshot = await db.prepare(
+      "SELECT message_id FROM history_analysis_job_messages WHERE job_id = ? ORDER BY ordinal"
+    ).bind(jobId).all();
+    assert.deepEqual(snapshot.results.map(row => Number(row.message_id)), [1001]);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
