@@ -304,7 +304,7 @@ export async function processPendingChatMemories(env, options = {}) {
   for (const row of pending.results || []) {
     outcomes.push({
       chatId: row.chat_id,
-      result: await processChatMemory(env, row.chat_id),
+      result: await processChatMemory(env, row.chat_id, { modelRunner: options.modelRunner }),
     });
   }
   return { processed: outcomes.length, outcomes };
