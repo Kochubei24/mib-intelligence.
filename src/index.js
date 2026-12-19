@@ -81,6 +81,7 @@ export default {
     let typingInterval = null;
     let activeMessage = null;
     try {
+      const isNewMessageUpdate = Boolean(update.message) && !update.edited_message;
       const message = update.message || update.edited_message;
       if (message?.chat && message.from) {
         const creator = isCreator(message, env);
@@ -93,7 +94,8 @@ export default {
           return await acknowledgeUpdate(json({ ok: true }))
         }
 
-        const command = parseCommand(message.text || message.caption || "");
+        // Edited messages update stored history but must never execute a command or start a new MIB request.
+        const command = isNewMessageUpdate ? parseCommand(message.text || message.caption || "") : null;
 
         const earlyAdminCommand = isPrivate
           ? (creator && ["block", "unblock", "blocked", "zai_status", "gemini_status", "allow", "deny", "users", "access"].includes(command?.name)) ||
@@ -316,7 +318,9 @@ export default {
         // Reserve the response slot before persisting an addressed request. This closes
         // the gap in which a memory worker could otherwise snapshot that request as
         // ordinary history before the request acquired the global lock.
-        const addressedQuestion = command ? null : extractAddressedQuestion(message, { isPrivate });
+        const addressedQuestion = isNewMessageUpdate && !command
+          ? extractAddressedQuestion(message, { isPrivate })
+          : null;
         let ignoredWhileBusy = false;
         if ((command || addressedQuestion) && !processingLockToken) {
           processingLockToken = await acquireProcessingLock(env.DB);
@@ -340,6 +344,9 @@ export default {
           memoryChatId = message.chat.id;
           memoryNeedsProcessing = true;
         }
+
+        // Telegram edits are history-maintenance events, not fresh user requests.
+        if (!isNewMessageUpdate) return await acknowledgeUpdate(json({ ok: true, edited: true }));
 
         if (ignoredWhileBusy) {
           // The update is deliberately ignored as a request, but its message remains
