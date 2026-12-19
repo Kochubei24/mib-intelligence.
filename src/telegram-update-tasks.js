@@ -197,10 +197,25 @@ export async function completeTelegramUpdateTask(db, updateId, token) {
   const id = validUpdateId(updateId);
   if (id == null || !token) return false;
   const result = await db.prepare(
-    "UPDATE mib_telegram_update_tasks SET status = 'completed', response_parts = NULL, next_attempt_at = NULL, processing_lock_token = NULL, " +
-    "lease_token = NULL, lease_until = NULL, completed_at = NOW(), updated_at = NOW() " +
+    "WITH candidate AS MATERIALIZED (" +
+    "SELECT update_id, processing_lock_token FROM mib_telegram_update_tasks " +
     "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() " +
-    "AND delivery_deadline_at > NOW() AND next_part_index = jsonb_array_length(response_parts) RETURNING update_id"
+    "AND delivery_deadline_at > NOW() AND next_part_index = jsonb_array_length(response_parts) FOR UPDATE), " +
+    "released AS (" +
+    "DELETE FROM mib_processing_lock AS lock USING candidate " +
+    "WHERE lock.id = 1 AND lock.token = candidate.processing_lock_token " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs AS job " +
+    "WHERE job.telegram_update_id = candidate.update_id " +
+    "AND job.processing_lock_token = candidate.processing_lock_token " +
+    "AND ((job.status IN ('queued', 'running') AND job.processing_deadline_at > NOW()) " +
+    "OR (job.status IN ('completed', 'sending') AND job.delivery_deadline_at > NOW()))) " +
+    "RETURNING lock.token), " +
+    "completed AS (" +
+    "UPDATE mib_telegram_update_tasks AS task SET status = 'completed', response_parts = NULL, " +
+    "next_attempt_at = NULL, processing_lock_token = NULL, lease_token = NULL, lease_until = NULL, " +
+    "completed_at = NOW(), updated_at = NOW() FROM candidate " +
+    "WHERE task.update_id = candidate.update_id RETURNING task.update_id) " +
+    "SELECT update_id FROM completed"
   ).bind(id, token).first();
   return Boolean(result?.update_id);
 }
@@ -209,10 +224,24 @@ export async function completeTelegramUpdateTaskWithoutResponse(db, updateId, to
   const id = validUpdateId(updateId);
   if (id == null || !token) return false;
   const result = await db.prepare(
-    "UPDATE mib_telegram_update_tasks SET status = 'completed', processing_lock_token = NULL, lease_token = NULL, " +
-    "lease_until = NULL, completed_at = NOW(), updated_at = NOW() " +
+    "WITH candidate AS MATERIALIZED (" +
+    "SELECT update_id, processing_lock_token FROM mib_telegram_update_tasks " +
     "WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() " +
-    "AND processing_deadline_at > NOW() RETURNING update_id"
+    "AND processing_deadline_at > NOW() FOR UPDATE), " +
+    "released AS (" +
+    "DELETE FROM mib_processing_lock AS lock USING candidate " +
+    "WHERE lock.id = 1 AND lock.token = candidate.processing_lock_token " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs AS job " +
+    "WHERE job.telegram_update_id = candidate.update_id " +
+    "AND job.processing_lock_token = candidate.processing_lock_token " +
+    "AND ((job.status IN ('queued', 'running') AND job.processing_deadline_at > NOW()) " +
+    "OR (job.status IN ('completed', 'sending') AND job.delivery_deadline_at > NOW()))) " +
+    "RETURNING lock.token), " +
+    "completed AS (" +
+    "UPDATE mib_telegram_update_tasks AS task SET status = 'completed', processing_lock_token = NULL, " +
+    "lease_token = NULL, lease_until = NULL, completed_at = NOW(), updated_at = NOW() " +
+    "FROM candidate WHERE task.update_id = candidate.update_id RETURNING task.update_id) " +
+    "SELECT update_id FROM completed"
   ).bind(id, token).first();
   return Boolean(result?.update_id);
 }
