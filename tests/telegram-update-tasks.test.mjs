@@ -420,12 +420,14 @@ test("expired Telegram execution tasks do not release a still-active linked hist
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
   const baseId = 900000000000310;
+  const chatId = -9000000000000310;
   const cases = [
     { updateId: baseId, token: "history-lock-cleanup-path", path: "cleanup" },
     { updateId: baseId + 1, token: "history-lock-claim-path", path: "claim" },
   ];
   try {
     await initializePostgresDatabase(db);
+    await db.prepare("INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Expired linked history lock test') ON CONFLICT(chat_id) DO NOTHING").bind(chatId).run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
 
     for (const item of cases) {
@@ -437,11 +439,11 @@ test("expired Telegram execution tasks do not release a still-active linked hist
       ).bind(item.token, Date.now() + 60_000).run();
 
       assert.equal((await claimTelegramUpdateTask(db, {
-        updateId: item.updateId, chatId: 12345, commandName: "ask",
+        updateId: item.updateId, chatId, commandName: "ask",
         persistHistory: false, processingLockToken: item.token, token: `telegram-${item.updateId}`,
       })).claimed, true);
       const job = await createHistoryAnalysisJob(db, {
-        chatId: 12345, requestMessageId: item.updateId,
+        chatId, requestMessageId: item.updateId,
         requesterUserId: 123, question: "analyse history",
         processingLockToken: item.token, telegramUpdateId: item.updateId,
       });
@@ -464,7 +466,7 @@ test("expired Telegram execution tasks do not release a still-active linked hist
         assert.equal(await failExpiredTelegramUpdateTasks(db), 1);
       } else {
         const terminal = await claimTelegramUpdateTask(db, {
-          updateId: item.updateId, chatId: 12345, token: "duplicate-webhook-observer",
+          updateId: item.updateId, chatId, token: "duplicate-webhook-observer",
         });
         assert.equal(terminal.terminal, true);
         assert.equal(terminal.failed, true);
@@ -485,8 +487,9 @@ test("expired Telegram execution tasks do not release a still-active linked hist
     }
   } finally {
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
-    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(baseId, baseId + 1).run().catch(() => {});
     await db.prepare("DELETE FROM history_analysis_jobs WHERE telegram_update_id IN (?, ?)").bind(baseId, baseId + 1).run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(baseId, baseId + 1).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
     await db.close();
   }
 });
