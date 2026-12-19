@@ -66,7 +66,7 @@ test("an expired lock can be recovered after an interrupted Worker request", asy
 test("a stale request cannot release a newer request's lock", async () => {
   const db = createDb();
   await acquireProcessingLock(db, "old", 1_000);
-  await acquireProcessingLock(db, "new", 601_001);
+  await acquireProcessingLock(db, "new", 1_801_001);
   await releaseProcessingLock(db, "old");
 
   assert.equal(db.getLock().token, "new");
