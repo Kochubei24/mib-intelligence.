@@ -5,10 +5,20 @@ import { acquireProcessingLock, releaseProcessingLock, renewHistoryJobProcessing
 function createDb() {
   let lock = null;
   let jobToken = null;
+  let pendingTaskId = null;
   const db = {
     transaction: callback => callback(db),
     prepare(sql) {
       const execute = async (...args) => {
+        if (sql.includes("SELECT update_id FROM mib_telegram_update_tasks")) {
+          const allowedId = args[0];
+          return pendingTaskId != null && (allowedId == null || Number(allowedId) !== pendingTaskId)
+            ? { update_id: pendingTaskId }
+            : null;
+        }
+        if (sql.includes("UPDATE mib_telegram_update_tasks SET status = 'failed'")) {
+          return { meta: { changes: 0 } };
+        }
         if (sql.includes("INSERT INTO mib_processing_lock")) {
           const [token, leaseUntil, now] = args;
           if (!lock || lock.leaseUntil <= now) {
@@ -51,6 +61,7 @@ function createDb() {
     },
     getLock: () => lock,
     setJobToken: token => { jobToken = token; },
+    setPendingTask: id => { pendingTaskId = id; },
   };
   return db;
 }
@@ -63,6 +74,23 @@ test("only one addressed message can hold the global MIB processing lock", async
   assert.equal(first, "first");
   assert.equal(second, null);
   assert.equal(db.getLock().token, "first");
+});
+
+test("pending Telegram replies reserve the global slot until delivery recovery", async () => {
+  const db = createDb();
+  db.setPendingTask(9001);
+
+  assert.equal(await acquireProcessingLock(db, "unrelated-request", 1_000), null);
+  const duplicateUpdate = await acquireProcessingLock(
+    db, "same-update-retry", 1_001, { allowPendingUpdateId: 9001 },
+  );
+  assert.equal(duplicateUpdate, "same-update-retry");
+  await releaseProcessingLock(db, duplicateUpdate);
+
+  const recovery = await acquireProcessingLock(
+    db, "recovery-worker", 1_002, { allowPendingTelegramTasks: true },
+  );
+  assert.equal(recovery, "recovery-worker");
 });
 
 test("the processing lock is released after a request completes", async () => {
