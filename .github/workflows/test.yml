@@ -36,6 +36,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Generate dependency lockfile for reproducibility audit
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Upload generated dependency lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-lockfile-audit
+          path: package-lock.json
+          if-no-files-found: error
       - name: Install dependencies
         run: npm install --ignore-scripts
       - name: Check application and Vercel adapters
