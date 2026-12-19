@@ -274,7 +274,7 @@ test("Telegram retry_after is stored separately from the delivery lease and bloc
     assert.ok(await claimTelegramUpdateTaskDelivery(db, updateId, "retry-schedule-owner"));
 
     assert.equal(await deferTelegramUpdateTaskDelivery(
-      db, updateId, "retry-schedule-owner", new Error("Telegram rate limit"), 120,
+      db, updateId, "retry-schedule-owner", new Error("Telegram rate limit"), 5,
     ), true);
     const deferred = await getTelegramUpdateTask(db, updateId);
     assert.equal(deferred.status, "delivering");
@@ -282,7 +282,7 @@ test("Telegram retry_after is stored separately from the delivery lease and bloc
     assert.match(deferred.last_error, /Telegram rate limit/);
     assert.ok(await db.prepare(
       "SELECT update_id FROM mib_telegram_update_tasks WHERE update_id = ? " +
-      "AND lease_until <= NOW() AND next_attempt_at > NOW() + INTERVAL '110 seconds'"
+      "AND lease_until <= NOW() AND next_attempt_at > NOW() + INTERVAL '4 seconds'"
     ).bind(updateId).first());
     assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), []);
 
