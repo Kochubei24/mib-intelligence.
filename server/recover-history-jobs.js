@@ -25,7 +25,7 @@ export default defineHandler(async event => {
       limit: 20,
     });
 
-    // Reuse the existing 30-minute recovery schedule as a durable retry
+    // Reuse the existing 15-minute recovery schedule as a durable retry
     // opportunity for thematic-memory work; no additional Vercel schedule.
     const thematicMemory = await processPendingChatMemories(
       { ...process.env, DB: db },
