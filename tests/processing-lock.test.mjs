@@ -5,7 +5,8 @@ import { acquireProcessingLock, releaseProcessingLock, renewHistoryJobProcessing
 function createDb() {
   let lock = null;
   let jobToken = null;
-  return {
+  const db = {
+    transaction: callback => callback(db),
     prepare(sql) {
       const execute = async (...args) => {
         if (sql.includes("INSERT INTO mib_processing_lock")) {
@@ -43,6 +44,7 @@ function createDb() {
     getLock: () => lock,
     setJobToken: token => { jobToken = token; },
   };
+  return db;
 }
 
 test("only one addressed message can hold the global MIB processing lock", async () => {
