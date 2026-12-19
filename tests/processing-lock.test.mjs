@@ -85,7 +85,12 @@ function createDb() {
       return {
         run: () => execute(),
         first: () => execute(),
-        bind: (...args) => ({ run: () => execute(...args), first: () => execute(...args) }),
+        all: async () => ({ results: [] }),
+        bind: (...args) => ({
+          run: () => execute(...args),
+          first: () => execute(...args),
+          all: async () => ({ results: [] }),
+        }),
       };
     },
     getLock: () => lock,
