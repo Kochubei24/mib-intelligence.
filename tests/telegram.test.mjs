@@ -35,6 +35,54 @@ test("Telegram API ok=false is treated as a failed delivery", async () => {
 });
 
 
+test("Telegram API errors preserve retry_after and migration parameters", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 429,
+    text: async () => JSON.stringify({
+      ok: false,
+      error_code: 429,
+      description: "Too Many Requests",
+      parameters: { retry_after: 37 },
+    }),
+  });
+  try {
+    await assert.rejects(
+      sendTelegramMessage({ TELEGRAM_BOT_TOKEN: "test-token" }, 123, "Report"),
+      error => {
+        assert.equal(error.name, "TelegramApiError");
+        assert.equal(error.httpStatus, 429);
+        assert.equal(error.errorCode, 429);
+        assert.equal(error.retryAfterSeconds, 37);
+        assert.equal(error.migrateToChatId, null);
+        return true;
+      },
+    );
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        ok: false,
+        error_code: 400,
+        description: "Group migrated",
+        parameters: { migrate_to_chat_id: -1001234567890 },
+      }),
+    });
+    await assert.rejects(
+      sendTelegramMessage({ TELEGRAM_BOT_TOKEN: "test-token" }, 123, "Report"),
+      error => {
+        assert.equal(error.errorCode, 400);
+        assert.equal(error.retryAfterSeconds, null);
+        assert.equal(error.migrateToChatId, -1001234567890);
+        return true;
+      },
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("non-history command replies checkpoint delivery per Telegram fragment without storing text", async () => {
   const originalFetch = globalThis.fetch;
   const statements = [];
