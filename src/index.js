@@ -179,7 +179,7 @@ export default {
             ? ["authorize", "id", "revoke"].includes(command?.name)
             : false;
         if (earlyAdminCommand && !processingLockToken) {
-          processingLockToken = await acquireProcessingLock(env.DB);
+          processingLockToken = await acquireProcessingLock(env.DB, undefined, undefined, { allowPendingUpdateId: update.update_id });
           if (!processingLockToken) {
             await ignoreTelegramUpdate(env.DB, update.update_id);
             return json({ ok: true, ignored: "mib_busy" });
@@ -407,7 +407,7 @@ export default {
         const addressedQuestion = isNewMessageUpdate && !command ? potentialAddressedQuestion : null;
         let ignoredWhileBusy = false;
         if ((command || addressedQuestion) && !processingLockToken) {
-          processingLockToken = await acquireProcessingLock(env.DB);
+          processingLockToken = await acquireProcessingLock(env.DB, undefined, undefined, { allowPendingUpdateId: update.update_id });
           ignoredWhileBusy = !processingLockToken;
           if (processingLockToken) startProcessingLockHeartbeat();
         }
