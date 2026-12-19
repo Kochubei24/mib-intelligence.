@@ -224,3 +224,62 @@ test("Telegram recovery renews the global processing lock while delivery is in f
     await db.close();
   }
 });
+
+
+test("Telegram 429 recovery persists retry_after and does not retry before the server deadline", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000082;
+  const originalFetch = globalThis.fetch;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, commandName: "stats", persistHistory: false,
+      token: "original-429-delivery",
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(
+      db, updateId, "original-429-delivery", ["A rate-limited response"],
+    ), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, updateId, "original-429-delivery"));
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(updateId).run();
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 429,
+      text: async () => JSON.stringify({
+        ok: false,
+        error_code: 429,
+        description: "Too Many Requests",
+        parameters: { retry_after: 90 },
+      }),
+    });
+
+    const result = await recoverPendingTelegramDeliveries(
+      db, { DB: db, TELEGRAM_BOT_TOKEN: "test-token" }, { limit: 1 },
+    );
+    assert.deepEqual(result, {
+      found: 1, abandonedExecutions: 0, claimed: 1, completed: 0,
+      skippedBusy: 0, failed: 1,
+    });
+    const deferred = await getTelegramUpdateTask(db, updateId);
+    assert.equal(deferred.status, "delivering");
+    assert.match(deferred.last_error, /Too Many Requests/);
+    assert.ok(await db.prepare(
+      "SELECT update_id FROM mib_telegram_update_tasks WHERE update_id = ? " +
+      "AND lease_until <= NOW() AND next_attempt_at > NOW() + INTERVAL '80 seconds'"
+    ).bind(updateId).first());
+    assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), []);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
+
