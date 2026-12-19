@@ -1,4 +1,5 @@
 import { storeBotMessage } from "./message-memory.js";
+import { markTelegramUpdateResponseDelivered } from "./telegram-update-receipts.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
 const TELEGRAM_TEXT_LIMIT = 3800;
@@ -170,13 +171,18 @@ async function sendTelegramPart(env, chatId, text, replyToMessageId) {
 }
 
 async function persistTelegramMessage(env, chatId, sent, replyToMessageId, options) {
-  await storeBotMessage(env.DB, {
-    ...sent,
-    chat: sent.chat || { id: chatId, type: "private" },
-    reply_to_message: sent.reply_to_message || (replyToMessageId
-      ? { message_id: replyToMessageId }
-      : null),
-  }, options);
+  if (options.persistHistory !== false) {
+    await storeBotMessage(env.DB, {
+      ...sent,
+      chat: sent.chat || { id: chatId, type: "private" },
+      reply_to_message: sent.reply_to_message || (replyToMessageId
+        ? { message_id: replyToMessageId }
+        : null),
+    }, options);
+  }
+  if (options.updateId != null) {
+    await markTelegramUpdateResponseDelivered(env.DB, options.updateId);
+  }
 }
 
 export async function sendTelegramMessagePart(env, chatId, text, replyToMessageId, options = {}) {
