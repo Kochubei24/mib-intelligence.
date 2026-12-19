@@ -280,13 +280,6 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
   return { indexed: rows.length, topics: topics.length, needsRebuild };
 }
 
-async function markChatMemoryPending(db, chatId) {
-  await db.prepare(
-    "INSERT INTO chat_memory_state (chat_id, needs_processing, updated_at) VALUES (?, TRUE, NOW()) " +
-    "ON CONFLICT(chat_id) DO UPDATE SET needs_processing = TRUE, updated_at = NOW()"
-  ).bind(chatId).run();
-}
-
 async function markChatMemoryPendingInTransaction(tx, chatId) {
   await tx.prepare(
     "INSERT INTO chat_memory_state (chat_id, needs_processing, updated_at) VALUES (?, TRUE, NOW()) " +
@@ -309,10 +302,14 @@ export async function processPendingChatMemories(env, options = {}) {
 
   const outcomes = [];
   for (const row of pending.results || []) {
-    outcomes.push({
-      chatId: row.chat_id,
-      result: await processChatMemory(env, row.chat_id, { modelRunner: options.modelRunner }),
-    });
+    let result = null;
+    // A full batch is a durable signal that more messages may remain. Drain a
+    // bounded number of batches now and leave the marker set for the next release.
+    for (let batch = 0; batch < 3; batch++) {
+      result = await processChatMemory(env, row.chat_id, { modelRunner: options.modelRunner });
+      if (Number(result?.indexed || 0) < BATCH_SIZE) break;
+    }
+    outcomes.push({ chatId: row.chat_id, result });
   }
   return { processed: outcomes.length, outcomes };
 }
@@ -391,7 +388,7 @@ export async function processChatMemory(env, chatId, options = {}) {
       }
       result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId);
     }
-    shouldRetry = Boolean(result.retry || result.waiting_for_rebuild || result.error);
+    shouldRetry = Boolean(result.retry || result.waiting_for_rebuild || result.error || result.indexed >= BATCH_SIZE);
     return result;
   } catch (error) {
     shouldRetry = true;
