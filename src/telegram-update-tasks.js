@@ -68,6 +68,19 @@ export async function getTelegramUpdateTask(db, updateId) {
   return db.prepare("SELECT * FROM mib_telegram_update_tasks WHERE update_id = ?").bind(id).first();
 }
 
+// A task token is checked immediately before every external Telegram send.
+// Database checkpoints already fence stale owners; this preflight also prevents
+// a suspended executor from starting another fragment after recovery rotated its token.
+export async function hasActiveTelegramUpdateTaskLease(db, updateId, token) {
+  const id = validUpdateId(updateId);
+  if (id == null || !token) return false;
+  const active = await db.prepare(
+    "SELECT update_id FROM mib_telegram_update_tasks " +
+    "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW()"
+  ).bind(id, token).first();
+  return Boolean(active?.update_id);
+}
+
 export async function prepareTelegramUpdateResponse(db, updateId, token, parts) {
   const id = validUpdateId(updateId);
   const responseParts = normalizeParts(parts);
