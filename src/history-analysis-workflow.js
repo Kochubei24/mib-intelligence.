@@ -8,8 +8,17 @@ import {
 } from "./history-analysis-jobs.js";
 import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
 
-export async function startHistoryAnalysisWorkflow(db, jobId) {
-  const token = historyAnalysisWorkflowHookToken(jobId);
+export async function startHistoryAnalysisWorkflow(db, jobId, identity = null) {
+  const owner = identity || await db.prepare(
+    "SELECT processing_lock_token AS token, execution_generation AS generation " +
+    "FROM history_analysis_jobs WHERE id = ?"
+  ).bind(jobId).first();
+  if (!owner?.token || !Number.isSafeInteger(Number(owner.generation)) || Number(owner.generation) < 1) {
+    throw new Error("History Workflow cannot start without an immutable execution identity");
+  }
+  const executionToken = owner.token;
+  const executionGeneration = Number(owner.generation);
+  const token = historyAnalysisWorkflowHookToken(jobId, executionGeneration);
   let lastError;
 
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -17,7 +26,7 @@ export async function startHistoryAnalysisWorkflow(db, jobId) {
       let runId;
       let duplicate = false;
       try {
-        const run = await start(runHistoryAnalysisWorkflow, [jobId], {
+        const run = await start(runHistoryAnalysisWorkflow, [jobId, executionToken, executionGeneration], {
           runtime: "quickjs",
           experimental_retention: 0,
           experimental_hook: { token },
@@ -31,8 +40,11 @@ export async function startHistoryAnalysisWorkflow(db, jobId) {
       }
 
       if (!runId) throw new Error("Workflow start did not return an owning run ID");
-      await recordHistoryAnalysisWorkflowRun(db, jobId, runId);
-      return { runId, started: !duplicate, duplicate };
+      const recorded = await recordHistoryAnalysisWorkflowRun(
+        db, jobId, runId, executionToken, executionGeneration,
+      );
+      if (!recorded) throw new Error("History Workflow ownership changed before its run ID was recorded");
+      return { runId, started: !duplicate, duplicate, executionToken, executionGeneration };
     } catch (error) {
       lastError = error;
       if (attempt === 2) break;
@@ -68,12 +80,14 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, { limit = 
       continue;
     }
     try {
-      await startHistoryAnalysisWorkflow(db, row.id);
+      await startHistoryAnalysisWorkflow(db, row.id, claimed);
       recovered++;
     } catch (error) {
       failed++;
       try {
-        const retry = await scheduleHistoryAnalysisWorkflowStartRetry(db, row.id);
+        const retry = await scheduleHistoryAnalysisWorkflowStartRetry(
+          db, row.id, claimed.token, claimed.generation,
+        );
         console.error("[MIB] Could not recover pending history Workflow start; retry scheduled:", {
           jobId: row.id,
           attempts: retry?.workflow_start_attempts ?? null,
