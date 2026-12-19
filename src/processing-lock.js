@@ -20,6 +20,22 @@ export async function releaseProcessingLock(db, token) {
   });
 }
 
+
+// Renew a synchronous webhook's lease only while its token still owns an
+// unexpired lock. An expired owner must not be able to resurrect a lease
+// after another request has become eligible to claim the global slot.
+export async function renewProcessingLock(db, token, now = Date.now()) {
+  if (!token) return false;
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const renewed = await tx.prepare(
+      "UPDATE mib_processing_lock SET lease_until = ? " +
+      "WHERE id = 1 AND token = ? AND lease_until > ? RETURNING token"
+    ).bind(now + PROCESSING_LOCK_TTL_MS, token, now).first();
+    return renewed?.token === token;
+  });
+}
+
 export async function renewHistoryJobProcessingLock(db, jobId, now = Date.now()) {
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();

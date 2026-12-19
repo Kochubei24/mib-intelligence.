@@ -9,7 +9,7 @@ import { startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
-import { acquireProcessingLock, releaseProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
+import { acquireProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
 
 class HistoryWorkflowStartUncertainError extends Error {
@@ -78,6 +78,22 @@ export default {
     let memoryNeedsProcessing = false;
     let processingLockToken = null;
     let processingLockTransferred = false;
+    let processingLockHeartbeat = null;
+    const startProcessingLockHeartbeat = () => {
+      if (!processingLockToken || processingLockHeartbeat !== null) return;
+      processingLockHeartbeat = setInterval(async () => {
+        try {
+          const renewed = await renewProcessingLock(env.DB, processingLockToken);
+          if (!renewed) {
+            clearInterval(processingLockHeartbeat);
+            processingLockHeartbeat = null;
+            console.error("[MIB] Synchronous webhook lost ownership of the global processing lock");
+          }
+        } catch (error) {
+          console.error("[MIB] Could not renew synchronous webhook processing lock:", error);
+        }
+      }, Math.max(60_000, Math.floor(PROCESSING_LOCK_TTL_MS / 3)));
+    };
     let typingInterval = null;
     let activeMessage = null;
     let activeResponseOptions = {};
@@ -130,6 +146,7 @@ export default {
             return json({ ok: true, ignored: "mib_busy" });
           }
           activeMessage = message;
+          startProcessingLockHeartbeat();
         }
 
         if (isPrivate) {
@@ -343,6 +360,7 @@ export default {
         if ((command || addressedQuestion) && !processingLockToken) {
           processingLockToken = await acquireProcessingLock(env.DB);
           ignoredWhileBusy = !processingLockToken;
+          if (processingLockToken) startProcessingLockHeartbeat();
         }
 
         if ((command || addressedQuestion) && processingLockToken) {
@@ -486,6 +504,7 @@ export default {
       return json({ ok: false, error: "Update processing failed" }, 500);
     } finally {
       if (typingInterval !== null) clearInterval(typingInterval);
+      if (processingLockHeartbeat !== null) clearInterval(processingLockHeartbeat);
       if (processingLockToken && !processingLockTransferred) {
         try {
           await releaseProcessingLock(env.DB, processingLockToken);

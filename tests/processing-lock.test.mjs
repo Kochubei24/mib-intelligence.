@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireProcessingLock, releaseProcessingLock, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
+import { acquireProcessingLock, releaseProcessingLock, renewHistoryJobProcessingLock, renewProcessingLock } from "../src/processing-lock.js";
 
 function createDb() {
   let lock = null;
@@ -16,6 +16,14 @@ function createDb() {
             return { meta: { changes: 1 } };
           }
           return { meta: { changes: 0 } };
+        }
+        if (sql.includes("UPDATE mib_processing_lock SET lease_until")) {
+          const [leaseUntil, token, now] = args;
+          if (lock && lock.token === token && lock.leaseUntil > now) {
+            lock.leaseUntil = leaseUntil;
+            return { token };
+          }
+          return null;
         }
         if (sql.includes("UPDATE mib_processing_lock AS lock")) {
           const [leaseUntil] = args;
@@ -101,4 +109,29 @@ test("a history Workflow stops when another request owns the global lock", async
   await acquireProcessingLock(db, "new-request", 1_801_001);
   await assert.rejects(renewHistoryJobProcessingLock(db, "job-1", 1_801_002), /no longer owns the global MIB processing lock/);
   assert.equal(db.getLock().token, "new-request");
+});
+
+
+test("a synchronous webhook can renew its own unexpired processing lease", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "webhook-owner", 1_000);
+
+  const renewed = await renewProcessingLock(db, "webhook-owner", 2_000);
+
+  assert.equal(renewed, true);
+  assert.equal(db.getLock().leaseUntil, 30 * 60 * 1000 + 2_000);
+});
+
+test("a stale webhook cannot renew an expired lease or overwrite a newer owner", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "old-owner", 1_000);
+
+  const expiredRenewal = await renewProcessingLock(db, "old-owner", 1_801_001);
+  assert.equal(expiredRenewal, false);
+
+  await acquireProcessingLock(db, "new-owner", 1_801_002);
+  const staleRenewal = await renewProcessingLock(db, "old-owner", 1_801_003);
+
+  assert.equal(staleRenewal, false);
+  assert.equal(db.getLock().token, "new-owner");
 });
