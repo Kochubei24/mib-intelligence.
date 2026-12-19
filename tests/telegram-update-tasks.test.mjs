@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { claimTelegramUpdate, pruneIgnoredTelegramUpdates } from "../src/telegram-update-receipts.js";
 import {
@@ -7,6 +8,18 @@ import {
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask, getTelegramUpdateTask,
   listRecoverableTelegramUpdateTasks, pruneTelegramUpdateTasks,
 } from "../src/telegram-update-tasks.js";
+
+test("webhook renews active Telegram execution leases until its invocation finishes", async () => {
+  const [webhook, taskSource] = await Promise.all([
+    readFile(new URL("../src/index.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/telegram-update-tasks.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(webhook, /renewTelegramUpdateTaskLease/);
+  assert.match(webhook, /const startTelegramTaskHeartbeat = \(\) =>/);
+  assert.match(webhook, /startTelegramTaskHeartbeat\(\);/);
+  assert.match(webhook, /clearInterval\(telegramTaskHeartbeat\)/);
+  assert.match(taskSource, /AND lease_token = \\? AND lease_until > NOW\\(\)/);
+});
 
 test("Telegram update task resumes prepared response at the first uncheckpointed fragment", {
   skip: !process.env.DATABASE_URL,
