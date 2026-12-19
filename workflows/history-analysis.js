@@ -4,6 +4,7 @@ import {
   markHistoryJobFailedStep,
   notifyHistoryJobFailureStep,
   releaseHistoryJobProcessingLockStep,
+  processHistoryJobMemoryAfterReleaseStep,
   prepareHistoryJobStep,
   processHistoryChunkStep,
   reduceHistoryGroupStep,
@@ -45,11 +46,13 @@ export async function runHistoryAnalysisWorkflow(jobId) {
     if (delivery.partCount > 0) await completeHistoryJobDeliveryStep(jobId);
     await notifyHistoryJobFailureStep(jobId);
     await releaseHistoryJobProcessingLockStep(jobId);
+    await processHistoryJobMemoryAfterReleaseStep(jobId);
     return { status: "completed" };
   } catch {
     await markHistoryJobFailedStep(jobId).catch(() => {});
     await notifyHistoryJobFailureStep(jobId).catch(() => {});
     await releaseHistoryJobProcessingLockStep(jobId).catch(() => {});
+    await processHistoryJobMemoryAfterReleaseStep(jobId).catch(() => {});
     return { status: "failed" };
   }
 }
