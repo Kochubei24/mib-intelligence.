@@ -420,6 +420,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex) {
     {
       skipHistoryJobInvalidationForJobId: jobId,
       historyDelivery: { jobId, partIndex, partCount: claim.partCount },
+      persistHistory: false,
       deferRetention: true,
     },
   );
