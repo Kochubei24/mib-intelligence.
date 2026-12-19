@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireProcessingLock, adoptHistoryJobProcessingLock, hasActiveHistoryJobProcessingLock, releaseProcessingLock, renewHistoryJobProcessingLock, renewProcessingLock } from "../src/processing-lock.js";
+import { acquireProcessingLock, adoptHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock, PROCESSING_LOCK_TTL_MS, releaseProcessingLock, renewHistoryJobProcessingLock, renewProcessingLock } from "../src/processing-lock.js";
 
 function createDb() {
   let lock = null;
@@ -199,6 +199,37 @@ test("a history Workflow cannot resurrect an expired processing lease", async ()
   );
   assert.equal(db.getLock().token, "expired-workflow");
   assert.equal(db.getLock().leaseUntil, 1_000 + 30 * 60 * 1000);
+});
+
+test("a history Workflow extends its active global lock beyond Telegram retry_after", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "workflow-owner", 1_000);
+  db.setJobToken("workflow-owner");
+
+  const retryDelayMs = 60 * 60 * 1000;
+  const renewed = await extendHistoryJobProcessingLockForRetry(
+    db, "job-1", retryDelayMs, 2_000,
+  );
+
+  assert.equal(renewed, "workflow-owner");
+  assert.equal(
+    db.getLock().leaseUntil,
+    2_000 + retryDelayMs + PROCESSING_LOCK_TTL_MS,
+  );
+});
+
+test("a history Workflow cannot extend an already expired lease for a delayed retry", async () => {
+  const db = createDb();
+  await acquireProcessingLock(db, "expired-workflow", Date.now());
+  db.setJobToken("expired-workflow");
+  db.expireLock();
+  const expiredLease = db.getLock().leaseUntil;
+
+  await assert.rejects(
+    extendHistoryJobProcessingLockForRetry(db, "job-1", 60_000, Date.now()),
+    /no longer owns the global MIB processing lock/,
+  );
+  assert.equal(db.getLock().leaseUntil, expiredLease);
 });
 
 test("a history Workflow stops when another request owns the global lock", async () => {
