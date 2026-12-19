@@ -14,7 +14,7 @@ import {
 import { sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
 import { enforceMessageRetention } from "../src/message-memory.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
-import { hasActiveHistoryJobProcessingLock, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
+import { extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
 import { processChatMemory, processPendingChatMemories } from "../src/thematic-memory.js";
 
 function escapeHtml(value) {
@@ -452,8 +452,12 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex) {
     if (Number.isSafeInteger(retryAfter) && retryAfter > 0) {
       // Workflow's default retry cadence is independent of Telegram's flood-control
       // deadline. Carry the server's explicit wait into the durable step scheduler.
+      const retryAfterMs = (retryAfter + 1) * 1000;
+      // The Workflow step may sleep longer than the normal 30-minute lock TTL.
+      // Extend only the currently active job lease before yielding to the scheduler.
+      await extendHistoryJobProcessingLockForRetry(db, jobId, retryAfterMs);
       throw new RetryableError(error.message || "Telegram rate limit", {
-        retryAfter: (retryAfter + 1) * 1000,
+        retryAfter: retryAfterMs,
       });
     }
     throw error;
