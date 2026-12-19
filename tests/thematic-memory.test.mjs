@@ -181,6 +181,13 @@ test("persisted messages durably enqueue memory work across multiple chats", {
       }
     }
 
+    // Simulate one worker crashing after claim: its pending marker must
+    // survive while the lease expires, so the 30-minute recovery can reclaim it.
+    await db.prepare(
+      "UPDATE chat_memory_state SET processing_token = 'abandoned-memory-worker', " +
+      "processing_until = NOW() - INTERVAL '1 minute', needs_processing = TRUE WHERE chat_id = ?"
+    ).bind(fixtures[0].chatId).run();
+
     // Simulate a webhook interruption after message persistence but before
     // its waitUntil callback could start the memory worker.
     for (const fixture of fixtures) {
@@ -226,6 +233,10 @@ test("memory workers defer database commits when a MIB request acquires the glob
   const nowSeconds = Math.floor(Date.now() / 1000);
   let activateRequestLock = true;
   const fakeModel = async () => {
+    const inFlight = await db.prepare(
+      "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(inFlight.needs_processing, true);
     if (activateRequestLock) {
       activateRequestLock = false;
       await db.prepare(
