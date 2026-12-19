@@ -21,8 +21,8 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
       "(n.status = 'pending' AND n.next_attempt_at <= NOW()) OR " +
       "(n.status = 'sending' AND n.claimed_at < NOW() - INTERVAL '10 minutes')" +
       ") " + filter +
-      " ORDER BY n.next_attempt_at ASC, n.created_at ASC " +
-      "FOR UPDATE OF n SKIP LOCKED LIMIT ?" +
+      " ORDER BY n.next_attempt_at ASC, n.created_at ASC LIMIT ? " +
+      "FOR UPDATE OF n SKIP LOCKED" +
       ") " +
       "UPDATE history_analysis_job_notifications n SET status = 'sending', " +
       "attempts = n.attempts + 1, claimed_at = NOW(), updated_at = NOW() " +
