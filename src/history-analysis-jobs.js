@@ -4,6 +4,16 @@ export function historyAnalysisWorkflowHookToken(jobId) {
   return `mib-history-analysis:${String(jobId)}`;
 }
 
+const HISTORY_JOB_NEEDS_PRUNING =
+  "(job.status IN ('queued', 'running', 'completed', 'sending') " +
+  "OR job.question <> '' OR job.result_text IS NOT NULL OR job.requester_user_id IS NOT NULL " +
+  "OR job.workflow_run_id IS NOT NULL OR job.is_creator OR job.message_count <> 0 " +
+  "OR job.chunk_count <> 0 OR job.reduction_levels <> 0 OR job.delivery_part_count IS NOT NULL " +
+  "OR job.send_claimed_at IS NOT NULL OR job.processing_lock_token IS NOT NULL " +
+  "OR EXISTS (SELECT 1 FROM history_analysis_job_summaries AS summary WHERE summary.job_id = job.id) " +
+  "OR EXISTS (SELECT 1 FROM history_analysis_job_deliveries AS delivery WHERE delivery.job_id = job.id) " +
+  "OR EXISTS (SELECT 1 FROM history_analysis_job_messages AS source WHERE source.job_id = job.id) " +
+  "OR EXISTS (SELECT 1 FROM history_analysis_job_notifications AS notice WHERE notice.job_id = job.id AND notice.status = 'sent'))";
 
 async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) {
   // Serialize stale-job pruning with Workflow lock renewal and global lock claims.
@@ -13,7 +23,7 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
   const limitSql = Number.isInteger(limit) && limit > 0 ? " LIMIT ?" : "";
   const staleJobs = await tx.prepare(
     "SELECT job.id FROM history_analysis_jobs AS job " +
-    "WHERE job.chat_id = ? AND job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+    "WHERE job.chat_id = ? AND " + HISTORY_JOB_NEEDS_PRUNING + " " +
     "AND job.updated_at < NOW() - INTERVAL '1 day' " +
     "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
     "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
@@ -68,7 +78,7 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
   // waiting for another chat lock, reversing the memory worker's lock order.
   const candidates = await db.prepare(
     "SELECT DISTINCT job.chat_id FROM history_analysis_jobs AS job " +
-    "WHERE job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+    "WHERE " + HISTORY_JOB_NEEDS_PRUNING + " " +
     "AND job.updated_at < NOW() - INTERVAL '1 day' " +
     "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
     "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
@@ -96,7 +106,7 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
   const remaining = await db.prepare(
     "SELECT EXISTS (" +
     "SELECT 1 FROM history_analysis_jobs AS job " +
-    "WHERE job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+    "WHERE " + HISTORY_JOB_NEEDS_PRUNING + " " +
     "AND job.updated_at < NOW() - INTERVAL '1 day' " +
     "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
     "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
