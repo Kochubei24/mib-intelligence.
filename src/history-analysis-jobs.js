@@ -150,7 +150,13 @@ export async function scheduleHistoryAnalysisWorkflowStartRetry(db, jobId) {
     "UPDATE history_analysis_jobs SET " +
     "workflow_start_attempts = workflow_start_attempts + 1, " +
     "workflow_start_next_attempt_at = NOW() + " +
-    "(LEAST(360, 15 * POWER(2, LEAST(workflow_start_attempts, 5))) * INTERVAL '1 minute') " +
+    "CASE workflow_start_attempts " +
+    "WHEN 0 THEN INTERVAL '15 minutes' " +
+    "WHEN 1 THEN INTERVAL '30 minutes' " +
+    "WHEN 2 THEN INTERVAL '1 hour' " +
+    "WHEN 3 THEN INTERVAL '2 hours' " +
+    "WHEN 4 THEN INTERVAL '4 hours' " +
+    "ELSE INTERVAL '6 hours' END " +
     "WHERE id = ? AND status IN ('queued', 'running') AND workflow_run_id IS NULL " +
     "RETURNING workflow_start_attempts, workflow_start_next_attempt_at"
   ).bind(jobId).first();
