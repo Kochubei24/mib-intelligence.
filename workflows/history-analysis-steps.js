@@ -521,10 +521,7 @@ export async function processHistoryJobMemoryAfterReleaseStep(jobId) {
     if (!job?.chat_id) return { skipped: "missing_job" };
     const env = { ...process.env, DB: db };
     const current = await processChatMemory(env, job.chat_id);
-    const pending = await processPendingChatMemories(env, {
-      limit: 3,
-      excludeChatId: job.chat_id,
-    });
+    const pending = await processPendingChatMemories(env, { limit: 3 });
     return { current, pending };
   } catch (error) {
     console.warn("[MIB] Post-workflow thematic memory processing failed:", error);
