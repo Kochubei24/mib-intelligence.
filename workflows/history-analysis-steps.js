@@ -53,6 +53,30 @@ async function requireActiveHistoryProcessingLock(tx, jobId, executionToken, exe
   }
 }
 
+function remainingDeadlineMs(deadlineAt) {
+  if (!deadlineAt) return 0;
+  return new Date(deadlineAt).getTime() - Date.now();
+}
+
+function requireHistoryProcessingTime(job) {
+  const remaining = remainingDeadlineMs(job?.processing_deadline_at);
+  if (remaining <= 0) throw new FatalError("History analysis processing deadline expired");
+  return remaining;
+}
+
+function requireHistoryDeliveryTime(job) {
+  const remaining = remainingDeadlineMs(job?.delivery_deadline_at);
+  if (remaining <= 0) throw new FatalError("History analysis delivery deadline expired");
+  return remaining;
+}
+
+function createDeadlineBoundModelRunner(job) {
+  return (env, input) => runChatModel(env, input, {
+    timeoutMs: requireHistoryProcessingTime(job),
+    stage: "history_analysis",
+  });
+}
+
 async function requireRunningJob(db, jobId, executionToken, executionGeneration) {
   const job = await getJob(db, jobId);
   if (!job) throw new FatalError("History analysis job not found");
@@ -61,6 +85,7 @@ async function requireRunningJob(db, jobId, executionToken, executionGeneration)
     throw new FatalError("History analysis Workflow execution generation is stale");
   }
   if (job.status !== "running") throw new FatalError("History analysis job is no longer active");
+  requireHistoryProcessingTime(job);
   return job;
 }
 
@@ -179,7 +204,7 @@ export async function processHistoryChunkStep(jobId, chunkIndex, executionToken,
     chunkIndex,
     chunkCount: Number(job.chunk_count),
     messageIds,
-    modelRunner: runChatModel,
+    modelRunner: createDeadlineBoundModelRunner(job),
   });
 
   await db.transaction(async tx => {
@@ -336,7 +361,7 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
     const completed = await tx.prepare(
       "UPDATE history_analysis_jobs SET status = 'completed', result_text = ?, " +
       "reduction_levels = ?, completed_at = NOW(), updated_at = NOW() " +
-      "WHERE id = ? AND status = 'running' RETURNING id"
+      "WHERE id = ? AND status = 'running' AND processing_deadline_at > NOW() RETURNING id"
     ).bind(formatted, Number(finalLevel), jobId).first();
     if (!completed?.id) throw new FatalError("History analysis job could not be finalized");
   });
@@ -377,6 +402,7 @@ export async function prepareHistoryJobDeliveryStep(jobId, executionToken, execu
     await tx.prepare(
       "UPDATE history_analysis_jobs SET status = 'sending', " +
       "delivery_part_count = COALESCE(delivery_part_count, ?), " +
+      "delivery_deadline_at = COALESCE(delivery_deadline_at, NOW() + INTERVAL '30 seconds'), " +
       "send_claimed_at = COALESCE(send_claimed_at, NOW()), updated_at = NOW() WHERE id = ?"
     ).bind(partCount, jobId).run();
 
@@ -406,6 +432,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex, executionTo
     if (!job || job.status !== "sending" || !job.result_text) {
       throw new FatalError("History report delivery was invalidated");
     }
+    requireHistoryDeliveryTime(job);
     await requireActiveHistoryProcessingLock(tx, jobId, executionToken, executionGeneration);
 
     const existing = await tx.prepare(
@@ -438,6 +465,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex, executionTo
       requestMessageId: job.request_message_id,
       processingLockToken: job.processing_lock_token,
       partCount: parts.length,
+      deliveryDeadlineAt: job.delivery_deadline_at,
       part: parts[partIndex],
     };
   });
@@ -445,8 +473,10 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex, executionTo
   if (claim.duplicate) return { delivered: true, duplicate: true };
 
   try {
-    // Re-check the immutable owner immediately before starting another external send.
+    // Re-check the immutable owner and the absolute deadline immediately before sending.
     await renewHistoryJobProcessingLock(db, jobId, executionToken, executionGeneration);
+    const remainingMs = remainingDeadlineMs(claim.deliveryDeadlineAt);
+    if (remainingMs <= 0) throw new FatalError("History analysis delivery deadline expired");
     await sendTelegramMessagePart(
       { ...process.env, DB: db },
       claim.chatId,
@@ -457,6 +487,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex, executionTo
         historyDelivery: { jobId, partIndex, partCount: claim.partCount, processingLockToken: claim.processingLockToken },
         persistHistory: false,
         deferRetention: true,
+        timeoutMs: remainingMs,
       },
     );
   } catch (error) {
@@ -465,6 +496,10 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex, executionTo
       // Workflow's default retry cadence is independent of Telegram's flood-control
       // deadline. Carry the server's explicit wait into the durable step scheduler.
       const retryAfterMs = (retryAfter + 1) * 1000;
+      const remainingMs = remainingDeadlineMs(claim.deliveryDeadlineAt);
+      if (remainingMs <= retryAfterMs) {
+        throw new FatalError("Telegram retry_after exceeds the absolute history delivery deadline", { cause: error });
+      }
       // The Workflow step may sleep longer than the normal 30-minute lock TTL.
       // Extend only the currently active job lease before yielding to the scheduler.
       await extendHistoryJobProcessingLockForRetry(db, jobId, executionToken, executionGeneration, retryAfterMs);
@@ -491,6 +526,7 @@ export async function completeHistoryJobDeliveryStep(jobId, executionToken, exec
     if (!job) throw new FatalError("History analysis job not found");
     if (job.status === "sent") return { sent: true, alreadySent: true, chatId: job.chat_id };
     if (job.status !== "sending") return { sent: false, inactive: true };
+    requireHistoryDeliveryTime(job);
     await requireActiveHistoryProcessingLock(tx, jobId, executionToken, executionGeneration);
 
     const snapshot = await tx.prepare(

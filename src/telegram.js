@@ -156,7 +156,7 @@ export class TelegramApiError extends Error {
   }
 }
 
-async function sendTelegramPart(env, chatId, text, replyToMessageId) {
+async function sendTelegramPart(env, chatId, text, replyToMessageId, timeoutMs = TELEGRAM_REQUEST_TIMEOUT_MS) {
   const payload = {
     chat_id: chatId,
     text,
@@ -170,7 +170,7 @@ async function sendTelegramPart(env, chatId, text, replyToMessageId) {
   const controller = new AbortController();
   const timeout = setTimeout(
     () => controller.abort(new Error("Telegram API request timed out")),
-    TELEGRAM_REQUEST_TIMEOUT_MS,
+    Math.max(1, Math.min(TELEGRAM_REQUEST_TIMEOUT_MS, Number(timeoutMs) || TELEGRAM_REQUEST_TIMEOUT_MS)),
   );
   try {
     const response = await fetch(
@@ -224,7 +224,7 @@ async function persistTelegramMessage(env, chatId, sent, replyToMessageId, optio
 }
 
 export async function sendTelegramMessagePart(env, chatId, text, replyToMessageId, options = {}) {
-  const sent = await sendTelegramPart(env, chatId, text, replyToMessageId);
+  const sent = await sendTelegramPart(env, chatId, text, replyToMessageId, options.timeoutMs);
   await persistTelegramMessage(env, chatId, sent, replyToMessageId, options);
   return sent;
 }
