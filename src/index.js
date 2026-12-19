@@ -365,8 +365,8 @@ export default {
         if (!isNewMessageUpdate) return await acknowledgeUpdate(json({ ok: true, edited: true }));
 
         if (ignoredWhileBusy) {
-          // The update is deliberately ignored as a request, but its message remains
-          // in history and its receipt prevents a later Telegram redelivery replay.
+          // The update is deliberately ignored as a request. Conversational messages
+          // remain in history; command messages follow the command-history policy.
           await ignoreTelegramUpdate(env.DB, update.update_id);
           return json({ ok: true, ignored: "mib_busy" });
         }
