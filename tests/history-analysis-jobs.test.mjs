@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
-import { claimHistoryJobProcessingLock } from "../src/processing-lock.js";
+import { acquireProcessingLock, claimHistoryJobProcessingLock, releaseProcessingLock } from "../src/processing-lock.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -628,6 +628,7 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
   const chatId = -9000000000462;
   const userId = 9000000000462;
   let jobId;
+  let waitingJobId;
   const originalFetch = globalThis.fetch;
   try {
     await initializePostgresDatabase(db);
@@ -777,6 +778,21 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     assert.ok(new Date(queued.next_attempt_at).getTime() > Date.now());
     assert.match(queued.last_error, /temporarily unavailable/);
 
+    const waitingJob = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 803, requesterUserId: userId, question: "A later request",
+    });
+    waitingJobId = waitingJob.id;
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    assert.equal(await acquireProcessingLock(db), null,
+      "a new request must not overtake an undelivered failure notice");
+    assert.equal(await claimHistoryJobProcessingLock(db, waitingJobId), false,
+      "scheduled Workflow recovery must also wait for the failure notice");
+    const notificationLock = await acquireProcessingLock(
+      db, undefined, undefined, { allowPendingHistoryFailureNotifications: true },
+    );
+    assert.ok(notificationLock, "the notification worker may claim its reserved slot");
+    await releaseProcessingLock(db, notificationLock);
+
     // A Telegram 429 may specify a wait longer than the notification queue's
     // exponential backoff. Never schedule an attempt before that deadline.
     await db.prepare(
@@ -831,8 +847,13 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     ).bind(jobId).first();
     assert.equal(completed.status, "sent");
     assert.equal(Number(completed.attempts), 3);
+
+    assert.equal(await claimHistoryJobProcessingLock(db, waitingJobId), true,
+      "a new Workflow may claim the slot after the failure notice is delivered");
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
   } finally {
     globalThis.fetch = originalFetch;
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.close();
