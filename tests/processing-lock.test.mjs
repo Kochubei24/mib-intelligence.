@@ -7,6 +7,7 @@ function createDb() {
   let jobToken = null;
   let adoptedJobToken = null;
   let pendingTaskId = null;
+  let pendingFailureNotification = false;
   const db = {
     transaction: callback => callback(db),
     prepare(sql) {
@@ -16,6 +17,9 @@ function createDb() {
           return pendingTaskId != null && (allowedId == null || Number(allowedId) !== pendingTaskId)
             ? { update_id: pendingTaskId }
             : null;
+        }
+        if (sql.includes("SELECT n.job_id FROM history_analysis_job_notifications")) {
+          return pendingFailureNotification ? { job_id: "failed-job" } : null;
         }
         if (sql.includes("UPDATE mib_telegram_update_tasks SET status = 'failed'")) {
           return { meta: { changes: 0 } };
@@ -74,6 +78,7 @@ function createDb() {
     setJobToken: token => { jobToken = token; },
     getAdoptedJobToken: () => adoptedJobToken,
     setPendingTask: id => { pendingTaskId = id; },
+    setPendingFailureNotification: value => { pendingFailureNotification = Boolean(value); },
     expireLock: () => { if (lock) lock.leaseUntil = Date.now() - 1; },
   };
   return db;
@@ -104,6 +109,44 @@ test("pending Telegram replies reserve the global slot until delivery recovery",
     db, "recovery-worker", 1_002, { allowPendingTelegramTasks: true },
   );
   assert.equal(recovery, "recovery-worker");
+});
+
+test("pending history failure notices reserve the global slot until delivered", async () => {
+  const db = createDb();
+  db.setPendingFailureNotification(true);
+
+  assert.equal(await acquireProcessingLock(db, "unrelated-request", 1_000), null);
+
+  const notificationWorker = await acquireProcessingLock(
+    db, "notification-worker", 1_001,
+    { allowPendingHistoryFailureNotifications: true },
+  );
+  assert.equal(notificationWorker, "notification-worker");
+  await releaseProcessingLock(db, notificationWorker);
+
+  db.setPendingFailureNotification(false);
+  const nextRequest = await acquireProcessingLock(db, "next-request", 1_002);
+  assert.equal(nextRequest, "next-request");
+});
+
+test("notification recovery cannot overtake an unfinished Telegram response", async () => {
+  const db = createDb();
+  db.setPendingTask(9002);
+  db.setPendingFailureNotification(true);
+
+  assert.equal(await acquireProcessingLock(
+    db, "notification-worker", 1_000,
+    { allowPendingHistoryFailureNotifications: true },
+  ), null);
+
+  const telegramRecovery = await acquireProcessingLock(
+    db, "telegram-recovery", 1_001,
+    {
+      allowPendingTelegramTasks: true,
+      allowPendingHistoryFailureNotifications: true,
+    },
+  );
+  assert.equal(telegramRecovery, "telegram-recovery");
 });
 
 test("the processing lock is released after a request completes", async () => {
