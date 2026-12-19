@@ -154,7 +154,8 @@ export async function completeTelegramUpdateTaskWithoutResponse(db, updateId, to
   const result = await db.prepare(
     "UPDATE mib_telegram_update_tasks SET status = 'completed', lease_token = NULL, " +
     "lease_until = NULL, completed_at = NOW(), updated_at = NOW() " +
-    "WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
+    "WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() " +
+    "AND processing_deadline_at > NOW() RETURNING update_id"
   ).bind(id, token).first();
   return Boolean(result?.update_id);
 }
