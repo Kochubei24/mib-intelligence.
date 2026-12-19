@@ -114,6 +114,31 @@ test("unified memory stores only conversational text and captions, with idempote
     });
     assert.equal(searchReply.stored, true);
     assert.equal(await hasStoredBotReply(db, chatId, 107), true);
+    const deliveryJob = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 101,
+      requesterUserId: userId,
+      question: "Test asynchronous delivery checkpoint",
+    });
+    const asyncReportPart = await storeBotMessage(db, {
+      chat: incoming.chat,
+      message_id: 112,
+      date: nowSeconds + 5,
+      text: "Long history report part",
+      reply_to_message: { message_id: 102 },
+    }, {
+      persistHistory: false,
+      historyDelivery: { jobId: deliveryJob.id, partIndex: 0, partCount: 1 },
+    });
+    assert.equal(asyncReportPart.stored, false);
+    assert.equal(asyncReportPart.deliveryCheckpointed, true);
+    assert.equal(await hasStoredBotReply(db, chatId, 102), false);
+    const reportCheckpoint = await db.prepare(
+      "SELECT part_index, part_count, telegram_message_id FROM history_analysis_job_deliveries WHERE job_id = ?"
+    ).bind(deliveryJob.id).first();
+    assert.equal(Number(reportCheckpoint.part_index), 0);
+    assert.equal(Number(reportCheckpoint.part_count), 1);
+    assert.equal(Number(reportCheckpoint.telegram_message_id), 112);
     assert.equal(await hasStoredBotReply(db, chatId, 101), true);
     assert.equal(await hasStoredBotReply(db, chatId, 106), false);
     assert.equal(await hasStoredBotReply(db, chatId, 102), false);
