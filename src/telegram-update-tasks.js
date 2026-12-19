@@ -231,8 +231,10 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
     "THEN NOW() + INTERVAL '30 seconds' ELSE task.delivery_deadline_at END, " +
     "lease_until = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN NOW() ELSE NULL END, " +
     "lease_token = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN task.lease_token ELSE NULL END, " +
-    "last_error = COALESCE(task.last_error, CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
-    "THEN 'Processing deadline expired' ELSE 'Absolute delivery deadline expired' END), updated_at = NOW() " +
+    "last_error = COALESCE(task.last_error, CASE " +
+    "WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN 'Processing deadline expired' " +
+    "WHEN task.status = 'processing' THEN 'Execution lease expired before a response was prepared' " +
+    "ELSE 'Absolute delivery deadline expired' END), updated_at = NOW() " +
     "FROM expired WHERE task.update_id = expired.update_id AND task.status IN ('processing', 'prepared', 'delivering') " +
     "AND ((task.status = 'processing' AND (task.lease_until <= NOW() OR task.processing_deadline_at <= NOW())) " +
     "OR (task.status IN ('prepared', 'delivering') AND task.delivery_deadline_at <= NOW())) RETURNING task.update_id"
