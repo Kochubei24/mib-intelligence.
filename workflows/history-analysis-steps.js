@@ -21,6 +21,31 @@ function escapeHtml(value) {
   })[char]);
 }
 
+const PROCESSING_LOCK_TTL_MS = 30 * 60 * 1000;
+
+async function renewHistoryJobProcessingLock(db, jobId) {
+  await db.prepare(
+    "UPDATE mib_processing_lock AS lock SET lease_until = ? " +
+    "FROM history_analysis_jobs AS job " +
+    "WHERE lock.id = 1 AND lock.token = job.processing_lock_token AND job.id = ?"
+  ).bind(Date.now() + PROCESSING_LOCK_TTL_MS, jobId).run();
+}
+
+async function releaseHistoryJobProcessingLock(db, jobId) {
+  await db.transaction(async tx => {
+    const job = await tx.prepare(
+      "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ? FOR UPDATE"
+    ).bind(jobId).first();
+    if (!job?.processing_lock_token) return;
+    await tx.prepare(
+      "DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?"
+    ).bind(job.processing_lock_token).run();
+    await tx.prepare(
+      "UPDATE history_analysis_jobs SET processing_lock_token = NULL WHERE id = ? AND processing_lock_token = ?"
+    ).bind(jobId, job.processing_lock_token).run();
+  });
+}
+
 async function getJob(db, jobId) {
   return db.prepare("SELECT * FROM history_analysis_jobs WHERE id = ?").bind(jobId).first();
 }
@@ -53,6 +78,7 @@ async function loadSnapshotRows(db, jobId, messageIds = null) {
 export async function prepareHistoryJobStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
+  await renewHistoryJobProcessingLock(db, jobId);
   const initialJob = await getJob(db, jobId);
   if (!initialJob) throw new FatalError("History analysis job not found");
 
@@ -116,6 +142,7 @@ export async function prepareHistoryJobStep(jobId) {
 export async function processHistoryChunkStep(jobId, chunkIndex) {
   "use step";
   const db = await getDatabase(process.env);
+  await renewHistoryJobProcessingLock(db, jobId);
   const job = await requireRunningJob(db, jobId);
   const chunk = await db.prepare(
     "SELECT message_ids, source_parts, summary FROM history_analysis_job_summaries " +
@@ -171,6 +198,7 @@ export async function processHistoryChunkStep(jobId, chunkIndex) {
 export async function reduceHistoryGroupStep(jobId, level, groupIndex, previousCount) {
   "use step";
   const db = await getDatabase(process.env);
+  await renewHistoryJobProcessingLock(db, jobId);
   const job = await requireRunningJob(db, jobId);
   const existing = await db.prepare(
     "SELECT summary FROM history_analysis_job_summaries " +
@@ -226,6 +254,7 @@ export async function reduceHistoryGroupStep(jobId, level, groupIndex, previousC
 export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount) {
   "use step";
   const db = await getDatabase(process.env);
+  await renewHistoryJobProcessingLock(db, jobId);
   const existingJob = await getJob(db, jobId);
   if (existingJob?.status === "sent" || (existingJob?.status === "completed" && existingJob.result_text)) return;
   const job = await requireRunningJob(db, jobId);
@@ -293,6 +322,7 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount) {
 export async function prepareHistoryJobDeliveryStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
+  await renewHistoryJobProcessingLock(db, jobId);
   return db.transaction(async tx => {
     const initial = await getJob(tx, jobId);
     if (!initial || initial.status === "sent") return { partCount: 0, alreadySent: true };
@@ -337,6 +367,7 @@ export async function prepareHistoryJobDeliveryStep(jobId) {
 export async function sendHistoryJobResultPartStep(jobId, partIndex) {
   "use step";
   const db = await getDatabase(process.env);
+  await renewHistoryJobProcessingLock(db, jobId);
   const claim = await db.transaction(async tx => {
     const initialJob = await getJob(tx, jobId);
     if (!initialJob || initialJob.status !== "sending" || !initialJob.result_text) {
@@ -404,6 +435,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex) {
 export async function completeHistoryJobDeliveryStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
+  await renewHistoryJobProcessingLock(db, jobId);
   const outcome = await db.transaction(async tx => {
     const initialJob = await getJob(tx, jobId);
     if (!initialJob) throw new FatalError("History analysis job not found");
@@ -455,12 +487,14 @@ export async function completeHistoryJobDeliveryStep(jobId) {
       console.error("[MIB] Retention cleanup after history report delivery failed:", error);
     });
   }
+  if (outcome.sent) await releaseHistoryJobProcessingLock(db, jobId);
   return { sent: outcome.sent, alreadySent: Boolean(outcome.alreadySent), inactive: Boolean(outcome.inactive) };
 }
 
 export async function markHistoryJobFailedStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
+  await renewHistoryJobProcessingLock(db, jobId);
   await db.prepare(
     "UPDATE history_analysis_jobs SET status = 'failed', " +
     "error_code = CASE WHEN error_code IS NULL OR error_code = '' THEN 'workflow_failed' ELSE error_code END, " +
@@ -472,9 +506,16 @@ export async function markHistoryJobFailedStep(jobId) {
   ).bind(jobId).run();
 }
 
+export async function releaseHistoryJobProcessingLockStep(jobId) {
+  "use step";
+  const db = await getDatabase(process.env);
+  await releaseHistoryJobProcessingLock(db, jobId);
+}
+
 export async function notifyHistoryJobFailureStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
+  await renewHistoryJobProcessingLock(db, jobId);
   return processPendingHistoryJobFailureNotifications(db, process.env, {
     jobId,
     limit: 1,
