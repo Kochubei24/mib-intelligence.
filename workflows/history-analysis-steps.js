@@ -44,6 +44,14 @@ async function getJob(db, jobId) {
   return db.prepare("SELECT * FROM history_analysis_jobs WHERE id = ?").bind(jobId).first();
 }
 
+async function requireActiveHistoryProcessingLock(tx, job) {
+  await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+  const active = await tx.prepare(
+    "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? AND lease_until > NOW()"
+  ).bind(job?.processing_lock_token).first();
+  if (!active?.token) throw new FatalError("History analysis Workflow no longer owns the global MIB processing lock");
+}
+
 async function requireRunningJob(db, jobId) {
   const job = await getJob(db, jobId);
   if (!job) throw new FatalError("History analysis job not found");
@@ -83,6 +91,7 @@ export async function prepareHistoryJobStep(jobId) {
     if (!job || !["queued", "running"].includes(job.status)) {
       return { error: "History analysis job is no longer active" };
     }
+    await requireActiveHistoryProcessingLock(tx, job);
     if (job.status === "queued") {
       await tx.prepare(
         "UPDATE history_analysis_jobs SET status = 'running', updated_at = NOW() " +
@@ -172,6 +181,7 @@ export async function processHistoryChunkStep(jobId, chunkIndex) {
     if (currentJob?.status !== "running") {
       throw new FatalError("History analysis job was invalidated during chunk processing");
     }
+    await requireActiveHistoryProcessingLock(tx, currentJob);
     const currentSnapshot = await loadSnapshotRows(tx, jobId, messageIds);
     if ((currentSnapshot.results || []).length !== messageIds.length) {
       throw new FatalError("History source messages expired during chunk processing");
@@ -228,6 +238,7 @@ export async function reduceHistoryGroupStep(jobId, level, groupIndex, previousC
     if (currentJob?.status !== "running") {
       throw new FatalError("History analysis job was invalidated during reduction");
     }
+    await requireActiveHistoryProcessingLock(tx, currentJob);
     const snapshotCount = await tx.prepare(
       "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
     ).bind(jobId).first();
