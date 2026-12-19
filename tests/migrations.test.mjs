@@ -30,7 +30,7 @@ test("text-only memory migration consolidates human and MIB messages", async () 
 test("migration assets enumerate every versioned SQL file for Nitro bundling", () => {
   assert.deepEqual(
     MIGRATION_ASSETS.map(asset => asset.version),
-    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql"],
+    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql"],
   );
 });
 
@@ -59,14 +59,14 @@ test("migration runner applies ordered migrations once under a transaction", asy
   const db = { pool: { async connect() { return client; } } };
 
   await initializePostgresDatabase(db);
-  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql"]);
-  assert.equal(migrationScripts.length, 7);
+  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql"]);
+  assert.equal(migrationScripts.length, 8);
   assert.ok(statements.includes("BEGIN"));
   assert.ok(statements.includes("COMMIT"));
   assert.ok(statements.some(statement => statement.includes("pg_advisory_xact_lock")));
 
   await initializePostgresDatabase(db);
-  assert.equal(migrationScripts.length, 7, "already applied migrations must not execute again");
+  assert.equal(migrationScripts.length, 8, "already applied migrations must not execute again");
   assert.equal(statements.filter(statement => statement === "BEGIN").length, 2);
   assert.equal(statements.filter(statement => statement === "COMMIT").length, 2);
 });
