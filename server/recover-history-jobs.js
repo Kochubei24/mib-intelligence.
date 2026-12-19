@@ -16,10 +16,10 @@ export default defineHandler(async event => {
 
   try {
     const db = await getDatabase(process.env);
-    const recovery = await recoverPendingHistoryAnalysisWorkflowStarts(db, { limit: 20 });
     const telegramDeliveries = await recoverPendingTelegramDeliveries(db, {
       ...process.env, DB: db,
     }, { limit: 20 });
+    const recovery = await recoverPendingHistoryAnalysisWorkflowStarts(db, { limit: 20 });
     let notifications = { claimed: 0, sent: 0, failed: 0, skippedBusy: true };
     const notificationLock = await acquireProcessingLock(db);
     if (notificationLock) {
