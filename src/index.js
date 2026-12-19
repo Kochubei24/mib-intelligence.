@@ -1361,23 +1361,34 @@ ${String(options.replyContext.text).slice(0, 4000)}
       processingLockToken: options.processingLockToken,
     });
 
+    let adoptedIdentity = null;
     if (job.duplicate && ["queued", "running", "completed", "sending"].includes(job.status) &&
         options.processingLockToken) {
-      const adopted = await adoptHistoryJobProcessingLock(
+      adoptedIdentity = await adoptHistoryJobProcessingLock(
         env.DB, job.id, options.processingLockToken,
       );
-      if (adopted) options.onProcessingLockHandoff?.();
+      if (adoptedIdentity) options.onProcessingLockHandoff?.();
     }
 
     if (job.duplicate) {
       if (job.status === "sent") return "Этот запрос на анализ истории уже был обработан. 🖤";
       if (job.status === "failed") return "Предыдущая попытка анализа завершилась с ошибкой. Отправь новый запрос, чтобы повторить её. 🖤";
 
-      // A previous webhook may have persisted the job but lost the response
-      // while starting its Workflow. Retry with the same atomic hook token.
-      if (["queued", "running"].includes(job.status) && !job.workflow_run_id) {
+      // A true ownership transfer increments the generation and must start a
+      // fresh Workflow under its generation-specific hook token.
+      if (adoptedIdentity?.adopted) {
         try {
-          await startHistoryAnalysisWorkflow(env.DB, job.id);
+          await startHistoryAnalysisWorkflow(env.DB, job.id, adoptedIdentity);
+        } catch (error) {
+          console.error("[MIB] Could not start adopted history Workflow generation:", error);
+          throw new HistoryWorkflowStartUncertainError(
+            "History job ownership transferred but its new Workflow start could not yet be confirmed",
+            { cause: error },
+          );
+        }
+      } else if (["queued", "running"].includes(job.status) && !job.workflow_run_id) {
+        try {
+          await startHistoryAnalysisWorkflow(env.DB, job.id, adoptedIdentity || null);
         } catch (error) {
           console.error("[MIB] Could not recover durable history analysis start:", error);
           throw new HistoryWorkflowStartUncertainError(
@@ -1390,13 +1401,18 @@ ${String(options.replyContext.text).slice(0, 4000)}
     }
 
     if (!Number(job.message_count)) {
-      await failHistoryAnalysisStart(env.DB, job.id);
+      await failHistoryAnalysisStart(
+        env.DB, job.id, job.processing_lock_token, Number(job.execution_generation || 1),
+      );
       return "В сохранённой истории пока нет сообщений для анализа. 🖤";
     }
 
     options.onProcessingLockHandoff?.();
     try {
-      await startHistoryAnalysisWorkflow(env.DB, job.id);
+      await startHistoryAnalysisWorkflow(env.DB, job.id, {
+        token: job.processing_lock_token,
+        generation: Number(job.execution_generation || 1),
+      });
       return "Приняла запрос на полный анализ сохранённой истории. Обработаю её поэтапно и пришлю результат отдельным сообщением. 🖤";
     } catch (error) {
       console.error("[MIB] Could not start durable history analysis:", error);
