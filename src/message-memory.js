@@ -272,8 +272,8 @@ async function persistMessage(db, input, {
 
 export async function storeIncomingMessage(db, message, isEdited = false) {
   const text = textValue(message?.text) || textValue(message?.caption);
-  const isConversationalCommand = /^\/(?:ask|search|summary|stats)(?:@[a-zA-Z0-9_]+)?(?:\s|$)/i.test((text || "").trim());
-  if (!text || (/^\s*\//.test(text) && !isConversationalCommand)) {
+  const isSearchCommand = /^\/search(?:@[a-zA-Z0-9_]+)?(?:\s|$)/i.test((text || "").trim());
+  if (!text || (/^\s*\//.test(text) && !isSearchCommand)) {
     if (isEdited) return removeEditedMessage(db, message);
     return { stored: false, reason: "not_conversational_text" };
   }
@@ -289,6 +289,7 @@ export async function storeIncomingMessage(db, message, isEdited = false) {
 }
 
 export async function storeBotMessage(db, sentMessage, options = {}) {
+  if (options.persistHistory === false) return { stored: false, reason: "history_persistence_disabled" };
   const text = textValue(sentMessage?.text);
   if (!text) return { stored: false, reason: "no_text" };
   return persistMessage(db, {
