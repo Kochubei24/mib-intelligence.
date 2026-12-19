@@ -1,5 +1,9 @@
 import { storeBotMessage } from "./message-memory.js";
 import { markTelegramUpdateResponseDelivered } from "./telegram-update-receipts.js";
+import {
+  getTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
+  advanceTelegramUpdateDelivery, completeTelegramUpdateTask,
+} from "./telegram-update-tasks.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
 const TELEGRAM_TEXT_LIMIT = 3800;
@@ -189,7 +193,55 @@ export async function sendTelegramMessagePart(env, chatId, text, replyToMessageI
   return sent;
 }
 
+async function sendDurableTelegramMessage(env, chatId, text, replyToMessageId, options) {
+  const updateId = options.updateId;
+  const token = options.taskToken;
+  if (updateId == null || !token) throw new Error("Durable Telegram delivery requires update ID and task token");
+
+  let task = await getTelegramUpdateTask(env.DB, updateId);
+  if (!task) throw new Error("Durable Telegram update task was not found");
+  if (task.status === "completed") return null;
+  if (task.status === "processing") {
+    const parts = splitTelegramHtmlMessage(text);
+    const prepared = await prepareTelegramUpdateResponse(env.DB, updateId, token, parts);
+    if (!prepared) throw new Error("Could not persist Telegram response before delivery");
+    task = await getTelegramUpdateTask(env.DB, updateId);
+  }
+  if (task?.status === "prepared") {
+    task = await claimTelegramUpdateTaskDelivery(env.DB, updateId, token);
+  }
+  if (!task || task.status !== "delivering" || task.lease_token !== token) {
+    throw new Error("Telegram response delivery is not owned by this task lease");
+  }
+
+  const parts = Array.isArray(task.response_parts)
+    ? task.response_parts
+    : JSON.parse(String(task.response_parts || "[]"));
+  let firstSent = null;
+  for (let index = Number(task.next_part_index || 0); index < parts.length; index++) {
+    const replyId = index === 0 ? task.reply_to_message_id ?? replyToMessageId : null;
+    const sent = await sendTelegramMessagePart(env, chatId, parts[index], replyId, {
+      persistHistory: Boolean(task.persist_history),
+      updateId,
+    });
+    if (index === 0) firstSent = sent;
+    const advanced = await advanceTelegramUpdateDelivery(
+      env.DB, updateId, token, index, sent.message_id,
+    );
+    if (!advanced) {
+      throw new Error("Telegram accepted a response part but its durable checkpoint was not saved");
+    }
+  }
+
+  const completed = await completeTelegramUpdateTask(env.DB, updateId, token);
+  if (!completed) throw new Error("Could not complete durable Telegram response delivery");
+  return firstSent;
+}
+
 export async function sendTelegramMessage(env, chatId, text, replyToMessageId, options = {}) {
+  if (options.taskToken) {
+    return sendDurableTelegramMessage(env, chatId, text, replyToMessageId, options);
+  }
   const parts = splitTelegramHtmlMessage(text);
   const sentMessages = [];
 
