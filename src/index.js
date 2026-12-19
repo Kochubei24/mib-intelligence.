@@ -476,6 +476,10 @@ export default {
 
         if ((command || addressedQuestion) && processingLockToken) {
           activeMessage = message;
+          // Start the absolute processing clock as soon as the request owns the
+          // global slot, before any best-effort Telegram typing API call.
+          const taskStop = await ensureTelegramTask();
+          if (taskStop) return taskStop;
           await sendChatAction(env, message.chat.id, "typing").catch(error =>
             console.warn("Could not send Telegram typing status:", error)
           );
@@ -484,11 +488,6 @@ export default {
               console.warn("Could not refresh Telegram typing status:", error)
             );
           }, 4000);
-        }
-
-        if ((command || addressedQuestion) && processingLockToken) {
-          const taskStop = await ensureTelegramTask();
-          if (taskStop) return taskStop;
         }
 
         const storedMessage = await storeIncomingMessage(env.DB, message, Boolean(update.edited_message), {
