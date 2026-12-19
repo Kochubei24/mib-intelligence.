@@ -23,3 +23,26 @@ export async function renewHistoryJobProcessingLock(db, jobId, now = Date.now())
   if (!renewed?.token) throw new Error("History analysis Workflow no longer owns the global MIB processing lock");
   return renewed.token;
 }
+
+export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now()) {
+  return db.transaction(async tx => {
+    const job = await tx.prepare(
+      "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ? FOR UPDATE"
+    ).bind(jobId).first();
+    if (!job) return false;
+
+    const token = job.processing_lock_token || crypto.randomUUID();
+    const claimed = await tx.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until " +
+      "WHERE mib_processing_lock.lease_until <= ? OR mib_processing_lock.token = ? " +
+      "RETURNING token"
+    ).bind(token, now + PROCESSING_LOCK_TTL_MS, now, token).first();
+    if (!claimed?.token) return false;
+
+    await tx.prepare(
+      "UPDATE history_analysis_jobs SET processing_lock_token = ? WHERE id = ?"
+    ).bind(token, jobId).run();
+    return true;
+  });
+}
