@@ -58,4 +58,12 @@ test("Vercel cleanup and recovery schedules stay independently budgeted", async 
   assert.equal(config.schedules["history-workflow-recovery"].schedule, "*/30 * * * *");
   assert.equal(config.schedules["history-artifact-cleanup"].path, "/api/cron/cleanup-history-jobs");
   assert.equal(config.schedules["history-workflow-recovery"].path, "/api/cron/recover-history-jobs");
+  assert.equal(config.schedules["history-artifact-cleanup"].timezone, "Europe/Kyiv");
+  assert.equal(config.schedules["history-workflow-recovery"].timezone, "Europe/Kyiv");
+  assert.equal(config.schedules["history-artifact-cleanup"].requestMethod, "GET");
+  assert.equal(config.schedules["history-workflow-recovery"].requestMethod, "GET");
+  assert.deepEqual(Object.keys(config.schedules).sort(), [
+    "history-artifact-cleanup",
+    "history-workflow-recovery",
+  ]);
 });
