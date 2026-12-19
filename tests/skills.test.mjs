@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { getSkillCatalog, getSkillDefinition, resolveSkillIntent } from "../src/skills.js";
 
 test("only chat-local deterministic operations use keyword routing", () => {
@@ -30,4 +31,15 @@ test("conversation and history permissions stay minimal", () => {
 test("unknown skill IDs safely resolve to ordinary conversation", () => {
   assert.equal(getSkillDefinition("not-a-skill").id, "conversation");
   assert.equal(getSkillCatalog().length, 4);
+});
+
+
+test("full-history skill execution forwards the global lock handoff to the Workflow starter", async () => {
+  const source = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  const executeSkillStart = source.indexOf("async function executeSkill");
+  const buildAnswerStart = source.indexOf("async function buildAnswer", executeSkillStart);
+  assert.ok(executeSkillStart >= 0 && buildAnswerStart > executeSkillStart);
+  const executeSkillSource = source.slice(executeSkillStart, buildAnswerStart);
+  assert.match(executeSkillSource, /processingLockToken:\s*options\.processingLockToken/);
+  assert.match(executeSkillSource, /onProcessingLockHandoff:\s*options\.onProcessingLockHandoff/);
 });
