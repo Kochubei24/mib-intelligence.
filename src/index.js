@@ -6,7 +6,7 @@ import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSour
 import { getRecentDialogueContext, storeIncomingMessage } from "./message-memory.js";
 import { start } from "workflow/api";
 import { HookConflictError } from "workflow/errors";
-import { createHistoryAnalysisJob, failHistoryAnalysisStart, recordHistoryAnalysisWorkflowRun } from "./history-analysis-jobs.js";
+import { createHistoryAnalysisJob, failHistoryAnalysisStart, historyAnalysisWorkflowHookToken, recordHistoryAnalysisWorkflowRun } from "./history-analysis-jobs.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
