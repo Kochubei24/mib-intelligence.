@@ -164,7 +164,7 @@ export async function pruneTelegramUpdateTasks(db, { limit = 5000 } = {}) {
   const safeLimit = Math.max(1, Math.min(20000, Math.trunc(limit) || 5000));
   const result = await db.prepare(
     "WITH expired AS MATERIALIZED (" +
-    "SELECT update_id FROM mib_telegram_update_tasks WHERE updated_at < NOW() - INTERVAL '7 days' " +
+    "SELECT update_id FROM mib_telegram_update_tasks WHERE status IN ('completed', 'failed', 'ignored') AND updated_at < NOW() - INTERVAL '7 days' " +
     "ORDER BY updated_at ASC LIMIT ?) " +
     "DELETE FROM mib_telegram_update_tasks AS task USING expired WHERE task.update_id = expired.update_id"
   ).bind(safeLimit).run();
