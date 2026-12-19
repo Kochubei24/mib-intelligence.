@@ -14,7 +14,7 @@ import {
 import { sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
 import { enforceMessageRetention } from "../src/message-memory.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
-import { renewHistoryJobProcessingLock } from "../src/processing-lock.js";
+import { hasActiveHistoryJobProcessingLock, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
 import { processChatMemory, processPendingChatMemories } from "../src/thematic-memory.js";
 
 function escapeHtml(value) {
@@ -45,11 +45,9 @@ async function getJob(db, jobId) {
 }
 
 async function requireActiveHistoryProcessingLock(tx, job) {
-  await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
-  const active = await tx.prepare(
-    "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? AND lease_until > NOW()"
-  ).bind(job?.processing_lock_token).first();
-  if (!active?.token) throw new FatalError("History analysis Workflow no longer owns the global MIB processing lock");
+  if (!await hasActiveHistoryJobProcessingLock(tx, job)) {
+    throw new FatalError("History analysis Workflow no longer owns the global MIB processing lock");
+  }
 }
 
 async function requireRunningJob(db, jobId) {
