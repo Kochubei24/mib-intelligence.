@@ -283,9 +283,9 @@ export default {
         if (command || addressedQuestion) {
           processingLockToken = await acquireProcessingLock(env.DB);
           if (!processingLockToken) {
-            // Preserve addressed updates while the single processing slot is busy.
-            // Telegram retries non-2xx webhook deliveries after the active job releases it.
-            return json({ ok: false, error: "mib_busy" }, 503);
+            // The message has already been persisted to chat history. Acknowledge
+            // this update so Telegram does not redeliver it after MIB becomes free.
+            return json({ ok: true, ignored: "mib_busy" });
           }
           activeMessage = message;
           await sendChatAction(env, message.chat.id, "typing").catch(error =>
