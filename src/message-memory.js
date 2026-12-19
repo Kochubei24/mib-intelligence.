@@ -184,7 +184,7 @@ async function persistMessage(db, input, {
     if (senderType === "user") await ensureUser(tx, user, now);
 
     const existing = await tx.prepare(
-      "SELECT user_id, message_date, content_kind FROM messages WHERE chat_id = ? AND message_id = ?"
+      "SELECT user_id, message_date, content_kind, text FROM messages WHERE chat_id = ? AND message_id = ?"
     ).bind(chat.id, messageId).first();
 
     if (existing && !isEdited) {
@@ -199,6 +199,13 @@ async function persistMessage(db, input, {
     }
 
     if (existing && isEdited) {
+      if (existing.text !== text || existing.content_kind !== contentKind) {
+        await tx.prepare(
+          "DELETE FROM history_analysis_job_messages AS source USING history_analysis_jobs AS job " +
+          "WHERE source.job_id = job.id AND source.chat_id = ? AND source.message_id = ? " +
+          "AND job.status IN ('queued', 'running', 'completed', 'sending')"
+        ).bind(chat.id, messageId).run();
+      }
       await tx.prepare(
         "UPDATE messages SET edited_at = ?, text = ?, content_kind = ?, " +
         "reply_to_message_id = ?, is_edited = TRUE WHERE chat_id = ? AND message_id = ?"
