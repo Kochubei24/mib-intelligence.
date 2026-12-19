@@ -4,6 +4,7 @@ import { acquireProcessingLock, releaseProcessingLock, renewProcessingLock } fro
 import {
   listRecoverableTelegramUpdateTasks, getTelegramUpdateTask, claimTelegramUpdateTask,
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask, failExpiredTelegramUpdateTasks,
+  deferTelegramUpdateTaskDelivery,
 } from "./telegram-update-tasks.js";
 
 export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, heartbeatIntervalMs = 60_000 } = {}) {
@@ -92,6 +93,15 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
     } catch (error) {
       result.failed++;
       console.error("[MIB] Telegram response recovery failed for update", updateId, error);
+      const deferred = await deferTelegramUpdateTaskDelivery(
+        db, updateId, claimToken, error, error?.retryAfterSeconds,
+      ).catch(recordError => {
+        console.error("[MIB] Could not persist Telegram delivery retry metadata:", recordError);
+        return false;
+      });
+      if (!deferred) {
+        console.error("[MIB] Telegram delivery failure could not be recorded under the current task lease");
+      }
       // Do not deliver a later request ahead of the oldest still-pending response.
       break;
     } finally {
