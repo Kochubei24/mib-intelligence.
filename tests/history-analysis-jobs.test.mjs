@@ -861,3 +861,57 @@ test("scheduled Workflow recovery claims an expired job lock only when MIB is fr
     await db.close();
   }
 });
+
+test("scheduled cleanup removes a delivered failure notice after its retention window", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000466;
+  const userId = 9000000000466;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Sent notice cleanup test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_sent_notice', 'Sent')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 1001, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 1002, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 1002, requesterUserId: userId, question: "Old analysis",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
+    ).bind(jobId).run();
+    await db.prepare(
+      "UPDATE history_analysis_job_notifications SET status = 'sent', telegram_message_id = 9703, " +
+      "sent_at = NOW() - INTERVAL '2 days', updated_at = NOW() - INTERVAL '2 days' WHERE job_id = ?"
+    ).bind(jobId).run();
+
+    const cleanup = await pruneExpiredHistoryAnalysisJobs(db);
+    assert.equal(cleanup.jobsPruned, 1);
+
+    const retainedJob = await db.prepare(
+      "SELECT status FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(retainedJob.status, "failed");
+    const notification = await db.prepare(
+      "SELECT job_id FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(notification, null);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
