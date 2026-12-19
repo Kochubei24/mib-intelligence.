@@ -75,6 +75,7 @@ try {
     "004_history_analysis_jobs.sql",
     "005_history_analysis_delivery.sql",
     "006_history_analysis_failure_notifications.sql",
+    "007_history_workflow_start_retries.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
