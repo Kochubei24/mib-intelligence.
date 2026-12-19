@@ -3,12 +3,16 @@ import { completeTelegramUpdate } from "./telegram-update-receipts.js";
 import { acquireProcessingLock, releaseProcessingLock } from "./processing-lock.js";
 import {
   listRecoverableTelegramUpdateTasks, getTelegramUpdateTask, claimTelegramUpdateTask,
-  advanceTelegramUpdateDelivery, completeTelegramUpdateTask,
+  advanceTelegramUpdateDelivery, completeTelegramUpdateTask, failExpiredTelegramUpdateTasks,
 } from "./telegram-update-tasks.js";
 
 export async function recoverPendingTelegramDeliveries(db, env, { limit = 20 } = {}) {
+  // Expired execution-only tasks are never replayed: their side effects may be uncertain.
+  // Terminalize them here as well as on request traffic so idle chats do not retain
+  // abandoned processing rows forever.
+  const abandonedExecutions = await failExpiredTelegramUpdateTasks(db);
   const updateIds = await listRecoverableTelegramUpdateTasks(db, limit);
-  const result = { found: updateIds.length, claimed: 0, completed: 0, skippedBusy: 0, failed: 0 };
+  const result = { found: updateIds.length, abandonedExecutions, claimed: 0, completed: 0, skippedBusy: 0, failed: 0 };
 
   for (const updateId of updateIds) {
     const lockToken = await acquireProcessingLock(db, undefined, undefined, { allowPendingTelegramTasks: true });
