@@ -11,8 +11,6 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
     "SELECT id FROM history_analysis_jobs " +
     "WHERE chat_id = ? AND status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
     "AND updated_at < NOW() - INTERVAL '1 day' " +
-    "AND NOT EXISTS (SELECT 1 FROM history_analysis_job_notifications n " +
-    "WHERE n.job_id = history_analysis_jobs.id AND n.status <> 'sent') " +
     "ORDER BY updated_at ASC, id ASC" + limitSql + " FOR UPDATE"
   ).bind(...(limitSql ? [chatId, limit] : [chatId])).all();
   const staleIds = (staleJobs.results || []).map(row => row.id);
@@ -53,8 +51,6 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
       "SELECT DISTINCT chat_id FROM history_analysis_jobs " +
       "WHERE status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
       "AND updated_at < NOW() - INTERVAL '1 day' " +
-      "AND NOT EXISTS (SELECT 1 FROM history_analysis_job_notifications n " +
-      "WHERE n.job_id = history_analysis_jobs.id AND n.status <> 'sent') " +
       "ORDER BY chat_id ASC LIMIT ?"
     ).bind(safeChatLimit).all();
 
@@ -77,8 +73,6 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
       "SELECT 1 FROM history_analysis_jobs " +
       "WHERE status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
       "AND updated_at < NOW() - INTERVAL '1 day' " +
-      "AND NOT EXISTS (SELECT 1 FROM history_analysis_job_notifications n " +
-      "WHERE n.job_id = history_analysis_jobs.id AND n.status <> 'sent')" +
       ") AS pending"
     ).first();
 
