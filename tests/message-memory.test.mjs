@@ -82,6 +82,14 @@ test("unified memory stores only conversational text and captions, with idempote
     });
     assert.equal(searchCommand.stored, true);
 
+    const ignoredSearchCommand = await storeIncomingMessage(db, {
+      ...incoming,
+      message_id: 118,
+      text: "/search this request arrived while MIB was busy",
+    }, false, { ignoreSlashCommand: true });
+    assert.equal(ignoredSearchCommand.stored, false);
+    assert.equal(ignoredSearchCommand.reason, "command_ignored_while_busy");
+
     const command = await storeIncomingMessage(db, {
       ...incoming,
       message_id: 108,
