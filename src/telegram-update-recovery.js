@@ -18,7 +18,6 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
   for (const updateId of updateIds) {
     const lockToken = await acquireProcessingLock(db, undefined, undefined, {
       allowPendingTelegramTasks: true,
-      allowPendingHistoryFailureNotifications: true,
     });
     if (!lockToken) {
       result.skippedBusy++;
