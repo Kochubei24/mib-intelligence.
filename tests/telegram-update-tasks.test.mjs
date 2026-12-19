@@ -47,8 +47,38 @@ test("Telegram update task resumes prepared response at the first uncheckpointed
     assert.equal(completed.response_parts, null);
     assert.deepEqual(completed.telegram_message_ids, [456, 457]);
     assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), []);
+
+    // If execution crashes before a response is prepared, side effects are
+    // unknowable. The stale task must become terminal rather than rerunning /ask or /search.
+    const uncertainUpdateId = updateId + 1;
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(uncertainUpdateId).run();
+    assert.equal((await claimTelegramUpdate(db, uncertainUpdateId)).claimed, true);
+    const executing = await claimTelegramUpdateTask(db, {
+      updateId: uncertainUpdateId, chatId: 12345, commandName: "search",
+      persistHistory: true, token: "uncertain-execution",
+    });
+    assert.equal(executing.claimed, true);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(uncertainUpdateId).run();
+
+    const abandoned = await claimTelegramUpdateTask(db, {
+      updateId: uncertainUpdateId, chatId: 12345, token: "must-not-reexecute",
+    });
+    assert.equal(abandoned.claimed, false);
+    assert.equal(abandoned.terminal, true);
+    assert.equal(abandoned.failed, true);
+    assert.equal(abandoned.task.status, "failed");
+    assert.equal(abandoned.task.lease_token, null);
+
+    const duplicateAbandoned = await claimTelegramUpdateTask(db, {
+      updateId: uncertainUpdateId, chatId: 12345, token: "third-owner",
+    });
+    assert.equal(duplicateAbandoned.terminal, true);
+    assert.equal(duplicateAbandoned.failed, true);
+    assert.equal(duplicateAbandoned.claimed, false);
   } finally {
-    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(updateId, updateId + 1).run();
     await db.close();
   }
 });
