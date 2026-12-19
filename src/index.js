@@ -12,6 +12,13 @@ import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js"
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
 
+class HistoryWorkflowStartUncertainError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = "HistoryWorkflowStartUncertainError";
+  }
+}
+
 async function startHistoryAnalysisWorkflow(db, jobId) {
   const token = historyAnalysisWorkflowHookToken(jobId);
   let lastError;
@@ -398,6 +405,11 @@ export default {
       return json({ ok: true });
     } catch (error) {
       console.error("Webhook processing failed:", error);
+      if (error instanceof HistoryWorkflowStartUncertainError) {
+        // Telegram retries non-2xx webhook deliveries. Do not acknowledge an
+        // uncertain Workflow start or send a success-shaped fallback message.
+        return json({ ok: false, error: "History workflow start is pending retry" }, 503);
+      }
       // If processing failed after accepting an addressed message, tell the
       // participant instead of leaving the typing indicator to disappear silently.
       if (activeMessage?.chat?.id != null) {
@@ -1149,7 +1161,10 @@ ${String(options.replyContext.text).slice(0, 4000)}
           await startHistoryAnalysisWorkflow(env.DB, job.id);
         } catch (error) {
           console.error("[MIB] Could not recover durable history analysis start:", error);
-          return "Запрос на анализ сохранён. Запуск пока не удалось подтвердить; повторная доставка события безопасно продолжит попытку. 🖤";
+          throw new HistoryWorkflowStartUncertainError(
+            "Existing history job is queued but its Workflow start could not yet be confirmed",
+            { cause: error },
+          );
         }
       }
       return "Этот анализ уже выполняется. Я пришлю результат отдельным сообщением, когда он будет готов. 🖤";
@@ -1165,9 +1180,13 @@ ${String(options.replyContext.text).slice(0, 4000)}
       return "Приняла запрос на полный анализ сохранённой истории. Обработаю её поэтапно и пришлю результат отдельным сообщением. 🖤";
     } catch (error) {
       console.error("[MIB] Could not start durable history analysis:", error);
-      // Keep the queued job and its source snapshot. A retried webhook can
-      // safely admit the run or discover the run admitted before a lost response.
-      return "Запрос на анализ сохранён, но запуск пока не удалось подтвердить. При повторной доставке события я безопасно восстановлю запуск. 🖤";
+      // Keep the queued job and its source snapshot. Return a non-2xx webhook
+      // response so Telegram redelivers the update and the same hook token can
+      // admit the run or discover the run admitted before a lost response.
+      throw new HistoryWorkflowStartUncertainError(
+        "History job was saved but its Workflow start could not yet be confirmed",
+        { cause: error },
+      );
     }
   }
 
