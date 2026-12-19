@@ -14,22 +14,39 @@ import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
 
 async function startHistoryAnalysisWorkflow(db, jobId) {
   const token = historyAnalysisWorkflowHookToken(jobId);
-  try {
-    const run = await start(runHistoryAnalysisWorkflow, [jobId], {
-      runtime: "quickjs",
-      experimental_retention: 0,
-      experimental_hook: { token },
-      experimental_minRetention: "2 days",
-    });
-    await recordHistoryAnalysisWorkflowRun(db, jobId, run.runId);
-    return { runId: run.runId, started: true, duplicate: false };
-  } catch (error) {
-    if (!HookConflictError.is(error)) throw error;
-    const runId = error.conflictingRunId;
-    if (!runId) throw error;
-    await recordHistoryAnalysisWorkflowRun(db, jobId, runId);
-    return { runId, started: false, duplicate: true };
+  let lastError;
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      let runId;
+      let duplicate = false;
+      try {
+        const run = await start(runHistoryAnalysisWorkflow, [jobId], {
+          runtime: "quickjs",
+          experimental_retention: 0,
+          experimental_hook: { token },
+          experimental_minRetention: "2 days",
+        });
+        runId = run.runId;
+      } catch (error) {
+        if (!HookConflictError.is(error)) throw error;
+        runId = error.conflictingRunId;
+        duplicate = true;
+      }
+
+      if (!runId) throw new Error("Workflow start did not return an owning run ID");
+      await recordHistoryAnalysisWorkflowRun(db, jobId, runId);
+      return { runId, started: !duplicate, duplicate };
+    } catch (error) {
+      lastError = error;
+      if (attempt === 2) break;
+      // A failed response may still mean the platform admitted the run.
+      // Retrying with the same hook token either starts it or resolves its owner.
+      await new Promise(resolve => setTimeout(resolve, 250 * (2 ** attempt)));
+    }
   }
+
+  throw lastError;
 }
 
 const TELEGRAM_API = "https://api.telegram.org";
