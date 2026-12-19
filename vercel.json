@@ -12,10 +12,12 @@
       "destination": "/api/health"
     }
   ],
-  "crons": [
-    {
+  "schedules": {
+    "history-artifact-cleanup": {
       "path": "/api/cron/cleanup-history-jobs",
-      "schedule": "17 3 * * *"
+      "schedule": "17 5 * * *",
+      "timezone": "Europe/Kyiv",
+      "requestMethod": "GET"
     }
-  ]
+  }
 }
