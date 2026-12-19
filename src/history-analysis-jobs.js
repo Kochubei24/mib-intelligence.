@@ -221,17 +221,16 @@ export async function recordHistoryAnalysisWorkflowRun(db, jobId, runId, executi
   ).bind(String(runId || ""), jobId, executionToken, Number(executionGeneration)).first();
   return Boolean(recorded?.id);
 }
-export async function failHistoryAnalysisStart(db, jobId) {
+export async function failHistoryAnalysisStart(db, jobId, executionToken, executionGeneration) {
   await db.transaction(async tx => {
-    await tx.prepare(
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const failed = await tx.prepare(
       "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_start_failed', " +
-      "result_text = NULL, question = '', processing_lock_token = NULL, updated_at = NOW() WHERE id = ? AND status = 'queued'"
-    ).bind(jobId).run();
-    await tx.prepare(
-      "SELECT set_config('mib.skip_history_job_invalidation', 'on', true)"
-    ).run();
-    await tx.prepare(
-      "DELETE FROM history_analysis_job_messages WHERE job_id = ?"
-    ).bind(jobId).run();
+      "result_text = NULL, question = '', processing_lock_token = NULL, updated_at = NOW() " +
+      "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? AND status = 'queued' RETURNING id"
+    ).bind(jobId, executionToken, Number(executionGeneration)).first();
+    if (!failed?.id) return;
+    await tx.prepare("SELECT set_config('mib.skip_history_job_invalidation', 'on', true)").run();
+    await tx.prepare("DELETE FROM history_analysis_job_messages WHERE job_id = ?").bind(jobId).run();
   });
 }
