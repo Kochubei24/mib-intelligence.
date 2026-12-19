@@ -4,13 +4,11 @@ import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { getRecentDialogueContext, storeIncomingMessage } from "./message-memory.js";
-import { start } from "workflow/api";
-import { HookConflictError } from "workflow/errors";
-import { createHistoryAnalysisJob, failHistoryAnalysisStart, historyAnalysisWorkflowHookToken, recordHistoryAnalysisWorkflowRun } from "./history-analysis-jobs.js";
+import { createHistoryAnalysisJob, failHistoryAnalysisStart } from "./history-analysis-jobs.js";
+import { startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
-import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
 
 class HistoryWorkflowStartUncertainError extends Error {
   constructor(message, options) {
@@ -19,42 +17,6 @@ class HistoryWorkflowStartUncertainError extends Error {
   }
 }
 
-async function startHistoryAnalysisWorkflow(db, jobId) {
-  const token = historyAnalysisWorkflowHookToken(jobId);
-  let lastError;
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      let runId;
-      let duplicate = false;
-      try {
-        const run = await start(runHistoryAnalysisWorkflow, [jobId], {
-          runtime: "quickjs",
-          experimental_retention: 0,
-          experimental_hook: { token },
-          experimental_minRetention: "2 days",
-        });
-        runId = run.runId;
-      } catch (error) {
-        if (!HookConflictError.is(error)) throw error;
-        runId = error.conflictingRunId;
-        duplicate = true;
-      }
-
-      if (!runId) throw new Error("Workflow start did not return an owning run ID");
-      await recordHistoryAnalysisWorkflowRun(db, jobId, runId);
-      return { runId, started: !duplicate, duplicate };
-    } catch (error) {
-      lastError = error;
-      if (attempt === 2) break;
-      // A failed response may still mean the platform admitted the run.
-      // Retrying with the same hook token either starts it or resolves its owner.
-      await new Promise(resolve => setTimeout(resolve, 250 * (2 ** attempt)));
-    }
-  }
-
-  throw lastError;
-}
 
 const TELEGRAM_API = "https://api.telegram.org";
 export default {
