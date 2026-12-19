@@ -114,13 +114,15 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId)
     ], modelRunner);
     await renewLease(env.DB, chatId, token);
 
-    await env.DB.transaction(async tx => {
-      if (!await canCommitMemoryWork(tx, chatId)) return;
+    const committed = await env.DB.transaction(async tx => {
+      if (!await canCommitMemoryWork(tx, chatId)) return false;
       await tx.prepare(
         "UPDATE memory_topics SET summary = ?, status = 'active', updated_at = NOW() " +
         "WHERE chat_id = ? AND id = ? AND status = 'stale' AND updated_at::text = ?"
       ).bind(summary.slice(0, 4000), chatId, topic.id, topic.updated_at).run();
+      return true;
     });
+    if (!committed) break;
   }
 
   await env.DB.transaction(async tx => {
@@ -206,9 +208,11 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
 
   let needsRebuild = false;
   let batchChanged = false;
+  let deferredByRequest = false;
   await env.DB.transaction(async tx => {
     if (!await canCommitMemoryWork(tx, chatId)) {
       batchChanged = true;
+      deferredByRequest = true;
       return;
     }
     const snapshot = rows.map(row => ({
@@ -293,7 +297,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
     ).bind(chatId, lastMessageId, needsRebuild).run();
   });
 
-  if (batchChanged) return { indexed: 0, retry: true };
+  if (batchChanged) return { indexed: 0, retry: true, deferred: deferredByRequest };
   if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId);
   return { indexed: rows.length, topics: topics.length, needsRebuild };
 }
@@ -403,6 +407,10 @@ export async function processChatMemory(env, chatId, options = {}) {
     }
 
     let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId);
+    if (result.deferred) {
+      shouldRetry = true;
+      return result;
+    }
     if (result.retry) {
       state = await env.DB.prepare(
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
