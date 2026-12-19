@@ -1,30 +1,133 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
-import { isIgnoredTelegramUpdate, recordIgnoredTelegramUpdate, pruneIgnoredTelegramUpdates } from "../src/telegram-update-receipts.js";
+import {
+  claimTelegramUpdate,
+  completeTelegramUpdate,
+  ignoreTelegramUpdate,
+  releaseTelegramUpdateClaim,
+  isTelegramUpdateProcessed,
+  pruneIgnoredTelegramUpdates,
+} from "../src/telegram-update-receipts.js";
 
-const databaseUrl = process.env.DATABASE_URL;
+function createReceiptDb() {
+  const rows = new Map();
+  return {
+    rows,
+    prepare(sql) {
+      let params = [];
+      const statement = {
+        bind(...values) { params = values; return statement; },
+        async first() {
+          const [id] = params;
+          if (sql.includes("INSERT INTO mib_telegram_update_receipts")) {
+            const existing = rows.get(Number(id));
+            if (!existing) {
+              rows.set(Number(id), { status: "processing", leaseUntil: Date.now() + 1000 });
+              return { update_id: Number(id) };
+            }
+            if (existing.status === "processing" && existing.leaseUntil <= Date.now()) {
+              existing.leaseUntil = Date.now() + 1000;
+              return { update_id: Number(id) };
+            }
+            return null;
+          }
+          if (sql.includes("SELECT status, lease_until")) {
+            const row = rows.get(Number(id));
+            return row ? { status: row.status, lease_until: row.leaseUntil } : null;
+          }
+          return null;
+        },
+        async run() {
+          const [id] = params;
+          const row = rows.get(Number(id));
+          if (!row || row.status !== "processing") return { meta: { changes: 0 } };
+          if (sql.includes("SET status = 'completed'")) row.status = "completed";
+          else if (sql.includes("SET status = 'ignored'")) row.status = "ignored";
+          else if (sql.includes("DELETE FROM mib_telegram_update_receipts")) rows.delete(Number(id));
+          else return { meta: { changes: 0 } };
+          row.leaseUntil = null;
+          return { meta: { changes: 1 } };
+        },
+      };
+      return statement;
+    },
+  };
+}
 
-test("busy Telegram updates remain ignored after redelivery and expire after seven days", {
-  skip: !databaseUrl,
+test("a completed Telegram update cannot be claimed or executed again", async () => {
+  const db = createReceiptDb();
+  const first = await claimTelegramUpdate(db, 1001);
+  assert.deepEqual(first, { claimed: true, tracked: true });
+
+  const duplicateDuringProcessing = await claimTelegramUpdate(db, 1001);
+  assert.equal(duplicateDuringProcessing.claimed, false);
+  assert.equal(duplicateDuringProcessing.inProgress, true);
+
+  assert.equal(await completeTelegramUpdate(db, 1001), true);
+  assert.equal(await isTelegramUpdateProcessed(db, 1001), true);
+
+  const duplicateAfterCompletion = await claimTelegramUpdate(db, 1001);
+  assert.equal(duplicateAfterCompletion.claimed, false);
+  assert.equal(duplicateAfterCompletion.duplicate, true);
+  assert.equal(duplicateAfterCompletion.status, "completed");
+});
+
+test("an interrupted processing claim can be released and retried", async () => {
+  const db = createReceiptDb();
+  assert.equal((await claimTelegramUpdate(db, 1002)).claimed, true);
+  assert.equal(await releaseTelegramUpdateClaim(db, 1002), true);
+
+  const retry = await claimTelegramUpdate(db, 1002);
+  assert.equal(retry.claimed, true);
+  assert.equal(retry.tracked, true);
+});
+
+test("a different update ignored while MIB is busy remains terminal", async () => {
+  const db = createReceiptDb();
+  assert.equal((await claimTelegramUpdate(db, 1003)).claimed, true);
+  assert.equal(await ignoreTelegramUpdate(db, 1003), true);
+  assert.equal(await isTelegramUpdateProcessed(db, 1003), true);
+
+  const redelivery = await claimTelegramUpdate(db, 1003);
+  assert.equal(redelivery.claimed, false);
+  assert.equal(redelivery.duplicate, true);
+  assert.equal(redelivery.status, "ignored");
+});
+
+test("an expired processing lease can be reclaimed after an interrupted invocation", async () => {
+  const db = createReceiptDb();
+  assert.equal((await claimTelegramUpdate(db, 1004)).claimed, true);
+  db.rows.get(1004).leaseUntil = Date.now() - 1;
+
+  const recovered = await claimTelegramUpdate(db, 1004);
+  assert.equal(recovered.claimed, true);
+  assert.equal(recovered.tracked, true);
+});
+
+test("untracked updates without a valid Telegram update_id can still be handled", async () => {
+  const db = createReceiptDb();
+  assert.deepEqual(await claimTelegramUpdate(db, undefined), { claimed: true, tracked: false });
+});
+
+test("Telegram update receipt retention removes rows older than seven days", {
+  skip: !process.env.DATABASE_URL,
 }, async () => {
-  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
   const updateId = 900000000000001;
   try {
     await initializePostgresDatabase(db);
-    await db.prepare("DELETE FROM mib_ignored_telegram_updates WHERE update_id = ?").bind(updateId).run();
-    assert.equal(await isIgnoredTelegramUpdate(db, updateId), false);
-    assert.equal(await recordIgnoredTelegramUpdate(db, updateId), true);
-    assert.equal(await recordIgnoredTelegramUpdate(db, updateId), true);
-    assert.equal(await isIgnoredTelegramUpdate(db, updateId), true);
-
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    const claim = await claimTelegramUpdate(db, updateId);
+    assert.equal(claim.claimed, true);
+    assert.equal(await ignoreTelegramUpdate(db, updateId), true);
     await db.prepare(
-      "UPDATE mib_ignored_telegram_updates SET created_at = NOW() - INTERVAL '8 days' WHERE update_id = ?"
+      "UPDATE mib_telegram_update_receipts SET updated_at = NOW() - INTERVAL '8 days' WHERE update_id = ?"
     ).bind(updateId).run();
     assert.equal(await pruneIgnoredTelegramUpdates(db), 1);
-    assert.equal(await isIgnoredTelegramUpdate(db, updateId), false);
+    assert.equal(await isTelegramUpdateProcessed(db, updateId), false);
   } finally {
-    await db.prepare("DELETE FROM mib_ignored_telegram_updates WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     await db.close();
   }
 });
