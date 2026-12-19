@@ -75,7 +75,7 @@ export async function prepareTelegramUpdateResponse(db, updateId, token, parts) 
   const result = await db.prepare(
     "UPDATE mib_telegram_update_tasks SET status = 'prepared', response_parts = ?::jsonb, " +
     "next_part_index = 0, lease_until = NOW() + (? * INTERVAL '1 millisecond'), " +
-    "updated_at = NOW() WHERE update_id = ? AND status = 'processing' AND lease_token = ? RETURNING update_id"
+    "updated_at = NOW() WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
   ).bind(JSON.stringify(responseParts), TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
   return Boolean(result?.update_id);
 }
@@ -86,7 +86,7 @@ export async function claimTelegramUpdateTaskDelivery(db, updateId, token) {
   return db.prepare(
     "UPDATE mib_telegram_update_tasks SET status = 'delivering', " +
     "lease_until = NOW() + (? * INTERVAL '1 millisecond'), updated_at = NOW() " +
-    "WHERE update_id = ? AND status = 'prepared' AND lease_token = ? RETURNING *"
+    "WHERE update_id = ? AND status = 'prepared' AND lease_token = ? AND lease_until > NOW() RETURNING *"
   ).bind(TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
 }
 
@@ -99,7 +99,7 @@ export async function advanceTelegramUpdateDelivery(db, updateId, token, expecte
     "UPDATE mib_telegram_update_tasks SET next_part_index = next_part_index + 1, " +
     "telegram_message_ids = telegram_message_ids || jsonb_build_array(?::bigint), " +
     "lease_until = NOW() + (? * INTERVAL '1 millisecond'), updated_at = NOW() " +
-    "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND next_part_index = ? " +
+    "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() AND next_part_index = ? " +
     "RETURNING next_part_index"
   ).bind(messageId, TELEGRAM_UPDATE_TASK_LEASE_MS, id, token, expectedPartIndex).first();
   return Number(result?.next_part_index) === expectedPartIndex + 1;
@@ -111,7 +111,7 @@ export async function completeTelegramUpdateTask(db, updateId, token) {
   const result = await db.prepare(
     "UPDATE mib_telegram_update_tasks SET status = 'completed', response_parts = NULL, " +
     "lease_token = NULL, lease_until = NULL, completed_at = NOW(), updated_at = NOW() " +
-    "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? " +
+    "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() " +
     "AND next_part_index = jsonb_array_length(response_parts) RETURNING update_id"
   ).bind(id, token).first();
   return Boolean(result?.update_id);
@@ -123,7 +123,7 @@ export async function completeTelegramUpdateTaskWithoutResponse(db, updateId, to
   const result = await db.prepare(
     "UPDATE mib_telegram_update_tasks SET status = 'completed', lease_token = NULL, " +
     "lease_until = NULL, completed_at = NOW(), updated_at = NOW() " +
-    "WHERE update_id = ? AND status = 'processing' AND lease_token = ? RETURNING update_id"
+    "WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
   ).bind(id, token).first();
   return Boolean(result?.update_id);
 }
@@ -161,7 +161,7 @@ export async function markTelegramUpdateTaskFailed(db, updateId, token, error) {
   const result = await db.prepare(
     "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, " +
     "lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = NOW() " +
-    "WHERE update_id = ? AND status IN ('processing', 'prepared', 'delivering') AND lease_token = ? RETURNING update_id"
+    "WHERE update_id = ? AND status IN ('processing', 'prepared', 'delivering') AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
   ).bind(String(error || "unknown").slice(0, 1000), id, token).first();
   return Boolean(result?.update_id);
 }
