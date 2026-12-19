@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
+import { claimTelegramUpdate } from "../src/telegram-update-receipts.js";
+import { claimTelegramUpdateTask } from "../src/telegram-update-tasks.js";
 import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, releaseProcessingLock } from "../src/processing-lock.js";
@@ -46,6 +48,57 @@ test("an abandoned webhook can recognize that its full-history request already h
   }
 });
 
+
+
+
+
+test("full-history jobs inherit the originating Telegram task's five-minute absolute deadline", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000429;
+  const updateId = 900000000000429;
+  const requestMessageId = 429;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'History deadline linkage test')"
+    ).bind(chatId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    const task = await claimTelegramUpdateTask(db, {
+      updateId,
+      chatId,
+      commandName: null,
+      processingDeadlineMs: 5 * 60 * 1000,
+      token: "history-five-minute-owner",
+    });
+    assert.equal(task.claimed, true);
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId,
+      question: "Analyze the full history",
+      telegramUpdateId: updateId,
+    });
+    jobId = created.id;
+    const linked = await db.prepare(
+      "SELECT telegram_update_id, processing_deadline_at FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(Number(linked.telegram_update_id), updateId);
+    assert.equal(
+      new Date(linked.processing_deadline_at).getTime(),
+      new Date(task.task.processing_deadline_at).getTime(),
+    );
+    const remaining = new Date(linked.processing_deadline_at).getTime() - Date.now();
+    assert.ok(remaining > 4 * 60 * 1000 && remaining <= 5 * 60 * 1000);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});
 
 test("workflow start recovery retries back off without extending the job expiry window", {
   skip: !databaseUrl,
