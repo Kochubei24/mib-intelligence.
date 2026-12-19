@@ -25,6 +25,8 @@ function escapeHtml(value) {
 
 async function releaseHistoryJobProcessingLock(db, jobId) {
   await db.transaction(async tx => {
+    // Match claim/renew lock order so a busy memory marker cannot race past release.
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
     const job = await tx.prepare(
       "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ? FOR UPDATE"
     ).bind(jobId).first();
