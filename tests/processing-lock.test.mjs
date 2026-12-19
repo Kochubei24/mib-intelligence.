@@ -45,6 +45,9 @@ function createDb() {
           return sql.includes("RETURNING token") ? null : { meta: { changes: 0 } };
         }
         if (sql.includes("SELECT processing_lock_token, execution_generation, status, processing_deadline_at, delivery_deadline_at FROM history_analysis_jobs")) {
+          const processingExpired = ["queued", "running"].includes(jobStatus) && Date.parse(jobProcessingDeadline) <= Date.now();
+          const deliveryExpired = ["completed", "sending"].includes(jobStatus) && Date.parse(jobDeliveryDeadline) <= Date.now();
+          if (!["queued", "running", "completed", "sending"].includes(jobStatus) || processingExpired || deliveryExpired) return null;
           return { processing_lock_token: jobToken, execution_generation: jobGeneration, status: jobStatus, processing_deadline_at: jobProcessingDeadline, delivery_deadline_at: jobDeliveryDeadline };
         }
         if (sql.includes("SELECT processing_lock_token, execution_generation FROM history_analysis_jobs")) {
