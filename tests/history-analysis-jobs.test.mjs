@@ -580,11 +580,16 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     assert.deepEqual(outcome, { claimed: 1, sent: 1, failed: 0 });
 
     const delivered = await db.prepare(
-      "SELECT status, attempts, sent_at FROM history_analysis_job_notifications WHERE job_id = ?"
+      "SELECT status, attempts, sent_at, telegram_message_id FROM history_analysis_job_notifications WHERE job_id = ?"
     ).bind(jobId).first();
     assert.equal(delivered.status, "sent");
     assert.equal(Number(delivered.attempts), 1);
+    assert.equal(Number(delivered.telegram_message_id), 9701);
     assert.ok(delivered.sent_at);
+    const storedNotice = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND reply_to_message_id = 702 AND sender_type = 'bot'"
+    ).bind(chatId).first();
+    assert.equal(Number(storedNotice.count), 0);
 
     const job = await db.prepare(
       "SELECT error_code FROM history_analysis_jobs WHERE id = ?"
@@ -645,18 +650,17 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     assert.deepEqual(outcome, { claimed: 1, sent: 0, failed: 1 });
 
     const queued = await db.prepare(
-      "SELECT status, attempts, next_attempt_at, last_error FROM history_analysis_job_notifications WHERE job_id = ?"
+      "SELECT status, attempts, next_attempt_at, last_error, telegram_message_id FROM history_analysis_job_notifications WHERE job_id = ?"
     ).bind(jobId).first();
     assert.equal(queued.status, "pending");
+    assert.equal(queued.telegram_message_id, null);
     assert.equal(Number(queued.attempts), 1);
     assert.ok(new Date(queued.next_attempt_at).getTime() > Date.now());
     assert.match(queued.last_error, /temporarily unavailable/);
 
-    const noticeText = "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤";
     await db.prepare(
-      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind, reply_to_message_id) " +
-      "VALUES (?, 9702, NULL, 'bot', NOW(), ?, 'text', 802)"
-    ).bind(chatId, noticeText).run();
+      "UPDATE history_analysis_job_notifications SET telegram_message_id = 9702 WHERE job_id = ?"
+    ).bind(jobId).run();
     await db.prepare(
       "UPDATE history_analysis_job_notifications SET next_attempt_at = NOW() WHERE job_id = ?"
     ).bind(jobId).run();
