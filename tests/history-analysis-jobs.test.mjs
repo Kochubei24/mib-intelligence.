@@ -95,6 +95,62 @@ test("workflow start recovery retries back off without extending the job expiry 
   }
 });
 
+test("scheduled history cleanup releases each chat lock before moving to the next chat", async () => {
+  const transactions = [];
+  const db = {
+    prepare(sql) {
+      let params = [];
+      return {
+        bind(...values) { params = values; return this; },
+        async all() {
+          if (sql.includes("SELECT DISTINCT job.chat_id")) {
+            return { results: [{ chat_id: "chat-a" }, { chat_id: "chat-b" }] };
+          }
+          throw new Error("Unexpected top-level query: " + sql);
+        },
+        async first() {
+          if (sql.includes("SELECT EXISTS")) return { pending: false };
+          throw new Error("Unexpected top-level query: " + sql);
+        },
+      };
+    },
+    async transaction(callback) {
+      const events = [];
+      const tx = {
+        prepare(sql) {
+          let params = [];
+          return {
+            bind(...values) { params = values; return this; },
+            async run() {
+              events.push({ kind: "run", sql, params });
+              return { meta: { changes: 0 } };
+            },
+            async all() {
+              events.push({ kind: "all", sql, params });
+              if (sql.includes("SELECT job.id")) return { results: [] };
+              throw new Error("Unexpected transactional query: " + sql);
+            },
+          };
+        },
+      };
+      const result = await callback(tx);
+      transactions.push(events);
+      return result;
+    },
+  };
+
+  const result = await pruneExpiredHistoryAnalysisJobs(db, { chatLimit: 2 });
+  assert.deepEqual(result, { chatsProcessed: 2, jobsPruned: 0, morePending: false });
+  assert.equal(transactions.length, 2);
+  for (const [index, events] of transactions.entries()) {
+    assert.equal(events.length, 3);
+    assert.match(events[0].sql, /hashtextextended\\(\\?::text, 0\\)/);
+    assert.equal(events[0].params[0], index === 0 ? "chat-a" : "chat-b");
+    assert.match(events[1].sql, /mib-global-processing-slot/);
+    assert.match(events[2].sql, /SELECT job\\.id/);
+  }
+});
+
 test("stale-job cleanup preserves an old history job while its Workflow lock lease is active", {
   skip: !databaseUrl,
 }, async () => {
