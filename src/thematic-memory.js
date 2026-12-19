@@ -338,7 +338,7 @@ export async function processChatMemory(env, chatId, options = {}) {
         ).bind(chatId).first();
         if (state?.needs_rebuild) return { waiting_for_rebuild: true };
       }
-      result = await indexNewMessages(env, chatId, token, state || {}, modelRunner);
+      result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId);
     }
     return result;
   } catch (error) {
