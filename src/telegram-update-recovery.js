@@ -1,12 +1,12 @@
 import { sendTelegramMessagePart } from "./telegram.js";
 import { completeTelegramUpdate } from "./telegram-update-receipts.js";
-import { acquireProcessingLock, releaseProcessingLock } from "./processing-lock.js";
+import { acquireProcessingLock, releaseProcessingLock, renewProcessingLock } from "./processing-lock.js";
 import {
   listRecoverableTelegramUpdateTasks, getTelegramUpdateTask, claimTelegramUpdateTask,
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask, failExpiredTelegramUpdateTasks,
 } from "./telegram-update-tasks.js";
 
-export async function recoverPendingTelegramDeliveries(db, env, { limit = 20 } = {}) {
+export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, heartbeatIntervalMs = 60_000 } = {}) {
   // Expired execution-only tasks are never replayed: their side effects may be uncertain.
   // Terminalize them here as well as on request traffic so idle chats do not retain
   // abandoned processing rows forever.
@@ -20,6 +20,26 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20 } =
       result.skippedBusy++;
       break;
     }
+    let heartbeatTimer = null;
+    let heartbeatInFlight = null;
+    let lockLost = false;
+    const heartbeatEveryMs = Math.max(1, Math.trunc(heartbeatIntervalMs) || 60_000);
+    heartbeatTimer = setInterval(() => {
+      if (heartbeatInFlight || lockLost) return;
+      heartbeatInFlight = renewProcessingLock(db, lockToken)
+        .then(renewed => {
+          if (!renewed) {
+            lockLost = true;
+            console.error("[MIB] Telegram recovery lost ownership of the global processing lock");
+          }
+        })
+        .catch(error => {
+          // A transient database error is retried on the next heartbeat. A
+          // confirmed ownership loss, unlike a transient error, stops new sends.
+          console.error("[MIB] Could not renew Telegram recovery processing lock:", error);
+        })
+        .finally(() => { heartbeatInFlight = null; });
+    }, heartbeatEveryMs);
     try {
       const existing = await getTelegramUpdateTask(db, updateId);
       if (!existing) continue;
@@ -43,6 +63,7 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20 } =
         ? task.response_parts
         : JSON.parse(String(task.response_parts || "[]"));
       for (let index = Number(task.next_part_index || 0); index < parts.length; index++) {
+        if (lockLost) throw new Error("Telegram recovery no longer owns the global processing lock");
         const sent = await sendTelegramMessagePart(
           env,
           task.chat_id,
@@ -55,6 +76,9 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20 } =
         );
         if (!advanced) {
           throw new Error("Telegram accepted a recovered response part but its checkpoint was not saved");
+        }
+        if (lockLost && index + 1 < parts.length) {
+          throw new Error("Telegram recovery lost the global processing lock after checkpointing a response part");
         }
       }
 
@@ -71,6 +95,8 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20 } =
       // Do not deliver a later request ahead of the oldest still-pending response.
       break;
     } finally {
+      clearInterval(heartbeatTimer);
+      if (heartbeatInFlight) await heartbeatInFlight;
       await releaseProcessingLock(db, lockToken);
     }
   }
