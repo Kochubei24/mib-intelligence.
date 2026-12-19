@@ -105,6 +105,15 @@ test("unified memory stores only conversational text and captions, with idempote
       reply_to_message: { message_id: 106 },
     }, { persistHistory: false });
     assert.equal(commandReply.stored, false);
+    const searchReply = await storeBotMessage(db, {
+      chat: incoming.chat,
+      message_id: 111,
+      date: nowSeconds + 4,
+      text: "Search result with sources",
+      reply_to_message: { message_id: 107 },
+    });
+    assert.equal(searchReply.stored, true);
+    assert.equal(await hasStoredBotReply(db, chatId, 107), true);
     assert.equal(await hasStoredBotReply(db, chatId, 101), true);
     assert.equal(await hasStoredBotReply(db, chatId, 106), false);
     assert.equal(await hasStoredBotReply(db, chatId, 102), false);
@@ -117,6 +126,7 @@ test("unified memory stores only conversational text and captions, with idempote
       [102, "user", "A caption, without its photo payload", "caption"],
       [107, "user", "/search latest Archero 2 update", "text"],
       [109, "bot", "MIB reply", "text"],
+      [111, "bot", "Search result with sources", "text"],
     ]);
 
     const stats = await db.prepare(
@@ -138,6 +148,7 @@ test("unified memory stores only conversational text and captions, with idempote
     assert.match(context, /\/search latest Archero 2 update/);
     assert.doesNotMatch(context, /\/ask|\/summary|\/stats/);
     assert.match(context, /Миб; message_id=109/);
+    assert.match(context, /Миб; message_id=111/);
     assert.doesNotMatch(context, /must-not-be-stored|\/authorize/);
 
     const privateMessage = await storeIncomingMessage(db, {
