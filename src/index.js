@@ -357,7 +357,9 @@ export default {
           }, 4000);
         }
 
-        const storedMessage = await storeIncomingMessage(env.DB, message, Boolean(update.edited_message));
+        const storedMessage = await storeIncomingMessage(env.DB, message, Boolean(update.edited_message), {
+          ignoreSlashCommand: ignoredWhileBusy,
+        });
         if (storedMessage.stored || storedMessage.removed) {
           memoryChatId = message.chat.id;
           memoryNeedsProcessing = true;
