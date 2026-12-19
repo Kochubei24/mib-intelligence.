@@ -14,7 +14,7 @@ import {
 import { sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
 import { enforceMessageRetention } from "../src/message-memory.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
-import { extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
+import { PROCESSING_LOCK_TTL_MS, extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
 import { processChatMemory, processPendingChatMemories } from "../src/thematic-memory.js";
 
 function escapeHtml(value) {
@@ -368,6 +368,28 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
       "updated_at = NOW() WHERE id = ? AND status = 'running' AND processing_deadline_at > NOW() RETURNING id"
     ).bind(formatted, Number(finalLevel), jobId).first();
     if (!completed?.id) throw new FatalError("History analysis job could not be finalized");
+
+    // Transfer the same lock directly from the processing stage to the
+    // delivery stage. Otherwise a report finalized near the processing
+    // deadline could inherit a lease that expires before its 30-second
+    // delivery window begins.
+    const deliveryLease = await tx.prepare(
+      "UPDATE mib_processing_lock AS lock SET lease_until = LEAST(?, " +
+      "(EXTRACT(EPOCH FROM job.delivery_deadline_at) * 1000)::bigint) " +
+      "FROM history_analysis_jobs AS job WHERE lock.id = 1 AND lock.token = ? " +
+      "AND job.id = ? AND job.processing_lock_token = ? AND job.execution_generation = ? " +
+      "AND job.status = 'completed' AND job.delivery_deadline_at > NOW() " +
+      "AND lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint RETURNING lock.token"
+    ).bind(
+      Date.now() + PROCESSING_LOCK_TTL_MS,
+      executionToken,
+      jobId,
+      executionToken,
+      Number(executionGeneration),
+    ).first();
+    if (deliveryLease?.token !== executionToken) {
+      throw new FatalError("History analysis lost its processing lock while entering delivery");
+    }
   });
 }
 
