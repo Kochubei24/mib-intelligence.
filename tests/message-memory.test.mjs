@@ -17,6 +17,7 @@ test("unified memory stores only conversational text and captions, with idempote
     await initializePostgresDatabase(db);
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind("message-memory-delivery-owner").run();
 
     const incoming = {
       chat: { id: chatId, type: "supergroup", title: "Memory integration test" },
@@ -134,6 +135,14 @@ test("unified memory stores only conversational text and captions, with idempote
       requesterUserId: userId,
       question: "Test asynchronous delivery checkpoint",
     });
+    const deliveryToken = "message-memory-delivery-owner";
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'sending', processing_lock_token = ? WHERE id = ?"
+    ).bind(deliveryToken, deliveryJob.id).run();
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(deliveryToken, Date.now() + 300000).run();
     const asyncReportPart = await storeBotMessage(db, {
       chat: incoming.chat,
       message_id: 112,
@@ -142,7 +151,7 @@ test("unified memory stores only conversational text and captions, with idempote
       reply_to_message: { message_id: 102 },
     }, {
       persistHistory: false,
-      historyDelivery: { jobId: deliveryJob.id, partIndex: 0, partCount: 1 },
+      historyDelivery: { jobId: deliveryJob.id, partIndex: 0, partCount: 1, processingLockToken: deliveryToken },
     });
     assert.equal(asyncReportPart.stored, false);
     assert.equal(asyncReportPart.deliveryCheckpointed, true);
@@ -683,9 +692,9 @@ test("async history delivery checkpoints require the active Workflow lease and d
       "VALUES (?, ?, 9800, '', 'sending', 0, 2, ?)"
     ).bind(jobId, chatId, token).run();
     await db.prepare(
-      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, NOW() + INTERVAL '5 minutes') " +
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
       "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
-    ).bind(token).run();
+    ).bind(token, Date.now() + 300000).run();
 
     const options = {
       persistHistory: false,
@@ -700,8 +709,8 @@ test("async history delivery checkpoints require the active Workflow lease and d
     assert.equal(Number(stored.count), 0);
 
     await db.prepare(
-      "UPDATE mib_processing_lock SET lease_until = NOW() - INTERVAL '1 second' WHERE id = 1 AND token = ?"
-    ).bind(token).run();
+      "UPDATE mib_processing_lock SET lease_until = ? WHERE id = 1 AND token = ?"
+    ).bind(Date.now() - 1000, token).run();
     await assert.rejects(
       storeBotMessage(db, { ...sent, message_id: 9802 }, {
         persistHistory: false,
