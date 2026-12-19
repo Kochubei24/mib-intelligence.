@@ -183,7 +183,6 @@ async function sendTelegramPart(env, chatId, text, replyToMessageId) {
   } finally {
     clearTimeout(timeout);
   }
-  return sent;
 }
 
 async function persistTelegramMessage(env, chatId, sent, replyToMessageId, options) {
