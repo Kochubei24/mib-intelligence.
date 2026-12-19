@@ -222,6 +222,7 @@ test("unified memory stores only conversational text and captions, with idempote
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(chatId, userId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind("message-memory-delivery-owner").run();
     await db.close();
   }
 });
