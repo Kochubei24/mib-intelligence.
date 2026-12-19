@@ -1,4 +1,4 @@
-import { FatalError } from "workflow";
+import { FatalError, RetryableError } from "workflow";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { runChatModel } from "../src/ai-runtime.js";
 import { shouldBlockOutgoingAnswer } from "../src/output-guard.js";
@@ -434,18 +434,30 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex) {
 
   if (claim.duplicate) return { delivered: true, duplicate: true };
 
-  await sendTelegramMessagePart(
-    { ...process.env, DB: db },
-    claim.chatId,
-    claim.part,
-    partIndex === 0 ? claim.requestMessageId : null,
-    {
-      skipHistoryJobInvalidationForJobId: jobId,
-      historyDelivery: { jobId, partIndex, partCount: claim.partCount, processingLockToken: claim.processingLockToken },
-      persistHistory: false,
-      deferRetention: true,
-    },
-  );
+  try {
+    await sendTelegramMessagePart(
+      { ...process.env, DB: db },
+      claim.chatId,
+      claim.part,
+      partIndex === 0 ? claim.requestMessageId : null,
+      {
+        skipHistoryJobInvalidationForJobId: jobId,
+        historyDelivery: { jobId, partIndex, partCount: claim.partCount, processingLockToken: claim.processingLockToken },
+        persistHistory: false,
+        deferRetention: true,
+      },
+    );
+  } catch (error) {
+    const retryAfter = Number(error?.retryAfterSeconds);
+    if (Number.isSafeInteger(retryAfter) && retryAfter > 0) {
+      // Workflow's default retry cadence is independent of Telegram's flood-control
+      // deadline. Carry the server's explicit wait into the durable step scheduler.
+      throw new RetryableError(error.message || "Telegram rate limit", {
+        retryAfter: (retryAfter + 1) * 1000,
+      });
+    }
+    throw error;
+  }
   return { delivered: true, duplicate: false };
 }
 
