@@ -55,9 +55,14 @@ function createReceiptDb() {
           if (sql.includes("SET response_delivered = TRUE")) {
             if (row.responseDelivered) return { meta: { changes: 0 } };
             row.responseDelivered = true;
-          } else if (sql.includes("SET status = 'completed'")) row.status = "completed";
-          else if (sql.includes("SET status = 'ignored'")) row.status = "ignored";
-          else if (sql.includes("DELETE FROM mib_telegram_update_receipts")) rows.delete(Number(id));
+          } else if (sql.includes("SET status = 'completed'")) {
+            if (sql.includes("response_delivered = TRUE") && !row.responseDelivered) return { meta: { changes: 0 } };
+            row.status = "completed";
+          } else if (sql.includes("SET status = 'ignored'")) row.status = "ignored";
+          else if (sql.includes("DELETE FROM mib_telegram_update_receipts")) {
+            if (sql.includes("response_delivered = FALSE") && row.responseDelivered) return { meta: { changes: 0 } };
+            rows.delete(Number(id));
+          }
           else return { meta: { changes: 0 } };
           row.leaseUntil = null;
           return { meta: { changes: 1 } };
