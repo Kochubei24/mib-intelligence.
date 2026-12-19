@@ -35,6 +35,9 @@ export async function createHistoryAnalysisJob(db, {
         "DELETE FROM history_analysis_job_summaries WHERE job_id = ANY(?::uuid[])"
       ).bind(staleIds).run();
       await tx.prepare(
+        "DELETE FROM history_analysis_job_deliveries WHERE job_id = ANY(?::uuid[])"
+      ).bind(staleIds).run();
+      await tx.prepare(
         "SELECT set_config('mib.skip_history_job_invalidation', 'on', true)"
       ).run();
       await tx.prepare(
