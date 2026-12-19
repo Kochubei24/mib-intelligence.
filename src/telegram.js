@@ -263,10 +263,15 @@ async function sendDurableTelegramMessage(env, chatId, text, replyToMessageId, o
     if (!await hasActiveTelegramUpdateTaskLease(env.DB, updateId, token)) {
       throw new Error("Telegram response sender no longer owns the update task lease");
     }
+    const remainingDeliveryMs = new Date(task.delivery_deadline_at).getTime() - Date.now();
+    if (!Number.isFinite(remainingDeliveryMs) || remainingDeliveryMs <= 0) {
+      throw new Error("Telegram response delivery deadline expired");
+    }
     const replyId = index === 0 ? task.reply_to_message_id ?? replyToMessageId : null;
     const sent = await sendTelegramMessagePart(env, chatId, parts[index], replyId, {
       persistHistory: Boolean(task.persist_history),
       updateId,
+      timeoutMs: remainingDeliveryMs,
     });
     if (index === 0) firstSent = sent;
     const advanced = await advanceTelegramUpdateDelivery(
