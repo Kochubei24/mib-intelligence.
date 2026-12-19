@@ -13,8 +13,19 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
   const chatId = -9000000000003;
   const userId = 9000000000003;
   const nowSeconds = Math.floor(Date.now() / 1000);
+  let insertedDuringIndexing = false;
   const fakeModel = async (_env, input) => {
     const prompt = input.messages.map(item => item.content).join("\n");
+    if (prompt.includes("Новые сообщения:") && !insertedDuringIndexing) {
+      insertedDuringIndexing = true;
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
+        from: { id: userId, username: "theme_tester", first_name: "Theme" },
+        message_id: 21,
+        date: nowSeconds + 21,
+        text: "Сообщение появилось уже после снимка фоновой индексации.",
+      });
+    }
     if (prompt.includes("Оставшиеся исходные сообщения")) {
       return { choices: [{ message: { content: "Обновлённое резюме темы: график запуска дирижабля уточнён." } }] };
     }
@@ -58,6 +69,10 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     );
     assert.equal(indexed.indexed, 20);
     assert.equal(indexed.topics, 1);
+    const duringIndexing = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 21"
+    ).bind(chatId).first();
+    assert.equal(Number(duringIndexing.count), 1);
 
     let memory = await getRelevantTopicMemory(db, chatId, "Что решили насчёт дирижаблей?");
     assert.match(memory, /Планирование сообщества/);
