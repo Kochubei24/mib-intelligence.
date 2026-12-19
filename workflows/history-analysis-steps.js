@@ -14,21 +14,12 @@ import {
 import { sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
 import { enforceMessageRetention } from "../src/message-memory.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
+import { renewHistoryJobProcessingLock } from "../src/processing-lock.js";
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"]/g, char => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;",
   })[char]);
-}
-
-const PROCESSING_LOCK_TTL_MS = 30 * 60 * 1000;
-
-async function renewHistoryJobProcessingLock(db, jobId) {
-  await db.prepare(
-    "UPDATE mib_processing_lock AS lock SET lease_until = ? " +
-    "FROM history_analysis_jobs AS job " +
-    "WHERE lock.id = 1 AND lock.token = job.processing_lock_token AND job.id = ?"
-  ).bind(Date.now() + PROCESSING_LOCK_TTL_MS, jobId).run();
 }
 
 async function releaseHistoryJobProcessingLock(db, jobId) {
@@ -494,7 +485,6 @@ export async function completeHistoryJobDeliveryStep(jobId) {
 export async function markHistoryJobFailedStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
-  await renewHistoryJobProcessingLock(db, jobId);
   await db.prepare(
     "UPDATE history_analysis_jobs SET status = 'failed', " +
     "error_code = CASE WHEN error_code IS NULL OR error_code = '' THEN 'workflow_failed' ELSE error_code END, " +
