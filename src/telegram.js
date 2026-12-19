@@ -171,15 +171,13 @@ async function sendTelegramPart(env, chatId, text, replyToMessageId) {
 }
 
 async function persistTelegramMessage(env, chatId, sent, replyToMessageId, options) {
-  if (options.persistHistory !== false) {
-    await storeBotMessage(env.DB, {
-      ...sent,
-      chat: sent.chat || { id: chatId, type: "private" },
-      reply_to_message: sent.reply_to_message || (replyToMessageId
-        ? { message_id: replyToMessageId }
-        : null),
-    }, options);
-  }
+  await storeBotMessage(env.DB, {
+    ...sent,
+    chat: sent.chat || { id: chatId, type: "private" },
+    reply_to_message: sent.reply_to_message || (replyToMessageId
+      ? { message_id: replyToMessageId }
+      : null),
+  }, options);
   if (options.updateId != null) {
     await markTelegramUpdateResponseDelivered(env.DB, options.updateId);
   }
