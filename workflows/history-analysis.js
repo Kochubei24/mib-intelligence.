@@ -22,23 +22,25 @@ export async function runHistoryAnalysisWorkflow(jobId, executionToken, executio
     await sleep("8s");
 
     const prepared = await prepareHistoryJobStep(jobId, executionToken, executionGeneration);
-    let previousCount = prepared.chunkCount;
-    let level = 0;
+    if (!prepared.deliveryOnly) {
+      let previousCount = prepared.chunkCount;
+      let level = 0;
 
-    for (let index = 0; index < prepared.chunkCount; index++) {
-      await processHistoryChunkStep(jobId, index, executionToken, executionGeneration);
-    }
-
-    while (previousCount > 5) {
-      level++;
-      const nextCount = Math.ceil(previousCount / 5);
-      for (let index = 0; index < nextCount; index++) {
-        await reduceHistoryGroupStep(jobId, level, index, previousCount, executionToken, executionGeneration);
+      for (let index = 0; index < prepared.chunkCount; index++) {
+        await processHistoryChunkStep(jobId, index, executionToken, executionGeneration);
       }
-      previousCount = nextCount;
-    }
 
-    await finalizeHistoryJobStep(jobId, level, previousCount, executionToken, executionGeneration);
+      while (previousCount > 5) {
+        level++;
+        const nextCount = Math.ceil(previousCount / 5);
+        for (let index = 0; index < nextCount; index++) {
+          await reduceHistoryGroupStep(jobId, level, index, previousCount, executionToken, executionGeneration);
+        }
+        previousCount = nextCount;
+      }
+
+      await finalizeHistoryJobStep(jobId, level, previousCount, executionToken, executionGeneration);
+    }
     const delivery = await prepareHistoryJobDeliveryStep(jobId, executionToken, executionGeneration);
     for (let index = 0; index < delivery.partCount; index++) {
       await sendHistoryJobResultPartStep(jobId, index, executionToken, executionGeneration);
