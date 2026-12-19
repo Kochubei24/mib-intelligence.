@@ -10,7 +10,7 @@ import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, releaseProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
-import { claimTelegramUpdate, completeTelegramUpdate, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
+import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
 
 class HistoryWorkflowStartUncertainError extends Error {
   constructor(message, options) {
@@ -80,6 +80,9 @@ export default {
     let processingLockTransferred = false;
     let typingInterval = null;
     let activeMessage = null;
+    let activeResponseOptions = {};
+    const sendUpdateMessage = (_env, chatId, text, replyToMessageId, options = {}) =>
+      sendMessage(env, chatId, text, replyToMessageId, { ...options, ...activeResponseOptions });
     try {
       const isNewMessageUpdate = isNewTelegramMessageUpdate(update);
       const message = update.message || update.edited_message;
@@ -99,11 +102,16 @@ export default {
 
         // Edited messages update stored history but must never execute a command or start a new MIB request.
         const command = isNewMessageUpdate ? parseCommand(message.text || message.caption || "") : null;
+        activeResponseOptions = {
+          persistHistory: !command || command.name === "search",
+          updateId: update.update_id,
+        };
 
-        // A previous invocation may have sent and persisted the reply but failed to
+        // A previous invocation may have sent a reply but failed to
         // checkpoint the Telegram update receipt. Do not execute the update twice.
         if (isNewMessageUpdate && (command || potentialAddressedQuestion) &&
-            await hasStoredBotReply(env.DB, message.chat.id, message.message_id)) {
+            (await hasTelegramUpdateResponseDelivered(env.DB, update.update_id) ||
+             await hasStoredBotReply(env.DB, message.chat.id, message.message_id))) {
           return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));
         }
 
@@ -130,9 +138,9 @@ export default {
             if (command?.name === "block") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendMessage(env, message.chat.id, "Формат: /block TELEGRAM_ID", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, "Формат: /block TELEGRAM_ID", message.message_id);
               } else if (userId === Number(env.CREATOR_TELEGRAM_ID)) {
-                await sendMessage(env, message.chat.id, "Творца нельзя добавить в чёрный список.", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, "Творца нельзя добавить в чёрный список.", message.message_id);
               } else {
                 await env.DB.prepare(
                   `INSERT INTO blocked_users (user_id, blocked_by)
@@ -141,7 +149,7 @@ export default {
                      blocked_by = excluded.blocked_by,
                      blocked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
                 ).bind(userId, message.from.id).run();
-                await sendMessage(env, message.chat.id, `Пользователь <code>${userId}</code> добавлен в чёрный список. 🖤`, message.message_id);
+                await sendUpdateMessage(env, message.chat.id, `Пользователь <code>${userId}</code> добавлен в чёрный список. 🖤`, message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -149,10 +157,10 @@ export default {
             if (command?.name === "unblock") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendMessage(env, message.chat.id, "Формат: /unblock TELEGRAM_ID", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, "Формат: /unblock TELEGRAM_ID", message.message_id);
               } else {
                 const result = await env.DB.prepare("DELETE FROM blocked_users WHERE user_id = ?").bind(userId).run();
-                await sendMessage(env, message.chat.id, result.meta?.changes
+                await sendUpdateMessage(env, message.chat.id, result.meta?.changes
                   ? `Пользователь <code>${userId}</code> удалён из чёрного списка. 🖤`
                   : `Пользователь <code>${userId}</code> не найден в чёрном списке.`, message.message_id);
               }
@@ -160,7 +168,7 @@ export default {
             }
 
             if (command?.name === "blocked") {
-              await sendMessage(env, message.chat.id, await listBlockedUsers(env.DB), message.message_id);
+              await sendUpdateMessage(env, message.chat.id, await listBlockedUsers(env.DB), message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
             }
             if (command?.name === "zai_status") {
@@ -178,7 +186,7 @@ export default {
                       : `Генерация ответа: ОШИБКА (${stage?.failure || "unknown"}; ${detail}).`,
                     status.ok ? "Z.ai доступен и готов быть основным провайдером. 🖤" : "Проверка не пройдена.",
                   ].join("\n");
-              await sendMessage(env, message.chat.id, report, message.message_id);
+              await sendUpdateMessage(env, message.chat.id, report, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
             }
 
@@ -200,14 +208,14 @@ export default {
                     describeStage("Генерация ответа", status.generation),
                     status.ok ? "Обе проверки пройдены. Gemini доступен. 🖤" : "Проверка не пройдена.",
                   ].join("\n");
-              await sendMessage(env, message.chat.id, report, message.message_id);
+              await sendUpdateMessage(env, message.chat.id, report, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
             }
 
             if (command?.name === "allow") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendMessage(env, message.chat.id, "Формат: /allow TELEGRAM_ID\nУчастник может узнать свой ID командой /whoami в личке со мной.", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, "Формат: /allow TELEGRAM_ID\nУчастник может узнать свой ID командой /whoami в личке со мной.", message.message_id);
               } else {
                 await env.DB.prepare(
                   `INSERT INTO authorized_users (user_id, authorized_by)
@@ -216,7 +224,7 @@ export default {
                      authorized_by = excluded.authorized_by,
                      authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
                 ).bind(userId, message.from.id).run();
-                await sendMessage(env, message.chat.id, `🖤 Доступ к личному общению открыт для пользователя <code>${userId}</code>.`, message.message_id);
+                await sendUpdateMessage(env, message.chat.id, `🖤 Доступ к личному общению открыт для пользователя <code>${userId}</code>.`, message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -224,10 +232,10 @@ export default {
             if (command?.name === "deny") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendMessage(env, message.chat.id, "Формат: /deny TELEGRAM_ID", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, "Формат: /deny TELEGRAM_ID", message.message_id);
               } else {
                 const result = await env.DB.prepare("DELETE FROM authorized_users WHERE user_id = ?").bind(userId).run();
-                await sendMessage(env, message.chat.id, result.meta?.changes
+                await sendUpdateMessage(env, message.chat.id, result.meta?.changes
                   ? `Доступ для пользователя <code>${userId}</code> отозван.`
                   : `Пользователь <code>${userId}</code> не найден в списке доступа.`, message.message_id);
               }
@@ -235,12 +243,12 @@ export default {
             }
 
             if (command?.name === "users") {
-              await sendMessage(env, message.chat.id, await listAuthorizedUsers(env.DB), message.message_id);
+              await sendUpdateMessage(env, message.chat.id, await listAuthorizedUsers(env.DB), message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
             }
 
             if (command?.name === "access") {
-              await sendMessage(env, message.chat.id, await listAuthorizedChats(env.DB), message.message_id);
+              await sendUpdateMessage(env, message.chat.id, await listAuthorizedChats(env.DB), message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
             }
           } else {
@@ -249,7 +257,7 @@ export default {
               const response = allowed
                 ? `Твой Telegram ID: <code>${escapeHtml(message.from.id)}</code>. Доступ к личному общению открыт. 🖤`
                 : `Привет! Мой Творец управляет доступом к личному общению. Твой Telegram ID: <code>${escapeHtml(message.from.id)}</code>. Передай его Творцу, чтобы он мог открыть тебе доступ. 🖤`;
-              await sendMessage(env, message.chat.id, response, message.message_id);
+              await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
             }
 
@@ -272,7 +280,7 @@ export default {
                  authorized_by = excluded.authorized_by,
                  authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
             ).bind(message.chat.id, chatType, message.chat.title || "Без названия", message.from.id).run();
-            await sendMessage(env, message.chat.id, "🖤 Эта группа добавлена в список разрешённых. Теперь я могу здесь работать и сохранять историю.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, "🖤 Эта группа добавлена в список разрешённых. Теперь я могу здесь работать и сохранять историю.", message.message_id);
             return await acknowledgeUpdate(json({ ok: true }))
           }
 
@@ -298,16 +306,16 @@ export default {
               ? forwardedUser?.is_bot
               : targetMessage?.from?.is_bot;
             if (targetId != null && !targetIsBot) {
-              await sendMessage(env, message.chat.id, `Telegram ID: <code>${escapeHtml(targetId)}</code>`, message.message_id);
+              await sendUpdateMessage(env, message.chat.id, `Telegram ID: <code>${escapeHtml(targetId)}</code>`, message.message_id);
             } else if (command.args) {
-              await sendMessage(
+              await sendUpdateMessage(
                 env,
                 message.chat.id,
                 "Я не могу получить ID личного аккаунта только по @username или ссылке на профиль — Telegram не передаёт мне эти сведения. Ответь командой /id на сообщение этого пользователя.",
                 message.message_id,
               );
             } else {
-              await sendMessage(
+              await sendUpdateMessage(
                 env,
                 message.chat.id,
                 "Ответь командой /id на сообщение нужного пользователя — я покажу его Telegram ID.",
@@ -320,7 +328,7 @@ export default {
           if (command?.name === "revoke") {
             if (!creator) return await acknowledgeUpdate(json({ ok: true }))
             await env.DB.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(message.chat.id).run();
-            await sendMessage(env, message.chat.id, "Доступ для этой группы отключён. Новые сообщения больше не будут обрабатываться или сохраняться.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, "Доступ для этой группы отключён. Новые сообщения больше не будут обрабатываться или сохраняться.", message.message_id);
             return await acknowledgeUpdate(json({ ok: true }))
           }
         }
@@ -364,43 +372,43 @@ export default {
         }
 
         if (command && command.name === "whoami") {
-          await sendMessage(env, message.chat.id, `Твой Telegram ID: <code>${escapeHtml(message.from?.id ?? "не определён")}</code>`, message.message_id);
+          await sendUpdateMessage(env, message.chat.id, `Твой Telegram ID: <code>${escapeHtml(message.from?.id ?? "не определён")}</code>`, message.message_id);
         } else if (command && (command.name === "start" || command.name === "help")) {
-          await sendMessage(env, message.chat.id, helpText(), message.message_id);
+          await sendUpdateMessage(env, message.chat.id, helpText(), message.message_id);
         } else if (command && command.name === "stats") {
           const period = parsePeriod(command.args, 24);
           if (period.error) {
-            await sendMessage(env, message.chat.id, period.error, message.message_id);
+            await sendUpdateMessage(env, message.chat.id, period.error, message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "статистика", { skillId: "community_stats", period, chatAuthorized: true });
-            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
+            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
         } else if (command && command.name === "summary") {
           const period = parsePeriod(command.args, 6);
           if (period.error) {
-            await sendMessage(env, message.chat.id, period.error, message.message_id);
+            await sendUpdateMessage(env, message.chat.id, period.error, message.message_id);
           } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
-            await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { skillId: "community_summary", period, chatAuthorized: true });
-            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
+            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
         } else if (command && command.name === "ask") {
           const question = command.args;
           if (!question) {
-            await sendMessage(env, message.chat.id, "Напиши вопрос после команды. Например: /ask Что обсуждали за сутки?", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, "Напиши вопрос после команды. Например: /ask Что обсуждали за сутки?", message.message_id);
           } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
-            await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, { skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id, processingLockToken, onProcessingLockHandoff: () => { processingLockTransferred = true; } });
-            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
+            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
         } else if (command && command.name === "search") {
           const question = command.args;
           if (!question) {
-            await sendMessage(env, message.chat.id, "Формат: /search запрос. Например: /search последние новости о космическом телескопе.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, "Формат: /search запрос. Например: /search последние новости о космическом телескопе.", message.message_id);
           } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
-            await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
               skillId: "conversation",
@@ -412,7 +420,7 @@ export default {
               processingLockToken,
               onProcessingLockHandoff: () => { processingLockTransferred = true; },
             });
-            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
+            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
         } else if (!command) {
           const question = addressedQuestion;
@@ -431,7 +439,7 @@ export default {
                 text: message.reply_to_message.text ?? message.reply_to_message.caption ?? "",
               } : null,
             });
-            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
+            await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
         }
       }
@@ -457,7 +465,7 @@ export default {
       }
       if (activeMessage?.chat?.id != null) {
         try {
-          await sendMessage(
+          await sendUpdateMessage(
             env,
             activeMessage.chat.id,
             "Не удалось завершить ответ из-за технического сбоя. Попробуй отправить сообщение ещё раз. 🖤",
@@ -1448,12 +1456,12 @@ function escapeHtml(value) {
 
 const HUMAN_RESPONSE_DELAY_MS = 7000;
 
-async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt) {
+async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt, options = {}) {
   const remaining = HUMAN_RESPONSE_DELAY_MS - (Date.now() - receivedAt);
   if (remaining > 0) {
     await new Promise(resolve => setTimeout(resolve, remaining));
   }
-  await sendMessage(env, chatId, text, replyToMessageId);
+  await sendMessage(env, chatId, text, replyToMessageId, options);
 }
 
 async function sendChatAction(env, chatId, action) {
@@ -1467,6 +1475,6 @@ async function sendChatAction(env, chatId, action) {
   }
 }
 
-async function sendMessage(env, chatId, text, replyToMessageId) {
-  return sendTelegramMessage(env, chatId, text, replyToMessageId);
+async function sendMessage(env, chatId, text, replyToMessageId, options = {}) {
+  return sendTelegramMessage(env, chatId, text, replyToMessageId, options);
 }
