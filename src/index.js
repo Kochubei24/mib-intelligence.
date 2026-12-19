@@ -561,6 +561,14 @@ export default {
           // succeeded but whose database checkpoint failed.
           return json({ ok: false, error: "Telegram response delivery is pending recovery" }, 503);
         }
+      } else {
+        const task = await getTelegramUpdateTask(env.DB, update.update_id).catch(() => null);
+        if (task?.status === "failed") {
+          // A failed execution may have already performed side effects. Keep its
+          // receipt so Telegram retries can receive the terminal failure notice
+          // without re-running the command.
+          return json({ ok: false, error: "Telegram command execution is terminally failed" }, 503);
+        }
       }
       if (activeMessage?.chat?.id != null) {
         try {
