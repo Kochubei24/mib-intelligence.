@@ -293,23 +293,14 @@ export default {
           }
         }
 
-        const storedMessage = await storeIncomingMessage(env.DB, message, Boolean(update.edited_message));
-        if (storedMessage.stored || storedMessage.removed) {
-          memoryChatId = message.chat.id;
-          memoryNeedsProcessing = true;
-        }
-
-        // Only messages actually addressed to MIB compete for the single global processing slot.
-        // Group chatter that is not addressed to MIB is still stored as conversation context.
+        // Reserve the response slot before persisting an addressed request. This closes
+        // the gap in which a memory worker could otherwise snapshot that request as
+        // ordinary history before the request acquired the global lock.
         const addressedQuestion = command ? null : extractAddressedQuestion(message, { isPrivate });
-        if ((command || addressedQuestion) && !processingLockToken) {
-          processingLockToken = await acquireProcessingLock(env.DB);
-          if (!processingLockToken) {
-            // The message has already been persisted to chat history. Persist this
-            // update ID too, so a lost HTTP acknowledgement cannot replay it later.
-            await recordIgnoredTelegramUpdate(env.DB, update.update_id);
-            return json({ ok: true, ignored: "mib_busy" });
-          }
+        const ignoredWhileBusy = Boolean((command || addressedQuestion) && !processingLockToken &&
+          !(processingLockToken = await acquireProcessingLock(env.DB)));
+
+        if ((command || addressedQuestion) && processingLockToken) {
           activeMessage = message;
           await sendChatAction(env, message.chat.id, "typing").catch(error =>
             console.warn("Could not send Telegram typing status:", error)
@@ -319,6 +310,19 @@ export default {
               console.warn("Could not refresh Telegram typing status:", error)
             );
           }, 4000);
+        }
+
+        const storedMessage = await storeIncomingMessage(env.DB, message, Boolean(update.edited_message));
+        if (storedMessage.stored || storedMessage.removed) {
+          memoryChatId = message.chat.id;
+          memoryNeedsProcessing = true;
+        }
+
+        if (ignoredWhileBusy) {
+          // The update is deliberately ignored as a request, but its message remains
+          // in history and its receipt prevents a later Telegram redelivery replay.
+          await recordIgnoredTelegramUpdate(env.DB, update.update_id);
+          return json({ ok: true, ignored: "mib_busy" });
         }
 
         if (command && command.name === "whoami") {
