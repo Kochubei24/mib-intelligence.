@@ -57,10 +57,31 @@ export async function startHistoryAnalysisWorkflow(db, jobId, identity = null) {
 
 export async function recoverPendingHistoryAnalysisWorkflowStarts(db, { limit = 20 } = {}) {
   const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 20));
+
+  // Recovery must never resurrect work whose immutable processing or delivery
+  // deadline has elapsed. Release its global slot atomically with terminalization.
+  await db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    await tx.prepare(
+      "WITH expired AS MATERIALIZED (" +
+      "SELECT id, processing_lock_token, status FROM history_analysis_jobs " +
+      "WHERE (status IN ('queued', 'running') AND processing_deadline_at <= NOW()) " +
+      "OR (status = 'sending' AND delivery_deadline_at <= NOW()) FOR UPDATE), " +
+      "released AS (" +
+      "DELETE FROM mib_processing_lock WHERE id = 1 AND token IN " +
+      "(SELECT processing_lock_token FROM expired WHERE processing_lock_token IS NOT NULL) RETURNING token) " +
+      "UPDATE history_analysis_jobs AS job SET status = 'failed', " +
+      "error_code = CASE WHEN expired.status = 'sending' THEN 'delivery_deadline_exceeded' ELSE 'processing_deadline_exceeded' END, " +
+      "result_text = NULL, question = '', send_claimed_at = NULL, processing_lock_token = NULL, updated_at = NOW() " +
+      "FROM expired WHERE job.id = expired.id"
+    ).run();
+  });
   const candidates = await db.prepare(
     "SELECT id FROM history_analysis_jobs " +
     "WHERE status IN ('queued', 'running', 'completed', 'sending') " +
     "AND updated_at >= NOW() - INTERVAL '1 day' " +
+    "AND ((status IN ('queued', 'running') AND processing_deadline_at > NOW()) OR " +
+    "(status IN ('completed', 'sending') AND (status <> 'sending' OR delivery_deadline_at > NOW()))) " +
     "AND ((workflow_run_id IS NULL AND workflow_start_next_attempt_at <= NOW()) " +
     "OR (workflow_run_id IS NOT NULL AND NOT EXISTS (" +
     "SELECT 1 FROM mib_processing_lock AS active_lock WHERE active_lock.id = 1 " +
