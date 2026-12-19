@@ -53,28 +53,40 @@ function createDb() {
         if (sql.includes("SELECT processing_lock_token, execution_generation FROM history_analysis_jobs")) {
           return { processing_lock_token: jobToken, execution_generation: jobGeneration };
         }
+        if (sql.includes("SELECT execution_generation, processing_lock_token, status, processing_deadline_at, delivery_deadline_at FROM history_analysis_jobs")) {
+          return { execution_generation: jobGeneration, processing_lock_token: jobToken, status: jobStatus, processing_deadline_at: jobProcessingDeadline, delivery_deadline_at: jobDeliveryDeadline };
+        }
         if (sql.includes("SELECT execution_generation, processing_lock_token FROM history_analysis_jobs")) {
           return { execution_generation: jobGeneration, processing_lock_token: jobToken };
         }
         if (sql.includes("SELECT lock.token FROM mib_processing_lock")) {
           const [jobId, token, expectedToken, generation] = args;
+          const deadline = ["queued", "running"].includes(jobStatus)
+            ? Date.parse(jobProcessingDeadline)
+            : ["completed", "sending"].includes(jobStatus) ? Date.parse(jobDeliveryDeadline) : 0;
           return lock?.token === token && jobToken === expectedToken &&
-            jobGeneration === generation && lock.leaseUntil > Date.now()
+            jobGeneration === generation && deadline > Date.now() && lock.leaseUntil > Date.now()
             ? { token: lock.token } : null;
         }
         if (sql.includes("UPDATE mib_processing_lock AS lock")) {
           const [leaseUntil, token, _jobId, expectedToken, generation, now] = args;
+          const deadline = ["queued", "running"].includes(jobStatus)
+            ? Date.parse(jobProcessingDeadline)
+            : ["completed", "sending"].includes(jobStatus) ? Date.parse(jobDeliveryDeadline) : 0;
           if (lock && lock.token === token && jobToken === expectedToken &&
-              jobGeneration === generation && lock.leaseUntil > now) {
-            lock.leaseUntil = leaseUntil;
+              jobGeneration === generation && deadline > now && lock.leaseUntil > now) {
+            lock.leaseUntil = Math.min(leaseUntil, deadline);
             return { token };
           }
           return null;
         }
         if (sql.includes("UPDATE mib_processing_lock SET lease_until")) {
           const [leaseUntil, token, now] = args;
-          if (lock && lock.token === token && lock.leaseUntil > now) {
-            lock.leaseUntil = leaseUntil;
+          const deadline = ["queued", "running"].includes(jobStatus)
+            ? Date.parse(jobProcessingDeadline)
+            : ["completed", "sending"].includes(jobStatus) ? Date.parse(jobDeliveryDeadline) : 0;
+          if (lock && lock.token === token && deadline > now && lock.leaseUntil > now) {
+            lock.leaseUntil = Math.min(leaseUntil, deadline);
             return { token };
           }
           return null;
@@ -168,13 +180,26 @@ test("history recovery refuses to claim a job after its absolute processing dead
   assert.equal(db.getLock(), null);
 });
 
+test("a recovered Workflow lock is capped at its absolute processing deadline", async () => {
+  const db = createDb();
+  const now = Date.now();
+  const deadline = new Date(now + 5_000).toISOString();
+  db.setJobDeadlines({ status: "running", processing: deadline });
+  const claimed = await claimHistoryJobProcessingLock(db, "job-1", now);
+  assert.ok(claimed?.token);
+  assert.equal(db.getLock().leaseUntil, Date.parse(deadline));
+  assert.equal(await hasActiveHistoryJobProcessingLock(db, "job-1", claimed.token, claimed.generation), true);
+  db.setJobDeadlines({ status: "running", processing: new Date(now - 1).toISOString() });
+  assert.equal(await hasActiveHistoryJobProcessingLock(db, "job-1", claimed.token, claimed.generation), false);
+});
+
 test("a history Workflow renews only with its immutable token and generation", async () => {
   const db = createDb();
   const now = Date.now();
   await acquireProcessingLock(db, "workflow-owner", now);
   db.setJobIdentity("workflow-owner", 3);
   assert.equal(await renewHistoryJobProcessingLock(db, "job-1", "workflow-owner", 3, now + 1), "workflow-owner");
-  assert.equal(db.getLock().leaseUntil, now + 1 + PROCESSING_LOCK_TTL_MS);
+  assert.equal(db.getLock().leaseUntil, Date.parse(new Date(Date.now() + 60_000).toISOString()));
   await assert.rejects(
     renewHistoryJobProcessingLock(db, "job-1", "workflow-owner", 2, now + 2),
     /no longer owns the global MIB processing lock/,
@@ -201,8 +226,10 @@ test("a history Workflow retry extension is fenced by token and generation", asy
   await acquireProcessingLock(db, "workflow-owner", now);
   db.setJobIdentity("workflow-owner", 4);
   const delay = 60 * 60 * 1000;
+  const deliveryDeadline = new Date(now + 2 * 60 * 60 * 1000).toISOString();
+  db.setJobDeadlines({ status: "sending", delivery: deliveryDeadline });
   assert.equal(await extendHistoryJobProcessingLockForRetry(db, "job-1", "workflow-owner", 4, delay, now + 1), "workflow-owner");
-  assert.equal(db.getLock().leaseUntil, now + 1 + delay + PROCESSING_LOCK_TTL_MS);
+  assert.equal(db.getLock().leaseUntil, Math.min(now + 1 + delay + PROCESSING_LOCK_TTL_MS, Date.parse(deliveryDeadline)));
   await assert.rejects(
     extendHistoryJobProcessingLockForRetry(db, "job-1", "workflow-owner", 3, 60_000, now + 2),
     /no longer owns the global MIB processing lock/,

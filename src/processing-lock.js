@@ -9,6 +9,8 @@ export async function hasActiveHistoryJobProcessingLock(tx, jobId, executionToke
     "JOIN history_analysis_jobs AS job ON job.id = ? " +
     "WHERE lock.id = 1 AND lock.token = ? AND job.processing_lock_token = ? " +
     "AND job.execution_generation = ? " +
+    "AND ((job.status IN ('queued', 'running') AND job.processing_deadline_at > NOW()) " +
+    "OR (job.status IN ('completed', 'sending') AND job.delivery_deadline_at > NOW())) " +
     "AND lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
   ).bind(jobId, executionToken, executionToken, Number(executionGeneration)).first();
   return Boolean(active?.token);
@@ -74,9 +76,15 @@ export async function renewHistoryJobProcessingLock(db, jobId, executionToken, e
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
     const renewed = await tx.prepare(
-      "UPDATE mib_processing_lock AS lock SET lease_until = ? FROM history_analysis_jobs AS job " +
+      "UPDATE mib_processing_lock AS lock SET lease_until = LEAST(?, " +
+      "(EXTRACT(EPOCH FROM CASE WHEN job.status IN ('queued', 'running') THEN job.processing_deadline_at " +
+      "WHEN job.status IN ('completed', 'sending') THEN job.delivery_deadline_at END) * 1000)::bigint) " +
+      "FROM history_analysis_jobs AS job " +
       "WHERE lock.id = 1 AND lock.token = ? AND job.id = ? AND job.processing_lock_token = ? " +
-      "AND job.execution_generation = ? AND lock.lease_until > ? RETURNING lock.token"
+      "AND job.execution_generation = ? " +
+      "AND ((job.status IN ('queued', 'running') AND job.processing_deadline_at > NOW()) " +
+      "OR (job.status IN ('completed', 'sending') AND job.delivery_deadline_at > NOW())) " +
+      "AND lock.lease_until > ? RETURNING lock.token"
     ).bind(now + PROCESSING_LOCK_TTL_MS, executionToken, jobId, executionToken, Number(executionGeneration), now).first();
     if (!renewed?.token) throw new Error("History analysis Workflow no longer owns the global MIB processing lock");
     return renewed.token;
@@ -91,10 +99,12 @@ export async function extendHistoryJobProcessingLockForRetry(db, jobId, executio
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
     const renewed = await tx.prepare(
-      "UPDATE mib_processing_lock AS lock SET lease_until = GREATEST(lock.lease_until, ?) " +
+      "UPDATE mib_processing_lock AS lock SET lease_until = LEAST(GREATEST(lock.lease_until, ?), " +
+      "(EXTRACT(EPOCH FROM job.delivery_deadline_at) * 1000)::bigint) " +
       "FROM history_analysis_jobs AS job WHERE lock.id = 1 AND lock.token = ? AND job.id = ? " +
       "AND job.processing_lock_token = ? AND job.execution_generation = ? " +
-      "AND job.status = 'sending' AND lock.lease_until > ? RETURNING lock.token"
+      "AND job.status = 'sending' AND job.delivery_deadline_at > NOW() " +
+      "AND lock.lease_until > ? RETURNING lock.token"
     ).bind(leaseUntil, executionToken, jobId, executionToken, Number(executionGeneration), now).first();
     if (!renewed?.token) throw new Error("History analysis Workflow no longer owns the global MIB processing lock");
     return renewed.token;
@@ -121,11 +131,17 @@ export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now())
     if (!job) return null;
     const token = crypto.randomUUID();
     const generation = Number(job.execution_generation || 1) + 1;
+    const deadlineAt = ['completed', 'sending'].includes(job.status)
+      ? job.delivery_deadline_at
+      : job.processing_deadline_at;
+    const deadlineMs = new Date(deadlineAt).getTime();
+    if (!Number.isFinite(deadlineMs) || deadlineMs <= now) return null;
+    const leaseUntil = Math.min(now + PROCESSING_LOCK_TTL_MS, deadlineMs);
     const claimed = await tx.prepare(
       "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
       "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until " +
       "WHERE mib_processing_lock.lease_until <= ? RETURNING token"
-    ).bind(token, now + PROCESSING_LOCK_TTL_MS, now).first();
+    ).bind(token, leaseUntil, now).first();
     if (!claimed?.token) return null;
     const updated = await tx.prepare(
       "UPDATE history_analysis_jobs SET processing_lock_token = ?, execution_generation = ?, " +
@@ -145,15 +161,23 @@ export async function adoptHistoryJobProcessingLock(db, jobId, token, now = Date
   if (!token) return null;
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
-    const renewed = await tx.prepare(
-      "UPDATE mib_processing_lock SET lease_until = ? WHERE id = 1 AND token = ? AND lease_until > ? RETURNING token"
-    ).bind(now + PROCESSING_LOCK_TTL_MS, token, now).first();
-    if (renewed?.token !== token) return null;
     const job = await tx.prepare(
-      "SELECT execution_generation, processing_lock_token FROM history_analysis_jobs " +
-      "WHERE id = ? AND status IN ('queued', 'running', 'completed', 'sending') FOR UPDATE"
+      "SELECT execution_generation, processing_lock_token, status, processing_deadline_at, delivery_deadline_at " +
+      "FROM history_analysis_jobs WHERE id = ? AND status IN ('queued', 'running', 'completed', 'sending') " +
+      "AND ((status IN ('queued', 'running') AND processing_deadline_at > NOW()) " +
+      "OR (status IN ('completed', 'sending') AND delivery_deadline_at > NOW())) FOR UPDATE"
     ).bind(jobId).first();
     if (!job) return null;
+    const deadlineAt = ['completed', 'sending'].includes(job.status)
+      ? job.delivery_deadline_at
+      : job.processing_deadline_at;
+    const deadlineMs = new Date(deadlineAt).getTime();
+    if (!Number.isFinite(deadlineMs) || deadlineMs <= now) return null;
+    const leaseUntil = Math.min(now + PROCESSING_LOCK_TTL_MS, deadlineMs);
+    const renewed = await tx.prepare(
+      "UPDATE mib_processing_lock SET lease_until = ? WHERE id = 1 AND token = ? AND lease_until > ? RETURNING token"
+    ).bind(leaseUntil, token, now).first();
+    if (renewed?.token !== token) return null;
     if (job.processing_lock_token === token) {
       return { token, generation: Number(job.execution_generation || 1), adopted: false };
     }
