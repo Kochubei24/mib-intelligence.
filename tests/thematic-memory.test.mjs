@@ -56,6 +56,18 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
 
+    for (let id = 1; id <= 20; id++) {
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
+        from: { id: userId, username: "theme_tester", first_name: "Theme" },
+        message_id: id,
+        date: nowSeconds + id,
+        text: id <= 3
+          ? "Обсуждаем график запуска дирижабля и распределение задач."
+          : "Обычное тестовое сообщение без отдельной темы номер " + id,
+      });
+    }
+
     await db.prepare(
       "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, 'active-request', ?) " +
       "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
@@ -71,18 +83,6 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     ).bind(chatId).first();
     assert.equal(pendingAfterBusy.needs_processing, true);
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'active-request'").run();
-
-    for (let id = 1; id <= 20; id++) {
-      await storeIncomingMessage(db, {
-        chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
-        from: { id: userId, username: "theme_tester", first_name: "Theme" },
-        message_id: id,
-        date: nowSeconds + id,
-        text: id <= 3
-          ? "Обсуждаем график запуска дирижабля и распределение задач."
-          : "Обычное тестовое сообщение без отдельной темы номер " + id,
-      });
-    }
 
     const indexedBatch = await processPendingChatMemories(
       { DB: db, GEMINI_API_KEY: "test-key" },
