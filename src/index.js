@@ -358,6 +358,9 @@ export default {
               chatAuthorized: true,
               speakerName: getDisplayName(message.from),
               isCreator: isCreator(message, env),
+              requesterUserId: message.from.id,
+              processingLockToken,
+              onProcessingLockHandoff: () => { processingLockTransferred = true; },
             });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
           }
