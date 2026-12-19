@@ -203,7 +203,9 @@ async function persistMessage(db, input, {
         await tx.prepare(
           "DELETE FROM history_analysis_job_messages AS source USING history_analysis_jobs AS job " +
           "WHERE source.job_id = job.id AND source.chat_id = ? AND source.message_id = ? " +
-          "AND job.status IN ('queued', 'running', 'completed', 'sending')"
+          "AND job.status IN ('queued', 'running', 'completed', 'sending') " +
+          "AND (job.status <> 'sending' OR job.send_claimed_at IS NULL " +
+          "OR job.send_claimed_at <= NOW() - INTERVAL '1 hour')"
         ).bind(chat.id, messageId).run();
       }
       await tx.prepare(
