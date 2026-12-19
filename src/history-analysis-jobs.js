@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
 
+export function historyAnalysisWorkflowHookToken(jobId) {
+  return `mib-history-analysis:${String(jobId)}`;
+}
+
 export async function createHistoryAnalysisJob(db, {
   chatId,
   requestMessageId,
@@ -55,7 +59,7 @@ export async function createHistoryAnalysisJob(db, {
 
     if (!inserted) {
       const existing = await tx.prepare(
-        "SELECT id, status, message_count, chunk_count FROM history_analysis_jobs " +
+        "SELECT id, status, message_count, chunk_count, workflow_run_id FROM history_analysis_jobs " +
         "WHERE chat_id = ? AND request_message_id = ?"
       ).bind(chatId, requestMessageId).first();
       return { ...(existing || {}), duplicate: true };
