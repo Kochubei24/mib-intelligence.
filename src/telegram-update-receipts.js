@@ -114,7 +114,7 @@ export async function pruneIgnoredTelegramUpdates(db, { limit = 5000 } = {}) {
   const safeLimit = Math.max(1, Math.min(20000, Math.trunc(limit) || 5000));
   const result = await db.prepare(
     "WITH expired AS MATERIALIZED (" +
-    "SELECT update_id FROM mib_telegram_update_receipts " +
+    "SELECT receipt.update_id FROM mib_telegram_update_receipts AS receipt " +
     "WHERE receipt.updated_at < NOW() - INTERVAL '7 days' AND NOT EXISTS (SELECT 1 FROM mib_telegram_update_tasks AS task WHERE task.update_id = receipt.update_id AND task.status IN ('processing', 'prepared', 'delivering')) " +
     "ORDER BY receipt.updated_at ASC LIMIT ?) " +
     "DELETE FROM mib_telegram_update_receipts AS stored USING expired " +
