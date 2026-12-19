@@ -3,7 +3,8 @@ export const PROCESSING_LOCK_TTL_MS = 30 * 60 * 1000;
 export async function hasActiveHistoryJobProcessingLock(tx, job) {
   await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
   const active = await tx.prepare(
-    "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? AND lease_until > NOW()"
+    "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? " +
+    "AND lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
   ).bind(job?.processing_lock_token).first();
   return Boolean(active?.token);
 }
