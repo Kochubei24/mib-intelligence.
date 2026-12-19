@@ -9,6 +9,7 @@ import { createHistoryAnalysisJob, failHistoryAnalysisStart, recordHistoryAnalys
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
+import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
 
 const TELEGRAM_API = "https://api.telegram.org";
 export default {
@@ -1111,7 +1112,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
     }
 
     try {
-      const run = await start("workflow//workflows/history-analysis.js//runHistoryAnalysisWorkflow", [job.id], {
+      const run = await start(runHistoryAnalysisWorkflow, [job.id], {
         runtime: "quickjs",
         experimental_retention: 0,
       });
