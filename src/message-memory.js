@@ -305,7 +305,8 @@ export async function storeBotMessage(db, sentMessage, options = {}) {
           throw new Error("History delivery checkpoint no longer belongs to this Workflow");
         }
         const active = await tx.prepare(
-          "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? AND lease_until > NOW()"
+          "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? " +
+          "AND lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
         ).bind(processingLockToken).first();
         if (!active?.token) throw new Error("History delivery checkpoint lost its global processing lease");
         await tx.prepare(
