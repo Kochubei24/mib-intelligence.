@@ -9,7 +9,8 @@ test("history report Workflow retries respect Telegram retry_after", async () =>
     "utf8",
   );
   assert.match(source, /import \{ FatalError, RetryableError \} from "workflow"/);
-  assert.match(source, /retryAfter: \(retryAfter \+ 1\) \* 1000/);
+  assert.match(source, /const retryAfterMs = \(retryAfter \+ 1\) \* 1000/);
+  assert.match(source, /retryAfter: retryAfterMs/);
   assert.match(source, /extendHistoryJobProcessingLockForRetry\(db, jobId, retryAfterMs\)/);
 });
 
