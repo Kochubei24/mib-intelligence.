@@ -67,7 +67,7 @@ export async function markTelegramUpdateResponseDelivered(db, updateId) {
 export async function hasTelegramUpdateResponseDelivered(db, updateId) {
   if (!isValidTelegramUpdateId(updateId)) return false;
   const row = await db.prepare(
-    "SELECT receipt.update_id FROM mib_telegram_update_receipts AS receipt " +
+    "SELECT update_id FROM mib_telegram_update_receipts " +
     "WHERE update_id = ? AND response_delivered = TRUE"
   ).bind(Number(updateId)).first();
   return Boolean(row);
@@ -90,7 +90,7 @@ export async function releaseTelegramUpdateClaim(db, updateId) {
 export async function isTelegramUpdateProcessed(db, updateId) {
   if (!isValidTelegramUpdateId(updateId)) return false;
   const row = await db.prepare(
-    "SELECT receipt.update_id FROM mib_telegram_update_receipts AS receipt " +
+    "SELECT update_id FROM mib_telegram_update_receipts " +
     "WHERE update_id = ? AND status IN ('completed', 'ignored')"
   ).bind(Number(updateId)).first();
   return Boolean(row);
