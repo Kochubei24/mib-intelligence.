@@ -67,7 +67,7 @@ export async function markTelegramUpdateResponseDelivered(db, updateId) {
 export async function hasTelegramUpdateResponseDelivered(db, updateId) {
   if (!isValidTelegramUpdateId(updateId)) return false;
   const row = await db.prepare(
-    "SELECT update_id FROM mib_telegram_update_receipts " +
+    "SELECT receipt.update_id FROM mib_telegram_update_receipts AS receipt " +
     "WHERE update_id = ? AND response_delivered = TRUE"
   ).bind(Number(updateId)).first();
   return Boolean(row);
@@ -115,7 +115,7 @@ export async function pruneIgnoredTelegramUpdates(db, { limit = 5000 } = {}) {
   const result = await db.prepare(
     "WITH expired AS MATERIALIZED (" +
     "SELECT update_id FROM mib_telegram_update_receipts " +
-    "WHERE updated_at < NOW() - INTERVAL '7 days' " +
+    "WHERE receipt.updated_at < NOW() - INTERVAL '7 days' AND NOT EXISTS (SELECT 1 FROM mib_telegram_update_tasks AS task WHERE task.update_id = receipt.update_id AND task.status IN ('processing', 'prepared', 'delivering')) " +
     "ORDER BY updated_at ASC LIMIT ?) " +
     "DELETE FROM mib_telegram_update_receipts AS stored USING expired " +
     "WHERE stored.update_id = expired.update_id"
