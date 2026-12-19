@@ -55,12 +55,36 @@ export async function ignoreTelegramUpdate(db, updateId) {
   return Number(result.meta?.changes || 0) === 1;
 }
 
-export async function releaseTelegramUpdateClaim(db, updateId) {
+export async function markTelegramUpdateResponseDelivered(db, updateId) {
   if (!isValidTelegramUpdateId(updateId)) return false;
   const result = await db.prepare(
-    "DELETE FROM mib_telegram_update_receipts WHERE update_id = ? AND status = 'processing'"
+    "UPDATE mib_telegram_update_receipts SET response_delivered = TRUE, updated_at = NOW() " +
+    "WHERE update_id = ? AND status = 'processing' AND response_delivered = FALSE"
   ).bind(Number(updateId)).run();
   return Number(result.meta?.changes || 0) === 1;
+}
+
+export async function hasTelegramUpdateResponseDelivered(db, updateId) {
+  if (!isValidTelegramUpdateId(updateId)) return false;
+  const row = await db.prepare(
+    "SELECT update_id FROM mib_telegram_update_receipts " +
+    "WHERE update_id = ? AND response_delivered = TRUE"
+  ).bind(Number(updateId)).first();
+  return Boolean(row);
+}
+
+export async function releaseTelegramUpdateClaim(db, updateId) {
+  if (!isValidTelegramUpdateId(updateId)) return false;
+  const completed = await db.prepare(
+    "UPDATE mib_telegram_update_receipts SET status = 'completed', lease_until = NULL, updated_at = NOW() " +
+    "WHERE update_id = ? AND status = 'processing' AND response_delivered = TRUE"
+  ).bind(Number(updateId)).run();
+  if (Number(completed.meta?.changes || 0) === 1) return true;
+  const released = await db.prepare(
+    "DELETE FROM mib_telegram_update_receipts WHERE update_id = ? AND status = 'processing' " +
+    "AND response_delivered = FALSE"
+  ).bind(Number(updateId)).run();
+  return Number(released.meta?.changes || 0) === 1;
 }
 
 export async function isTelegramUpdateProcessed(db, updateId) {
