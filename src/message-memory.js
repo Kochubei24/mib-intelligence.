@@ -305,6 +305,14 @@ export async function storeBotMessage(db, sentMessage, options = {}) {
   }, options);
 }
 
+export async function hasStoredBotReply(db, chatId, messageId) {
+  const row = await db.prepare(
+    "SELECT message_id FROM messages WHERE chat_id = ? AND sender_type = 'bot' " +
+    "AND reply_to_message_id = ? LIMIT 1"
+  ).bind(chatId, messageId).first();
+  return Boolean(row);
+}
+
 export async function getRecentDialogueContext(db, chatId, currentMessageId, limit = 50) {
   const result = await db.prepare(
     "SELECT message.message_id, message.message_date, message.text, " +
