@@ -392,6 +392,13 @@ test("new history jobs expire abandoned jobs and remove their temporary artifact
     assert.equal(expired.error_code, "stale_job_expired");
     assert.equal(expired.question, "");
     assert.equal(expired.result_text, null);
+    assert.equal(expired.requester_user_id, null);
+    assert.equal(expired.workflow_run_id, null);
+    assert.equal(expired.is_creator, false);
+    assert.equal(Number(expired.message_count), 0);
+    assert.equal(Number(expired.chunk_count), 0);
+    assert.equal(Number(expired.reduction_levels), 0);
+    assert.equal(expired.delivery_part_count, null);
 
     const artifacts = await db.prepare(
       "SELECT " +
