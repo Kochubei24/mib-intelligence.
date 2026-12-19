@@ -17,14 +17,17 @@ export async function releaseProcessingLock(db, token) {
 }
 
 export async function renewHistoryJobProcessingLock(db, jobId, now = Date.now()) {
-  const renewed = await db.prepare(
-    "UPDATE mib_processing_lock AS lock SET lease_until = ? " +
-    "FROM history_analysis_jobs AS job " +
-    "WHERE lock.id = 1 AND lock.token = job.processing_lock_token AND job.id = ? " +
-    "RETURNING lock.token"
-  ).bind(now + PROCESSING_LOCK_TTL_MS, jobId).first();
-  if (!renewed?.token) throw new Error("History analysis Workflow no longer owns the global MIB processing lock");
-  return renewed.token;
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const renewed = await tx.prepare(
+      "UPDATE mib_processing_lock AS lock SET lease_until = ? " +
+      "FROM history_analysis_jobs AS job " +
+      "WHERE lock.id = 1 AND lock.token = job.processing_lock_token AND job.id = ? " +
+      "RETURNING lock.token"
+    ).bind(now + PROCESSING_LOCK_TTL_MS, jobId).first();
+    if (!renewed?.token) throw new Error("History analysis Workflow no longer owns the global MIB processing lock");
+    return renewed.token;
+  });
 }
 
 export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now()) {
