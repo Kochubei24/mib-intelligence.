@@ -84,6 +84,7 @@ export default {
         if (earlyAdminCommand && !processingLockToken) {
           processingLockToken = await acquireProcessingLock(env.DB);
           if (!processingLockToken) {
+            await recordIgnoredTelegramUpdate(env.DB, update.update_id);
             return json({ ok: true, ignored: "mib_busy" });
           }
           activeMessage = message;
