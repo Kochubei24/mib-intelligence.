@@ -189,7 +189,17 @@ export async function deferTelegramUpdateTaskDelivery(db, updateId, token, error
   if (id == null || !token) return false;
   const delay = Number(retryAfterSeconds);
   const delaySeconds = Number.isSafeInteger(delay) && delay > 0 ? delay : 0;
-  const message = String(error instanceof Error ? error.message : error || "unknown Telegram delivery error").slice(0, 1000);
+  const rawMessage = String(error instanceof Error ? error.message : error || "unknown Telegram delivery error");
+  const message = error?.name === "TelegramApiError"
+    ? JSON.stringify({
+        type: "telegram_api",
+        message: rawMessage.slice(0, 600),
+        httpStatus: Number.isInteger(error.httpStatus) ? error.httpStatus : null,
+        errorCode: Number.isInteger(error.errorCode) ? error.errorCode : null,
+        retryAfterSeconds: Number.isSafeInteger(error.retryAfterSeconds) ? error.retryAfterSeconds : null,
+        migrateToChatId: Number.isSafeInteger(error.migrateToChatId) ? error.migrateToChatId : null,
+      }).slice(0, 1000)
+    : rawMessage.slice(0, 1000);
   const result = await db.prepare(
     "UPDATE mib_telegram_update_tasks SET lease_until = NOW(), " +
     "next_attempt_at = NOW() + (? * INTERVAL '1 second'), last_error = ?, updated_at = NOW() " +
