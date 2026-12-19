@@ -82,7 +82,7 @@ test("workflow start recovery retries back off without extending the job expiry 
     await db.prepare(
       "UPDATE history_analysis_jobs SET workflow_start_next_attempt_at = NOW() - INTERVAL '1 minute' WHERE id = ?"
     ).bind(jobId).run();
-    const second = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId);
+    const second = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId, "workflow-retry-owner", 1);
     assert.equal(Number(second.workflow_start_attempts), 2);
     const secondDelay = new Date(second.workflow_start_next_attempt_at).getTime() - Date.now();
     assert.ok(secondDelay >= 29 * 60_000 && secondDelay <= 31 * 60_000);
@@ -1003,7 +1003,7 @@ test("a delayed history report retry extends only its active PostgreSQL processi
     ).bind(token, now + 30 * 60 * 1000).run();
 
     assert.equal(await extendHistoryJobProcessingLockForRetry(
-      db, jobId, 60 * 60 * 1000, now,
+      db, jobId, token, 1, 60 * 60 * 1000, now,
     ), token);
     const extended = await db.prepare(
       "SELECT lease_until FROM mib_processing_lock WHERE id = 1 AND token = ?"
@@ -1017,7 +1017,7 @@ test("a delayed history report retry extends only its active PostgreSQL processi
       "SELECT lease_until FROM mib_processing_lock WHERE id = 1 AND token = ?"
     ).bind(token).first();
     await assert.rejects(
-      extendHistoryJobProcessingLockForRetry(db, jobId, 60_000, Date.now()),
+      extendHistoryJobProcessingLockForRetry(db, jobId, token, 1, 60_000, Date.now()),
       /no longer owns the global MIB processing lock/,
     );
     const unchanged = await db.prepare(
