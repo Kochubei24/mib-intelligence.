@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { createHistoryAnalysisJob, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs } from "../src/history-analysis-jobs.js";
+import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -407,6 +408,146 @@ test("scheduled cleanup prunes expired history artifacts without a new chat requ
     assert.equal(Number(artifacts.sources), 0);
     assert.equal(Number(artifacts.deliveries), 0);
   } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+test("failed history jobs keep a durable notification until Telegram accepts it", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000462;
+  const userId = 9000000000462;
+  let jobId;
+  const originalFetch = globalThis.fetch;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'private', 'Failure notification test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_failure_notice', 'Notice')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 701, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 702, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 702, requesterUserId: userId, question: "Analyze history",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "question = '', updated_at = NOW() WHERE id = ?"
+    ).bind(jobId).run();
+
+    const queued = await db.prepare(
+      "SELECT status, attempts FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(queued.status, "pending");
+    assert.equal(Number(queued.attempts), 0);
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        result: {
+          message_id: 9701,
+          date: Math.floor(Date.now() / 1000),
+          text: "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤",
+          chat: { id: chatId, type: "private" },
+        },
+      }),
+    });
+
+    const outcome = await processPendingHistoryJobFailureNotifications(
+      db,
+      { TELEGRAM_BOT_TOKEN: "test-token" },
+      { jobId, limit: 1 },
+    );
+    assert.deepEqual(outcome, { claimed: 1, sent: 1, failed: 0 });
+
+    const delivered = await db.prepare(
+      "SELECT status, attempts, sent_at FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(delivered.status, "sent");
+    assert.equal(Number(delivered.attempts), 1);
+    assert.ok(delivered.sent_at);
+
+    const job = await db.prepare(
+      "SELECT error_code FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(job.error_code, "workflow_failed_notified");
+
+    const sourceCount = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(Number(sourceCount.count), 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+test("failed Telegram notices remain queued with backoff for the next maintenance run", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000463;
+  const userId = 9000000000463;
+  let jobId;
+  const originalFetch = globalThis.fetch;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'private', 'Failure retry test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_failure_retry', 'Retry')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 801, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 802, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 802, requesterUserId: userId, question: "Analyze history",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "question = '', updated_at = NOW() WHERE id = ?"
+    ).bind(jobId).run();
+
+    globalThis.fetch = async () => { throw new Error("Telegram temporarily unavailable"); };
+    const outcome = await processPendingHistoryJobFailureNotifications(
+      db,
+      { TELEGRAM_BOT_TOKEN: "test-token" },
+      { jobId, limit: 1 },
+    );
+    assert.deepEqual(outcome, { claimed: 1, sent: 0, failed: 1 });
+
+    const queued = await db.prepare(
+      "SELECT status, attempts, next_attempt_at, last_error FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(queued.status, "pending");
+    assert.equal(Number(queued.attempts), 1);
+    assert.ok(new Date(queued.next_attempt_at).getTime() > Date.now());
+    assert.match(queued.last_error, /temporarily unavailable/);
+  } finally {
+    globalThis.fetch = originalFetch;
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.close();
