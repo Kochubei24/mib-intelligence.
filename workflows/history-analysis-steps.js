@@ -13,6 +13,7 @@ import {
 } from "../src/history-analysis.js";
 import { sendTelegramMessage, sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
 import { enforceMessageRetention } from "../src/message-memory.js";
+import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"]/g, char => ({
@@ -454,26 +455,8 @@ export async function markHistoryJobFailedStep(jobId) {
 export async function notifyHistoryJobFailureStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
-  const job = await db.prepare(
-    "SELECT chat_id, request_message_id, error_code FROM history_analysis_jobs " +
-    "WHERE id = ? AND status = 'failed' AND (error_code IS NULL OR error_code NOT LIKE '%_notified')"
-  ).bind(jobId).first();
-  if (!job) return;
-
-  const message = job.error_code === "source_history_changed"
-    ? "За время анализа часть исходных сообщений исчезла из сохранённой истории. Запусти анализ ещё раз — я возьму актуальную версию. 🖤"
-    : "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤";
-  await sendTelegramMessage({ ...process.env, DB: db }, job.chat_id, message, job.request_message_id);
-  await db.prepare(
-    "UPDATE history_analysis_jobs SET error_code = COALESCE(error_code, 'workflow_failed') || '_notified', " +
-    "updated_at = NOW() WHERE id = ? AND status = 'failed'"
-  ).bind(jobId).run();
-  await db.transaction(async tx => {
-    await tx.prepare(
-      "SELECT set_config('mib.skip_history_job_invalidation', 'on', true)"
-    ).run();
-    await tx.prepare(
-      "DELETE FROM history_analysis_job_messages WHERE job_id = ?"
-    ).bind(jobId).run();
+  return processPendingHistoryJobFailureNotifications(db, process.env, {
+    jobId,
+    limit: 1,
   });
 }
