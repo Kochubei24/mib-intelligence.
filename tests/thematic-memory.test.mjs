@@ -50,6 +50,18 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
 
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, 'active-request', ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(Date.now() + 60_000).run();
+    const skippedWhileBusy = await processChatMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(skippedWhileBusy.skipped, "busy");
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'active-request'").run();
+
     for (let id = 1; id <= 20; id++) {
       await storeIncomingMessage(db, {
         chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
