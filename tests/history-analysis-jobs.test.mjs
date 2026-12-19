@@ -318,7 +318,9 @@ test("source expiry invalidates a completed report before it can be delivered", 
     await db.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = 201").bind(chatId).run();
 
     const result = await db.prepare(
-      "SELECT status, error_code, question, result_text FROM history_analysis_jobs WHERE id = ?"
+      "SELECT status, error_code, question, result_text, requester_user_id, workflow_run_id, " +
+      "is_creator, message_count, chunk_count, reduction_levels, delivery_part_count " +
+      "FROM history_analysis_jobs WHERE id = ?"
     ).bind(jobId).first();
     assert.equal(result.status, "failed");
     assert.equal(result.error_code, "source_history_changed");
@@ -363,6 +365,7 @@ test("new history jobs expire abandoned jobs and remove their temporary artifact
       requestMessageId: 302,
       requesterUserId: userId,
       question: "Старый анализ",
+      isCreator: true,
     });
     staleJobId = stale.id;
     await db.prepare(
@@ -374,7 +377,9 @@ test("new history jobs expire abandoned jobs and remove their temporary artifact
       "INSERT INTO history_analysis_job_deliveries (job_id, part_index, part_count, telegram_message_id) VALUES (?, 0, 1, 987654)"
     ).bind(staleJobId).run();
     await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'running', updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
+      "UPDATE history_analysis_jobs SET status = 'running', workflow_run_id = 'stale-run-id', " +
+      "chunk_count = 4, reduction_levels = 2, delivery_part_count = 3, " +
+      "updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
     ).bind(staleJobId).run();
 
     const fresh = await createHistoryAnalysisJob(db, {
