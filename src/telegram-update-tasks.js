@@ -55,18 +55,29 @@ export async function claimTelegramUpdateTask(db, {
         "UPDATE mib_telegram_update_tasks SET status = 'failed', processing_lock_token = NULL, " +
         "response_parts = NULL, next_attempt_at = NULL, lease_token = NULL, lease_until = NULL, " +
         "last_error = 'History analysis Workflow owns this request', updated_at = NOW() " +
-        "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() " +
-      "AND processing_deadline_at + INTERVAL '30 seconds' > NOW() RETURNING *"
+        "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() RETURNING *"
       ).bind(id, id).first();
       if (terminalHistoryTask) return { claimed: false, terminal: true, failed: true, task: terminalHistoryTask };
+    }
+    if (new Date(existing.processing_deadline_at).getTime() + TELEGRAM_UPDATE_DELIVERY_DEADLINE_MS <= Date.now()) {
+      const terminal = await db.prepare(
+        "WITH released AS (DELETE FROM mib_processing_lock WHERE id = 1 AND token = " +
+        "(SELECT processing_lock_token FROM mib_telegram_update_tasks WHERE update_id = ?) RETURNING token) " +
+        "UPDATE mib_telegram_update_tasks SET status = 'failed', processing_lock_token = NULL, response_parts = NULL, " +
+        "next_attempt_at = NULL, lease_token = NULL, lease_until = NULL, " +
+        "last_error = 'Absolute request deadline expired', updated_at = NOW() " +
+        "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() RETURNING *"
+      ).bind(id, id).first();
+      if (terminal) return { claimed: false, terminal: true, failed: true, task: terminal };
     }
     const preparedFailure = await db.prepare(
       "UPDATE mib_telegram_update_tasks SET status = 'delivering', response_parts = jsonb_build_array(?::text), " +
       "next_part_index = 0, next_attempt_at = NULL, delivery_deadline_at = processing_deadline_at + INTERVAL '30 seconds', " +
       "lease_token = ?, lease_until = NOW() + (? * INTERVAL '1 millisecond'), processing_lock_token = ?, attempt_count = attempt_count + 1, " +
       "last_error = 'Processing deadline expired', updated_at = NOW() " +
-      "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() RETURNING *"
-    ).bind(TELEGRAM_PROCESSING_DEADLINE_RESPONSE, TELEGRAM_UPDATE_DELIVERY_DEADLINE_MS,
+      "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() " +
+      "AND processing_deadline_at + INTERVAL '30 seconds' > NOW() RETURNING *"
+    ).bind(TELEGRAM_PROCESSING_DEADLINE_RESPONSE,
       token, TELEGRAM_UPDATE_TASK_LEASE_MS, processingLockToken, id).first();
     if (preparedFailure) return { claimed: true, resumeDelivery: true, token, task: preparedFailure };
   } else if (expiredDeadline) {
