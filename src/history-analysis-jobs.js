@@ -133,7 +133,7 @@ export async function createHistoryAnalysisJob(db, {
     await tx.prepare(
       "INSERT INTO history_analysis_job_messages (job_id, ordinal, chat_id, message_id) " +
       "SELECT ?, ROW_NUMBER() OVER (ORDER BY message_date ASC, message_id ASC)::integer, chat_id, message_id " +
-      "FROM messages WHERE chat_id = ? AND message_id <> ? " +
+      "FROM messages WHERE chat_id = ? AND message_id < ? " +
       "ORDER BY message_date ASC, message_id ASC"
     ).bind(id, chatId, requestMessageId).run();
 
