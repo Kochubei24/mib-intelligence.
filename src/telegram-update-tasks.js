@@ -1,0 +1,233 @@
+export const TELEGRAM_UPDATE_TASK_LEASE_MS = 6 * 60 * 1000;
+
+function validUpdateId(value) {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id >= 0 ? id : null;
+}
+
+function normalizeParts(parts) {
+  if (!Array.isArray(parts) || parts.length === 0 ||
+      parts.some(part => typeof part !== "string" || !part.trim())) {
+    throw new TypeError("Telegram response parts must be a non-empty array of non-empty strings");
+  }
+  return parts;
+}
+
+// The durable task stores command metadata, never raw command arguments or message text.
+export async function claimTelegramUpdateTask(db, {
+  updateId, chatId, replyToMessageId = null, commandName = null,
+  persistHistory = false, token = crypto.randomUUID(),
+} = {}) {
+  const id = validUpdateId(updateId);
+  if (id == null || chatId == null) throw new TypeError("A valid update ID and chat ID are required");
+
+  const inserted = await db.prepare(
+    "INSERT INTO mib_telegram_update_tasks " +
+    "(update_id, chat_id, reply_to_message_id, command_name, persist_history, status, lease_token, lease_until) " +
+    "VALUES (?, ?, ?, ?, ?, 'processing', ?, NOW() + (? * INTERVAL '1 millisecond')) " +
+    "ON CONFLICT(update_id) DO NOTHING RETURNING *"
+  ).bind(id, chatId, replyToMessageId, commandName, Boolean(persistHistory), token, TELEGRAM_UPDATE_TASK_LEASE_MS).first();
+  if (inserted) return { claimed: true, token, task: inserted };
+
+  const existing = await getTelegramUpdateTask(db, id);
+  if (!existing) return { claimed: false, missing: true };
+  if (["completed", "ignored", "failed"].includes(existing.status)) {
+    return { claimed: false, terminal: true, failed: existing.status === "failed", task: existing };
+  }
+
+  if (["prepared", "delivering"].includes(existing.status)) {
+    const resumed = await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET status = 'delivering', lease_token = ?, next_attempt_at = NULL, " +
+      "lease_until = NOW() + (? * INTERVAL '1 millisecond'), attempt_count = attempt_count + 1, updated_at = NOW() " +
+      "WHERE update_id = ? AND status IN ('prepared', 'delivering') AND lease_until <= NOW() AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) RETURNING *"
+    ).bind(token, TELEGRAM_UPDATE_TASK_LEASE_MS, id).first();
+    return resumed
+      ? { claimed: true, resumeDelivery: true, token, task: resumed }
+      : { claimed: false, inProgress: true, task: existing };
+  }
+
+  if (existing.status === "processing" && new Date(existing.lease_until).getTime() > Date.now()) {
+    return { claimed: false, inProgress: true, task: existing };
+  }
+
+  // A crash during command execution leaves side effects uncertain. Never rerun
+  // the command automatically: only prepared/delivering responses are replay-safe.
+  const abandoned = await db.prepare(
+    "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, " +
+    "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), updated_at = NOW() " +
+    "WHERE update_id = ? AND status = 'processing' AND lease_until <= NOW() RETURNING *"
+  ).bind(id).first();
+  return abandoned
+    ? { claimed: false, terminal: true, failed: true, task: abandoned }
+    : { claimed: false, inProgress: true, task: existing };
+}
+
+export async function getTelegramUpdateTask(db, updateId) {
+  const id = validUpdateId(updateId);
+  if (id == null) return null;
+  return db.prepare("SELECT * FROM mib_telegram_update_tasks WHERE update_id = ?").bind(id).first();
+}
+
+// A task token is checked immediately before every external Telegram send.
+// Database checkpoints already fence stale owners; this preflight also prevents
+// a suspended executor from starting another fragment after recovery rotated its token.
+export async function hasActiveTelegramUpdateTaskLease(db, updateId, token) {
+  const id = validUpdateId(updateId);
+  if (id == null || !token) return false;
+  const active = await db.prepare(
+    "SELECT update_id FROM mib_telegram_update_tasks " +
+    "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW()"
+  ).bind(id, token).first();
+  return Boolean(active?.update_id);
+}
+
+export async function prepareTelegramUpdateResponse(db, updateId, token, parts) {
+  const id = validUpdateId(updateId);
+  const responseParts = normalizeParts(parts);
+  if (id == null || !token) return false;
+  const result = await db.prepare(
+    "UPDATE mib_telegram_update_tasks SET status = 'prepared', response_parts = ?::jsonb, " +
+    "next_part_index = 0, next_attempt_at = NULL, lease_until = NOW() + (? * INTERVAL '1 millisecond'), " +
+    "updated_at = NOW() WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
+  ).bind(JSON.stringify(responseParts), TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
+  return Boolean(result?.update_id);
+}
+
+export async function claimTelegramUpdateTaskDelivery(db, updateId, token) {
+  const id = validUpdateId(updateId);
+  if (id == null || !token) return null;
+  return db.prepare(
+    "UPDATE mib_telegram_update_tasks SET status = 'delivering', " +
+    "lease_until = NOW() + (? * INTERVAL '1 millisecond'), updated_at = NOW() " +
+    "WHERE update_id = ? AND status = 'prepared' AND lease_token = ? AND lease_until > NOW() RETURNING *"
+  ).bind(TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
+}
+
+export async function advanceTelegramUpdateDelivery(db, updateId, token, expectedPartIndex, telegramMessageId) {
+  const id = validUpdateId(updateId);
+  const messageId = Number(telegramMessageId);
+  if (id == null || !token || !Number.isSafeInteger(expectedPartIndex) || expectedPartIndex < 0 ||
+      !Number.isSafeInteger(messageId) || messageId <= 0) return false;
+  const result = await db.prepare(
+    "UPDATE mib_telegram_update_tasks SET next_part_index = next_part_index + 1, " +
+    "telegram_message_ids = telegram_message_ids || jsonb_build_array(?::bigint), " +
+    "next_attempt_at = NULL, last_error = NULL, lease_until = NOW() + (? * INTERVAL '1 millisecond'), updated_at = NOW() " +
+    "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() AND next_part_index = ? " +
+    "RETURNING next_part_index"
+  ).bind(messageId, TELEGRAM_UPDATE_TASK_LEASE_MS, id, token, expectedPartIndex).first();
+  return Number(result?.next_part_index) === expectedPartIndex + 1;
+}
+
+export async function completeTelegramUpdateTask(db, updateId, token) {
+  const id = validUpdateId(updateId);
+  if (id == null || !token) return false;
+  const result = await db.prepare(
+    "UPDATE mib_telegram_update_tasks SET status = 'completed', response_parts = NULL, next_attempt_at = NULL, " +
+    "lease_token = NULL, lease_until = NULL, completed_at = NOW(), updated_at = NOW() " +
+    "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() " +
+    "AND next_part_index = jsonb_array_length(response_parts) RETURNING update_id"
+  ).bind(id, token).first();
+  return Boolean(result?.update_id);
+}
+
+export async function completeTelegramUpdateTaskWithoutResponse(db, updateId, token) {
+  const id = validUpdateId(updateId);
+  if (id == null || !token) return false;
+  const result = await db.prepare(
+    "UPDATE mib_telegram_update_tasks SET status = 'completed', lease_token = NULL, " +
+    "lease_until = NULL, completed_at = NOW(), updated_at = NOW() " +
+    "WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
+  ).bind(id, token).first();
+  return Boolean(result?.update_id);
+}
+
+export async function renewTelegramUpdateTaskLease(db, updateId, token) {
+  const id = validUpdateId(updateId);
+  if (id == null || !token) return false;
+  const result = await db.prepare(
+    "UPDATE mib_telegram_update_tasks SET lease_until = NOW() + (? * INTERVAL '1 millisecond'), updated_at = NOW() " +
+    "WHERE update_id = ? AND status IN ('processing', 'prepared', 'delivering') " +
+    "AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
+  ).bind(TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
+  return Boolean(result?.update_id);
+}
+
+export async function listRecoverableTelegramUpdateTasks(db, limit = 20) {
+  const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 20));
+  const result = await db.prepare(
+    "SELECT task.update_id FROM mib_telegram_update_tasks AS task " +
+    "WHERE task.status IN ('prepared', 'delivering') AND task.lease_until <= NOW() " +
+    "AND (task.next_attempt_at IS NULL OR task.next_attempt_at <= NOW()) " +
+    "AND NOT EXISTS (" +
+      "SELECT 1 FROM mib_telegram_update_tasks AS earlier " +
+      "WHERE (earlier.created_at, earlier.update_id) < (task.created_at, task.update_id) " +
+      "AND (earlier.status IN ('prepared', 'delivering') " +
+      "OR (earlier.status = 'processing' AND earlier.lease_until > NOW()))" +
+    ") " +
+    "ORDER BY task.created_at ASC, task.update_id ASC LIMIT ?"
+  ).bind(safeLimit).all();
+  return (result.results || []).map(row => Number(row.update_id));
+}
+
+export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
+  const safeLimit = Math.max(1, Math.min(5000, Math.trunc(limit) || 500));
+  const result = await db.prepare(
+    "WITH expired AS MATERIALIZED (" +
+    "SELECT update_id FROM mib_telegram_update_tasks " +
+    "WHERE status = 'processing' AND lease_until <= NOW() " +
+    "ORDER BY lease_until ASC, update_id ASC LIMIT ?) " +
+    "UPDATE mib_telegram_update_tasks AS task SET status = 'failed', " +
+    "lease_token = NULL, lease_until = NULL, " +
+    "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), " +
+    "updated_at = NOW() FROM expired " +
+    "WHERE task.update_id = expired.update_id AND task.status = 'processing' " +
+    "AND task.lease_until <= NOW() RETURNING task.update_id"
+  ).bind(safeLimit).all();
+  return result.results?.length || 0;
+}
+
+export async function markTelegramUpdateTaskFailed(db, updateId, token, error) {
+  const id = validUpdateId(updateId);
+  if (id == null || !token) return false;
+  const result = await db.prepare(
+    "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
+    "lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = NOW() " +
+    "WHERE update_id = ? AND status IN ('processing', 'prepared', 'delivering') AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
+  ).bind(String(error || "unknown").slice(0, 1000), id, token).first();
+  return Boolean(result?.update_id);
+}
+
+export async function deferTelegramUpdateTaskDelivery(db, updateId, token, error, retryAfterSeconds = null) {
+  const id = validUpdateId(updateId);
+  if (id == null || !token) return false;
+  const delay = Number(retryAfterSeconds);
+  const delaySeconds = Number.isSafeInteger(delay) && delay > 0 ? delay : 0;
+  const rawMessage = String(error instanceof Error ? error.message : error || "unknown Telegram delivery error");
+  const message = error?.name === "TelegramApiError"
+    ? JSON.stringify({
+        type: "telegram_api",
+        message: rawMessage.slice(0, 600),
+        httpStatus: Number.isInteger(error.httpStatus) ? error.httpStatus : null,
+        errorCode: Number.isInteger(error.errorCode) ? error.errorCode : null,
+        retryAfterSeconds: Number.isSafeInteger(error.retryAfterSeconds) ? error.retryAfterSeconds : null,
+        migrateToChatId: Number.isSafeInteger(error.migrateToChatId) ? error.migrateToChatId : null,
+      }).slice(0, 1000)
+    : rawMessage.slice(0, 1000);
+  const result = await db.prepare(
+    "UPDATE mib_telegram_update_tasks SET lease_until = NOW(), " +
+    "next_attempt_at = NOW() + (? * INTERVAL '1 second'), last_error = ?, updated_at = NOW() " +
+    "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
+  ).bind(delaySeconds, message, id, token).first();
+  return Boolean(result?.update_id);
+}
+
+export async function pruneTelegramUpdateTasks(db, { limit = 5000 } = {}) {
+  const safeLimit = Math.max(1, Math.min(20000, Math.trunc(limit) || 5000));
+  const result = await db.prepare(
+    "WITH expired AS MATERIALIZED (" +
+    "SELECT update_id FROM mib_telegram_update_tasks WHERE status IN ('completed', 'failed', 'ignored') AND updated_at < NOW() - INTERVAL '7 days' " +
+    "ORDER BY updated_at ASC LIMIT ?) " +
+    "DELETE FROM mib_telegram_update_tasks AS task USING expired WHERE task.update_id = expired.update_id"
+  ).bind(safeLimit).run();
+  return Number(result.meta?.changes || 0);
+}

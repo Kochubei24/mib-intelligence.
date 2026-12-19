@@ -1,0 +1,318 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
+import { claimTelegramUpdate, pruneIgnoredTelegramUpdates } from "../src/telegram-update-receipts.js";
+import {
+  claimTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
+  advanceTelegramUpdateDelivery, completeTelegramUpdateTask, getTelegramUpdateTask,
+  listRecoverableTelegramUpdateTasks, pruneTelegramUpdateTasks,
+  completeTelegramUpdateTaskWithoutResponse, markTelegramUpdateTaskFailed,
+  failExpiredTelegramUpdateTasks, deferTelegramUpdateTaskDelivery,
+  hasActiveTelegramUpdateTaskLease,
+} from "../src/telegram-update-tasks.js";
+
+test("webhook renews active Telegram execution leases until its invocation finishes", async () => {
+  const [webhook, taskSource] = await Promise.all([
+    readFile(new URL("../src/index.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/telegram-update-tasks.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(webhook, /renewTelegramUpdateTaskLease/);
+  assert.match(webhook, /const startTelegramTaskHeartbeat = \(\) =>/);
+  assert.match(webhook, /startTelegramTaskHeartbeat\(\);/);
+  assert.match(webhook, /clearInterval\(telegramTaskHeartbeat\)/);
+  assert.ok(taskSource.includes("AND lease_token = ? AND lease_until > NOW() RETURNING update_id"));
+});
+
+test("Telegram update task resumes prepared response at the first uncheckpointed fragment", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000014;
+  const pendingUpdateId = updateId + 2;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+
+    const first = await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, replyToMessageId: 987, commandName: "ask",
+      persistHistory: false, token: "execution-owner",
+    });
+    assert.equal(first.claimed, true);
+    assert.equal(first.task.command_name, "ask");
+    assert.equal(first.task.persist_history, false);
+
+    const duplicate = await claimTelegramUpdateTask(db, { updateId, chatId: 12345, token: "duplicate-owner" });
+    assert.equal(duplicate.inProgress, true);
+
+    assert.equal(await prepareTelegramUpdateResponse(db, updateId, "execution-owner", ["<b>Part one</b>", "Part two"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, updateId, "execution-owner"));
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "execution-owner"), true);
+    assert.equal(await advanceTelegramUpdateDelivery(db, updateId, "execution-owner", 0, 456), true);
+    await db.prepare("UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?").bind(updateId).run();
+
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "execution-owner"), false);
+    const resumed = await claimTelegramUpdateTask(db, { updateId, chatId: 12345, token: "recovery-owner" });
+    assert.equal(resumed.claimed, true);
+    assert.equal(resumed.resumeDelivery, true);
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "execution-owner"), false);
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "recovery-owner"), true);
+    assert.equal(resumed.task.next_part_index, 1);
+    assert.deepEqual(resumed.task.telegram_message_ids, [456]);
+
+    assert.equal(await advanceTelegramUpdateDelivery(db, updateId, "recovery-owner", 1, 457), true);
+    assert.equal(await completeTelegramUpdateTask(db, updateId, "recovery-owner"), true);
+    const completed = await getTelegramUpdateTask(db, updateId);
+    assert.equal(completed.status, "completed");
+    assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "recovery-owner"), false);
+    assert.equal(completed.response_parts, null);
+    assert.deepEqual(completed.telegram_message_ids, [456, 457]);
+    const duplicateCompleted = await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, token: "must-not-reexecute-completed",
+    });
+    assert.equal(duplicateCompleted.claimed, false);
+    assert.equal(duplicateCompleted.terminal, true);
+    assert.equal(duplicateCompleted.failed, false);
+    assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), []);
+
+    // If execution crashes before a response is prepared, side effects are
+    // unknowable. The stale task must become terminal rather than rerunning /ask or /search.
+    const uncertainUpdateId = updateId + 1;
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(uncertainUpdateId).run();
+    assert.equal((await claimTelegramUpdate(db, uncertainUpdateId)).claimed, true);
+    const executing = await claimTelegramUpdateTask(db, {
+      updateId: uncertainUpdateId, chatId: 12345, commandName: "search",
+      persistHistory: true, token: "uncertain-execution",
+    });
+    assert.equal(executing.claimed, true);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(uncertainUpdateId).run();
+
+    const abandoned = await claimTelegramUpdateTask(db, {
+      updateId: uncertainUpdateId, chatId: 12345, token: "must-not-reexecute",
+    });
+    assert.equal(abandoned.claimed, false);
+    assert.equal(abandoned.terminal, true);
+    assert.equal(abandoned.failed, true);
+    assert.equal(abandoned.task.status, "failed");
+    assert.equal(abandoned.task.lease_token, null);
+
+    const duplicateAbandoned = await claimTelegramUpdateTask(db, {
+      updateId: uncertainUpdateId, chatId: 12345, token: "third-owner",
+    });
+    assert.equal(duplicateAbandoned.terminal, true);
+    assert.equal(duplicateAbandoned.failed, true);
+    assert.equal(duplicateAbandoned.claimed, false);
+
+    assert.equal((await claimTelegramUpdate(db, pendingUpdateId)).claimed, true);
+    const pending = await claimTelegramUpdateTask(db, {
+      updateId: pendingUpdateId, chatId: 12345, commandName: "summary",
+      persistHistory: false, token: "pending-delivery",
+    });
+    assert.equal(pending.claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(db, pendingUpdateId, "pending-delivery", ["Still pending"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, pendingUpdateId, "pending-delivery"));
+
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET updated_at = NOW() - INTERVAL '8 days' WHERE update_id IN (?, ?, ?)"
+    ).bind(updateId, uncertainUpdateId, pendingUpdateId).run();
+    await db.prepare(
+      "UPDATE mib_telegram_update_receipts SET updated_at = NOW() - INTERVAL '8 days' WHERE update_id IN (?, ?, ?)"
+    ).bind(updateId, uncertainUpdateId, pendingUpdateId).run();
+
+    assert.equal(await pruneTelegramUpdateTasks(db, { limit: 10 }), 2);
+    assert.equal(await getTelegramUpdateTask(db, updateId), null);
+    assert.equal(await getTelegramUpdateTask(db, uncertainUpdateId), null);
+    assert.equal((await getTelegramUpdateTask(db, pendingUpdateId)).status, "delivering");
+    assert.equal(await pruneIgnoredTelegramUpdates(db, { limit: 10 }), 2);
+    assert.ok(await db.prepare(
+      "SELECT update_id FROM mib_telegram_update_receipts WHERE update_id = ?"
+    ).bind(pendingUpdateId).first());
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?, ?)").bind(updateId, updateId + 1, pendingUpdateId).run();
+    await db.close();
+  }
+});
+
+
+
+test("scheduled recovery terminalizes expired execution-only tasks without replaying them", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000180;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    const execution = await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, commandName: "ask", persistHistory: false,
+      token: "orphaned-execution",
+    });
+    assert.equal(execution.claimed, true);
+
+    assert.equal(await failExpiredTelegramUpdateTasks(db), 0);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(updateId).run();
+
+    assert.equal(await failExpiredTelegramUpdateTasks(db), 1);
+    const failed = await getTelegramUpdateTask(db, updateId);
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.lease_token, null);
+    assert.equal(failed.lease_until, null);
+    assert.match(failed.last_error, /Execution lease expired/);
+    assert.equal(await failExpiredTelegramUpdateTasks(db), 0);
+
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET updated_at = NOW() - INTERVAL '8 days' WHERE update_id = ?"
+    ).bind(updateId).run();
+    assert.equal(await pruneTelegramUpdateTasks(db), 1);
+    assert.equal(await getTelegramUpdateTask(db, updateId), null);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
+
+test("expired Telegram task owners cannot prepare, advance, fail, or complete work", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const baseId = 900000000000100;
+  const updateIds = [baseId, baseId + 1, baseId + 2];
+  try {
+    await initializePostgresDatabase(db);
+    for (const updateId of updateIds) {
+      await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+      assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    }
+
+    const [execution, prepared, delivering] = updateIds;
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId: execution, chatId: 12345, token: "expired-execution-owner",
+    })).claimed, true);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(execution).run();
+
+    assert.equal(await prepareTelegramUpdateResponse(db, execution, "expired-execution-owner", ["late response"]), false);
+    assert.equal(await completeTelegramUpdateTaskWithoutResponse(db, execution, "expired-execution-owner"), false);
+    assert.equal(await markTelegramUpdateTaskFailed(db, execution, "expired-execution-owner", "late failure"), false);
+    const abandoned = await claimTelegramUpdateTask(db, {
+      updateId: execution, chatId: 12345, token: "new-observer",
+    });
+    assert.equal(abandoned.terminal, true);
+    assert.equal(abandoned.failed, true);
+
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId: prepared, chatId: 12345, token: "prepared-owner",
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(db, prepared, "prepared-owner", ["prepared response"]), true);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(prepared).run();
+    assert.equal(await claimTelegramUpdateTaskDelivery(db, prepared, "prepared-owner"), null);
+    const preparedRecovery = await claimTelegramUpdateTask(db, {
+      updateId: prepared, chatId: 12345, token: "prepared-recovery",
+    });
+    assert.equal(preparedRecovery.claimed, true);
+    assert.equal(preparedRecovery.resumeDelivery, true);
+
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId: delivering, chatId: 12345, token: "delivery-owner",
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(db, delivering, "delivery-owner", ["part one"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, delivering, "delivery-owner"));
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(delivering).run();
+
+    assert.equal(await advanceTelegramUpdateDelivery(db, delivering, "delivery-owner", 0, 8801), false);
+    assert.equal(await completeTelegramUpdateTask(db, delivering, "delivery-owner"), false);
+    assert.equal(await markTelegramUpdateTaskFailed(db, delivering, "delivery-owner", "late failure"), false);
+    const deliveryRecovery = await claimTelegramUpdateTask(db, {
+      updateId: delivering, chatId: 12345, token: "delivery-recovery",
+    });
+    assert.equal(deliveryRecovery.claimed, true);
+    assert.equal(deliveryRecovery.resumeDelivery, true);
+    assert.equal(await advanceTelegramUpdateDelivery(db, delivering, "delivery-recovery", 0, 8802), true);
+    assert.equal(await completeTelegramUpdateTask(db, delivering, "delivery-recovery"), true);
+
+    const [executionState, preparedState, deliveryState] = await Promise.all(updateIds.map(
+      updateId => getTelegramUpdateTask(db, updateId),
+    ));
+    assert.equal(executionState.status, "failed");
+    assert.equal(preparedState.status, "delivering");
+    assert.equal(deliveryState.status, "completed");
+    assert.deepEqual(deliveryState.telegram_message_ids, [8802]);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ANY(?::bigint[])").bind(updateIds).run();
+    await db.close();
+  }
+});
+
+
+test("Telegram retry_after is stored separately from the delivery lease and blocks early recovery", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000220;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, commandName: "stats", persistHistory: false,
+      token: "retry-schedule-owner",
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(
+      db, updateId, "retry-schedule-owner", ["Retry this response"],
+    ), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, updateId, "retry-schedule-owner"));
+
+    assert.equal(await deferTelegramUpdateTaskDelivery(
+      db, updateId, "retry-schedule-owner", new Error("Telegram rate limit"), 120,
+    ), true);
+    const deferred = await getTelegramUpdateTask(db, updateId);
+    assert.equal(deferred.status, "delivering");
+    assert.equal(deferred.lease_token, "retry-schedule-owner");
+    assert.match(deferred.last_error, /Telegram rate limit/);
+    assert.ok(await db.prepare(
+      "SELECT update_id FROM mib_telegram_update_tasks WHERE update_id = ? " +
+      "AND lease_until <= NOW() AND next_attempt_at > NOW() + INTERVAL '110 seconds'"
+    ).bind(updateId).first());
+    assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), []);
+
+    const earlyDuplicate = await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, token: "must-wait-for-retry-after",
+    });
+    assert.equal(earlyDuplicate.claimed, false);
+    assert.equal(earlyDuplicate.inProgress, true);
+
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET next_attempt_at = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(updateId).run();
+    assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), [updateId]);
+    const resumed = await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, token: "retry-schedule-recovery",
+    });
+    assert.equal(resumed.claimed, true);
+    assert.equal(resumed.resumeDelivery, true);
+    assert.equal(resumed.task.next_attempt_at, null);
+    assert.equal(await advanceTelegramUpdateDelivery(
+      db, updateId, "retry-schedule-recovery", 0, 8820,
+    ), true);
+    assert.equal(await completeTelegramUpdateTask(db, updateId, "retry-schedule-recovery"), true);
+    const completed = await getTelegramUpdateTask(db, updateId);
+    assert.equal(completed.status, "completed");
+    assert.equal(completed.last_error, null);
+    assert.equal(completed.next_attempt_at, null);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
+

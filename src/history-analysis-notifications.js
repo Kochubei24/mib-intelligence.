@@ -1,0 +1,100 @@
+import { sendTelegramMessage } from "./telegram.js";
+
+function failureMessage(errorCode) {
+  return errorCode === "source_history_changed"
+    ? "За время анализа часть исходных сообщений исчезла из сохранённой истории. Запусти анализ ещё раз — я возьму актуальную версию. 🖤"
+    : "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤";
+}
+
+export async function processPendingHistoryJobFailureNotifications(db, env = process.env, {
+  limit = 20,
+  jobId = null,
+} = {}) {
+  const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 20));
+  const claimed = await db.transaction(async tx => {
+    const filter = jobId ? "AND n.job_id = ?" : "";
+    return tx.prepare(
+      "WITH due AS (" +
+      "SELECT n.job_id FROM history_analysis_job_notifications n " +
+      "JOIN history_analysis_jobs j ON j.id = n.job_id " +
+      "WHERE j.status = 'failed' AND (" +
+      "(n.status = 'pending' AND n.next_attempt_at <= NOW()) OR " +
+      "(n.status = 'sending' AND n.claimed_at < NOW() - INTERVAL '10 minutes')" +
+      ") " + filter +
+      " ORDER BY n.next_attempt_at ASC, n.created_at ASC LIMIT ? " +
+      "FOR UPDATE OF n SKIP LOCKED" +
+      ") " +
+      "UPDATE history_analysis_job_notifications n SET status = 'sending', " +
+      "attempts = n.attempts + 1, claimed_at = date_trunc('milliseconds', NOW()), updated_at = NOW() " +
+      "FROM due, history_analysis_jobs j " +
+      "WHERE n.job_id = due.job_id AND j.id = n.job_id " +
+      "RETURNING n.job_id, n.attempts, n.claimed_at, n.telegram_message_id, j.chat_id, j.request_message_id, j.error_code"
+    ).bind(...(jobId ? [jobId, safeLimit] : [safeLimit])).all();
+  });
+
+  let sent = 0;
+  let failed = 0;
+  for (const notification of claimed.results || []) {
+    try {
+      if (notification.telegram_message_id == null) {
+        const message = failureMessage(notification.error_code);
+        const delivered = await sendTelegramMessage(
+          { ...env, DB: db },
+          notification.chat_id,
+          message,
+          notification.request_message_id,
+          { persistHistory: false },
+        );
+        if (delivered?.message_id == null) {
+          throw new Error("Telegram did not return the delivered notification message ID");
+        }
+        const saved = await db.prepare(
+          "UPDATE history_analysis_job_notifications SET telegram_message_id = ?, updated_at = NOW() " +
+          "WHERE job_id = ? AND status = 'sending' AND claimed_at = ? AND telegram_message_id IS NULL RETURNING job_id"
+        ).bind(delivered.message_id, notification.job_id, notification.claimed_at).first();
+        if (!saved?.job_id) throw new Error("History notification lease was lost after Telegram accepted the message");
+      }
+
+      const completed = await db.transaction(async tx => {
+        const owned = await tx.prepare(
+          "UPDATE history_analysis_job_notifications SET status = 'sent', sent_at = NOW(), " +
+          "claimed_at = NULL, last_error = NULL, updated_at = NOW() " +
+          "WHERE job_id = ? AND status = 'sending' AND claimed_at = ? RETURNING job_id"
+        ).bind(notification.job_id, notification.claimed_at).first();
+        if (!owned?.job_id) return false;
+        await tx.prepare(
+          "UPDATE history_analysis_jobs SET error_code = " +
+          "CASE WHEN RIGHT(error_code, 9) = '_notified' THEN error_code " +
+          "ELSE COALESCE(error_code, 'workflow_failed') || '_notified' END, updated_at = NOW() " +
+          "WHERE id = ? AND status = 'failed'"
+        ).bind(notification.job_id).run();
+        await tx.prepare(
+          "DELETE FROM history_analysis_job_messages WHERE job_id = ?"
+        ).bind(notification.job_id).run();
+        return true;
+      });
+      if (completed) sent++;
+      else failed++;
+    } catch (error) {
+      const delayMinutes = Math.min(360, 15 * (2 ** Math.min(5, Number(notification.attempts || 1) - 1)));
+      const retryAfter = Number(error?.retryAfterSeconds);
+      const retryAfterMs = Number.isSafeInteger(retryAfter) && retryAfter > 0
+        ? (retryAfter + 1) * 1000
+        : 0;
+      const nextAttempt = new Date(Date.now() + Math.max(delayMinutes * 60_000, retryAfterMs)).toISOString();
+      await db.prepare(
+        "UPDATE history_analysis_job_notifications SET status = 'pending', claimed_at = NULL, " +
+        "next_attempt_at = ?, last_error = ?, updated_at = NOW() " +
+        "WHERE job_id = ? AND status = 'sending' AND claimed_at = ?"
+      ).bind(nextAttempt, String(error?.message || error).slice(0, 500), notification.job_id, notification.claimed_at).run();
+      failed++;
+      console.error("[MIB] History failure notification will be retried:", {
+        jobId: notification.job_id,
+        attempt: notification.attempts,
+        nextAttempt,
+      });
+    }
+  }
+
+  return { claimed: claimed.results?.length || 0, sent, failed };
+}

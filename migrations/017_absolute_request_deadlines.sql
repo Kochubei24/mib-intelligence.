@@ -1,6 +1,6 @@
 -- Absolute processing and delivery deadlines are distinct from renewable execution leases.
 -- Legacy active tasks receive deadlines based on their last durable stage transition;
--- all newly created tasks set these values explicitly in application code.
+-- new tasks set these values explicitly in application code.
 ALTER TABLE mib_telegram_update_tasks
   ADD COLUMN processing_deadline_at TIMESTAMPTZ,
   ADD COLUMN delivery_deadline_at TIMESTAMPTZ;
