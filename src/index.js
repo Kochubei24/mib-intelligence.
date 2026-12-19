@@ -18,6 +18,7 @@ import { claimTelegramUpdateTask, completeTelegramUpdateTaskWithoutResponse, def
 async function runTaskBoundChatModel(env, input, updateId, stage = "chat") {
   const task = updateId == null ? null : await getTelegramUpdateTask(env.DB, updateId);
   if (updateId != null && !task) throw new Error("Telegram request task is no longer available");
+  if (task && task.status !== "processing") throw new Error("Telegram request no longer owns the processing stage");
   const remainingMs = task?.processing_deadline_at
     ? new Date(task.processing_deadline_at).getTime() - Date.now()
     : 20_000;
