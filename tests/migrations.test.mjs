@@ -66,7 +66,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
   assert.ok(statements.some(statement => statement.includes("pg_advisory_xact_lock")));
 
   await initializePostgresDatabase(db);
-  assert.equal(migrationScripts.length, 8, "already applied migrations must not execute again");
+  assert.equal(migrationScripts.length, 9, "already applied migrations must not execute again");
   assert.equal(statements.filter(statement => statement === "BEGIN").length, 2);
   assert.equal(statements.filter(statement => statement === "COMMIT").length, 2);
 });
