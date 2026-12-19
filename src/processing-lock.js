@@ -16,6 +16,18 @@ export async function hasActiveHistoryJobProcessingLock(tx, jobId, executionToke
   return Boolean(active?.token);
 }
 
+export async function hasCurrentHistoryJobExecutionIdentity(tx, jobId, executionToken, executionGeneration) {
+  if (!executionToken || !Number.isSafeInteger(Number(executionGeneration))) return false;
+  await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+  const current = await tx.prepare(
+    "SELECT job.id FROM history_analysis_jobs AS job " +
+    "LEFT JOIN mib_processing_lock AS lock ON lock.id = 1 " +
+    "WHERE job.id = ? AND job.processing_lock_token = ? AND job.execution_generation = ? " +
+    "AND (lock.token IS NULL OR lock.token = ?)"
+  ).bind(jobId, executionToken, Number(executionGeneration), executionToken).first();
+  return Boolean(current?.id);
+}
+
 export async function acquireProcessingLock(
   db,
   token = crypto.randomUUID(),

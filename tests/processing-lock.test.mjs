@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   acquireProcessingLock, adoptHistoryJobProcessingLock,
   claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock,
+  hasCurrentHistoryJobExecutionIdentity,
   PROCESSING_LOCK_TTL_MS, releaseProcessingLock,
   renewHistoryJobProcessingLock, renewProcessingLock,
 } from "../src/processing-lock.js";
@@ -58,6 +59,11 @@ function createDb() {
         }
         if (sql.includes("SELECT execution_generation, processing_lock_token FROM history_analysis_jobs")) {
           return { execution_generation: jobGeneration, processing_lock_token: jobToken };
+        }
+        if (sql.includes("SELECT job.id FROM history_analysis_jobs AS job LEFT JOIN mib_processing_lock AS lock")) {
+          const [jobId, token, generation, lockToken] = args;
+          return jobToken === token && jobGeneration === generation &&
+            (!lock || lock.token === lockToken) ? { id: jobId } : null;
         }
         if (sql.includes("SELECT lock.token FROM mib_processing_lock")) {
           const [jobId, token, expectedToken, generation] = args;
@@ -206,6 +212,21 @@ test("a history Workflow renews only with its immutable token and generation", a
     renewHistoryJobProcessingLock(db, "job-1", "workflow-owner", 2, now + 2),
     /no longer owns the global MIB processing lock/,
   );
+});
+
+test("an expired current generation may terminalize, but cannot override a successor", async () => {
+  const db = createDb();
+  const now = Date.now();
+  await acquireProcessingLock(db, "old-owner", now);
+  db.setJobIdentity("old-owner", 4);
+  db.expireLock();
+  assert.equal(await hasCurrentHistoryJobExecutionIdentity(db, "job-1", "old-owner", 4), true);
+
+  await acquireProcessingLock(db, "new-owner", now + PROCESSING_LOCK_TTL_MS + 1);
+  assert.equal(await hasCurrentHistoryJobExecutionIdentity(db, "job-1", "old-owner", 4), false);
+
+  db.setJobIdentity("new-owner", 5);
+  assert.equal(await hasCurrentHistoryJobExecutionIdentity(db, "job-1", "new-owner", 5), true);
 });
 
 test("a history Workflow cannot resurrect an expired lease", async () => {

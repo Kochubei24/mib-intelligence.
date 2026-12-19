@@ -14,7 +14,7 @@ import {
 import { sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
 import { enforceMessageRetention } from "../src/message-memory.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
-import { PROCESSING_LOCK_TTL_MS, extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
+import { PROCESSING_LOCK_TTL_MS, extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock, hasCurrentHistoryJobExecutionIdentity, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
 import { processChatMemory, processPendingChatMemories } from "../src/thematic-memory.js";
 
 function escapeHtml(value) {
@@ -603,8 +603,11 @@ export async function markHistoryJobFailedStep(jobId, executionToken, executionG
   const db = await getDatabase(process.env);
   await db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
-    const active = await hasActiveHistoryJobProcessingLock(tx, jobId, executionToken, executionGeneration);
-    if (!active) return;
+    // The stage lease intentionally expires at the absolute deadline.
+    // Still allow its current generation to terminalize after expiry, provided
+    // no successor has already claimed the global lock and changed ownership.
+    const current = await hasCurrentHistoryJobExecutionIdentity(tx, jobId, executionToken, executionGeneration);
+    if (!current) return;
     const failed = await tx.prepare(
       "UPDATE history_analysis_jobs SET status = 'failed', " +
       "error_code = CASE WHEN error_code IS NULL OR error_code = '' THEN 'workflow_failed' ELSE error_code END, " +
