@@ -116,7 +116,7 @@ test("unified memory stores only conversational text and captions, with idempote
     assert.equal(await hasStoredBotReply(db, chatId, 107), true);
     const deliveryJob = await createHistoryAnalysisJob(db, {
       chatId,
-      requestMessageId: 101,
+      requestMessageId: 107,
       requesterUserId: userId,
       question: "Test asynchronous delivery checkpoint",
     });
