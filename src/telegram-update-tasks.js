@@ -142,9 +142,15 @@ export async function renewTelegramUpdateTaskLease(db, updateId, token) {
 export async function listRecoverableTelegramUpdateTasks(db, limit = 20) {
   const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 20));
   const result = await db.prepare(
-    "SELECT update_id FROM mib_telegram_update_tasks " +
-    "WHERE status IN ('prepared', 'delivering') AND lease_until <= NOW() " +
-    "ORDER BY created_at ASC, update_id ASC LIMIT ?"
+    "SELECT task.update_id FROM mib_telegram_update_tasks AS task " +
+    "WHERE task.status IN ('prepared', 'delivering') AND task.lease_until <= NOW() " +
+    "AND NOT EXISTS (" +
+      "SELECT 1 FROM mib_telegram_update_tasks AS earlier " +
+      "WHERE (earlier.created_at, earlier.update_id) < (task.created_at, task.update_id) " +
+      "AND (earlier.status IN ('prepared', 'delivering') " +
+      "OR (earlier.status = 'processing' AND earlier.lease_until > NOW()))" +
+    ") " +
+    "ORDER BY task.created_at ASC, task.update_id ASC LIMIT ?"
   ).bind(safeLimit).all();
   return (result.results || []).map(row => Number(row.update_id));
 }
