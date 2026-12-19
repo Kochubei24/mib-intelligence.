@@ -52,8 +52,8 @@ export async function runHistoryAnalysisWorkflow(jobId, executionToken, executio
     return { status: "completed" };
   } catch {
     await markHistoryJobFailedStep(jobId, executionToken, executionGeneration).catch(() => {});
-    await notifyHistoryJobFailureStep(jobId).catch(() => {});
-    await releaseHistoryJobProcessingLockStep(jobId).catch(() => {});
+    await notifyHistoryJobFailureStep(jobId, executionToken, executionGeneration).catch(() => {});
+    await releaseHistoryJobProcessingLockStep(jobId, executionToken, executionGeneration).catch(() => {});
     await processHistoryJobMemoryAfterReleaseStep(jobId).catch(() => {});
     return { status: "failed" };
   }
