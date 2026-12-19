@@ -17,7 +17,7 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
     "AND job.updated_at < NOW() - INTERVAL '1 day' " +
     "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
     "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
-    "AND active_lock.lease_until > NOW()) " +
+    "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
     "ORDER BY job.updated_at ASC, job.id ASC" + limitSql + " FOR UPDATE"
   ).bind(...(limitSql ? [chatId, limit] : [chatId])).all();
   const staleIds = (staleJobs.results || []).map(row => row.id);
@@ -67,7 +67,7 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
       "AND job.updated_at < NOW() - INTERVAL '1 day' " +
       "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
       "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
-      "AND active_lock.lease_until > NOW()) " +
+      "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
       "ORDER BY job.chat_id ASC LIMIT ?"
     ).bind(safeChatLimit).all();
 
@@ -92,7 +92,7 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
       "AND job.updated_at < NOW() - INTERVAL '1 day' " +
       "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
       "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
-      "AND active_lock.lease_until > NOW()) " +
+      "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
       ") AS pending"
     ).first();
 
