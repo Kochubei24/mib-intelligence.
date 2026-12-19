@@ -87,8 +87,7 @@ test("unified memory stores only conversational text and captions, with idempote
       message_id: 118,
       text: "/search this request arrived while MIB was busy",
     }, false, { ignoreSlashCommand: true });
-    assert.equal(ignoredSearchCommand.stored, false);
-    assert.equal(ignoredSearchCommand.reason, "command_ignored_while_busy");
+    assert.equal(ignoredSearchCommand.stored, true);
 
     const ordinaryWhileBusy = await storeIncomingMessage(db, {
       ...incoming,
@@ -167,27 +166,29 @@ test("unified memory stores only conversational text and captions, with idempote
       [107, "user", "/search latest Archero 2 update", "text"],
       [109, "bot", "MIB reply", "text"],
       [111, "bot", "Search result with sources", "text"],
+      [118, "user", "/search this request arrived while MIB was busy", "text"],
       [119, "user", "Ordinary message while MIB is busy", "text"],
     ]);
 
     const stats = await db.prepare(
       "SELECT total_messages, text_messages, caption_messages, unique_users FROM chat_daily_stats WHERE chat_id = ?"
     ).bind(chatId).first();
-    assert.equal(Number(stats.total_messages), 4);
-    assert.equal(Number(stats.text_messages), 3);
+    assert.equal(Number(stats.total_messages), 5);
+    assert.equal(Number(stats.text_messages), 4);
     assert.equal(Number(stats.caption_messages), 1);
     assert.equal(Number(stats.unique_users), 1);
 
     const userStats = await db.prepare(
       "SELECT total_messages FROM user_daily_stats WHERE chat_id = ? AND user_id = ?"
     ).bind(chatId, userId).first();
-    assert.equal(Number(userStats.total_messages), 4);
+    assert.equal(Number(userStats.total_messages), 5);
 
     const context = await getRecentDialogueContext(db, chatId, 999, 50);
     assert.match(context, /Edited participant message/);
     assert.match(context, /Ordinary message while MIB is busy/);
     assert.match(context, /A caption, without its photo payload/);
     assert.match(context, /\/search latest Archero 2 update/);
+    assert.match(context, /\/search this request arrived while MIB was busy/);
     assert.doesNotMatch(context, /\/ask|\/summary|\/stats/);
     assert.match(context, /Миб; message_id=109/);
     assert.match(context, /Миб; message_id=111/);
