@@ -196,10 +196,12 @@ test("a recovered Workflow lock is capped at its absolute processing deadline", 
 test("a history Workflow renews only with its immutable token and generation", async () => {
   const db = createDb();
   const now = Date.now();
+  const deadline = new Date(now + 60_000).toISOString();
+  db.setJobDeadlines({ status: "queued", processing: deadline });
   await acquireProcessingLock(db, "workflow-owner", now);
   db.setJobIdentity("workflow-owner", 3);
   assert.equal(await renewHistoryJobProcessingLock(db, "job-1", "workflow-owner", 3, now + 1), "workflow-owner");
-  assert.equal(db.getLock().leaseUntil, Date.parse(new Date(Date.now() + 60_000).toISOString()));
+  assert.equal(db.getLock().leaseUntil, Date.parse(deadline));
   await assert.rejects(
     renewHistoryJobProcessingLock(db, "job-1", "workflow-owner", 2, now + 2),
     /no longer owns the global MIB processing lock/,
@@ -226,7 +228,7 @@ test("a history Workflow retry extension is fenced by token and generation", asy
   await acquireProcessingLock(db, "workflow-owner", now);
   db.setJobIdentity("workflow-owner", 4);
   const delay = 60 * 60 * 1000;
-  const deliveryDeadline = new Date(now + 2 * 60 * 60 * 1000).toISOString();
+  const deliveryDeadline = new Date(now + 70 * 60 * 1000).toISOString();
   db.setJobDeadlines({ status: "sending", delivery: deliveryDeadline });
   assert.equal(await extendHistoryJobProcessingLockForRetry(db, "job-1", "workflow-owner", 4, delay, now + 1), "workflow-owner");
   assert.equal(db.getLock().leaseUntil, Math.min(now + 1 + delay + PROCESSING_LOCK_TTL_MS, Date.parse(deliveryDeadline)));
