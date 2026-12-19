@@ -198,7 +198,9 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
     "OR (status IN ('prepared', 'delivering') AND delivery_deadline_at <= NOW()) " +
     "ORDER BY COALESCE(processing_deadline_at, delivery_deadline_at) ASC, update_id ASC LIMIT ?) " +
     "UPDATE mib_telegram_update_tasks AS task SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
-    "lease_token = NULL, lease_until = NULL, last_error = COALESCE(last_error, 'Absolute request deadline expired'), updated_at = NOW() " +
+    "lease_token = NULL, lease_until = NULL, last_error = COALESCE(last_error, " +
+    "CASE WHEN processing_deadline_at <= NOW() OR delivery_deadline_at <= NOW() " +
+    "THEN 'Absolute request deadline expired' ELSE 'Execution lease expired before a response was prepared' END), updated_at = NOW() " +
     "FROM expired WHERE task.update_id = expired.update_id AND task.status IN ('processing', 'prepared', 'delivering') " +
     "AND ((task.status = 'processing' AND (task.lease_until <= NOW() OR task.processing_deadline_at <= NOW())) " +
     "OR (task.status IN ('prepared', 'delivering') AND task.delivery_deadline_at <= NOW())) RETURNING task.update_id"

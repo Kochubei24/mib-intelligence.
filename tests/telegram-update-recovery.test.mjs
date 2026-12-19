@@ -256,7 +256,7 @@ test("Telegram 429 recovery persists retry_after and does not retry before the s
         ok: false,
         error_code: 429,
         description: "Too Many Requests",
-        parameters: { retry_after: 90 },
+        parameters: { retry_after: 5 },
       }),
     });
 
@@ -274,11 +274,11 @@ test("Telegram 429 recovery persists retry_after and does not retry before the s
     assert.equal(diagnostic.message.includes("Too Many Requests"), true);
     assert.equal(diagnostic.httpStatus, 429);
     assert.equal(diagnostic.errorCode, 429);
-    assert.equal(diagnostic.retryAfterSeconds, 90);
+    assert.equal(diagnostic.retryAfterSeconds, 5);
     assert.equal(diagnostic.migrateToChatId, null);
     assert.ok(await db.prepare(
       "SELECT update_id FROM mib_telegram_update_tasks WHERE update_id = ? " +
-      "AND lease_until <= NOW() AND next_attempt_at > NOW() + INTERVAL '80 seconds'"
+      "AND lease_until <= NOW() AND next_attempt_at > NOW() + INTERVAL '4 seconds'"
     ).bind(updateId).first());
     assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), []);
   } finally {
