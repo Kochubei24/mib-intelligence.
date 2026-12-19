@@ -58,6 +58,21 @@ async function lockChat(tx, chatId) {
     .bind(String(chatId)).run();
 }
 
+async function canCommitMemoryWork(tx, chatId) {
+  // Keep memory writes ordered with both message persistence and MIB request
+  // acquisition. A request that wins the global slot first defers this commit.
+  await lockChat(tx, chatId);
+  await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+  const activeRequest = await tx.prepare(
+    "SELECT token FROM mib_processing_lock WHERE id = 1 AND lease_until > ?"
+  ).bind(Date.now()).first();
+  if (activeRequest) {
+    await markChatMemoryPendingInTransaction(tx, chatId);
+    return false;
+  }
+  return true;
+}
+
 async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId) {
   const stale = await env.DB.prepare(
     "SELECT id, topic_key, title, updated_at::text AS updated_at FROM memory_topics " +
@@ -100,7 +115,7 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId)
     await renewLease(env.DB, chatId, token);
 
     await env.DB.transaction(async tx => {
-      await lockChat(tx, chatId);
+      if (!await canCommitMemoryWork(tx, chatId)) return;
       await tx.prepare(
         "UPDATE memory_topics SET summary = ?, status = 'active', updated_at = NOW() " +
         "WHERE chat_id = ? AND id = ? AND status = 'stale' AND updated_at::text = ?"
@@ -192,7 +207,10 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
   let needsRebuild = false;
   let batchChanged = false;
   await env.DB.transaction(async tx => {
-    await lockChat(tx, chatId);
+    if (!await canCommitMemoryWork(tx, chatId)) {
+      batchChanged = true;
+      return;
+    }
     const snapshot = rows.map(row => ({
       message_id: String(row.message_id),
       text: row.text,
