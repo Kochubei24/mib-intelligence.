@@ -10,10 +10,6 @@
     {
       "source": "/",
       "destination": "/api/health"
-    },
-    {
-      "source": "/webhook",
-      "destination": "/api/webhook"
     }
   ]
 }
