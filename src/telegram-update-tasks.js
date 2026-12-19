@@ -57,7 +57,7 @@ export async function claimTelegramUpdateTask(db, {
   } else if (expiredDeadline) {
     const expired = await db.prepare(
       "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
-      "lease_token = NULL, lease_until = NULL, last_error = 'Absolute delivery deadline expired', updated_at = NOW() " +
+      "lease_token = NULL, lease_until = NULL, processing_lock_token = NULL, last_error = 'Absolute delivery deadline expired', updated_at = NOW() " +
       "WHERE update_id = ? AND status IN ('prepared', 'delivering') AND delivery_deadline_at <= NOW() RETURNING *"
     ).bind(id).first();
     if (expired) return { claimed: false, terminal: true, failed: true, task: expired };
@@ -81,10 +81,12 @@ export async function claimTelegramUpdateTask(db, {
   // A crash during command execution leaves side effects uncertain. Never rerun
   // the command automatically: only prepared/delivering responses are replay-safe.
   const abandoned = await db.prepare(
-    "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, " +
+    "WITH released AS (DELETE FROM mib_processing_lock WHERE id = 1 AND token = " +
+    "(SELECT processing_lock_token FROM mib_telegram_update_tasks WHERE update_id = ?) RETURNING token) " +
+    "UPDATE mib_telegram_update_tasks SET status = 'failed', processing_lock_token = NULL, lease_token = NULL, lease_until = NULL, " +
     "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), updated_at = NOW() " +
     "WHERE update_id = ? AND status = 'processing' AND lease_until <= NOW() AND processing_deadline_at > NOW() RETURNING *"
-  ).bind(id).first();
+  ).bind(id, id).first();
   return abandoned
     ? { claimed: false, terminal: true, failed: true, task: abandoned }
     : { claimed: false, inProgress: true, task: existing };
