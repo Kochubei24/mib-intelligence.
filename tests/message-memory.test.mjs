@@ -292,17 +292,17 @@ test("post-delivery retention trims only the excess above the 25,000-message tar
     await db.pool.query(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
       "SELECT $1, n, NULL, 'bot', NOW() - (($2 - n) * INTERVAL '1 second'), 'seed', 'text' " +
-      "FROM generate_series(1, 25003) AS n",
-      [chatId, 25003],
+      "FROM generate_series(1, 30003) AS n",
+      [chatId, 30003],
     );
 
     const deleted = await enforceMessageRetention(db, chatId, { force: true });
     const count = await db.prepare(
       "SELECT COUNT(*)::integer AS count, MIN(message_id) AS oldest FROM messages WHERE chat_id = ?"
     ).bind(chatId).first();
-    assert.equal(deleted, 3);
+    assert.equal(deleted, 5003);
     assert.equal(Number(count.count), 25000);
-    assert.equal(Number(count.oldest), 4);
+    assert.equal(Number(count.oldest), 5004);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
