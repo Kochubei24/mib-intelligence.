@@ -259,8 +259,14 @@ test("editing a source message invalidates active history analysis snapshots", {
     await storeIncomingMessage(db, {
       ...original,
       message_id: 1002,
+      date: nowSeconds - 30,
+      text: "First analysis request",
+    });
+    await storeIncomingMessage(db, {
+      ...original,
+      message_id: 1003,
       date: nowSeconds,
-      text: "Analysis request",
+      text: "Second analysis request",
     });
     const created = await createHistoryAnalysisJob(db, {
       chatId,
@@ -269,6 +275,15 @@ test("editing a source message invalidates active history analysis snapshots", {
       question: "Analyze the original message",
     });
     jobId = created.id;
+    const sending = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 1003,
+      requesterUserId: userId,
+      question: "Analyze the original message while delivering",
+    });
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'sending', send_claimed_at = NOW() WHERE id = ?"
+    ).bind(sending.id).run();
 
     const edited = await storeIncomingMessage(db, {
       ...original,
@@ -284,18 +299,25 @@ test("editing a source message invalidates active history analysis snapshots", {
     assert.equal(job.status, "failed");
     assert.equal(job.error_code, "source_history_changed");
     assert.equal(job.question, "");
+    const activeDelivery = await db.prepare(
+      "SELECT status, send_claimed_at FROM history_analysis_jobs WHERE id = ?"
+    ).bind(sending.id).first();
+    assert.equal(activeDelivery.status, "sending");
+    assert.ok(activeDelivery.send_claimed_at);
 
     const artifacts = await db.prepare(
       "SELECT " +
       "(SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = ?) AS sources, " +
       "(SELECT COUNT(*)::integer FROM history_analysis_job_notifications WHERE job_id = ?) AS notices, " +
       "(SELECT status FROM history_analysis_job_notifications WHERE job_id = ?) AS notice_status, " +
-      "(SELECT text FROM messages WHERE chat_id = ? AND message_id = 1001) AS edited_text"
-    ).bind(jobId, jobId, jobId, chatId).first();
+      "(SELECT text FROM messages WHERE chat_id = ? AND message_id = 1001) AS edited_text, " +
+      "(SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = ?) AS sending_sources"
+    ).bind(jobId, jobId, jobId, chatId, sending.id).first();
     assert.equal(Number(artifacts.sources), 0);
     assert.equal(Number(artifacts.notices), 1);
     assert.equal(artifacts.notice_status, "pending");
     assert.equal(artifacts.edited_text, "Corrected source text");
+    assert.equal(Number(artifacts.sending_sources), 2);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
