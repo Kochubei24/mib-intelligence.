@@ -51,6 +51,7 @@ export default {
     let memoryChatId = null;
     let memoryNeedsProcessing = false;
     let processingLockToken = null;
+    let processingLockTransferred = false;
     let typingInterval = null;
     let activeMessage = null;
     try {
@@ -327,7 +328,7 @@ export default {
           } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
             await sendMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
-            const report = await executeSkill(env, message.chat.id, message.message_id, question, { skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id });
+            const report = await executeSkill(env, message.chat.id, message.message_id, question, { skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id, processingLockToken, onProcessingLockHandoff: () => { processingLockTransferred = true; } });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt);
           }
         } else if (command && command.name === "search") {
@@ -356,6 +357,8 @@ export default {
               speakerName: getDisplayName(message.from),
               isCreator: isCreator(message, env),
               requesterUserId: message.from.id,
+              processingLockToken,
+              onProcessingLockHandoff: () => { processingLockTransferred = true; },
               replyContext: message.reply_to_message ? {
                 author: getDisplayName(message.reply_to_message.from),
                 text: message.reply_to_message.text ?? message.reply_to_message.caption ?? "",
@@ -388,7 +391,7 @@ export default {
       return json({ ok: false, error: "Update processing failed" }, 500);
     } finally {
       if (typingInterval !== null) clearInterval(typingInterval);
-      if (processingLockToken) {
+      if (processingLockToken && !processingLockTransferred) {
         try {
           await releaseProcessingLock(env.DB, processingLockToken);
         } catch (error) {
@@ -1112,6 +1115,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       requesterUserId: options.requesterUserId,
       question,
       isCreator: options.isCreator,
+      processingLockToken: options.processingLockToken,
     });
 
     if (job.duplicate) {
@@ -1139,6 +1143,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       return "В сохранённой истории пока нет сообщений для анализа. 🖤";
     }
 
+    options.onProcessingLockHandoff?.();
     try {
       await startHistoryAnalysisWorkflow(env.DB, job.id);
       return "Приняла запрос на полный анализ сохранённой истории. Обработаю её поэтапно и пришлю результат отдельным сообщением. 🖤";
