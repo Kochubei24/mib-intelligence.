@@ -21,7 +21,9 @@ export default defineHandler(async event => {
     }, { limit: 20 });
     const recovery = await recoverPendingHistoryAnalysisWorkflowStarts(db, { limit: 20 });
     let notifications = { claimed: 0, sent: 0, failed: 0, skippedBusy: true };
-    const notificationLock = await acquireProcessingLock(db);
+    const notificationLock = await acquireProcessingLock(
+      db, undefined, undefined, { allowPendingHistoryFailureNotifications: true },
+    );
     if (notificationLock) {
       try {
         notifications = await processPendingHistoryJobFailureNotifications(db, process.env, {
