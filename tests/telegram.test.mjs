@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { sendTelegramMessage, splitTelegramHtmlMessage, splitTelegramMessage } from "../src/telegram.js";
+
+test("history report Workflow retries respect Telegram retry_after", async () => {
+  const source = await readFile(
+    new URL("../workflows/history-analysis-steps.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /import \{ FatalError, RetryableError \} from "workflow"/);
+  assert.match(source, /retryAfter: \(retryAfter \+ 1\) \* 1000/);
+});
 
 test("Telegram message splitting respects the platform size limit", () => {
   const original = ("Содержательное сообщение с Unicode 🙂 и длинным текстом. ").repeat(180);
