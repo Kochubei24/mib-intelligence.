@@ -60,48 +60,53 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
   const safeChatLimit = Math.max(1, Math.min(200, Math.trunc(chatLimit) || 50));
   const safeJobLimit = Math.max(1, Math.min(2000, Math.trunc(jobLimitPerChat) || 500));
 
-  return db.transaction(async tx => {
-    const candidates = await tx.prepare(
-      "SELECT DISTINCT job.chat_id FROM history_analysis_jobs AS job " +
-      "WHERE job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
-      "AND job.updated_at < NOW() - INTERVAL '1 day' " +
-      "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
-      "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
-      "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
-      "ORDER BY job.chat_id ASC LIMIT ?"
-    ).bind(safeChatLimit).all();
+  // Fetch the bounded worklist outside the per-chat transactions. Each chat
+  // must release its chat + global advisory locks before the next chat is
+  // acquired; otherwise a transaction-level global lock could be held while
+  // waiting for another chat lock, reversing the memory worker's lock order.
+  const candidates = await db.prepare(
+    "SELECT DISTINCT job.chat_id FROM history_analysis_jobs AS job " +
+    "WHERE job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+    "AND job.updated_at < NOW() - INTERVAL '1 day' " +
+    "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
+    "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
+    "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
+    "ORDER BY job.chat_id ASC LIMIT ?"
+  ).bind(safeChatLimit).all();
 
-    let jobsPruned = 0;
-    let chatsProcessed = 0;
-    for (const row of candidates.results || []) {
+  let jobsPruned = 0;
+  let chatsProcessed = 0;
+  for (const row of candidates.results || []) {
+    const pruned = await db.transaction(async tx => {
       await tx.prepare(
         "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))"
       ).bind(row.chat_id).run();
-      jobsPruned += await pruneExpiredHistoryAnalysisJobsForChat(
+      return pruneExpiredHistoryAnalysisJobsForChat(
         tx,
         row.chat_id,
         safeJobLimit,
       );
-      chatsProcessed++;
-    }
+    });
+    jobsPruned += pruned;
+    chatsProcessed++;
+  }
 
-    const remaining = await tx.prepare(
-      "SELECT EXISTS (" +
-      "SELECT 1 FROM history_analysis_jobs AS job " +
-      "WHERE job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
-      "AND job.updated_at < NOW() - INTERVAL '1 day' " +
-      "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
-      "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
-      "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
-      ") AS pending"
-    ).first();
+  const remaining = await db.prepare(
+    "SELECT EXISTS (" +
+    "SELECT 1 FROM history_analysis_jobs AS job " +
+    "WHERE job.status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+    "AND job.updated_at < NOW() - INTERVAL '1 day' " +
+    "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
+    "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
+    "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
+    ") AS pending"
+  ).first();
 
-    return {
-      chatsProcessed,
-      jobsPruned,
-      morePending: Boolean(remaining?.pending),
-    };
-  });
+  return {
+    chatsProcessed,
+    jobsPruned,
+    morePending: Boolean(remaining?.pending),
+  };
 }
 
 export async function findHistoryAnalysisJobForRequest(db, chatId, requestMessageId) {
