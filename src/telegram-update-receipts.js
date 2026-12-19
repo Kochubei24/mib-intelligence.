@@ -1,4 +1,6 @@
-export const TELEGRAM_UPDATE_PROCESSING_LEASE_MS = 30 * 60 * 1000;
+// Outlast the 30-minute global processing lock so recovery cannot reclaim an update
+// while the previous invocation still legitimately owns the global slot.
+export const TELEGRAM_UPDATE_PROCESSING_LEASE_MS = 31 * 60 * 1000;
 
 export function isValidTelegramUpdateId(updateId) {
   const value = Number(updateId);
