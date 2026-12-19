@@ -11,7 +11,7 @@ import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories }
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
-import { claimTelegramUpdateTask, completeTelegramUpdateTaskWithoutResponse, getTelegramUpdateTask } from "./telegram-update-tasks.js";
+import { claimTelegramUpdateTask, completeTelegramUpdateTaskWithoutResponse, getTelegramUpdateTask, renewTelegramUpdateTaskLease } from "./telegram-update-tasks.js";
 
 class HistoryWorkflowStartUncertainError extends Error {
   constructor(message, options) {
@@ -102,6 +102,24 @@ export default {
     const sendUpdateMessage = (_env, chatId, text, replyToMessageId, options = {}) =>
       sendMessage(env, chatId, text, replyToMessageId, { ...options, ...activeResponseOptions });
     let telegramTaskToken = null;
+    let telegramTaskHeartbeat = null;
+    const startTelegramTaskHeartbeat = () => {
+      if (!telegramTaskToken || telegramTaskHeartbeat !== null) return;
+      telegramTaskHeartbeat = setInterval(async () => {
+        try {
+          const renewed = await renewTelegramUpdateTaskLease(
+            env.DB, update.update_id, telegramTaskToken,
+          );
+          if (!renewed) {
+            clearInterval(telegramTaskHeartbeat);
+            telegramTaskHeartbeat = null;
+            console.error("[MIB] Telegram update task lease is no longer owned by this webhook");
+          }
+        } catch (error) {
+          console.error("[MIB] Could not renew Telegram update task lease:", error);
+        }
+      }, 60_000);
+    };
     const ensureTelegramTask = async () => {
       if (telegramTaskToken) return null;
       const claimed = await claimTelegramUpdateTask(env.DB, {
@@ -114,6 +132,7 @@ export default {
       if (claimed.claimed) {
         telegramTaskToken = claimed.token;
         activeResponseOptions = { ...activeResponseOptions, taskToken: telegramTaskToken };
+        startTelegramTaskHeartbeat();
         return null;
       }
       if (claimed.inProgress) {
@@ -122,6 +141,7 @@ export default {
       if (claimed.resumeDelivery) {
         telegramTaskToken = claimed.token;
         activeResponseOptions = { ...activeResponseOptions, taskToken: telegramTaskToken };
+        startTelegramTaskHeartbeat();
         await sendUpdateMessage(env, activeMessage.chat.id, "", activeMessage.message_id);
         return await acknowledgeUpdate(json({ ok: true, resumedDelivery: true }));
       }
@@ -608,6 +628,7 @@ export default {
       return json({ ok: false, error: "Update processing failed" }, 500);
     } finally {
       if (typingInterval !== null) clearInterval(typingInterval);
+      if (telegramTaskHeartbeat !== null) clearInterval(telegramTaskHeartbeat);
       if (processingLockHeartbeat !== null) clearInterval(processingLockHeartbeat);
       if (processingLockToken && !processingLockTransferred) {
         try {
