@@ -471,10 +471,7 @@ export default {
           if (memoryNeedsProcessing && memoryChatId != null) {
             await processChatMemory(env, memoryChatId);
           }
-          await processPendingChatMemories(env, {
-            limit: 3,
-            excludeChatId: memoryChatId,
-          });
+          await processPendingChatMemories(env, { limit: 3 });
         })());
       }
     }
