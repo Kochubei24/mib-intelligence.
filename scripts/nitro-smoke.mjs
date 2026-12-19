@@ -55,24 +55,35 @@ try {
   }
 
   const cleanupUrl = "http://127.0.0.1:" + port + "/api/cron/cleanup-history-jobs";
-  const unauthorizedCleanup = await fetch(cleanupUrl);
-  if (unauthorizedCleanup.status !== 401) {
-    throw new Error("Scheduled cleanup route did not reject unauthenticated requests");
+  const recoveryUrl = "http://127.0.0.1:" + port + "/api/cron/recover-history-jobs";
+  for (const [name, url] of [["cleanup", cleanupUrl], ["recovery", recoveryUrl]]) {
+    const unauthorized = await fetch(url);
+    if (unauthorized.status !== 401) {
+      throw new Error("Scheduled " + name + " route did not reject unauthenticated requests");
+    }
   }
-  const authorizedCleanup = await fetch(cleanupUrl, {
-    headers: { authorization: "Bearer mib-smoke-cron-secret" },
-  });
+
+  const authorization = { authorization: "Bearer mib-smoke-cron-secret" };
+  const authorizedCleanup = await fetch(cleanupUrl, { headers: authorization });
   if (!authorizedCleanup.ok) {
-    throw new Error("Scheduled cleanup route did not complete an authenticated maintenance run");
+    throw new Error("Scheduled cleanup route did not complete an authenticated cleanup run");
   }
   const cleanupResult = await authorizedCleanup.json();
-  if (
-    cleanupResult?.ok !== true ||
-    cleanupResult?.recovery?.checked !== 0 ||
-    cleanupResult?.notifications?.claimed !== 0 ||
-    cleanupResult?.cleanup?.jobsPruned !== 0
-  ) {
+  if (cleanupResult?.ok !== true || cleanupResult?.cleanup?.jobsPruned !== 0) {
     throw new Error("Scheduled cleanup route returned unexpected results for an empty database");
+  }
+
+  const authorizedRecovery = await fetch(recoveryUrl, { headers: authorization });
+  if (!authorizedRecovery.ok) {
+    throw new Error("Scheduled recovery route did not complete an authenticated recovery run");
+  }
+  const recoveryResult = await authorizedRecovery.json();
+  if (
+    recoveryResult?.ok !== true ||
+    recoveryResult?.recovery?.checked !== 0 ||
+    recoveryResult?.notifications?.claimed !== 0
+  ) {
+    throw new Error("Scheduled recovery route returned unexpected results for an empty database");
   }
 
   const webhookRoute = await fetch("http://127.0.0.1:" + port + "/webhook");
@@ -93,12 +104,13 @@ try {
     "005_history_analysis_delivery.sql",
     "006_history_analysis_failure_notifications.sql",
     "007_history_workflow_start_retries.sql",
+    "008_history_analysis_processing_lock.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
   }
 
-  process.stdout.write("Nitro Vercel health route and clean-database migration smoke test passed.\n");
+  process.stdout.write("Nitro Vercel health, independent scheduled maintenance routes, and clean-database migration smoke tests passed.\n");
 } catch (error) {
   process.stderr.write(output.join(""));
   throw error;
