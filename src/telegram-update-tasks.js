@@ -144,7 +144,7 @@ export async function listRecoverableTelegramUpdateTasks(db, limit = 20) {
   const result = await db.prepare(
     "SELECT update_id FROM mib_telegram_update_tasks " +
     "WHERE status IN ('prepared', 'delivering') AND lease_until <= NOW() " +
-    "ORDER BY lease_until ASC, update_id ASC LIMIT ?"
+    "ORDER BY created_at ASC, update_id ASC LIMIT ?"
   ).bind(safeLimit).all();
   return (result.results || []).map(row => Number(row.update_id));
 }
