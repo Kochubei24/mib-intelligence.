@@ -145,6 +145,17 @@ export async function createHistoryAnalysisJob(db, {
   });
 }
 
+export async function scheduleHistoryAnalysisWorkflowStartRetry(db, jobId) {
+  return db.prepare(
+    "UPDATE history_analysis_jobs SET " +
+    "workflow_start_attempts = workflow_start_attempts + 1, " +
+    "workflow_start_next_attempt_at = NOW() + " +
+    "(LEAST(360, 15 * POWER(2, LEAST(workflow_start_attempts, 5))) * INTERVAL '1 minute') " +
+    "WHERE id = ? AND status IN ('queued', 'running') AND workflow_run_id IS NULL " +
+    "RETURNING workflow_start_attempts, workflow_start_next_attempt_at"
+  ).bind(jobId).first();
+}
+
 export async function recordHistoryAnalysisWorkflowRun(db, jobId, runId) {
   await db.prepare(
     "UPDATE history_analysis_jobs SET workflow_run_id = ?, updated_at = NOW() WHERE id = ?"
