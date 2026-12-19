@@ -7,6 +7,7 @@ import {
 
 const TELEGRAM_API = "https://api.telegram.org";
 const TELEGRAM_TEXT_LIMIT = 3800;
+const TELEGRAM_REQUEST_TIMEOUT_MS = 30_000;
 
 function characterLength(value) {
   return Array.from(String(value)).length;
@@ -151,25 +152,36 @@ async function sendTelegramPart(env, chatId, text, replyToMessageId) {
     payload.reply_parameters = { message_id: replyToMessageId, allow_sending_without_reply: true };
   }
 
-  const response = await fetch(
-    TELEGRAM_API + "/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage",
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    },
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(new Error("Telegram API request timed out")),
+    TELEGRAM_REQUEST_TIMEOUT_MS,
   );
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error("Telegram sendMessage failed: " + response.status + " " + body);
-  }
-  const result = await response.json();
-  if (!result?.ok) {
-    throw new Error("Telegram sendMessage was not accepted: " + (result?.description || "unknown Telegram API error"));
-  }
-  const sent = result?.result;
-  if (sent?.message_id == null || typeof sent.text !== "string") {
-    throw new Error("Telegram sendMessage returned an incomplete success response");
+  try {
+    const response = await fetch(
+      TELEGRAM_API + "/bot" + env.TELEGRAM_BOT_TOKEN + "/sendMessage",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      },
+    );
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error("Telegram sendMessage failed: " + response.status + " " + body);
+    }
+    const result = await response.json();
+    if (!result?.ok) {
+      throw new Error("Telegram sendMessage was not accepted: " + (result?.description || "unknown Telegram API error"));
+    }
+    const sent = result?.result;
+    if (sent?.message_id == null || typeof sent.text !== "string") {
+      throw new Error("Telegram sendMessage returned an incomplete success response");
+    }
+    return sent;
+  } finally {
+    clearTimeout(timeout);
   }
   return sent;
 }
