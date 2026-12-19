@@ -88,7 +88,7 @@ async function enforceRetention(tx, chatId, { force = false } = {}) {
   const currentCount = Number(count?.count || 0);
   if (force ? currentCount <= RETENTION_TARGET : currentCount < RETENTION_HIGH_WATER) return 0;
   const deleteLimit = force
-    ? Math.min(RETENTION_BATCH, currentCount - RETENTION_TARGET)
+    ? currentCount - RETENTION_TARGET
     : RETENTION_BATCH;
 
   const deleted = await tx.prepare(
