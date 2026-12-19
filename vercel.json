@@ -21,7 +21,7 @@
     },
     "history-workflow-recovery": {
       "path": "/api/cron/recover-history-jobs",
-      "schedule": "*/30 * * * *",
+      "schedule": "*/15 * * * *",
       "timezone": "Europe/Kyiv",
       "requestMethod": "GET"
     }
