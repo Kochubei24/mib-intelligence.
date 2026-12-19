@@ -8,17 +8,18 @@ export async function acquireProcessingLock(
 ) {
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    // Expired execution-only tasks are terminal even when this caller is the
+    // dedicated delivery-recovery worker. Their side effects are uncertain.
+    await tx.prepare(
+      "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, " +
+      "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), updated_at = NOW() " +
+      "WHERE status = 'processing' AND lease_until <= NOW() " +
+      "AND (?::bigint IS NULL OR update_id <> ?::bigint)"
+    ).bind(allowPendingUpdateId, allowPendingUpdateId).run();
+
     if (!allowPendingTelegramTasks) {
       // A response that is still being prepared/delivered owns the single MIB
       // response slot even if its webhook invocation has already returned.
-      // Expired execution-only tasks become terminal; they are never replayed.
-      await tx.prepare(
-        "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, " +
-        "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), updated_at = NOW() " +
-        "WHERE status = 'processing' AND lease_until <= NOW() " +
-        "AND (?::bigint IS NULL OR update_id <> ?::bigint)"
-      ).bind(allowPendingUpdateId, allowPendingUpdateId).run();
-
       const pending = await tx.prepare(
         "SELECT update_id FROM mib_telegram_update_tasks " +
         "WHERE (status IN ('prepared', 'delivering') OR (status = 'processing' AND lease_until > NOW())) " +
