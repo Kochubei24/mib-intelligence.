@@ -142,6 +142,83 @@ test("Telegram update task resumes prepared response at the first uncheckpointed
 
 
 
+test("task completion releases an ordinary lock but preserves an active history Workflow lock", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const ordinaryUpdateId = 900000000000221;
+  const noResponseUpdateId = ordinaryUpdateId + 1;
+  const askUpdateId = ordinaryUpdateId + 2;
+  const chatId = -9000000000221;
+  const ordinaryToken = "ordinary-completion-lock";
+  const noResponseToken = "no-response-completion-lock";
+  const askToken = "ask-workflow-completion-lock";
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'private', 'Ask completion lock test')").bind(chatId).run();
+
+    for (const updateId of [ordinaryUpdateId, noResponseUpdateId, askUpdateId]) {
+      await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+      assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    }
+
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(ordinaryToken, Date.now() + 60_000).run();
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId: ordinaryUpdateId, chatId: 12345, processingLockToken: ordinaryToken, token: "ordinary-execution",
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(db, ordinaryUpdateId, "ordinary-execution", ["Done"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, ordinaryUpdateId, "ordinary-execution"));
+    assert.equal(await advanceTelegramUpdateDelivery(db, ordinaryUpdateId, "ordinary-execution", 0, 9001), true);
+    assert.equal(await completeTelegramUpdateTask(db, ordinaryUpdateId, "ordinary-execution"), true);
+    assert.equal(await db.prepare("SELECT token FROM mib_processing_lock WHERE id = 1").first(), null);
+
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(noResponseToken, Date.now() + 60_000).run();
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId: noResponseUpdateId, chatId: 12345, processingLockToken: noResponseToken, token: "no-response-execution",
+    })).claimed, true);
+    assert.equal(await completeTelegramUpdateTaskWithoutResponse(db, noResponseUpdateId, "no-response-execution"), true);
+    assert.equal(await db.prepare("SELECT token FROM mib_processing_lock WHERE id = 1").first(), null);
+
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(askToken, Date.now() + 60_000).run();
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId: askUpdateId, chatId, commandName: "ask", processingLockToken: askToken, token: "ask-ack-execution",
+    })).claimed, true);
+    const job = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 2201,
+      requesterUserId: null,
+      question: "Analyze the saved history",
+      processingLockToken: askToken,
+      telegramUpdateId: askUpdateId,
+    });
+    assert.equal(job.status, "queued");
+    assert.equal(await prepareTelegramUpdateResponse(db, askUpdateId, "ask-ack-execution", ["Accepted"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, askUpdateId, "ask-ack-execution"));
+    assert.equal(await advanceTelegramUpdateDelivery(db, askUpdateId, "ask-ack-execution", 0, 9002), true);
+    assert.equal(await completeTelegramUpdateTask(db, askUpdateId, "ask-ack-execution"), true);
+    const preserved = await db.prepare("SELECT token FROM mib_processing_lock WHERE id = 1").first();
+    assert.equal(preserved.token, askToken);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?, ?)").bind(
+      ordinaryUpdateId, noResponseUpdateId, askUpdateId,
+    ).run().catch(() => {});
+    await db.close();
+  }
+});
+
 test("scheduled recovery terminalizes expired execution-only tasks without replaying them", {
   skip: !process.env.DATABASE_URL,
 }, async () => {
