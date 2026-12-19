@@ -36,6 +36,15 @@ async function withChatLock(tx, chatId) {
     .bind(String(chatId)).run();
 }
 
+async function markChatMemoryPending(tx, chatId, { needsRebuild = false } = {}) {
+  await tx.prepare(
+    "INSERT INTO chat_memory_state (chat_id, needs_processing, needs_rebuild, updated_at) " +
+    "VALUES (?, TRUE, ?, NOW()) ON CONFLICT(chat_id) DO UPDATE SET " +
+    "needs_processing = TRUE, needs_rebuild = chat_memory_state.needs_rebuild OR excluded.needs_rebuild, " +
+    "updated_at = NOW()"
+  ).bind(chatId, needsRebuild).run();
+}
+
 async function updateParticipantStats(tx, { chatId, userId, messageDate, contentKind }) {
   const statDate = messageDate.toISOString().slice(0, 10);
   const userDay = await tx.prepare(
@@ -120,10 +129,7 @@ async function enforceRetention(tx, chatId, { force = false } = {}) {
   ).bind(chatId).run();
 
   if (Number(deleted?.deleted_count || 0) > 0) {
-    await tx.prepare(
-      "INSERT INTO chat_memory_state (chat_id, needs_rebuild, updated_at) VALUES (?, TRUE, NOW()) " +
-      "ON CONFLICT(chat_id) DO UPDATE SET needs_rebuild = TRUE, updated_at = NOW()"
-    ).bind(chatId).run();
+    await markChatMemoryPending(tx, chatId, { needsRebuild: true });
   }
   return Number(deleted?.deleted_count || 0);
 }
@@ -136,10 +142,7 @@ async function markEditedSourcesStale(tx, chatId, messageId) {
     "WHERE source.chat_id = topic.chat_id AND source.topic_id = topic.id AND source.message_id = ?)"
   ).bind(chatId, messageId).run();
   if (changed.meta?.changes) {
-    await tx.prepare(
-      "INSERT INTO chat_memory_state (chat_id, needs_rebuild, updated_at) VALUES (?, TRUE, NOW()) " +
-      "ON CONFLICT(chat_id) DO UPDATE SET needs_rebuild = TRUE, updated_at = NOW()"
-    ).bind(chatId).run();
+    await markChatMemoryPending(tx, chatId, { needsRebuild: true });
   }
 }
 
@@ -157,6 +160,7 @@ async function removeEditedMessage(db, message) {
     await markEditedSourcesStale(tx, message.chat.id, message.message_id);
     await tx.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = ?")
       .bind(message.chat.id, message.message_id).run();
+    await markChatMemoryPending(tx, message.chat.id);
     await tx.prepare(
       "DELETE FROM memory_topics AS topic WHERE topic.chat_id = ? " +
       "AND NOT EXISTS (SELECT 1 FROM memory_topic_messages AS source " +
@@ -220,6 +224,7 @@ async function persistMessage(db, input, {
         newKind: contentKind,
       });
       await markEditedSourcesStale(tx, chat.id, messageId);
+      await markChatMemoryPending(tx, chat.id);
       return { stored: true, edited: true };
     }
 
@@ -232,6 +237,11 @@ async function persistMessage(db, input, {
 
     // RETURNING makes first-insert detection explicit and keeps duplicate updates idempotent.
     const wasInserted = Boolean(inserted);
+    if (wasInserted && senderType === "user") {
+      // Persist the memory-work signal atomically with the message. If the
+      // webhook is interrupted before waitUntil starts, recovery still sees it.
+      await markChatMemoryPending(tx, chat.id);
+    }
     if (wasInserted && senderType === "user" && user?.id != null) {
       await updateParticipantStats(tx, {
         chatId: chat.id, userId: user.id, messageDate: new Date(messageDate), contentKind,
