@@ -407,6 +407,10 @@ test("scheduled cleanup prunes expired history artifacts without a new chat requ
     assert.equal(Number(artifacts.summaries), 0);
     assert.equal(Number(artifacts.sources), 0);
     assert.equal(Number(artifacts.deliveries), 0);
+    const notification = await db.prepare(
+      "SELECT status FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(notification.status, "pending");
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
