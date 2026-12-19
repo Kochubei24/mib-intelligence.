@@ -108,6 +108,8 @@ try {
     "009_ignored_telegram_updates.sql",
     "010_telegram_update_receipts.sql",
     "011_pending_thematic_memory.sql",
+    "012_telegram_response_delivery.sql",
+    "013_history_notification_delivery.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
