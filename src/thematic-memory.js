@@ -287,6 +287,13 @@ async function markChatMemoryPending(db, chatId) {
   ).bind(chatId).run();
 }
 
+async function markChatMemoryPendingInTransaction(tx, chatId) {
+  await tx.prepare(
+    "INSERT INTO chat_memory_state (chat_id, needs_processing, updated_at) VALUES (?, TRUE, NOW()) " +
+    "ON CONFLICT(chat_id) DO UPDATE SET needs_processing = TRUE, updated_at = NOW()"
+  ).bind(chatId).run();
+}
+
 export async function processPendingChatMemories(env, options = {}) {
   if (!env?.DB || (!env.GEMINI_API_KEY && !env.ZAI_API_KEY)) {
     return { processed: 0, skipped: "not_configured" };
@@ -324,7 +331,10 @@ export async function processChatMemory(env, chatId, options = {}) {
     const activeRequest = await tx.prepare(
       "SELECT token FROM mib_processing_lock WHERE id = 1 AND lease_until > ?"
     ).bind(Date.now()).first();
-    if (activeRequest) return null;
+    if (activeRequest) {
+      await markChatMemoryPendingInTransaction(tx, chatId);
+      return null;
+    }
 
     const latest = await tx.prepare(
       "SELECT MAX(message_id) AS max_message_id FROM messages WHERE chat_id = ?"
@@ -337,13 +347,14 @@ export async function processChatMemory(env, chatId, options = {}) {
       "WHERE chat_memory_state.processing_until IS NULL OR chat_memory_state.processing_until < NOW() " +
       "RETURNING processing_token"
     ).bind(chatId, token).first();
-    return claimed ? { token: claimed.processing_token, maxMessageId: latest?.max_message_id ?? null } : null;
+    if (!claimed) {
+      await markChatMemoryPendingInTransaction(tx, chatId);
+      return null;
+    }
+    return { token: claimed.processing_token, maxMessageId: latest?.max_message_id ?? null };
   });
 
-  if (!claim) {
-    await markChatMemoryPending(env.DB, chatId);
-    return { skipped: "busy" };
-  }
+  if (!claim) return { skipped: "busy" };
   const maxMessageId = claim.maxMessageId;
   let shouldRetry = false;
 
