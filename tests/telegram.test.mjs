@@ -35,6 +35,55 @@ test("Telegram API ok=false is treated as a failed delivery", async () => {
 });
 
 
+test("non-history command replies checkpoint delivery per Telegram fragment without storing text", async () => {
+  const originalFetch = globalThis.fetch;
+  const statements = [];
+  let telegramCalls = 0;
+  const DB = {
+    prepare(sql) {
+      let params = [];
+      const statement = {
+        bind(...values) { params = values; return statement; },
+        async run() {
+          statements.push({ sql, params });
+          return { meta: { changes: 1 } };
+        },
+      };
+      return statement;
+    },
+  };
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      ok: true,
+      result: {
+        message_id: ++telegramCalls,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: 123, type: "private" },
+        text: "Delivered fragment",
+      },
+    }),
+  });
+  try {
+    const text = "Command report ".repeat(400);
+    const delivered = await sendTelegramMessage(
+      { TELEGRAM_BOT_TOKEN: "test-token", DB },
+      123,
+      text,
+      456,
+      { persistHistory: false, updateId: 789 },
+    );
+    assert.equal(delivered.message_id, 1);
+    assert.ok(telegramCalls > 1);
+    assert.equal(statements.length, telegramCalls);
+    assert.ok(statements.every(item => item.sql.includes("SET response_delivered = TRUE")));
+    assert.ok(statements.every(item => item.params[0] === 789));
+    assert.ok(statements.every(item => !item.sql.includes("INSERT INTO messages")));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Telegram HTML splitting keeps tags balanced across message boundaries", () => {
   const original = "<b>Заголовок</b> " + "<a href=\"https://example.com\">" + "🙂&amp;текст ".repeat(900) + "</a> <i>конец</i>";
   const parts = splitTelegramHtmlMessage(original);
