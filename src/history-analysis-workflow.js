@@ -1,6 +1,6 @@
 import { start } from "workflow/api";
 import { HookConflictError } from "workflow/errors";
-import { renewHistoryJobProcessingLock } from "./processing-lock.js";
+import { claimHistoryJobProcessingLock } from "./processing-lock.js";
 import {
   historyAnalysisWorkflowHookToken,
   recordHistoryAnalysisWorkflowRun,
@@ -58,7 +58,11 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, { limit = 
   let skippedBusy = 0;
   for (const row of candidates.results || []) {
     try {
-      await renewHistoryJobProcessingLock(db, row.id);
+      const claimed = await claimHistoryJobProcessingLock(db, row.id);
+      if (!claimed) {
+        skippedBusy++;
+        continue;
+      }
     } catch {
       skippedBusy++;
       continue;
