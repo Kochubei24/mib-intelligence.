@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
-import { createHistoryAnalysisJob, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs } from "../src/history-analysis-jobs.js";
+import { createHistoryAnalysisJob, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -11,6 +11,56 @@ test("history workflow hook tokens are deterministic and scoped to a job", () =>
   assert.equal(historyAnalysisWorkflowHookToken(jobId), `mib-history-analysis:${jobId}`);
   assert.equal(historyAnalysisWorkflowHookToken(jobId), historyAnalysisWorkflowHookToken(jobId));
   assert.notEqual(historyAnalysisWorkflowHookToken(jobId), historyAnalysisWorkflowHookToken("another-job"));
+});
+
+
+test("workflow start recovery retries back off without extending the job expiry window", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000465;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Workflow retry test')"
+    ).bind(chatId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 1001,
+      question: "Retry workflow start",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET updated_at = NOW() - INTERVAL '2 hours' WHERE id = ?"
+    ).bind(jobId).run();
+    const before = await db.prepare(
+      "SELECT updated_at FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+
+    const first = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId);
+    assert.equal(Number(first.workflow_start_attempts), 1);
+    const firstDelay = new Date(first.workflow_start_next_attempt_at).getTime() - Date.now();
+    assert.ok(firstDelay >= 14 * 60_000 && firstDelay <= 16 * 60_000);
+
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET workflow_start_next_attempt_at = NOW() - INTERVAL '1 minute' WHERE id = ?"
+    ).bind(jobId).run();
+    const second = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId);
+    assert.equal(Number(second.workflow_start_attempts), 2);
+    const secondDelay = new Date(second.workflow_start_next_attempt_at).getTime() - Date.now();
+    assert.ok(secondDelay >= 29 * 60_000 && secondDelay <= 31 * 60_000);
+
+    const after = await db.prepare(
+      "SELECT updated_at FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(new Date(after.updated_at).getTime(), new Date(before.updated_at).getTime());
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
 });
 
 test("durable history jobs snapshot source IDs and invalidate summaries when retained messages expire", {
