@@ -73,8 +73,9 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, { limit = 
   let failed = 0;
   let skippedBusy = 0;
   for (const row of candidates.results || []) {
+    let claimed;
     try {
-      const claimed = await claimHistoryJobProcessingLock(db, row.id);
+      claimed = await claimHistoryJobProcessingLock(db, row.id);
       if (!claimed) {
         skippedBusy++;
         continue;
