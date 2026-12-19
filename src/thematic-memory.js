@@ -307,7 +307,7 @@ export async function processPendingChatMemories(env, options = {}) {
     // bounded number of batches now and leave the marker set for the next release.
     for (let batch = 0; batch < 3; batch++) {
       result = await processChatMemory(env, row.chat_id, { modelRunner: options.modelRunner });
-      if (Number(result?.indexed || 0) < BATCH_SIZE) break;
+      if (Number(result?.indexed || 0) !== BATCH_SIZE) break;
     }
     outcomes.push({ chatId: row.chat_id, result });
   }
