@@ -182,6 +182,9 @@ test("new history jobs expire abandoned jobs and remove their temporary artifact
       `VALUES (?, 0, 0, '["301"]'::jsonb, '[{"messageId":"301","partIndex":1}]'::jsonb, 'Old summary')`
     ).bind(staleJobId).run();
     await db.prepare(
+      "INSERT INTO history_analysis_job_deliveries (job_id, part_index, part_count, telegram_message_id) VALUES (?, 0, 1, 987654)"
+    ).bind(staleJobId).run();
+    await db.prepare(
       "UPDATE history_analysis_jobs SET status = 'running', updated_at = NOW() - INTERVAL '2 days' WHERE id = ?"
     ).bind(staleJobId).run();
 
@@ -208,6 +211,10 @@ test("new history jobs expire abandoned jobs and remove their temporary artifact
     ).bind(staleJobId, staleJobId).first();
     assert.equal(Number(artifacts.summaries), 0);
     assert.equal(Number(artifacts.sources), 0);
+    const deliveries = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_deliveries WHERE job_id = ?"
+    ).bind(staleJobId).first();
+    assert.equal(Number(deliveries.count), 0);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
