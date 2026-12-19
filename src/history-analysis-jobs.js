@@ -4,6 +4,83 @@ export function historyAnalysisWorkflowHookToken(jobId) {
   return `mib-history-analysis:${String(jobId)}`;
 }
 
+
+async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) {
+  const limitSql = Number.isInteger(limit) && limit > 0 ? " LIMIT ?" : "";
+  const staleJobs = await tx.prepare(
+    "SELECT id FROM history_analysis_jobs " +
+    "WHERE chat_id = ? AND status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+    "AND updated_at < NOW() - INTERVAL '1 day' " +
+    "ORDER BY updated_at ASC, id ASC" + limitSql
+  ).bind(...(limitSql ? [chatId, limit] : [chatId])).all();
+  const staleIds = (staleJobs.results || []).map(row => row.id);
+  if (!staleIds.length) return 0;
+
+  await tx.prepare(
+    "UPDATE history_analysis_jobs SET " +
+    "status = CASE WHEN status IN ('queued', 'running', 'completed', 'sending') THEN 'failed' ELSE status END, " +
+    "error_code = CASE WHEN error_code IS NULL AND status IN ('queued', 'running', 'completed', 'sending') " +
+    "THEN 'stale_job_expired' ELSE error_code END, " +
+    "question = '', result_text = NULL, send_claimed_at = NULL, updated_at = NOW() " +
+    "WHERE id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "DELETE FROM history_analysis_job_summaries WHERE job_id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "DELETE FROM history_analysis_job_deliveries WHERE job_id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "DELETE FROM history_analysis_job_messages WHERE job_id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  return staleIds.length;
+}
+
+export async function pruneExpiredHistoryAnalysisJobs(db, {
+  chatLimit = 50,
+  jobLimitPerChat = 500,
+} = {}) {
+  const safeChatLimit = Math.max(1, Math.min(200, Math.trunc(chatLimit) || 50));
+  const safeJobLimit = Math.max(1, Math.min(2000, Math.trunc(jobLimitPerChat) || 500));
+
+  return db.transaction(async tx => {
+    const candidates = await tx.prepare(
+      "SELECT DISTINCT chat_id FROM history_analysis_jobs " +
+      "WHERE status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+      "AND updated_at < NOW() - INTERVAL '1 day' " +
+      "ORDER BY chat_id ASC LIMIT ?"
+    ).bind(safeChatLimit).all();
+
+    let jobsPruned = 0;
+    let chatsProcessed = 0;
+    for (const row of candidates.results || []) {
+      await tx.prepare(
+        "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))"
+      ).bind(row.chat_id).run();
+      jobsPruned += await pruneExpiredHistoryAnalysisJobsForChat(
+        tx,
+        row.chat_id,
+        safeJobLimit,
+      );
+      chatsProcessed++;
+    }
+
+    const remaining = await tx.prepare(
+      "SELECT EXISTS (" +
+      "SELECT 1 FROM history_analysis_jobs " +
+      "WHERE status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
+      "AND updated_at < NOW() - INTERVAL '1 day'" +
+      ") AS pending"
+    ).first();
+
+    return {
+      chatsProcessed,
+      jobsPruned,
+      morePending: Boolean(remaining?.pending),
+    };
+  });
+}
+
 export async function createHistoryAnalysisJob(db, {
   chatId,
   requestMessageId,
@@ -16,34 +93,7 @@ export async function createHistoryAnalysisJob(db, {
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))").bind(chatId).run();
 
-    const staleJobs = await tx.prepare(
-      "SELECT id FROM history_analysis_jobs " +
-      "WHERE chat_id = ? AND status IN ('queued', 'running', 'completed', 'sending', 'failed', 'sent') " +
-      "AND updated_at < NOW() - INTERVAL '1 day'"
-    ).bind(chatId).all();
-    const staleIds = (staleJobs.results || []).map(row => row.id);
-    if (staleIds.length) {
-      await tx.prepare(
-        "UPDATE history_analysis_jobs SET " +
-        "status = CASE WHEN status IN ('queued', 'running', 'completed', 'sending') THEN 'failed' ELSE status END, " +
-        "error_code = CASE WHEN error_code IS NULL AND status IN ('queued', 'running', 'completed', 'sending') " +
-        "THEN 'stale_job_expired' ELSE error_code END, " +
-        "question = '', result_text = NULL, send_claimed_at = NULL, updated_at = NOW() " +
-        "WHERE id = ANY(?::uuid[])"
-      ).bind(staleIds).run();
-      await tx.prepare(
-        "DELETE FROM history_analysis_job_summaries WHERE job_id = ANY(?::uuid[])"
-      ).bind(staleIds).run();
-      await tx.prepare(
-        "DELETE FROM history_analysis_job_deliveries WHERE job_id = ANY(?::uuid[])"
-      ).bind(staleIds).run();
-      await tx.prepare(
-        "SELECT set_config('mib.skip_history_job_invalidation', 'on', true)"
-      ).run();
-      await tx.prepare(
-        "DELETE FROM history_analysis_job_messages WHERE job_id = ANY(?::uuid[])"
-      ).bind(staleIds).run();
-    }
+    await pruneExpiredHistoryAnalysisJobsForChat(tx, chatId);
 
     const inserted = await tx.prepare(
       "INSERT INTO history_analysis_jobs " +
