@@ -278,7 +278,7 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       [chatId, 26999],
     );
     await db.prepare(
-      "UPDATE messages SET reply_to_message_id = 1 WHERE chat_id = ? AND message_id = 26999"
+      "UPDATE messages SET reply_to_message_id = 3 WHERE chat_id = ? AND message_id = 26999"
     ).bind(chatId).run();
     const replyTopic = await db.prepare(
       "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status) " +
