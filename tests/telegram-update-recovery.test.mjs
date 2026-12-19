@@ -300,7 +300,7 @@ test("Telegram 429 recovery persists retry_after and does not retry before the s
   } finally {
     globalThis.fetch = originalFetch;
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
-    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(updateId, updateId + 1).run();
     await db.close();
   }
 });
