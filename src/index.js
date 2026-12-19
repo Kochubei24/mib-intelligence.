@@ -9,7 +9,7 @@ import { startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
-import { acquireProcessingLock, releaseProcessingLock } from "./processing-lock.js";
+import { acquireProcessingLock, releaseProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 
 class HistoryWorkflowStartUncertainError extends Error {
   constructor(message, options) {
@@ -1126,7 +1126,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
         if (lock?.token !== options.processingLockToken) return false;
         await tx.prepare(
           "UPDATE mib_processing_lock SET lease_until = ? WHERE id = 1 AND token = ?"
-        ).bind(Date.now() + 30 * 60 * 1000, options.processingLockToken).run();
+        ).bind(Date.now() + PROCESSING_LOCK_TTL_MS, options.processingLockToken).run();
         const updated = await tx.prepare(
           "UPDATE history_analysis_jobs SET processing_lock_token = ? " +
           "WHERE id = ? AND status IN ('queued', 'running', 'completed', 'sending') RETURNING id"
