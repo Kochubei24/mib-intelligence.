@@ -14,7 +14,7 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20 } =
     const lockToken = await acquireProcessingLock(db, undefined, undefined, { allowPendingTelegramTasks: true });
     if (!lockToken) {
       result.skippedBusy++;
-      continue;
+      break;
     }
     try {
       const existing = await getTelegramUpdateTask(db, updateId);
@@ -25,7 +25,13 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20 } =
         chatId: existing.chat_id,
         token: claimToken,
       });
-      if (!claim.claimed || !claim.resumeDelivery) continue;
+      if (!claim.claimed || !claim.resumeDelivery) {
+        if (claim.inProgress) {
+          result.skippedBusy++;
+          break;
+        }
+        continue;
+      }
       result.claimed++;
 
       const task = claim.task;
@@ -58,6 +64,8 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20 } =
     } catch (error) {
       result.failed++;
       console.error("[MIB] Telegram response recovery failed for update", updateId, error);
+      // Do not deliver a later request ahead of the oldest still-pending response.
+      break;
     } finally {
       await releaseProcessingLock(db, lockToken);
     }
