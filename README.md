@@ -113,6 +113,9 @@ Keep the current Cloudflare Worker and D1 database intact as a rollback target u
 
 ## Commands
 
+- `/search QUERY` — public web search; the command and its bot response are stored in chat history.
+- `/ask QUESTION` — durable analysis of retained community history; temporary processing state is cleared after delivery and neither the command nor report is stored in the `messages` history table.
+- `/summary` — community summary.
 - `/stats` — activity over the last 24 hours (new conversations only).
 - `/stats 6h`, `/stats 24h`, `/stats 7d`, `/stats 30d`.
 - `/gemini_status` — creator-only Gemini API access and generation check.
