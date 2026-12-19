@@ -58,7 +58,7 @@ async function lockChat(tx, chatId) {
     .bind(String(chatId)).run();
 }
 
-async function rebuildStaleTopics(env, chatId, token, modelRunner) {
+async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId) {
   const stale = await env.DB.prepare(
     "SELECT id, topic_key, title, updated_at::text AS updated_at FROM memory_topics " +
     "WHERE chat_id = ? AND status = 'stale' ORDER BY updated_at ASC LIMIT 50"
@@ -74,8 +74,9 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner) {
       "LEFT JOIN messages AS parent ON parent.chat_id = m.chat_id AND parent.message_id = m.reply_to_message_id " +
       "LEFT JOIN users AS u ON u.user_id = m.user_id " +
       "WHERE link.chat_id = ? AND link.topic_id = ? " +
+      "AND (?::bigint IS NULL OR m.message_id <= ?::bigint) " +
       "ORDER BY m.message_date ASC, m.message_id ASC LIMIT ?"
-    ).bind(chatId, topic.id, MAX_TOPIC_SOURCES).all();
+    ).bind(chatId, topic.id, maxMessageId, maxMessageId, MAX_TOPIC_SOURCES).all();
 
     if (!sources.results?.length) {
       await env.DB.prepare("DELETE FROM memory_topics WHERE chat_id = ? AND id = ?")
@@ -120,7 +121,7 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner) {
 }
 
 
-async function indexNewMessages(env, chatId, token, state, modelRunner) {
+async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessageId) {
   const cursor = state.last_processed_message_id ?? null;
   const batch = await env.DB.prepare(
     "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, m.edited_at::text AS edited_at, " +
@@ -129,8 +130,9 @@ async function indexNewMessages(env, chatId, token, state, modelRunner) {
     "LEFT JOIN messages AS parent ON parent.chat_id = m.chat_id AND parent.message_id = m.reply_to_message_id " +
     "LEFT JOIN users AS u ON u.user_id = m.user_id " +
     "WHERE m.chat_id = ? AND (?::bigint IS NULL OR m.message_id > ?::bigint) " +
+    "AND (?::bigint IS NULL OR m.message_id <= ?::bigint) " +
     "ORDER BY m.message_id ASC LIMIT ?"
-  ).bind(chatId, cursor, cursor, BATCH_SIZE).all();
+  ).bind(chatId, cursor, cursor, maxMessageId, maxMessageId, BATCH_SIZE).all();
 
   const rows = batch.results || [];
   if (rows.length < MIN_BATCH_SIZE) return { indexed: 0, waiting: rows.length };
@@ -274,7 +276,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner) {
   });
 
   if (batchChanged) return { indexed: 0, retry: true };
-  if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner);
+  if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId);
   return { indexed: rows.length, topics: topics.length, needsRebuild };
 }
 
@@ -285,16 +287,31 @@ export async function processChatMemory(env, chatId, options = {}) {
   }
 
   const token = crypto.randomUUID();
-  const claimed = await env.DB.prepare(
-    "INSERT INTO chat_memory_state (chat_id, processing_token, processing_until, updated_at) " +
-    "VALUES (?, ?, NOW() + INTERVAL '" + LEASE_MINUTES + " minutes', NOW()) " +
-    "ON CONFLICT(chat_id) DO UPDATE SET processing_token = excluded.processing_token, " +
-    "processing_until = excluded.processing_until, updated_at = NOW() " +
-    "WHERE chat_memory_state.processing_until IS NULL OR chat_memory_state.processing_until < NOW() " +
-    "RETURNING processing_token"
-  ).bind(chatId, token).first();
+  // Capture a fixed message boundary while serialized with request-lock acquisition.
+  // A worker that starts during an active MIB response must wait for the next release.
+  const claim = await env.DB.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const activeRequest = await tx.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1 AND lease_until > ?"
+    ).bind(Date.now()).first();
+    if (activeRequest) return null;
 
-  if (!claimed) return { skipped: "busy" };
+    const latest = await tx.prepare(
+      "SELECT MAX(message_id) AS max_message_id FROM messages WHERE chat_id = ?"
+    ).bind(chatId).first();
+    const claimed = await tx.prepare(
+      "INSERT INTO chat_memory_state (chat_id, processing_token, processing_until, updated_at) " +
+      "VALUES (?, ?, NOW() + INTERVAL '" + LEASE_MINUTES + " minutes', NOW()) " +
+      "ON CONFLICT(chat_id) DO UPDATE SET processing_token = excluded.processing_token, " +
+      "processing_until = excluded.processing_until, updated_at = NOW() " +
+      "WHERE chat_memory_state.processing_until IS NULL OR chat_memory_state.processing_until < NOW() " +
+      "RETURNING processing_token"
+    ).bind(chatId, token).first();
+    return claimed ? { token: claimed.processing_token, maxMessageId: latest?.max_message_id ?? null } : null;
+  });
+
+  if (!claim) return { skipped: "busy" };
+  const maxMessageId = claim.maxMessageId;
 
   try {
     let state = await env.DB.prepare(
@@ -309,7 +326,7 @@ export async function processChatMemory(env, chatId, options = {}) {
       if (state?.needs_rebuild) return { waiting_for_rebuild: true };
     }
 
-    let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner);
+    let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId);
     if (result.retry) {
       state = await env.DB.prepare(
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
