@@ -272,7 +272,7 @@ async function persistMessage(db, input, {
 
 export async function storeIncomingMessage(db, message, isEdited = false, { ignoreSlashCommand = false } = {}) {
   const text = textValue(message?.text) || textValue(message?.caption);
-  if (ignoreSlashCommand && /^\\s*\\//.test(text || "")) {
+  if (ignoreSlashCommand && /^\s*\//.test(text || "")) {
     return { stored: false, reason: "command_ignored_while_busy" };
   }
   const isSearchCommand = /^\/search(?:@[a-zA-Z0-9_]+)?(?:\s|$)/i.test((text || "").trim());
