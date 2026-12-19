@@ -69,8 +69,9 @@ export default {
 
         const command = parseCommand(message.text || message.caption || "");
 
-        const earlyAdminCommand = isPrivate && creator
-          ? ["block", "unblock", "blocked", "zai_status", "gemini_status", "allow", "deny", "users", "access"].includes(command?.name)
+        const earlyAdminCommand = isPrivate
+          ? (creator && ["block", "unblock", "blocked", "zai_status", "gemini_status", "allow", "deny", "users", "access"].includes(command?.name)) ||
+            ["start", "help", "whoami"].includes(command?.name)
           : isGroup && creator
             ? ["authorize", "id", "revoke"].includes(command?.name)
             : false;
