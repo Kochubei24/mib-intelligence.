@@ -30,7 +30,7 @@ test("text-only memory migration consolidates human and MIB messages", async () 
 test("migration assets enumerate every versioned SQL file for Nitro bundling", () => {
   assert.deepEqual(
     MIGRATION_ASSETS.map(asset => asset.version),
-    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql"],
+    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql"],
   );
 });
 
@@ -60,7 +60,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
 
   await initializePostgresDatabase(db);
   assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql"]);
-  assert.equal(migrationScripts.length, 16);
+  assert.equal(migrationScripts.length, 17);
   assert.ok(statements.includes("BEGIN"));
   assert.ok(statements.includes("COMMIT"));
   assert.ok(statements.some(statement => statement.includes("pg_advisory_xact_lock")));

@@ -20,6 +20,7 @@ export const MIGRATION_ASSETS = [
   { version: "014_telegram_update_tasks.sql", url: new URL("../migrations/014_telegram_update_tasks.sql", import.meta.url) },
   { version: "015_telegram_delivery_retry_schedule.sql", url: new URL("../migrations/015_telegram_delivery_retry_schedule.sql", import.meta.url) },
   { version: "016_history_analysis_execution_generation.sql", url: new URL("../migrations/016_history_analysis_execution_generation.sql", import.meta.url) },
+  { version: "017_absolute_request_deadlines.sql", url: new URL("../migrations/017_absolute_request_deadlines.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {
