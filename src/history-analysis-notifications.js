@@ -28,7 +28,7 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
       "attempts = n.attempts + 1, claimed_at = NOW(), updated_at = NOW() " +
       "FROM due, history_analysis_jobs j " +
       "WHERE n.job_id = due.job_id AND j.id = n.job_id " +
-      "RETURNING n.job_id, n.attempts, n.telegram_message_id, j.chat_id, j.request_message_id, j.error_code"
+      "RETURNING n.job_id, n.attempts, n.claimed_at, n.telegram_message_id, j.chat_id, j.request_message_id, j.error_code"
     ).bind(...(jobId ? [jobId, safeLimit] : [safeLimit])).all();
   });
 
@@ -50,16 +50,18 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
         }
         await db.prepare(
           "UPDATE history_analysis_job_notifications SET telegram_message_id = ?, updated_at = NOW() " +
-          "WHERE job_id = ? AND status = 'sending' AND telegram_message_id IS NULL"
-        ).bind(delivered.message_id, notification.job_id).run();
+          "WHERE job_id = ? AND status = 'sending' AND claimed_at = ? AND telegram_message_id IS NULL RETURNING job_id"
+        ).bind(delivered.message_id, notification.job_id, notification.claimed_at).first();
+        if (!saved?.job_id) throw new Error("History notification lease was lost after Telegram accepted the message");
       }
 
       await db.transaction(async tx => {
-        await tx.prepare(
+        const completed = await tx.prepare(
           "UPDATE history_analysis_job_notifications SET status = 'sent', sent_at = NOW(), " +
           "claimed_at = NULL, last_error = NULL, updated_at = NOW() " +
-          "WHERE job_id = ? AND status = 'sending'"
-        ).bind(notification.job_id).run();
+          "WHERE job_id = ? AND status = 'sending' AND claimed_at = ? RETURNING job_id"
+        ).bind(notification.job_id, notification.claimed_at).first();
+        if (!completed?.job_id) return;
         await tx.prepare(
           "UPDATE history_analysis_jobs SET error_code = " +
           "CASE WHEN RIGHT(error_code, 9) = '_notified' THEN error_code " +
@@ -77,8 +79,8 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
       await db.prepare(
         "UPDATE history_analysis_job_notifications SET status = 'pending', claimed_at = NULL, " +
         "next_attempt_at = ?, last_error = ?, updated_at = NOW() " +
-        "WHERE job_id = ? AND status = 'sending'"
-      ).bind(nextAttempt, String(error?.message || error).slice(0, 500), notification.job_id).run();
+        "WHERE job_id = ? AND status = 'sending' AND claimed_at = ?"
+      ).bind(nextAttempt, String(error?.message || error).slice(0, 500), notification.job_id, notification.claimed_at).run();
       failed++;
       console.error("[MIB] History failure notification will be retried:", {
         jobId: notification.job_id,
