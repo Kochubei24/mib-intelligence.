@@ -29,6 +29,7 @@ export async function renewHistoryJobProcessingLock(db, jobId, now = Date.now())
 
 export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now()) {
   return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
     const job = await tx.prepare(
       "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ? FOR UPDATE"
     ).bind(jobId).first();
