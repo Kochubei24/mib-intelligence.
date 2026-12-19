@@ -55,13 +55,14 @@ export async function claimTelegramUpdateTask(db, {
         "UPDATE mib_telegram_update_tasks SET status = 'failed', processing_lock_token = NULL, " +
         "response_parts = NULL, next_attempt_at = NULL, lease_token = NULL, lease_until = NULL, " +
         "last_error = 'History analysis Workflow owns this request', updated_at = NOW() " +
-        "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() RETURNING *"
+        "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() " +
+      "AND processing_deadline_at + INTERVAL '30 seconds' > NOW() RETURNING *"
       ).bind(id, id).first();
       if (terminalHistoryTask) return { claimed: false, terminal: true, failed: true, task: terminalHistoryTask };
     }
     const preparedFailure = await db.prepare(
       "UPDATE mib_telegram_update_tasks SET status = 'delivering', response_parts = jsonb_build_array(?::text), " +
-      "next_part_index = 0, next_attempt_at = NULL, delivery_deadline_at = NOW() + (? * INTERVAL '1 millisecond'), " +
+      "next_part_index = 0, next_attempt_at = NULL, delivery_deadline_at = processing_deadline_at + INTERVAL '30 seconds', " +
       "lease_token = ?, lease_until = NOW() + (? * INTERVAL '1 millisecond'), processing_lock_token = ?, attempt_count = attempt_count + 1, " +
       "last_error = 'Processing deadline expired', updated_at = NOW() " +
       "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() RETURNING *"
@@ -130,11 +131,10 @@ export async function prepareTelegramUpdateDeadlineFailureResponse(db, updateId,
   if (id == null || !token) return false;
   const result = await db.prepare(
     "UPDATE mib_telegram_update_tasks SET status = 'prepared', response_parts = jsonb_build_array(?::text), " +
-    "next_part_index = 0, next_attempt_at = NULL, delivery_deadline_at = NOW() + (? * INTERVAL '1 millisecond'), " +
+    "next_part_index = 0, next_attempt_at = NULL, delivery_deadline_at = processing_deadline_at + INTERVAL '30 seconds', " +
     "lease_until = NOW() + (? * INTERVAL '1 millisecond'), last_error = 'Processing deadline expired', updated_at = NOW() " +
     "WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() AND processing_deadline_at <= NOW() RETURNING update_id"
-  ).bind(TELEGRAM_PROCESSING_DEADLINE_RESPONSE, TELEGRAM_UPDATE_DELIVERY_DEADLINE_MS,
-    TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
+  ).bind(TELEGRAM_PROCESSING_DEADLINE_RESPONSE, TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
   return Boolean(result?.update_id);
 }
 
@@ -244,18 +244,21 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
     "UPDATE mib_telegram_update_tasks AS task SET " +
     "status = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
     "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
-    "THEN 'prepared' ELSE 'failed' END, " +
+    "AND task.processing_deadline_at + INTERVAL '30 seconds' > NOW() THEN 'prepared' ELSE 'failed' END, " +
     "response_parts = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
     "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
+    "AND task.processing_deadline_at + INTERVAL '30 seconds' > NOW() " +
     "THEN jsonb_build_array('Извините, не удалось завершить обработку запроса в отведённое время. Попробуйте отправить его ещё раз. 🖤') ELSE NULL END, " +
     "next_part_index = 0, next_attempt_at = NULL, " +
     "delivery_deadline_at = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
     "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
-    "THEN NOW() + INTERVAL '30 seconds' ELSE task.delivery_deadline_at END, " +
+    "THEN task.processing_deadline_at + INTERVAL '30 seconds' ELSE task.delivery_deadline_at END, " +
     "lease_until = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
-    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) THEN NOW() ELSE NULL END, " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
+    "AND task.processing_deadline_at + INTERVAL '30 seconds' > NOW() THEN NOW() ELSE NULL END, " +
     "lease_token = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
-    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) THEN task.lease_token ELSE NULL END, " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
+    "AND task.processing_deadline_at + INTERVAL '30 seconds' > NOW() THEN task.lease_token ELSE NULL END, " +
     "processing_lock_token = NULL, " +
     "last_error = COALESCE(task.last_error, CASE " +
     "WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
