@@ -206,7 +206,8 @@ export default {
         activeResponseOptions = {
           persistHistory: !isSlashCommand || command?.name === "search",
           updateId: update.update_id,
-          processingDeadlineMs: potentialAddressedQuestion && isFullHistoryRequest(potentialAddressedQuestion)
+          processingDeadlineMs: command?.name === "ask" ||
+            (potentialAddressedQuestion && isFullHistoryRequest(potentialAddressedQuestion))
             ? 5 * 60 * 1000
             : 30 * 1000,
         };
@@ -503,7 +504,7 @@ export default {
           if (period.error) {
             await sendUpdateMessage(env, message.chat.id, period.error, message.message_id);
           } else {
-            const report = await executeSkill(env, message.chat.id, message.message_id, "статистика", { skillId: "community_stats", period, chatAuthorized: true });
+            const report = await executeSkill(env, message.chat.id, message.message_id, "статистика", { updateId: update.update_id, skillId: "community_stats", period, chatAuthorized: true });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
         } else if (command && command.name === "summary") {
@@ -513,7 +514,7 @@ export default {
           } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
             await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
-            const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { skillId: "community_summary", period, chatAuthorized: true });
+            const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { updateId: update.update_id, skillId: "community_summary", period, chatAuthorized: true });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
         } else if (command && command.name === "ask") {
@@ -523,7 +524,7 @@ export default {
           } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
             await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
-            const report = await executeSkill(env, message.chat.id, message.message_id, question, { skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id, processingLockToken, onProcessingLockHandoff: () => { processingLockTransferred = true; } });
+            const report = await executeSkill(env, message.chat.id, message.message_id, question, { updateId: update.update_id, skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id, processingLockToken, onProcessingLockHandoff: () => { processingLockTransferred = true; } });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
         } else if (command && command.name === "search") {
@@ -534,6 +535,7 @@ export default {
             await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
+              updateId: update.update_id,
               skillId: "conversation",
               forceWebSearch: true,
               chatAuthorized: true,
@@ -550,6 +552,7 @@ export default {
           if (question && (env.ZAI_API_KEY || env.GEMINI_API_KEY)) {
             const intent = resolveSkillIntent(question);
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
+              updateId: update.update_id,
               skillId: intent,
               chatAuthorized: true,
               speakerName: getDisplayName(message.from),
