@@ -1,0 +1,83 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
+import { claimTelegramUpdate, markTelegramUpdateResponseDelivered, isTelegramUpdateProcessed } from "../src/telegram-update-receipts.js";
+import {
+  claimTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
+  advanceTelegramUpdateDelivery, getTelegramUpdateTask,
+} from "../src/telegram-update-tasks.js";
+import { recoverPendingTelegramDeliveries } from "../src/telegram-update-recovery.js";
+
+test("Telegram recovery resumes only uncheckpointed response fragments under the global lock", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000040;
+  const originalFetch = globalThis.fetch;
+  const sentPayloads = [];
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    const execution = await claimTelegramUpdateTask(db, {
+      updateId,
+      chatId: 12345,
+      replyToMessageId: 987,
+      commandName: "stats",
+      persistHistory: false,
+      token: "original-execution",
+    });
+    assert.equal(execution.claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(
+      db, updateId, "original-execution", ["Already delivered", "Must be resumed"],
+    ), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, updateId, "original-execution"));
+
+    // Simulate Telegram accepting the first fragment and Neon committing its checkpoint.
+    assert.equal(await markTelegramUpdateResponseDelivered(db, updateId), true);
+    assert.equal(await advanceTelegramUpdateDelivery(db, updateId, "original-execution", 0, 701), true);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(updateId).run();
+
+    globalThis.fetch = async (_url, init) => {
+      sentPayloads.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          result: {
+            message_id: 702,
+            date: Math.floor(Date.now() / 1000),
+            chat: { id: 12345, type: "private" },
+            text: "Must be resumed",
+          },
+        }),
+      };
+    };
+
+    const recovered = await recoverPendingTelegramDeliveries(
+      db, { DB: db, TELEGRAM_BOT_TOKEN: "test-token" }, { limit: 10 },
+    );
+    assert.deepEqual(recovered, {
+      found: 1, claimed: 1, completed: 1, skippedBusy: 0, failed: 0,
+    });
+    assert.equal(sentPayloads.length, 1);
+    assert.equal(sentPayloads[0].text, "Must be resumed");
+    assert.equal(sentPayloads[0].reply_parameters, undefined);
+
+    const completed = await getTelegramUpdateTask(db, updateId);
+    assert.equal(completed.status, "completed");
+    assert.equal(completed.response_parts, null);
+    assert.equal(completed.next_part_index, 2);
+    assert.deepEqual(completed.telegram_message_ids, [701, 702]);
+    assert.equal(await isTelegramUpdateProcessed(db, updateId), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
