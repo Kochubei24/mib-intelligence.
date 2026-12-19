@@ -7,7 +7,7 @@ import { getRecentDialogueContext, storeIncomingMessage } from "./message-memory
 import { createHistoryAnalysisJob, failHistoryAnalysisStart } from "./history-analysis-jobs.js";
 import { startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
 import { sendTelegramMessage } from "./telegram.js";
-import { getRelevantTopicMemory, processChatMemory } from "./thematic-memory.js";
+import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, releaseProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
@@ -466,8 +466,16 @@ export default {
           console.error("Could not release MIB processing lock:", error);
         }
       }
-      if (memoryNeedsProcessing && typeof ctx?.waitUntil === "function") {
-        ctx.waitUntil(processChatMemory(env, memoryChatId));
+      if (typeof ctx?.waitUntil === "function" && (memoryNeedsProcessing || processingLockToken)) {
+        ctx.waitUntil((async () => {
+          if (memoryNeedsProcessing && memoryChatId != null) {
+            await processChatMemory(env, memoryChatId);
+          }
+          await processPendingChatMemories(env, {
+            limit: 3,
+            excludeChatId: memoryChatId,
+          });
+        })());
       }
     }
   },
