@@ -17,6 +17,11 @@ export default defineConfig({
       handler: "./api/health.js",
       format: "node",
     },
+    "/api/cron/cleanup-history-jobs": {
+      handler: "./server/cleanup-history-jobs.js",
+      method: "GET",
+      format: "web",
+    },
   },
   vercel: {
     functions: {
