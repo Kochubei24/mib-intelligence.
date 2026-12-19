@@ -143,7 +143,7 @@ export function splitTelegramHtmlMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
 }
 export class TelegramApiError extends Error {
   constructor({ httpStatus = null, errorCode = null, description, parameters = null } = {}) {
-    super("Telegram sendMessage failed: " + (description || "unknown Telegram API error"));
+    super("Telegram sendMessage was not accepted: " + (description || "unknown Telegram API error"));
     this.name = "TelegramApiError";
     this.httpStatus = Number.isInteger(httpStatus) ? httpStatus : null;
     this.errorCode = Number.isInteger(errorCode) ? errorCode : null;
