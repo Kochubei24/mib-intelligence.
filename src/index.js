@@ -1182,7 +1182,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
        FROM messages m
        LEFT JOIN users u ON u.user_id = m.user_id
       WHERE m.chat_id = ?
-        AND m.message_id <> ?
+        AND m.message_id < ?
         AND m.message_date >= ? AND m.message_date < ?
       ORDER BY m.message_date DESC, m.message_id DESC
       LIMIT 200`
