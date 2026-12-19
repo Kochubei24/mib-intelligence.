@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
-import { acquireProcessingLock, claimHistoryJobProcessingLock, releaseProcessingLock } from "../src/processing-lock.js";
+import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, releaseProcessingLock } from "../src/processing-lock.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -967,6 +967,62 @@ test("history analysis jobs retain the global processing lock until durable deli
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+test("a delayed history report retry extends only its active PostgreSQL processing lease", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000501;
+  const token = "history-retry-lease-extension";
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Retry lease extension test')"
+    ).bind(chatId).run();
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 1501, question: "A delayed report", processingLockToken: token,
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'sending' WHERE id = ?"
+    ).bind(jobId).run();
+    const now = Date.now();
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(token, now + 30 * 60 * 1000).run();
+
+    assert.equal(await extendHistoryJobProcessingLockForRetry(
+      db, jobId, 60 * 60 * 1000, now,
+    ), token);
+    const extended = await db.prepare(
+      "SELECT lease_until FROM mib_processing_lock WHERE id = 1 AND token = ?"
+    ).bind(token).first();
+    assert.ok(Number(extended.lease_until) > now + 90 * 60 * 1000 - 1000);
+
+    await db.prepare(
+      "UPDATE mib_processing_lock SET lease_until = ? WHERE id = 1 AND token = ?"
+    ).bind(Date.now() - 1, token).run();
+    const expired = await db.prepare(
+      "SELECT lease_until FROM mib_processing_lock WHERE id = 1 AND token = ?"
+    ).bind(token).first();
+    await assert.rejects(
+      extendHistoryJobProcessingLockForRetry(db, jobId, 60_000, Date.now()),
+      /no longer owns the global MIB processing lock/,
+    );
+    const unchanged = await db.prepare(
+      "SELECT lease_until FROM mib_processing_lock WHERE id = 1 AND token = ?"
+    ).bind(token).first();
+    assert.equal(Number(unchanged.lease_until), Number(expired.lease_until));
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE token = ?").bind(token).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
   }
 });
