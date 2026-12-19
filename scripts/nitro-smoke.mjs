@@ -106,6 +106,7 @@ try {
     "007_history_workflow_start_retries.sql",
     "008_history_analysis_processing_lock.sql",
     "009_ignored_telegram_updates.sql",
+    "010_telegram_update_receipts.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
