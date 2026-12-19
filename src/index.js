@@ -1386,7 +1386,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
             { cause: error },
           );
         }
-      } else if (["queued", "running"].includes(job.status) && !job.workflow_run_id) {
+      } else if (["queued", "running", "completed", "sending"].includes(job.status) && !job.workflow_run_id) {
         try {
           await startHistoryAnalysisWorkflow(env.DB, job.id, adoptedIdentity || null);
         } catch (error) {
