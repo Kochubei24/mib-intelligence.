@@ -22,6 +22,7 @@ try {
     env: {
       ...process.env,
       DATABASE_URL: smokeUrl.toString(),
+      CRON_SECRET: "mib-smoke-cron-secret",
       HOST: "127.0.0.1",
       PORT: String(port),
       NITRO_HOST: "127.0.0.1",
@@ -53,9 +54,25 @@ try {
     throw new Error("Nitro preview returned an unexpected health response");
   }
 
-  const cleanupRoute = await fetch("http://127.0.0.1:" + port + "/api/cron/cleanup-history-jobs");
-  if (cleanupRoute.status !== 401) {
+  const cleanupUrl = "http://127.0.0.1:" + port + "/api/cron/cleanup-history-jobs";
+  const unauthorizedCleanup = await fetch(cleanupUrl);
+  if (unauthorizedCleanup.status !== 401) {
     throw new Error("Scheduled cleanup route did not reject unauthenticated requests");
+  }
+  const authorizedCleanup = await fetch(cleanupUrl, {
+    headers: { authorization: "Bearer mib-smoke-cron-secret" },
+  });
+  if (!authorizedCleanup.ok) {
+    throw new Error("Scheduled cleanup route did not complete an authenticated maintenance run");
+  }
+  const cleanupResult = await authorizedCleanup.json();
+  if (
+    cleanupResult?.ok !== true ||
+    cleanupResult?.recovery?.checked !== 0 ||
+    cleanupResult?.notifications?.claimed !== 0 ||
+    cleanupResult?.cleanup?.jobsPruned !== 0
+  ) {
+    throw new Error("Scheduled cleanup route returned unexpected results for an empty database");
   }
 
   const webhookRoute = await fetch("http://127.0.0.1:" + port + "/webhook");
