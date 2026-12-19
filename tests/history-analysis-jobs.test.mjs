@@ -324,6 +324,48 @@ test("workflow start recovery retries back off without extending the job expiry 
   }
 });
 
+
+
+test("Workflow start recovery retries completed reports against their delivery deadline", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000417;
+  const ownerToken = "workflow-delivery-retry-owner";
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Workflow delivery retry deadline test')"
+    ).bind(chatId).run();
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 417, question: "Recover the completed report",
+      processingLockToken: ownerToken,
+    });
+    jobId = created.id;
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(ownerToken, Date.now() + 60_000).run();
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'completed', result_text = 'Prepared report', " +
+      "processing_deadline_at = NOW() - INTERVAL '1 second', delivery_deadline_at = NOW() + INTERVAL '25 seconds', " +
+      "workflow_run_id = NULL WHERE id = ?"
+    ).bind(jobId).run();
+
+    const retry = await scheduleHistoryAnalysisWorkflowStartRetry(db, jobId, ownerToken, 1);
+    assert.equal(Number(retry.workflow_start_attempts), 1);
+    const nextAttempt = new Date(retry.workflow_start_next_attempt_at).getTime();
+    assert.ok(nextAttempt > Date.now());
+    assert.ok(nextAttempt <= Date.now() + 25_000);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(ownerToken).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
+});
+
 test("scheduled history cleanup releases each chat lock before moving to the next chat", async () => {
   const transactions = [];
   const db = {
