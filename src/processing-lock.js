@@ -1,3 +1,4 @@
+import { failExpiredTelegramUpdateTasks } from "./telegram-update-tasks.js";
 export const PROCESSING_LOCK_TTL_MS = 30 * 60 * 1000;
 
 export async function hasActiveHistoryJobProcessingLock(tx, jobId, executionToken, executionGeneration) {
@@ -21,14 +22,9 @@ export async function acquireProcessingLock(
 ) {
   return db.transaction(async tx => {
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
-    // Expired execution-only tasks are terminal even when this caller is the
-    // dedicated delivery-recovery worker. Their side effects are uncertain.
-    await tx.prepare(
-      "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, " +
-      "last_error = COALESCE(last_error, 'Execution lease expired before a response was prepared'), updated_at = NOW() " +
-      "WHERE status = 'processing' AND lease_until <= NOW() " +
-      "AND (?::bigint IS NULL OR update_id <> ?::bigint)"
-    ).bind(allowPendingUpdateId, allowPendingUpdateId).run();
+    // Resolve every expired task through the same durable deadline logic
+    // before evaluating whether a new owner may claim the single global slot.
+    await failExpiredTelegramUpdateTasks(tx);
 
     if (!allowPendingTelegramTasks) {
       // A response that is still being prepared/delivered owns the single MIB
