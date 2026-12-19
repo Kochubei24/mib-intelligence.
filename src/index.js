@@ -132,7 +132,7 @@ export default {
         await sendMessage(env, activeMessage.chat.id,
           "Предыдущая попытка обработки завершилась с неопределённым результатом. Я не стал запускать команду повторно. Отправь её ещё раз новым сообщением. 🖤",
           activeMessage.message_id,
-          { persistHistory: false, updateId: update.update_id });
+          { persistHistory: Boolean(claimed.task?.persist_history), updateId: update.update_id });
         return await acknowledgeUpdate(json({ ok: true, executionFailed: true }));
       }
       return json({ ok: false, error: "Could not claim Telegram update task" }, 503);
