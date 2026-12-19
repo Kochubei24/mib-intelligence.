@@ -151,3 +151,76 @@ test("Telegram recovery resumes only uncheckpointed response fragments under the
     await db.close();
   }
 });
+
+
+test("Telegram recovery renews the global processing lock while delivery is in flight", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000081;
+  const originalFetch = globalThis.fetch;
+  let notifyFetchStarted;
+  let releaseFetch;
+  const fetchStarted = new Promise(resolve => { notifyFetchStarted = resolve; });
+  const fetchGate = new Promise(resolve => { releaseFetch = resolve; });
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, commandName: "stats", persistHistory: false,
+      token: "original-recovery-heartbeat",
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(
+      db, updateId, "original-recovery-heartbeat", ["A delayed Telegram response"],
+    ), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, updateId, "original-recovery-heartbeat"));
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(updateId).run();
+
+    globalThis.fetch = async () => {
+      notifyFetchStarted();
+      await fetchGate;
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          result: {
+            message_id: 781,
+            date: Math.floor(Date.now() / 1000),
+            chat: { id: 12345, type: "private" },
+            text: "A delayed Telegram response",
+          },
+        }),
+      };
+    };
+
+    const recoveryPromise = recoverPendingTelegramDeliveries(
+      db, { DB: db, TELEGRAM_BOT_TOKEN: "test-token" },
+      { limit: 1, heartbeatIntervalMs: 10 },
+    );
+    await fetchStarted;
+    const initialLock = await db.prepare(
+      "SELECT lease_until FROM mib_processing_lock WHERE id = 1"
+    ).first();
+    await new Promise(resolve => setTimeout(resolve, 60));
+    const renewedLock = await db.prepare(
+      "SELECT lease_until FROM mib_processing_lock WHERE id = 1"
+    ).first();
+    assert.ok(Number(renewedLock.lease_until) > Number(initialLock.lease_until),
+      "the recovery heartbeat must extend the global processing lease");
+
+    releaseFetch();
+    const result = await recoveryPromise;
+    assert.equal(result.completed, 1);
+    assert.equal((await getTelegramUpdateTask(db, updateId)).status, "completed");
+  } finally {
+    releaseFetch?.();
+    globalThis.fetch = originalFetch;
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
