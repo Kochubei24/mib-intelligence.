@@ -141,6 +141,20 @@ export function splitTelegramHtmlMessage(value, limit = TELEGRAM_TEXT_LIMIT) {
   }
   return parts.length ? parts : [""];
 }
+export class TelegramApiError extends Error {
+  constructor({ httpStatus = null, errorCode = null, description, parameters = null } = {}) {
+    super("Telegram sendMessage failed: " + (description || "unknown Telegram API error"));
+    this.name = "TelegramApiError";
+    this.httpStatus = Number.isInteger(httpStatus) ? httpStatus : null;
+    this.errorCode = Number.isInteger(errorCode) ? errorCode : null;
+    this.parameters = parameters && typeof parameters === "object" ? parameters : null;
+    const retryAfter = Number(this.parameters?.retry_after);
+    this.retryAfterSeconds = Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : null;
+    const migratedChatId = Number(this.parameters?.migrate_to_chat_id);
+    this.migrateToChatId = Number.isSafeInteger(migratedChatId) ? migratedChatId : null;
+  }
+}
+
 async function sendTelegramPart(env, chatId, text, replyToMessageId) {
   const payload = {
     chat_id: chatId,
@@ -167,13 +181,21 @@ async function sendTelegramPart(env, chatId, text, replyToMessageId) {
         signal: controller.signal,
       },
     );
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error("Telegram sendMessage failed: " + response.status + " " + body);
+    const body = await response.text();
+    let result = null;
+    try {
+      result = body ? JSON.parse(body) : null;
+    } catch {
+      // Keep a readable transport error even if Telegram or an intermediary
+      // returns a non-JSON body.
     }
-    const result = await response.json();
-    if (!result?.ok) {
-      throw new Error("Telegram sendMessage was not accepted: " + (result?.description || "unknown Telegram API error"));
+    if (!response.ok || !result?.ok) {
+      throw new TelegramApiError({
+        httpStatus: response.status,
+        errorCode: result?.error_code,
+        description: result?.description || body || "unknown Telegram API error",
+        parameters: result?.parameters,
+      });
     }
     const sent = result?.result;
     if (sent?.message_id == null || typeof sent.text !== "string") {
