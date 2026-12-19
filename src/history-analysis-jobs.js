@@ -19,9 +19,6 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
   if (!staleIds.length) return 0;
 
   await tx.prepare(
-    "SELECT set_config('mib.suppress_history_job_failure_notification', 'on', true)"
-  ).run();
-  await tx.prepare(
     "UPDATE history_analysis_jobs SET " +
     "status = CASE WHEN status IN ('queued', 'running', 'completed', 'sending') THEN 'failed' ELSE status END, " +
     "error_code = CASE WHEN error_code IS NULL AND status IN ('queued', 'running', 'completed', 'sending') " +
@@ -36,7 +33,7 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
     "DELETE FROM history_analysis_job_deliveries WHERE job_id = ANY(?::uuid[])"
   ).bind(staleIds).run();
   await tx.prepare(
-    "DELETE FROM history_analysis_job_notifications WHERE job_id = ANY(?::uuid[])"
+    "DELETE FROM history_analysis_job_notifications WHERE job_id = ANY(?::uuid[]) AND status = 'sent'"
   ).bind(staleIds).run();
   await tx.prepare(
     "DELETE FROM history_analysis_job_messages WHERE job_id = ANY(?::uuid[])"
