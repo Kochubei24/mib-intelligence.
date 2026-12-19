@@ -4,7 +4,7 @@ import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { getRecentDialogueContext, hasStoredBotReply, storeIncomingMessage } from "./message-memory.js";
-import { createHistoryAnalysisJob, failHistoryAnalysisStart } from "./history-analysis-jobs.js";
+import { createHistoryAnalysisJob, failHistoryAnalysisStart, findHistoryAnalysisJobForRequest } from "./history-analysis-jobs.js";
 import { startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "./thematic-memory.js";
@@ -132,9 +132,9 @@ export default {
         // A full-history Workflow may already own this request even if the
         // webhook crashed before its short acknowledgement was delivered.
         // Its own job/notification lifecycle must decide the final outcome.
-        const historyJob = await env.DB.prepare(
-          "SELECT id FROM history_analysis_jobs WHERE chat_id = ? AND request_message_id = ? LIMIT 1"
-        ).bind(activeMessage.chat.id, activeMessage.message_id).first();
+        const historyJob = await findHistoryAnalysisJobForRequest(
+          env.DB, activeMessage.chat.id, activeMessage.message_id,
+        );
         if (historyJob) {
           return await acknowledgeUpdate(json({ ok: true, historyWorkflowOwnsRequest: true }));
         }
