@@ -4,7 +4,7 @@ import { createPostgresDatabase, initializePostgresDatabase } from "../src/postg
 import { claimTelegramUpdate, markTelegramUpdateResponseDelivered, isTelegramUpdateProcessed } from "../src/telegram-update-receipts.js";
 import {
   claimTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
-  advanceTelegramUpdateDelivery, getTelegramUpdateTask,
+  advanceTelegramUpdateDelivery, getTelegramUpdateTask, listRecoverableTelegramUpdateTasks,
 } from "../src/telegram-update-tasks.js";
 import { recoverPendingTelegramDeliveries } from "../src/telegram-update-recovery.js";
 import { acquireProcessingLock, releaseProcessingLock } from "../src/processing-lock.js";
@@ -14,12 +14,23 @@ test("Telegram recovery resumes only uncheckpointed response fragments under the
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
   const updateId = 900000000000040;
+  const earlierUpdateId = updateId - 1;
   const originalFetch = globalThis.fetch;
   const sentPayloads = [];
   try {
     await initializePostgresDatabase(db);
-    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(updateId, earlierUpdateId).run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+
+    assert.equal((await claimTelegramUpdate(db, earlierUpdateId)).claimed, true);
+    const earlierExecution = await claimTelegramUpdateTask(db, {
+      updateId: earlierUpdateId,
+      chatId: 12345,
+      commandName: "ask",
+      persistHistory: false,
+      token: "earlier-active-execution",
+    });
+    assert.equal(earlierExecution.claimed, true);
 
     assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
     const execution = await claimTelegramUpdateTask(db, {
@@ -58,6 +69,13 @@ test("Telegram recovery resumes only uncheckpointed response fragments under the
         }),
       };
     };
+
+    // A newer expired delivery must not overtake an earlier active execution.
+    assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), []);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, updated_at = NOW() WHERE update_id = ?"
+    ).bind(earlierUpdateId).run();
+    assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), [updateId]);
 
     // A new request cannot take the slot while this reply is pending.
     assert.equal(await acquireProcessingLock(db), null);
