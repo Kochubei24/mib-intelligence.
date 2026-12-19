@@ -478,7 +478,6 @@ export async function completeHistoryJobDeliveryStep(jobId) {
       console.error("[MIB] Retention cleanup after history report delivery failed:", error);
     });
   }
-  if (outcome.sent) await releaseHistoryJobProcessingLock(db, jobId);
   return { sent: outcome.sent, alreadySent: Boolean(outcome.alreadySent), inactive: Boolean(outcome.inactive) };
 }
 
