@@ -303,17 +303,23 @@ export async function processPendingChatMemories(env, options = {}) {
   const outcomes = [];
   for (const row of pending.results || []) {
     let result = null;
-    // A full batch is a durable signal that more messages may remain. Drain a
-    // bounded number of batches now and leave the marker set for the next release.
+    let batchCount = 0;
+    let totalIndexed = 0;
+    let totalTopics = 0;
+    // Recheck the durable marker after each pass. This also catches messages
+    // that arrived while the previous pass still held the per-chat lease.
     for (let batch = 0; batch < 3; batch++) {
       result = await processChatMemory(env, row.chat_id, { modelRunner: options.modelRunner });
+      batchCount++;
+      totalIndexed += Number(result?.indexed || 0);
+      totalTopics += Number(result?.topics || 0);
       if (result?.skipped || result?.error) break;
       const pendingState = await env.DB.prepare(
         "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
       ).bind(row.chat_id).first();
       if (!pendingState?.needs_processing) break;
     }
-    outcomes.push({ chatId: row.chat_id, result });
+    outcomes.push({ chatId: row.chat_id, result, batchCount, totalIndexed, totalTopics });
   }
   return { processed: outcomes.length, outcomes };
 }
