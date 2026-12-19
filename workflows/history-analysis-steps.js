@@ -405,10 +405,28 @@ export async function completeHistoryJobDeliveryStep(jobId) {
   "use step";
   const db = await getDatabase(process.env);
   const outcome = await db.transaction(async tx => {
+    const initialJob = await getJob(tx, jobId);
+    if (!initialJob) throw new FatalError("History analysis job not found");
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
+      .bind(initialJob.chat_id).run();
+
     const job = await getJob(tx, jobId);
     if (!job) throw new FatalError("History analysis job not found");
     if (job.status === "sent") return { sent: true, alreadySent: true, chatId: job.chat_id };
     if (job.status !== "sending") return { sent: false, inactive: true };
+
+    const snapshot = await tx.prepare(
+      "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(jobId).first();
+    if (Number(snapshot?.count || 0) !== Number(job.message_count)) {
+      await tx.prepare(
+        "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'source_history_changed', " +
+        "result_text = NULL, question = '', send_claimed_at = NULL, updated_at = NOW() " +
+        "WHERE id = ? AND status = 'sending'"
+      ).bind(jobId).run();
+      await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
+      return { sent: false, invalidated: true, chatId: job.chat_id };
+    }
 
     const delivered = await tx.prepare(
       "SELECT COUNT(*)::integer AS count, MIN(part_count) AS min_count, MAX(part_count) AS max_count " +
@@ -420,10 +438,12 @@ export async function completeHistoryJobDeliveryStep(jobId) {
       throw new FatalError("History report delivery is incomplete");
     }
 
-    await tx.prepare(
+    const completed = await tx.prepare(
       "UPDATE history_analysis_jobs SET status = 'sent', result_text = NULL, question = '', " +
-      "send_claimed_at = NULL, error_code = NULL, updated_at = NOW() WHERE id = ? AND status = 'sending'"
-    ).bind(jobId).run();
+      "send_claimed_at = NULL, error_code = NULL, updated_at = NOW() " +
+      "WHERE id = ? AND status = 'sending' RETURNING id"
+    ).bind(jobId).first();
+    if (!completed) return { sent: false, inactive: true, chatId: job.chat_id };
     await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
     await tx.prepare("DELETE FROM history_analysis_job_messages WHERE job_id = ?").bind(jobId).run();
     return { sent: true, chatId: job.chat_id };
