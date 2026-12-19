@@ -5,6 +5,7 @@ import { claimTelegramUpdate, markTelegramUpdateResponseDelivered, isTelegramUpd
 import {
   claimTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
   advanceTelegramUpdateDelivery, getTelegramUpdateTask, listRecoverableTelegramUpdateTasks,
+  deferTelegramUpdateTaskDelivery,
 } from "../src/telegram-update-tasks.js";
 import { recoverPendingTelegramDeliveries } from "../src/telegram-update-recovery.js";
 import { acquireProcessingLock, releaseProcessingLock } from "../src/processing-lock.js";
