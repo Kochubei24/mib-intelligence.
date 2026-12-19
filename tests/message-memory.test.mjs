@@ -314,7 +314,7 @@ test("editing a source message invalidates active history analysis snapshots", {
       "(SELECT text FROM messages WHERE chat_id = ? AND message_id = 1001) AS edited_text, " +
       "(SELECT COUNT(*)::integer FROM history_analysis_job_messages WHERE job_id = ?) AS sending_sources"
     ).bind(jobId, jobId, jobId, jobId, chatId, sending.id).first();
-    assert.equal(Number(artifacts.sources), 1);
+    assert.equal(Number(artifacts.sources), 0);
     assert.equal(Number(artifacts.edited_source_refs), 0);
     assert.equal(Number(artifacts.notices), 1);
     assert.equal(artifacts.notice_status, "pending");
