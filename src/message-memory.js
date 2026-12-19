@@ -294,12 +294,26 @@ export async function storeIncomingMessage(db, message, isEdited = false, { igno
 export async function storeBotMessage(db, sentMessage, options = {}) {
   if (options.persistHistory === false) {
     if (options.historyDelivery) {
-      const { jobId, partIndex, partCount } = options.historyDelivery;
-      await db.prepare(
-        "INSERT INTO history_analysis_job_deliveries " +
-        "(job_id, part_index, part_count, telegram_message_id) VALUES (?, ?, ?, ?) " +
-        "ON CONFLICT(job_id, part_index) DO NOTHING"
-      ).bind(jobId, partIndex, partCount, sentMessage?.message_id).run();
+      const { jobId, partIndex, partCount, processingLockToken } = options.historyDelivery;
+      if (!processingLockToken) throw new Error("History delivery checkpoint requires its Workflow lock token");
+      await db.transaction(async tx => {
+        await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+        const job = await tx.prepare(
+          "SELECT status, processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+        ).bind(jobId).first();
+        if (job?.status !== "sending" || job.processing_lock_token !== processingLockToken) {
+          throw new Error("History delivery checkpoint no longer belongs to this Workflow");
+        }
+        const active = await tx.prepare(
+          "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? AND lease_until > NOW()"
+        ).bind(processingLockToken).first();
+        if (!active?.token) throw new Error("History delivery checkpoint lost its global processing lease");
+        await tx.prepare(
+          "INSERT INTO history_analysis_job_deliveries " +
+          "(job_id, part_index, part_count, telegram_message_id) VALUES (?, ?, ?, ?) " +
+          "ON CONFLICT(job_id, part_index) DO NOTHING"
+        ).bind(jobId, partIndex, partCount, sentMessage?.message_id).run();
+      });
       return { stored: false, reason: "history_persistence_disabled", deliveryCheckpointed: true };
     }
     return { stored: false, reason: "history_persistence_disabled" };
