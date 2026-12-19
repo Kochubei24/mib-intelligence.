@@ -296,7 +296,7 @@ export async function getRecentDialogueContext(db, chatId, currentMessageId, lim
     "ELSE COALESCE(NULLIF(trim(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), ''), 'Участник') " +
     "END AS author FROM messages AS message " +
     "LEFT JOIN users AS u ON u.user_id = message.user_id " +
-    "WHERE message.chat_id = ? AND message.message_id <> ? " +
+    "WHERE message.chat_id = ? AND message.message_id < ? " +
     "ORDER BY message.message_date DESC, message.message_id DESC LIMIT ?"
   ).bind(chatId, currentMessageId, limit).all();
 
