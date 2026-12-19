@@ -4,7 +4,7 @@ import { acquireProcessingLock, releaseProcessingLock, renewProcessingLock } fro
 import {
   listRecoverableTelegramUpdateTasks, getTelegramUpdateTask, claimTelegramUpdateTask,
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask, failExpiredTelegramUpdateTasks,
-  deferTelegramUpdateTaskDelivery,
+  deferTelegramUpdateTaskDelivery, hasActiveTelegramUpdateTaskLease,
 } from "./telegram-update-tasks.js";
 
 export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, heartbeatIntervalMs = 60_000 } = {}) {
@@ -69,6 +69,9 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
         : JSON.parse(String(task.response_parts || "[]"));
       for (let index = Number(task.next_part_index || 0); index < parts.length; index++) {
         if (lockLost) throw new Error("Telegram recovery no longer owns the global processing lock");
+        if (!await hasActiveTelegramUpdateTaskLease(db, updateId, claimToken)) {
+          throw new Error("Telegram recovery no longer owns the update task lease");
+        }
         const sent = await sendTelegramMessagePart(
           env,
           task.chat_id,
