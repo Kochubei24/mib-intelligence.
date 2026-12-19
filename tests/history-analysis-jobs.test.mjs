@@ -546,6 +546,34 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     assert.equal(Number(queued.attempts), 1);
     assert.ok(new Date(queued.next_attempt_at).getTime() > Date.now());
     assert.match(queued.last_error, /temporarily unavailable/);
+
+    const noticeText = "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤";
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind, reply_to_message_id) " +
+      "VALUES (?, 9702, NULL, 'bot', NOW(), ?, 'text', 802)"
+    ).bind(chatId, noticeText).run();
+    await db.prepare(
+      "UPDATE history_analysis_job_notifications SET next_attempt_at = NOW() WHERE job_id = ?"
+    ).bind(jobId).run();
+
+    let telegramCalled = false;
+    globalThis.fetch = async () => {
+      telegramCalled = true;
+      throw new Error("A persisted notice must not be sent twice");
+    };
+    const recovered = await processPendingHistoryJobFailureNotifications(
+      db,
+      { TELEGRAM_BOT_TOKEN: "test-token" },
+      { jobId, limit: 1 },
+    );
+    assert.deepEqual(recovered, { claimed: 1, sent: 1, failed: 0 });
+    assert.equal(telegramCalled, false);
+
+    const completed = await db.prepare(
+      "SELECT status, attempts FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(completed.status, "sent");
+    assert.equal(Number(completed.attempts), 2);
   } finally {
     globalThis.fetch = originalFetch;
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
