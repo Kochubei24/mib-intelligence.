@@ -28,7 +28,7 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
       "attempts = n.attempts + 1, claimed_at = NOW(), updated_at = NOW() " +
       "FROM due, history_analysis_jobs j " +
       "WHERE n.job_id = due.job_id AND j.id = n.job_id " +
-      "RETURNING n.job_id, n.attempts, j.chat_id, j.request_message_id, j.error_code"
+      "RETURNING n.job_id, n.attempts, n.telegram_message_id, j.chat_id, j.request_message_id, j.error_code"
     ).bind(...(jobId ? [jobId, safeLimit] : [safeLimit])).all();
   });
 
@@ -36,19 +36,22 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
   let failed = 0;
   for (const notification of claimed.results || []) {
     try {
-      const message = failureMessage(notification.error_code);
-      const alreadyDelivered = await db.prepare(
-        "SELECT message_id FROM messages WHERE chat_id = ? AND sender_type = 'bot' " +
-        "AND reply_to_message_id = ? AND text = ? ORDER BY message_date DESC LIMIT 1"
-      ).bind(notification.chat_id, notification.request_message_id, message).first();
-
-      if (!alreadyDelivered) {
-        await sendTelegramMessage(
+      if (notification.telegram_message_id == null) {
+        const message = failureMessage(notification.error_code);
+        const delivered = await sendTelegramMessage(
           { ...env, DB: db },
           notification.chat_id,
           message,
           notification.request_message_id,
+          { persistHistory: false },
         );
+        if (delivered?.message_id == null) {
+          throw new Error("Telegram did not return the delivered notification message ID");
+        }
+        await db.prepare(
+          "UPDATE history_analysis_job_notifications SET telegram_message_id = ?, updated_at = NOW() " +
+          "WHERE job_id = ? AND status = 'sending' AND telegram_message_id IS NULL"
+        ).bind(delivered.message_id, notification.job_id).run();
       }
 
       await db.transaction(async tx => {
