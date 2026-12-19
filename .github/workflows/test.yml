@@ -54,7 +54,7 @@ jobs:
             const report = JSON.parse(fs.readFileSync(path, "utf8"));
             console.log(`npm audit (${label}):`, JSON.stringify(report.metadata?.vulnerabilities || {}));
             for (const [name, item] of Object.entries(report.vulnerabilities || {})) {
-              console.log(`  ${name}: severity=${item.severity}; direct=${item.isDirect}; range=${item.range}; fixAvailable=${JSON.stringify(item.fixAvailable)}`);
+              console.log(`  ${name}: severity=${item.severity}; direct=${item.isDirect}; range=${item.range}; via=${JSON.stringify(item.via)}; fixAvailable=${JSON.stringify(item.fixAvailable)}`);
             }
           }
           NODE
