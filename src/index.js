@@ -125,6 +125,9 @@ export default {
         await sendUpdateMessage(env, activeMessage.chat.id, "", activeMessage.message_id);
         return await acknowledgeUpdate(json({ ok: true, resumedDelivery: true }));
       }
+      if (claimed.terminal && !claimed.failed) {
+        return await acknowledgeUpdate(json({ ok: true, duplicateTask: true }));
+      }
       if (claimed.failed) {
         await sendMessage(env, activeMessage.chat.id,
           "Предыдущая попытка обработки завершилась с неопределённым результатом. Я не стал запускать команду повторно. Отправь её ещё раз новым сообщением. 🖤",
