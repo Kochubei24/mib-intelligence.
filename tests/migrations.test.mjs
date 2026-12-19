@@ -59,7 +59,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
   const db = { pool: { async connect() { return client; } } };
 
   await initializePostgresDatabase(db);
-  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql"]);
+  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql"]);
   assert.equal(migrationScripts.length, 10);
   assert.ok(statements.includes("BEGIN"));
   assert.ok(statements.includes("COMMIT"));
