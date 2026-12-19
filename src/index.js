@@ -26,7 +26,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/") {
-      return await acknowledgeUpdate(json({ ok: true, service: "MIB Intelligence", status: "running" }))
+      return json({ ok: true, service: "MIB Intelligence", status: "running" });
     }
 
     if (request.method !== "POST" || url.pathname !== "/webhook") {
