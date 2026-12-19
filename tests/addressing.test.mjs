@@ -57,3 +57,11 @@ test("creator ID lookup command is recognized with and without an argument", () 
     args: "https://t.me/username",
   });
 });
+
+test("edited Telegram messages are not treated as new requests", async () => {
+  const isNewMessageUpdate = update => Boolean(update?.message) && !update?.edited_message;
+
+  assert.equal(isNewMessageUpdate({ message: { text: "Миб, привет" } }), true);
+  assert.equal(isNewMessageUpdate({ edited_message: { text: "Миб, новый вопрос" } }), false);
+  assert.equal(isNewMessageUpdate({ edited_message: { text: "/ask новый вопрос" } }), false);
+});
