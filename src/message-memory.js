@@ -272,7 +272,8 @@ async function persistMessage(db, input, {
 
 export async function storeIncomingMessage(db, message, isEdited = false) {
   const text = textValue(message?.text) || textValue(message?.caption);
-  if (!text || /^\s*\//.test(text)) {
+  const isConversationalCommand = /^\/(?:ask|search)(?:@[a-zA-Z0-9_]+)?(?:\s|$)/i.test(text || "");
+  if (!text || (/^\s*\//.test(text) && !isConversationalCommand)) {
     if (isEdited) return removeEditedMessage(db, message);
     return { stored: false, reason: "not_conversational_text" };
   }
