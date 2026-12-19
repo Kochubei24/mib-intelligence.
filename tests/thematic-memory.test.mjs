@@ -92,6 +92,20 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     const indexed = indexedBatch.outcomes[0].result;
     assert.equal(indexed.indexed, 20);
     assert.equal(indexed.topics, 1);
+    const pendingDuringIndexing = await db.prepare(
+      "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(pendingDuringIndexing.needs_processing, true);
+    const drainedLateMessage = await processPendingChatMemories(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      { limit: 3, modelRunner: fakeModel },
+    );
+    assert.equal(drainedLateMessage.processed, 1);
+    assert.equal(drainedLateMessage.outcomes[0].result.waiting, 1);
+    const pendingAfterDrain = await db.prepare(
+      "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(pendingAfterDrain.needs_processing, false);
     const duringIndexing = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 21"
     ).bind(chatId).first();
