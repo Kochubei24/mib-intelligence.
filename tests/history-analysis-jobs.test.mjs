@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { createHistoryAnalysisJob, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
+import { claimHistoryJobProcessingLock } from "../src/processing-lock.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -719,6 +720,59 @@ test("history analysis jobs retain the global processing lock until durable deli
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+test("scheduled Workflow recovery claims an expired job lock only when MIB is free", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000499;
+  const staleToken = "recover-history-lock-token";
+  const busyToken = "other-active-request-token";
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Workflow lock recovery test')"
+    ).bind(chatId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 1499,
+      question: "Recover lock",
+      processingLockToken: staleToken,
+    });
+    jobId = created.id;
+
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(busyToken, Date.now() + 60 * 60 * 1000).run();
+
+    const blocked = await claimHistoryJobProcessingLock(db, jobId);
+    assert.equal(blocked, false);
+    const stillBusy = await db.prepare(
+      "SELECT token FROM mib_processing_lock WHERE id = 1"
+    ).first();
+    assert.equal(stillBusy.token, busyToken);
+
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    const reclaimed = await claimHistoryJobProcessingLock(db, jobId);
+    assert.equal(reclaimed, true);
+    const lock = await db.prepare(
+      "SELECT token, lease_until FROM mib_processing_lock WHERE id = 1"
+    ).first();
+    assert.equal(lock.token, staleToken);
+    const storedJob = await db.prepare(
+      "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+    ).bind(jobId).first();
+    assert.equal(storedJob.processing_lock_token, staleToken);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE token IN (?, ?)").bind(staleToken, busyToken).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
   }
 });
