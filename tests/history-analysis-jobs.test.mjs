@@ -791,15 +791,14 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     });
     waitingJobId = waitingJob.id;
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
-    assert.equal(await acquireProcessingLock(db), null,
-      "a new request must not overtake an undelivered failure notice");
-    assert.equal(await claimHistoryJobProcessingLock(db, waitingJobId), null,
-      "scheduled Workflow recovery must also wait for the failure notice");
-    const notificationLock = await acquireProcessingLock(
-      db, undefined, undefined, { allowPendingHistoryFailureNotifications: true },
-    );
-    assert.ok(notificationLock, "the notification worker may claim its reserved slot");
-    await releaseProcessingLock(db, notificationLock);
+    const requestLock = await acquireProcessingLock(db);
+    assert.ok(requestLock, "an undelivered failure notice must not block a new request");
+    await releaseProcessingLock(db, requestLock);
+    const recoveredWaitingJob = await claimHistoryJobProcessingLock(db, waitingJobId);
+    assert.equal(recoveredWaitingJob.generation, 2,
+      "scheduled Workflow recovery must not wait for an unrelated failure notice");
+    assert.ok(recoveredWaitingJob.token);
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
 
     // A Telegram 429 may specify a wait longer than the notification queue's
     // exponential backoff. Never schedule an attempt before that deadline.
