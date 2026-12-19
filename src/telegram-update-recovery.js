@@ -72,12 +72,16 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
         if (!await hasActiveTelegramUpdateTaskLease(db, updateId, claimToken)) {
           throw new Error("Telegram recovery no longer owns the update task lease");
         }
+        const remainingDeliveryMs = new Date(task.delivery_deadline_at).getTime() - Date.now();
+        if (!Number.isFinite(remainingDeliveryMs) || remainingDeliveryMs <= 0) {
+          throw new Error("Telegram response delivery deadline expired");
+        }
         const sent = await sendTelegramMessagePart(
           env,
           task.chat_id,
           parts[index],
           index === 0 ? task.reply_to_message_id : null,
-          { persistHistory: Boolean(task.persist_history), updateId },
+          { persistHistory: Boolean(task.persist_history), updateId, timeoutMs: remainingDeliveryMs },
         );
         const advanced = await advanceTelegramUpdateDelivery(
           db, updateId, claimToken, index, sent.message_id,
