@@ -605,7 +605,6 @@ export async function releaseHistoryJobProcessingLockStep(jobId, executionToken,
 export async function notifyHistoryJobFailureStep(jobId, executionToken, executionGeneration) {
   "use step";
   const db = await getDatabase(process.env);
-  await renewHistoryJobProcessingLock(db, jobId, executionToken, executionGeneration);
   return processPendingHistoryJobFailureNotifications(db, process.env, {
     jobId,
     limit: 1,
