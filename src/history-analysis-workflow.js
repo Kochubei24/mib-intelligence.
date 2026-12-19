@@ -3,6 +3,7 @@ import { HookConflictError } from "workflow/errors";
 import {
   historyAnalysisWorkflowHookToken,
   recordHistoryAnalysisWorkflowRun,
+  scheduleHistoryAnalysisWorkflowStartRetry,
 } from "./history-analysis-jobs.js";
 import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
 
@@ -47,7 +48,8 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, { limit = 
     "SELECT id FROM history_analysis_jobs " +
     "WHERE status IN ('queued', 'running') AND workflow_run_id IS NULL " +
     "AND updated_at >= NOW() - INTERVAL '1 day' " +
-    "ORDER BY created_at ASC, id ASC LIMIT ?"
+    "AND workflow_start_next_attempt_at <= NOW() " +
+    "ORDER BY workflow_start_next_attempt_at ASC, created_at ASC, id ASC LIMIT ?"
   ).bind(safeLimit).all();
 
   let recovered = 0;
@@ -58,10 +60,20 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, { limit = 
       recovered++;
     } catch (error) {
       failed++;
-      console.error("[MIB] Could not recover pending history Workflow start:", {
-        jobId: row.id,
-        message: String(error?.message || error).slice(0, 300),
-      });
+      try {
+        const retry = await scheduleHistoryAnalysisWorkflowStartRetry(db, row.id);
+        console.error("[MIB] Could not recover pending history Workflow start; retry scheduled:", {
+          jobId: row.id,
+          attempts: retry?.workflow_start_attempts ?? null,
+          nextAttemptAt: retry?.workflow_start_next_attempt_at ?? null,
+          message: String(error?.message || error).slice(0, 300),
+        });
+      } catch (retryError) {
+        console.error("[MIB] Could not schedule history Workflow start retry:", {
+          jobId: row.id,
+          message: String(retryError?.message || retryError).slice(0, 300),
+        });
+      }
     }
   }
 
