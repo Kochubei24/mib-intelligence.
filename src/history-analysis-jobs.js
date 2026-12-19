@@ -17,6 +17,13 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
   if (!staleIds.length) return 0;
 
   await tx.prepare(
+    "DELETE FROM mib_processing_lock WHERE id = 1 AND token IN (" +
+    "SELECT processing_lock_token FROM history_analysis_jobs WHERE id = ANY(?::uuid[]))"
+  ).bind(staleIds).run();
+  await tx.prepare(
+    "UPDATE history_analysis_jobs SET processing_lock_token = NULL WHERE id = ANY(?::uuid[])"
+  ).bind(staleIds).run();
+  await tx.prepare(
     "UPDATE history_analysis_jobs SET " +
     "status = CASE WHEN status IN ('queued', 'running', 'completed', 'sending') THEN 'failed' ELSE status END, " +
     "error_code = CASE WHEN error_code IS NULL AND status IN ('queued', 'running', 'completed', 'sending') " +
@@ -174,7 +181,7 @@ export async function failHistoryAnalysisStart(db, jobId) {
   await db.transaction(async tx => {
     await tx.prepare(
       "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_start_failed', " +
-      "result_text = NULL, question = '', updated_at = NOW() WHERE id = ? AND status = 'queued'"
+      "result_text = NULL, question = '', processing_lock_token = NULL, updated_at = NOW() WHERE id = ? AND status = 'queued'"
     ).bind(jobId).run();
     await tx.prepare(
       "SELECT set_config('mib.skip_history_job_invalidation', 'on', true)"
