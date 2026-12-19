@@ -36,7 +36,8 @@ function createDb() {
       };
       return {
         run: () => execute(),
-        bind: (...args) => ({ run: () => execute(...args) }),
+        first: () => execute(),
+        bind: (...args) => ({ run: () => execute(...args), first: () => execute(...args) }),
       };
     },
     getLock: () => lock,
