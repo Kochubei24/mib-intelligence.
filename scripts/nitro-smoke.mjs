@@ -53,6 +53,11 @@ try {
     throw new Error("Nitro preview returned an unexpected health response");
   }
 
+  const webhookRoute = await fetch("http://127.0.0.1:" + port + "/webhook");
+  if (webhookRoute.status !== 405) {
+    throw new Error("Nitro-native webhook route was not registered as POST-only");
+  }
+
   smokePool = new Pool({ connectionString: smokeUrl.toString(), max: 1 });
   const migrations = await smokePool.query(
     "SELECT version FROM schema_migrations ORDER BY version"
