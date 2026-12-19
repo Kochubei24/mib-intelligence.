@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { storeIncomingMessage } from "../src/message-memory.js";
-import { getRelevantTopicMemory, processChatMemory } from "../src/thematic-memory.js";
+import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "../src/thematic-memory.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -25,6 +25,12 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
         date: nowSeconds + 21,
         text: "Сообщение появилось уже после снимка фоновой индексации.",
       });
+      const overlapping = await processChatMemory(
+        { DB: db, GEMINI_API_KEY: "test-key" },
+        chatId,
+        { modelRunner: fakeModel },
+      );
+      assert.equal(overlapping.skipped, "busy");
     }
     if (prompt.includes("Оставшиеся исходные сообщения")) {
       return { choices: [{ message: { content: "Обновлённое резюме темы: график запуска дирижабля уточнён." } }] };
@@ -60,6 +66,10 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
       { modelRunner: fakeModel },
     );
     assert.equal(skippedWhileBusy.skipped, "busy");
+    const pendingAfterBusy = await db.prepare(
+      "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(pendingAfterBusy.needs_processing, true);
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'active-request'").run();
 
     for (let id = 1; id <= 20; id++) {
@@ -74,11 +84,12 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
       });
     }
 
-    const indexed = await processChatMemory(
+    const indexedBatch = await processPendingChatMemories(
       { DB: db, GEMINI_API_KEY: "test-key" },
-      chatId,
-      { modelRunner: fakeModel },
+      { limit: 3, modelRunner: fakeModel },
     );
+    assert.equal(indexedBatch.processed, 1);
+    const indexed = indexedBatch.outcomes[0].result;
     assert.equal(indexed.indexed, 20);
     assert.equal(indexed.topics, 1);
     const duringIndexing = await db.prepare(
