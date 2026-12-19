@@ -73,12 +73,15 @@ test("Telegram recovery resumes only uncheckpointed response fragments under the
     // A newer expired delivery must not overtake an earlier active execution.
     assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), []);
     await db.prepare(
-      "UPDATE mib_telegram_update_tasks SET status = 'failed', lease_token = NULL, lease_until = NULL, updated_at = NOW() WHERE update_id = ?"
+      "UPDATE mib_telegram_update_tasks SET lease_until = NOW() - INTERVAL '1 second' WHERE update_id = ?"
     ).bind(earlierUpdateId).run();
+    // An expired execution is not replayed and no longer blocks a later safe delivery.
     assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), [updateId]);
 
-    // A new request cannot take the slot while this reply is pending.
+    // A new request cannot take the slot while this reply is pending; the lock
+    // acquisition also terminalizes the abandoned execution task.
     assert.equal(await acquireProcessingLock(db), null);
+    assert.equal((await getTelegramUpdateTask(db, earlierUpdateId)).status, "failed");
     const heldLock = await acquireProcessingLock(
       db, undefined, undefined, { allowPendingTelegramTasks: true },
     );
@@ -111,7 +114,7 @@ test("Telegram recovery resumes only uncheckpointed response fragments under the
   } finally {
     globalThis.fetch = originalFetch;
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});
-    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(updateId, earlierUpdateId).run();
     await db.close();
   }
 });
