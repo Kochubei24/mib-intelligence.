@@ -84,12 +84,6 @@ export default {
       const isNewMessageUpdate = isNewTelegramMessageUpdate(update);
       const message = update.message || update.edited_message;
       if (message?.chat && message.from) {
-        // A previous invocation may have sent and persisted the reply but failed to
-        // checkpoint the Telegram update receipt. Do not execute the update twice.
-        if (isNewMessageUpdate && (command || potentialAddressedQuestion) &&
-            await hasStoredBotReply(env.DB, message.chat.id, message.message_id)) {
-          return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));
-        }
         const creator = isCreator(message, env);
         const chatType = message.chat.type;
         const isPrivate = chatType === "private";
@@ -105,6 +99,13 @@ export default {
 
         // Edited messages update stored history but must never execute a command or start a new MIB request.
         const command = isNewMessageUpdate ? parseCommand(message.text || message.caption || "") : null;
+
+        // A previous invocation may have sent and persisted the reply but failed to
+        // checkpoint the Telegram update receipt. Do not execute the update twice.
+        if (isNewMessageUpdate && (command || potentialAddressedQuestion) &&
+            await hasStoredBotReply(env.DB, message.chat.id, message.message_id)) {
+          return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));
+        }
 
         const earlyAdminCommand = isPrivate
           ? (creator && ["block", "unblock", "blocked", "zai_status", "gemini_status", "allow", "deny", "users", "access"].includes(command?.name)) ||
