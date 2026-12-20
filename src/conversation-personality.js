@@ -85,9 +85,9 @@ export function shortenAtNaturalBoundary(value, limit = MAX_CONVERSATIONAL_REPLY
   for (let index = 0; index < prefixUnits.length; index++) {
     if (/^\s$/u.test(prefixUnits[index])) boundary = index;
   }
-  const keptUnits = boundary >= Math.floor(budget * 0.6)
-    ? prefixUnits.slice(0, boundary)
-    : prefixUnits;
+  // Use the last available whitespace boundary, even when it is early.
+  // Only a single unbroken token can force a grapheme-level fallback.
+  const keptUnits = boundary >= 0 ? prefixUnits.slice(0, boundary) : prefixUnits;
   let prefix = keptUnits.join("").trimEnd();
   if (!prefix) prefix = prefixUnits.join("").trimEnd();
   const result = prefix + "…";
