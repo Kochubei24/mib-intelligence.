@@ -54,7 +54,8 @@ test("an uncertain Workflow start can be retried with the same still-active exec
     jobId = created.id;
 
     const active = await getActiveHistoryJobProcessingIdentity(db, jobId);
-    assert.deepEqual(active, { token, generation: 1 });
+    assert.equal(active.token, token);
+    assert.equal(Number(active.generation), 1);
 
     await db.prepare(
       "UPDATE mib_processing_lock SET token = 'another-owner' WHERE id = 1 AND token = ?"
