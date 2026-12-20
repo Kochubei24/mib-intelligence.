@@ -340,11 +340,28 @@ export default {
                        blocked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
                   ).bind(userId, message.from.id).run();
                   // A globally blocked member must not retain a long-term
-                  // profile or remain the author of stored third-party opinions.
+                  // profile, an old revision snapshot, or authorship of opinions.
                   await tx.prepare(
                     "DELETE FROM participant_profiles WHERE user_id = ?"
                   ).bind(userId).run();
                   await tx.prepare(
+                    "DELETE FROM participant_profile_revisions WHERE user_id = ?"
+                  ).bind(userId).run();
+                  // Remove the blocked author's opinions from every retained
+                  // revision snapshot belonging to other participants.
+                  await tx.prepare(
+                    "UPDATE participant_profile_revisions AS history SET profile_snapshot = jsonb_set(" +
+                    "history.profile_snapshot, '{third_party_opinions}', COALESCE((" +
+                    "SELECT jsonb_agg(opinion.value) FROM jsonb_array_elements(" +
+                    "COALESCE(history.profile_snapshot->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+                    "WHERE opinion.value->>'by_user_id' <> ?::text), '[]'::jsonb)) " +
+                    "WHERE history.user_id <> ? AND EXISTS (SELECT 1 FROM jsonb_array_elements(" +
+                    "COALESCE(history.profile_snapshot->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+                    "WHERE opinion.value->>'by_user_id' = ?::text)"
+                  ).bind(userId, userId, userId).run();
+                  // Record the cleaned current profile as a new revision.
+                  await tx.prepare(
+                    "WITH updated_profiles AS (" +
                     "UPDATE participant_profiles AS owner SET profile = jsonb_set(" +
                     "owner.profile, '{third_party_opinions}', COALESCE((" +
                     "SELECT jsonb_agg(opinion.value) FROM jsonb_array_elements(" +
@@ -353,8 +370,20 @@ export default {
                     "revision = revision + 1, updated_at = NOW() " +
                     "WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(" +
                     "COALESCE(owner.profile->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
-                    "WHERE opinion.value->>'by_user_id' = ?::text)"
+                    "WHERE opinion.value->>'by_user_id' = ?::text) " +
+                    "RETURNING chat_id, user_id, revision, profile) " +
+                    "INSERT INTO participant_profile_revisions " +
+                    "(chat_id, user_id, revision, profile_snapshot, change_source, change_note, change_summary) " +
+                    "SELECT chat_id, user_id, revision, profile, 'blocked_cleanup', " +
+                    "'Удалены мнения заблокированного участника', '[]'::jsonb FROM updated_profiles"
                   ).bind(userId, userId).run();
+                  await tx.prepare(
+                    "DELETE FROM participant_profile_revisions AS old WHERE old.revision_id IN (" +
+                    "SELECT revision_id FROM (" +
+                    "SELECT revision_id, ROW_NUMBER() OVER (" +
+                    "PARTITION BY chat_id, user_id ORDER BY revision DESC) AS position " +
+                    "FROM participant_profile_revisions) AS ranked WHERE position > 50)"
+                  ).run();
                 });
                 await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "block_success", { user_id: userId }), message.message_id);
               }
