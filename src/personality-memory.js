@@ -72,6 +72,12 @@ function sanitizeConfidence(value) {
 
 function sanitizeBasis(value, category) {
   if (category === "self_reported") return "self_reported";
+  if (category === "observed_behaviors") {
+    return ["observed_behavior", "repeated_pattern"].includes(value) ? value : null;
+  }
+  if (category === "personality_traits") {
+    return value === "repeated_pattern" ? value : null;
+  }
   return ["observed_behavior", "repeated_pattern", "self_reported"].includes(value)
     ? value
     : "observed_behavior";
@@ -97,7 +103,11 @@ function applyFactUpdates(previousValue, updates, removals, category, allowedIds
       .filter(Boolean),
   );
   const retained = result.filter(item => !removeKeys.has(normalizeKey(item.text)));
-  const byKey = new Map(retained.map((item, index) => [normalizeKey(item.text), index]));
+  const evidenceKey = (text, basis) => String(basis || "observed_behavior") + "\u0000" + normalizeKey(text);
+  const byKey = new Map(retained.map((item, index) => [
+    evidenceKey(item.text, sanitizeBasis(item?.basis, category) || item?.basis),
+    index,
+  ]));
 
   for (const item of Array.isArray(updates) ? updates : []) {
     const text = normalizeText(typeof item === "string" ? item : item?.text);
@@ -106,6 +116,7 @@ function applyFactUpdates(previousValue, updates, removals, category, allowedIds
     const sourceIds = sanitizeMessageIds(item?.source_message_ids, allowedIds);
     if (!sourceIds.length) continue;
     const basis = sanitizeBasis(item?.basis, category);
+    if (!basis) continue;
     // A stable personality trait needs at least three separate pieces of
     // evidence from the participant. A self-description remains attributed
     // to the speaker and is not treated as an objective trait.
@@ -124,9 +135,10 @@ function applyFactUpdates(previousValue, updates, removals, category, allowedIds
       basis,
       source_message_ids: sourceIds,
     };
-    const existingIndex = byKey.get(key);
+    const factKey = evidenceKey(text, basis);
+    const existingIndex = byKey.get(factKey);
     if (existingIndex == null) {
-      byKey.set(key, retained.length);
+      byKey.set(factKey, retained.length);
       retained.push(fact);
     } else {
       const existing = retained[existingIndex];
@@ -288,6 +300,9 @@ function buildPersonalityPrompt(payload) {
     "Используй только предоставленные сведения. Не выдумывай биографии, мотивы, личность или отсутствующие факты.",
     "Разделяй прямые самоописания, интересы, стиль общения, прямо выраженные ценности, наблюдаемое поведение и осторожные выводы об устойчивых чертах характера.",
     "Если участник неоднократно описывает разные способы общения в разных обстоятельствах, сохрани это именно как контекстный стиль общения: например, кратко во время срочного действия, но подробно и с примерами при спокойном разборе. Не выбирай одну манеру как универсальную и не считай различия противоречием; в формулировке назови оба контекста и опирайся на сообщения самого участника.",
+    "Если прямое самоописание расходится с повторяющимися наблюдаемыми действиями, сохраняй оба источника раздельно: самоописание — в self_reported, конкретные действия — в observed_behaviors с basis='observed_behavior' или 'repeated_pattern'. Не стирай самоописание только из-за действий, не объявляй человека лживым или лицемерным и не придумывай причину расхождения; нейтрально фиксируй только подтверждённые слова и действия.",
+    "Если участник прямо сообщает, что его взгляд или привычка изменились, считай новое явное самоописание актуальным для настоящего времени: убери устаревшую текущую формулировку через remove и сохрани новую. Не представляй прежнее предпочтение как действующее; прошлое упоминай только когда это нужно, чтобы обозначить изменение.",
+    "В observed_behaviors допускай только basis='observed_behavior' или 'repeated_pattern'; не помещай туда прямые самоописания. В personality_traits допускай только basis='repeated_pattern' и минимум три разных сообщения самого участника. Прямые заявления человека о собственных чертах сохраняй в self_reported, а не как вывод MIB.",
     "Чужие высказывания о человеке всегда являются непроверенным мнением автора. Не превращай мнение в установленный факт и сохраняй автора мнения отдельно.",
     "Для устойчивых выводов нужны повторяющиеся признаки. Единичная шутка, спор, эмоциональная реплика или сообщение в необычной ситуации не подтверждают устойчивую черту. В категории personality_traits принимай несамоотчётный вывод только с basis='repeated_pattern' и минимум тремя разными сообщениями самого участника; если evidence слабее или контекст ситуативный, не добавляй черту.",
     "Сохраняй только нейтральные сведения, полезные для уважительного общения. Не выводи и не сохраняй медицинские, психологические, религиозные, политические, этнические, сексуальные, криминальные, финансовые сведения или точное местоположение. Не ставь диагнозов и не используй уничижительных ярлыков.",

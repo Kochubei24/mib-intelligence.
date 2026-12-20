@@ -45,6 +45,11 @@ test("personality memory builds durable profiles from group chat and separates t
                   confidence: "high",
                   basis: "self_reported",
                   source_message_ids: ["1", "3", "5"],
+                }, {
+                  text: "Раньше предпочитала заранее подробно планировать командные задачи",
+                  confidence: "high",
+                  basis: "self_reported",
+                  source_message_ids: ["1", "3", "5"],
                 }],
                 interests: [
                   {
@@ -66,6 +71,17 @@ test("personality memory builds durable profiles from group chat and separates t
                   basis: "repeated_pattern",
                   source_message_ids: ["1", "5"],
                 }],
+                observed_behaviors: [{
+                  text: "Системно организует обсуждения",
+                  confidence: "medium",
+                  basis: "observed_behavior",
+                  source_message_ids: ["1", "5"],
+                }, {
+                  text: "Системно организует обсуждения",
+                  confidence: "high",
+                  basis: "repeated_pattern",
+                  source_message_ids: ["3", "7", "9"],
+                }],
                 personality_traits: [{
                   text: "Последовательно организует совместную работу",
                   confidence: "high",
@@ -77,10 +93,21 @@ test("personality memory builds durable profiles from group chat and separates t
             }, {
               participant_key: bob.participant_key,
               updates: {
+                self_reported: [{
+                  text: "Сам описывает себя как нетерпеливого",
+                  confidence: "medium",
+                  basis: "self_reported",
+                  source_message_ids: ["2"],
+                }],
                 observed_behaviors: [{
                   text: "Кратковременная особенность поведения",
                   confidence: "high",
                   basis: "observed_behavior",
+                  source_message_ids: ["2"],
+                }, {
+                  text: "Сам считает себя нетерпеливым",
+                  confidence: "high",
+                  basis: "self_reported",
                   source_message_ids: ["2"],
                 }],
                 personality_traits: [
@@ -165,12 +192,25 @@ test("personality memory builds durable profiles from group chat and separates t
     ).bind(chatId, bobId).first();
     assert.match(alice.profile, /стратегическими играми/);
     assert.match(bob.profile, /надёжным партнёром/);
-    assert.equal(JSON.parse(bob.profile).observed_behaviors[0].confidence, "low");
-    const bobTraits = JSON.parse(bob.profile).personality_traits;
-    assert.deepEqual(bobTraits.map(item => item.text), ["Сам описывает себя как нетерпеливого"]);
-    assert.equal(bobTraits[0].basis, "self_reported");
-    assert.equal(JSON.parse(alice.profile).personality_traits[0].source_message_ids.length, 3);
-    const aliceInterests = JSON.parse(alice.profile).interests;
+    const bobProfile = JSON.parse(bob.profile);
+    assert.equal(bobProfile.observed_behaviors.length, 1,
+      "a self-description mislabeled as observed behavior must be rejected");
+    assert.equal(bobProfile.observed_behaviors[0].confidence, "low");
+    assert.equal(bobProfile.observed_behaviors[0].basis, "observed_behavior");
+    assert.deepEqual(bobProfile.personality_traits, [],
+      "self-reported or weakly supported items must not be stored as inferred personality traits");
+    assert.deepEqual(bobProfile.self_reported.map(item => item.text),
+      ["Сам описывает себя как нетерпеливого"],
+      "direct self-descriptions belong in the self_reported category");
+    const aliceProfile = JSON.parse(alice.profile);
+    assert.equal(aliceProfile.personality_traits[0].source_message_ids.length, 3);
+    assert.equal(aliceProfile.observed_behaviors.length, 2,
+      "same wording with different evidence bases must remain separate facts");
+    assert.deepEqual(
+      aliceProfile.observed_behaviors.map(item => item.basis).sort(),
+      ["observed_behavior", "repeated_pattern"],
+    );
+    const aliceInterests = aliceProfile.interests;
     assert.equal(aliceInterests.length, 1, "case/spacing/punctuation variants must not create duplicate facts");
     assert.equal(aliceInterests[0].source_message_ids.length, 5, "duplicate evidence must be merged");
     assert.doesNotMatch(alice.profile, /Обычное сообщение участника/);
@@ -190,7 +230,7 @@ test("personality memory builds durable profiles from group chat and separates t
       from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
       message_id: 13,
       date: nowSeconds,
-      text: "Новое сообщение, ожидающее пакетной обработки.",
+      text: "Сейчас мне удобнее определить главную цель, а шаги выбирать по обстоятельствам, а не составлять подробный план.",
     });
     const throttled = await processChatPersonalityMemory(
       { DB: db, GEMINI_API_KEY: "test-key" },
@@ -253,6 +293,12 @@ test("personality memory builds durable profiles from group chat and separates t
           );
           assert.ok(priorInterest);
           assert.equal(priorInterest.source_message_ids.includes("1"), false);
+          const priorSelfDescription = aliceProfile.profile.self_reported.find(item =>
+            item.text === "Раньше предпочитала заранее подробно планировать командные задачи"
+          );
+          assert.ok(priorSelfDescription,
+            "the previous self-description should remain available for an explicit temporal update");
+          assert.equal(priorSelfDescription.source_message_ids.includes("1"), false);
           return {
             choices: [{
               message: {
@@ -260,17 +306,27 @@ test("personality memory builds durable profiles from group chat and separates t
                   profiles: [{
                     participant_key: "P1",
                     updates: {
+                      self_reported: [{
+                        text: "Сейчас предпочитает гибко выбирать шаги по обстоятельствам",
+                        confidence: "high",
+                        basis: "self_reported",
+                        source_message_ids: ["13"],
+                      }],
                       interests: [{
                         text: "Прежний интерес к игровым стратегиям больше не подтверждается",
                         confidence: "medium",
                         basis: "self_reported",
-                        source_message_ids: ["1"],
+                        source_message_ids: ["13"],
                       }],
                     },
                     remove: [{
+                      category: "self_reported",
+                      text: "Раньше предпочитала заранее подробно планировать командные задачи",
+                      source_message_ids: ["13"],
+                    }, {
                       category: "interests",
                       text: "Регулярно обсуждает игровые стратегии",
-                      source_message_ids: ["1"],
+                      source_message_ids: ["13"],
                     }],
                   }],
                   third_party_opinions: [],
@@ -287,6 +343,8 @@ test("personality memory builds durable profiles from group chat and separates t
     ).bind(chatId, aliceId).first();
     assert.doesNotMatch(aliceAfterCorrection.profile, /Регулярно обсуждает игровые стратегии/);
     assert.match(aliceAfterCorrection.profile, /больше не подтверждается/);
+    assert.doesNotMatch(aliceAfterCorrection.profile, /Раньше предпочитала заранее подробно планировать командные задачи/);
+    assert.match(aliceAfterCorrection.profile, /Сейчас предпочитает гибко выбирать шаги по обстоятельствам/);
 
     const deletedEdit = await storeIncomingMessage(db, {
       chat: { id: chatId, type: "supergroup", title: "Personality memory test" },

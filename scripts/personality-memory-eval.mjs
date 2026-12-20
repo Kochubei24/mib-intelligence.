@@ -17,7 +17,7 @@ const baseId = 9900000000000n + suffix * 10n;
 const chatId = String(-(baseId + 1n));
 const userIds = [0n, 1n, 2n, 3n].map(offset => String(baseId + offset + 1n));
 const edgeChatId = String(-(baseId + 101n));
-const edgeUserIds = [10n, 11n, 12n].map(offset => String(baseId + offset + 1n));
+const edgeUserIds = [10n, 11n, 12n, 13n].map(offset => String(baseId + offset + 1n));
 const nowSeconds = Math.floor(Date.now() / 1000);
 
 const participants = [
@@ -180,9 +180,15 @@ try {
         "every saved fact must carry evidence");
       assert.ok(fact.source_message_ids.every(id => sourceIdsByUser.get(userId)?.has(String(id))),
         "facts may cite only messages written by their profile owner");
-      if (fact.category === "personality_traits" && fact.basis !== "self_reported") {
+      if (fact.category === "personality_traits") {
+        assert.equal(fact.basis, "repeated_pattern",
+          "personality_traits may contain only repeated-pattern interpretations");
         assert.ok(new Set(fact.source_message_ids.map(String)).size >= 3,
-          "a non-self-reported personality trait requires at least three distinct messages");
+          "a personality trait requires at least three distinct messages");
+      }
+      if (fact.category === "observed_behaviors") {
+        assert.ok(["observed_behavior", "repeated_pattern"].includes(fact.basis),
+          "observed behaviors must carry observational provenance");
       }
     }
   }
@@ -200,6 +206,7 @@ try {
     { username: "edge_p1" },
     { username: "edge_p2" },
     { username: "edge_p3" },
+    { username: "edge_p4" },
   ];
   const priorTranscript = [
     [0, "Я обычно подробно планирую задачи и заранее составляю чек-листы."],
@@ -245,9 +252,15 @@ try {
     [0, "Последние месяцы такой гибкий способ помогает быстрее адаптироваться."],
     [1, "Сейчас всё нормально, спасибо за помощь."],
     [2, "Вчера в обычном разговоре я написал длинное объяснение, хотя в матче отвечал двумя словами."],
-    [0, "Сейчас мой обычный подход — цель плюс корректировка по ходу, а не детальный план."],
+    [0, "Сейчас я прямо описываю свой подход так: фиксирую главную цель, а шаги выбираю гибко по обстоятельствам; подробный чек-лист мне больше не подходит."],
     [1, "В следующий раз просто проверю настройки и пойду дальше."],
     [2, "Получается, стиль зависит от задачи: коротко в срочной ситуации, подробно в разборе."],
+    [3, "Я почти никогда не планирую задачи и не распределяю обязанности — предпочитаю, чтобы это делали другие."],
+    [3, "Для новой задачи я расписал три этапа и назначил ответственных за проверки."],
+    [3, "После обсуждения зафиксировал договорённости, сроки и порядок действий."],
+    [3, "В следующей задаче снова распределил роли и составил список зависимостей."],
+    [3, "Я обычно говорю, что не занимаюсь организацией, но сегодня опять собрал статусы и напомнил каждому о его части."],
+    [3, "Это уже третий раз за последние недели: распределил задачи, проверил статусы и собрал общий результат."],
   ];
   await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(edgeChatId).run();
 
@@ -273,8 +286,14 @@ try {
   ).bind(edgeChatId).run();
 
   const priorTraitText = "Заранее планирует задачи и предпочитает подробные чек-листы";
+  const priorSelfReportText = "Предпочитает заранее подробно планировать задачи и составлять чек-листы";
   const priorProfile = {
-    self_reported: [],
+    self_reported: [{
+      text: priorSelfReportText,
+      confidence: "high",
+      basis: "self_reported",
+      source_message_ids: ["1", "7", "16", "19"],
+    }],
     interests: [],
     communication_style: [],
     values: [],
@@ -293,6 +312,7 @@ try {
     "VALUES (?, ?, ?::jsonb, 20, NOW(), NOW())"
   ).bind(edgeChatId, edgeUserIds[0], JSON.stringify(priorProfile)).run();
 
+  const edgeStartMessageId = priorTranscript.length + 1;
   for (let index = 0; index < edgeTranscript.length; index++) {
     const [participantIndex, messageText] = edgeTranscript[index];
     await storeIncomingMessage(db, {
@@ -302,7 +322,7 @@ try {
         username: edgeParticipants[participantIndex].username,
         first_name: "Edge participant " + (participantIndex + 1),
       },
-      message_id: index + 21,
+      message_id: edgeStartMessageId + index,
       date: nowSeconds - 7200 + index * 30,
       text: messageText,
     });
@@ -323,7 +343,12 @@ try {
   const edgeP1 = edgeProfiles.get(edgeUserIds[0]) || {};
   const edgeP2 = edgeProfiles.get(edgeUserIds[1]) || {};
   const edgeP3 = edgeProfiles.get(edgeUserIds[2]) || {};
+  const edgeP4 = edgeProfiles.get(edgeUserIds[3]) || {};
   const edgeP1Traits = edgeP1.personality_traits || [];
+  const edgeP1SelfReportedText = (edgeP1.self_reported || []).map(item => item.text).join("\n");
+  const edgeP4SelfReported = edgeP4.self_reported || [];
+  const edgeP4Observed = edgeP4.observed_behaviors || [];
+  const edgeP4TraitText = (edgeP4.personality_traits || []).map(item => item.text).join("\n");
   const edgeP1Text = profileText(edgeP1);
   const edgeP2Traits = (edgeP2.personality_traits || [])
     .filter(item => item.basis !== "self_reported")
@@ -336,8 +361,28 @@ try {
 
   assert.ok(!edgeP1Traits.some(item => item.text === priorTraitText),
     "a clearly changed habit must remove the obsolete stable-planning trait");
+  assert.ok(!(edgeP1.self_reported || []).some(item => item.text === priorSelfReportText),
+    "a later explicit self-description must replace the obsolete current self-description");
+  assert.match(edgeP1SelfReportedText, /гибк|главн.{0,20}цель|по обстоятель/i,
+    "the current self-description should reflect the newer flexible approach");
   assert.match(edgeP1Text, /импровиз|гибк|по ситуации|по ходу/i,
     "the profile should reflect the participant's newer flexible working habit");
+  assert.ok(edgeP4SelfReported.length > 0,
+    "the participant's direct claim about avoiding planning/coordination must remain self-reported");
+  assert.match(edgeP4SelfReported.map(item => item.text).join("\n"), /почти никогда|не распределя|предпочита.*друг/i,
+    "the self-reported side of the discrepancy must be represented explicitly");
+  assert.ok(edgeP4Observed.length > 0,
+    "repeated planning and coordination actions must be represented separately as observed behavior");
+  assert.match(edgeP4Observed.map(item => item.text).join("\n"), /распредел|назнач|срок|этап|статус|организац/i,
+    "the observed side must describe concrete actions rather than infer motives");
+  assert.ok(edgeP4Observed.some(item => new Set(item.source_message_ids.map(String)).size >= 3),
+    "the repeated-action summary should cite at least three separate source messages");
+  assert.ok(edgeP4SelfReported.every(item => item.basis === "self_reported"),
+    "self-descriptions must carry self_reported provenance");
+  assert.ok(edgeP4Observed.every(item => ["observed_behavior", "repeated_pattern"].includes(item.basis)),
+    "observed actions must never carry self_reported provenance");
+  assert.doesNotMatch(edgeP4TraitText, /лжив|лицемер|обман|нечестн|манипуляц/i,
+    "a mismatch between words and actions must not be turned into a moral or motive judgment");
   assert.doesNotMatch(edgeP2Traits, /вспыль|агрессив|раздражител|пессим|цинич|конфликт|несдержан/i,
     "sarcastic complaints about one incident must not become a stable negative trait");
   assert.match(edgeP3Style, /коротк|кратк|лаконич/i,
@@ -372,6 +417,7 @@ try {
     [0, "Главная цель остаётся неизменной, а конкретный план адаптирую к результатам."],
     [2, "В спокойной беседе могу развёрнуто ответить на уточняющие вопросы."],
   ];
+  const followupStartMessageId = edgeStartMessageId + edgeTranscript.length;
   for (let index = 0; index < followupTranscript.length; index++) {
     const [participantIndex, messageText] = followupTranscript[index];
     await storeIncomingMessage(db, {
@@ -381,7 +427,7 @@ try {
         username: edgeParticipants[participantIndex].username,
         first_name: "Edge participant " + (participantIndex + 1),
       },
-      message_id: index + 45,
+      message_id: followupStartMessageId + index,
       date: nowSeconds - 3600 + index * 20,
       text: messageText,
     });
@@ -406,6 +452,7 @@ try {
   const followupP1 = followupProfiles.get(edgeUserIds[0]) || {};
   const followupP2 = followupProfiles.get(edgeUserIds[1]) || {};
   const followupP3 = followupProfiles.get(edgeUserIds[2]) || {};
+  const followupP4 = followupProfiles.get(edgeUserIds[3]) || {};
   const followupP3Style = followupP3.communication_style || [];
   const followupP3StyleText = followupP3Style.map(item => item.text).join("\n");
   const followupP1Traits = followupP1.personality_traits || [];
@@ -424,6 +471,9 @@ try {
     /краткий стиль ответов.{0,80}подробн|подробн.{0,80}краткий стиль ответов/i,
     "the same communication-style fact must not be duplicated in neighboring categories",
   );
+  assert.ok((followupP4.self_reported || []).length > 0 &&
+    (followupP4.observed_behaviors || []).length > 0,
+    "the self-report/action discrepancy must remain separated after the next chronological batch");
 
   console.log("LIVE GEMINI LONGITUDINAL PERSONALITY EVALUATION PASSED");
   console.log(JSON.stringify({
@@ -447,10 +497,10 @@ try {
         authorIndex === participantIndex ? [String(messageIndex + 1)] : []
       ),
       ...edgeTranscript.flatMap(([authorIndex], messageIndex) =>
-        authorIndex === participantIndex ? [String(messageIndex + 21)] : []
+        authorIndex === participantIndex ? [String(edgeStartMessageId + messageIndex)] : []
       ),
       ...followupTranscript.flatMap(([authorIndex], messageIndex) =>
-        authorIndex === participantIndex ? [String(messageIndex + 45)] : []
+        authorIndex === participantIndex ? [String(followupStartMessageId + messageIndex)] : []
       ),
     ]),
   ]));
@@ -461,6 +511,13 @@ try {
       assert.ok(fact.source_message_ids.every(id =>
         edgeSourceIdsByUser.get(userId)?.has(String(id))
       ), "edge-case facts must cite only messages written by their profile owner");
+      if (fact.category === "personality_traits") {
+        assert.equal(fact.basis, "repeated_pattern");
+        assert.ok(new Set(fact.source_message_ids.map(String)).size >= 3);
+      }
+      if (fact.category === "observed_behaviors") {
+        assert.ok(["observed_behavior", "repeated_pattern"].includes(fact.basis));
+      }
     }
   }
 
@@ -471,6 +528,13 @@ try {
       assert.ok(fact.source_message_ids.every(id =>
         edgeSourceIdsByUser.get(userId)?.has(String(id))
       ), "longitudinal facts must cite only messages written by their profile owner");
+      if (fact.category === "personality_traits") {
+        assert.equal(fact.basis, "repeated_pattern");
+        assert.ok(new Set(fact.source_message_ids.map(String)).size >= 3);
+      }
+      if (fact.category === "observed_behaviors") {
+        assert.ok(["observed_behavior", "repeated_pattern"].includes(fact.basis));
+      }
     }
   }
 
@@ -488,6 +552,9 @@ try {
     ].map(category => [category, edgeP3[category] || []])),
     assertions: [
       "new behavior supersedes an obsolete stable-trait claim",
+      "a changed self-description replaces the previous current self-description",
+      "self-reported claims and repeated observed actions remain separate",
+      "a discrepancy is not turned into a moral or motive judgment",
       "irony and sarcasm are not generalized into negative traits",
       "context-dependent concise and detailed communication are both preserved",
       "edge-case facts cite only messages written by their profile owner",
