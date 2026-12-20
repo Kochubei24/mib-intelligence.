@@ -601,6 +601,9 @@ async function editProfileFact(db, session, body) {
         action: action === "edit_fact" ? "edited" : "removed",
         before,
         after: action === "edit_fact" ? replacementText : "",
+        ...(category === "third_party_opinions"
+          ? { by_user_id: String(previousFact?.by_user_id || "") }
+          : {}),
       }];
 
       const updated = await tx.prepare(
