@@ -1173,6 +1173,169 @@
     '</section>';
   }
 
+  async function loadSecurity() {
+    const response = await fetch("/api/control/security", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    const result = await readResponse(response);
+    if (response.status === 401) {
+      showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт.");
+      return null;
+    }
+    if (!response.ok || result.data.ok !== true || !Array.isArray(result.data.sessions)) {
+      throw new Error("Не удалось загрузить состояние безопасности.");
+    }
+    return result.data;
+  }
+
+  async function submitSecurityAction(payload) {
+    const response = await fetch("/api/control/security", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const result = await readResponse(response);
+    if (response.status === 401) {
+      showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт.");
+      throw new Error("Сеанс завершён.");
+    }
+    if (!response.ok || result.data.ok !== true) {
+      const messages = {
+        invalid_session_id: "Нельзя завершить текущий сеанс или неверно указан идентификатор.",
+        session_not_found: "Сеанс уже завершён или больше не существует.",
+        invalid_setting: "Значение настройки находится вне допустимого диапазона.",
+      };
+      throw new Error(messages[result.data.error] || "Не удалось выполнить действие.");
+    }
+    return result.data;
+  }
+
+  function serviceStatusLabel(status) {
+    if (status === "ok") return "РАБОТАЕТ";
+    if (status === "not_configured") return "НЕ НАСТРОЕНО";
+    if (status === "error") return "ПРОБЛЕМА";
+    return "НЕТ ДАННЫХ";
+  }
+
+  function renderSecurity(snapshot) {
+    const services = snapshot.services || {};
+    const serviceCards = [
+      ["База данных Neon", services.database || {}],
+      ["Gemini", services.gemini || {}],
+      ["Telegram webhook", services.telegram || {}],
+      ["Фоновые очереди", services.queues || {}],
+    ];
+    const serviceMarkup = serviceCards.map(([label, service]) =>
+      '<article class="security-service-card">' +
+        '<div class="section-kicker">SYSTEM / STATUS</div>' +
+        '<h3>' + escapeHtml(label) + '</h3>' +
+        '<span class="security-status is-' + escapeHtml(service.status || "unknown") + '">' + escapeHtml(serviceStatusLabel(service.status)) + '</span>' +
+        (service.model ? '<small>Модель: ' + escapeHtml(service.model) + '</small>' : '') +
+        (service.pendingUpdates != null ? '<small>Ожидают обработки в Telegram: ' + formatCount(service.pendingUpdates) + '</small>' : '') +
+        (service.incomingPending != null ? '<small>Входящие: ' + formatCount(service.incomingPending) + '</small>' : '') +
+        (service.historyPending != null ? '<small>Анализ истории: ' + formatCount(service.historyPending) + '</small>' : '') +
+        (service.notificationsPending != null ? '<small>Уведомления: ' + formatCount(service.notificationsPending) + '</small>' : '') +
+        (service.personalityPending != null ? '<small>Память о личностях: ' + formatCount(service.personalityPending) + '</small>' : '') +
+        (service.generation ? '<small>Проверка генерации: ' + (service.generation.ok ? "OK" : service.generation.skipped ? "пропущена" : "ошибка") + '</small>' : '') +
+      '</article>'
+    ).join("");
+
+    const sessions = snapshot.sessions || [];
+    const sessionMarkup = sessions.length
+      ? sessions.map(item =>
+          '<article class="security-session-card">' +
+            '<div class="security-session-main">' +
+              '<div class="security-session-top"><b>' + (item.isCurrent ? "Этот браузер" : "Активный сеанс") + '</b>' +
+              (item.isCurrent ? '<span class="security-current-label">ТЕКУЩИЙ</span>' : '') + '</div>' +
+              '<span>' + escapeHtml(item.userAgent || "Браузер не сообщил название устройства") + '</span>' +
+              '<small>Создан: ' + escapeHtml(formatCommunityDate(item.createdAt)) + ' · истекает: ' + escapeHtml(formatCommunityDate(item.expiresAt)) + '</small>' +
+            '</div>' +
+            (!item.isCurrent ? '<button class="security-action-button is-danger" type="button" data-action="revoke-control-session" data-session-id="' + escapeHtml(item.sessionId) + '">Завершить сеанс</button>' : '') +
+          '</article>'
+        ).join("")
+      : '<p class="security-empty">Активных сеансов не найдено.</p>';
+
+    const settings = snapshot.settings || {};
+    const settingMarkup = Object.entries(settings).map(([key, setting]) =>
+      '<article class="security-setting-card" data-setting-card="' + escapeHtml(key) + '">' +
+        '<div><div class="section-kicker">GLOBAL / ' + escapeHtml(key.toUpperCase()) + '</div>' +
+        '<h3>' + escapeHtml(setting.label) + '</h3><p>' + escapeHtml(setting.description) + '</p></div>' +
+        '<div class="security-setting-control">' +
+          '<label><span>Значение (' + escapeHtml(setting.unit || "") + ')</span>' +
+          '<input type="number" inputmode="numeric" step="1" min="' + Number(setting.min) + '" max="' + Number(setting.max) + '" value="' + Number(setting.value) + '" data-setting-value></label>' +
+          '<button class="security-action-button" type="button" data-action="save-global-setting" data-setting-key="' + escapeHtml(key) + '">Сохранить</button>' +
+        '</div>' +
+        '<small class="security-setting-range">Допустимо: ' + Number(setting.min) + '–' + Number(setting.max) + '. Стандарт: ' + Number(setting.defaultValue) + '.</small>' +
+        '<p class="security-setting-status" data-setting-status aria-live="polite"></p>' +
+      '</article>'
+    ).join("");
+
+    const otherSessions = sessions.filter(item => !item.isCurrent).length;
+    return '<section class="security-workspace">' +
+      '<section class="security-section"><div class="section-header"><div><div class="section-kicker">LIVE / HEALTH</div><h2>Состояние компонентов</h2></div><button class="community-action-button" type="button" data-action="retry-security">Обновить</button></div>' +
+      '<div class="security-service-grid">' + serviceMarkup + '</div>' +
+      '<p class="security-footnote">Проверка Gemini выполняет короткий диагностический запрос. Секретные ключи, токен бота и адрес webhook не отображаются.</p></section>' +
+      '<section class="security-section"><div class="section-header"><div><div class="section-kicker">ACCESS / SESSIONS</div><h2>Активные сеансы</h2></div>' +
+      (otherSessions ? '<button class="security-action-button is-danger" type="button" data-action="revoke-other-control-sessions">Завершить остальные (' + formatCount(otherSessions) + ')</button>' : '') +
+      '</div><div class="security-session-list">' + sessionMarkup + '</div>' +
+      '<p class="security-footnote">Каждый вход хранится на сервере. Отозванный сеанс перестаёт проходить проверку даже при наличии старой cookie.</p></section>' +
+      '<section class="security-section"><div class="section-header"><div><div class="section-kicker">GLOBAL / BEHAVIOR</div><h2>Глобальные настройки</h2></div></div>' +
+      '<div class="security-settings-grid">' + settingMarkup + '</div>' +
+      '<p class="security-footnote">Настройки ограничены безопасными диапазонами. Политика хранения истории, права доступа, busy-lock и правила доставки здесь не меняются.</p></section>' +
+      '</section>';
+  }
+
+  async function performSecurityAction(button, payload, successText) {
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    const previous = button.textContent;
+    button.textContent = "Выполняем…";
+    try {
+      await submitSecurityAction(payload);
+      await renderPage("security");
+      if (successText) {
+        const notice = document.createElement("p");
+        notice.className = "security-action-result";
+        notice.textContent = successText;
+        pageContent.prepend(notice);
+      }
+    } catch (error) {
+      button.textContent = error.message || "Ошибка";
+      button.disabled = false;
+      return;
+    }
+    button.textContent = previous;
+    button.disabled = false;
+  }
+
+  async function saveGlobalSetting(button) {
+    const card = button?.closest("[data-setting-card]");
+    const input = card?.querySelector("[data-setting-value]");
+    const status = card?.querySelector("[data-setting-status]");
+    const key = button?.dataset.settingKey || "";
+    if (!card || !input || !status || !key || button.disabled) return;
+    const value = Number(input.value);
+    if (!Number.isSafeInteger(value) || value < Number(input.min) || value > Number(input.max)) {
+      status.textContent = "Укажи целое число в допустимом диапазоне.";
+      return;
+    }
+    button.disabled = true;
+    status.textContent = "Сохраняем…";
+    try {
+      await submitSecurityAction({ action: "save_setting", key, value });
+      status.textContent = "Настройка сохранена.";
+    } catch (error) {
+      status.textContent = error.message || "Не удалось сохранить настройку.";
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   async function renderPage(name) {
     const page = pages[name] || pages.overview;
     const version = ++renderVersion;
@@ -1223,6 +1386,19 @@
       return;
     }
 
+    if (name === "security") {
+      pageContent.innerHTML = '<section class="community-loading"><span class="entry-loader"><span></span></span><p>Проверяем сессии и компоненты MIB…</p></section>';
+      try {
+        const snapshot = await loadSecurity();
+        if (version !== renderVersion || snapshot === null) return;
+        pageContent.innerHTML = renderSecurity(snapshot);
+      } catch (error) {
+        if (version !== renderVersion) return;
+        pageContent.innerHTML = '<section class="community-empty"><div class="placeholder-mark">!</div><h2>Не удалось загрузить безопасность</h2><p>' + escapeHtml(error.message) + '</p><button class="community-retry" type="button" data-action="retry-security">Повторить</button></section>';
+      }
+      return;
+    }
+
     if (name === "delivery") {
       pageContent.innerHTML = '<section class="community-loading"><span class="entry-loader"><span></span></span><p>Сверяем очереди и состояние доставки…</p></section>';
       try {
@@ -1261,6 +1437,21 @@
 
       const actionButton = target.closest("[data-action]");
       const action = actionButton?.dataset.action;
+      if (action === "retry-security") { void renderPage("security"); return; }
+      if (action === "revoke-control-session") {
+        const sessionId = actionButton?.dataset.sessionId || "";
+        if (sessionId && window.confirm("Завершить этот сеанс?")) {
+          void performSecurityAction(actionButton, { action: "revoke_session", sessionId }, "Сеанс завершён.");
+        }
+        return;
+      }
+      if (action === "revoke-other-control-sessions") {
+        if (window.confirm("Завершить все остальные сеансы Творца? Текущий браузер останется подключён.")) {
+          void performSecurityAction(actionButton, { action: "revoke_others" }, "Остальные сеансы завершены.");
+        }
+        return;
+      }
+      if (action === "save-global-setting") { void saveGlobalSetting(actionButton); return; }
       if (action === "preview-command-reply") { void performCommandReplyAction(actionButton, "preview"); return; }
       if (action === "save-command-reply") { void performCommandReplyAction(actionButton, "save"); return; }
       if (action === "retry-command-replies") { void renderPage("commandReplies"); return; }
