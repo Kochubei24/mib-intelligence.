@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { claimTelegramUpdate } from "../src/telegram-update-receipts.js";
 import { claimTelegramUpdateTask, failExpiredTelegramUpdateTasks } from "../src/telegram-update-tasks.js";
-import { recoverPendingHistoryAnalysisWorkflowStarts } from "../src/history-analysis-workflow.js";
+import { recoverPendingHistoryAnalysisWorkflowStarts, startHistoryAnalysisWorkflow } from "../src/history-analysis-workflow.js";
 import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, getActiveHistoryJobProcessingIdentity, releaseProcessingLock } from "../src/processing-lock.js";
@@ -16,6 +16,58 @@ test("history workflow hook tokens are deterministic and scoped to an execution 
   assert.equal(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken(jobId, 1));
   assert.notEqual(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken(jobId, 2));
   assert.notEqual(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken("another-job", 1));
+});
+
+test("Workflow start retries stop at the job's absolute processing deadline", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000795;
+  const updateId = 900000000000795;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Workflow start deadline test')"
+    ).bind(chatId).run();
+    const token = await acquireProcessingLock(db, "workflow-start-deadline-owner");
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId, chatId, commandName: "ask", processingDeadlineMs: 5 * 60 * 1000,
+      processingLockToken: token, token: "workflow-start-deadline-task",
+    })).claimed, true);
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 795, question: "Analyze the full history",
+      processingLockToken: token, telegramUpdateId: updateId,
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET processing_deadline_at = NOW() + INTERVAL '150 milliseconds' WHERE id = ?"
+    ).bind(jobId).run();
+
+    let startCalls = 0;
+    const startedAt = Date.now();
+    await assert.rejects(startHistoryAnalysisWorkflow(db, jobId, {
+      token, generation: 1,
+    }, {
+      maxAttempts: 3,
+      startWorkflow: () => {
+        startCalls++;
+        return new Promise(() => {});
+      },
+    }), /timed out|absolute deadline/i);
+    const elapsed = Date.now() - startedAt;
+    assert.equal(startCalls, 1);
+    assert.ok(elapsed < 1_000, `start retries exceeded the absolute deadline: ${elapsed}ms`);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_tasks WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'workflow-start-deadline-owner'").run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
 });
 
 test("an uncertain Workflow start can be retried with the same still-active execution identity", {

@@ -9,24 +9,43 @@ import {
 import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
 
 export async function startHistoryAnalysisWorkflow(db, jobId, identity = null, options = {}) {
-  const owner = identity || await db.prepare(
-    "SELECT processing_lock_token AS token, execution_generation AS generation " +
-    "FROM history_analysis_jobs WHERE id = ?"
+  const job = await db.prepare(
+    "SELECT processing_lock_token AS token, execution_generation AS generation, status, " +
+    "processing_deadline_at, delivery_deadline_at FROM history_analysis_jobs WHERE id = ?"
   ).bind(jobId).first();
+  const owner = identity || job;
   if (!owner?.token || !Number.isSafeInteger(Number(owner.generation)) || Number(owner.generation) < 1) {
     throw new Error("History Workflow cannot start without an immutable execution identity");
   }
   const executionToken = owner.token;
   const executionGeneration = Number(owner.generation);
   const token = historyAnalysisWorkflowHookToken(jobId, executionGeneration);
+  const jobDeadline = ["completed", "sending"].includes(job?.status)
+    ? job.delivery_deadline_at
+    : job?.processing_deadline_at;
+  const jobDeadlineAt = jobDeadline ? new Date(jobDeadline).getTime() : Number.NaN;
+  const callerDeadlineAt = options.deadlineAt == null
+    ? Number.POSITIVE_INFINITY
+    : Number(options.deadlineAt);
+  const absoluteDeadlineAt = Math.min(jobDeadlineAt, callerDeadlineAt);
+  if (!Number.isFinite(absoluteDeadlineAt)) {
+    throw new Error("History Workflow start has no valid absolute job deadline");
+  }
   // The webhook's generic lock TTL is intentionally conservative. Once the
   // durable /ask job exists, cap that initial lease at its absolute processing
-  // deadline before attempting to start the Workflow.
+  // or delivery deadline before attempting to start the Workflow.
   await renewHistoryJobProcessingLock(db, jobId, executionToken, executionGeneration);
   let lastError;
   const maxAttempts = Math.max(1, Math.min(3, Math.trunc(Number(options.maxAttempts)) || 3));
+  const startTimeoutLimitMs = Number(options.startTimeoutMs) > 0 ? Number(options.startTimeoutMs) : 20_000;
+  const startWorkflow = options.startWorkflow || start;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const remainingMs = absoluteDeadlineAt - Date.now();
+    if (remainingMs <= 0) {
+      lastError = new Error("History Workflow start absolute deadline expired");
+      break;
+    }
     try {
       let runId;
       let duplicate = false;
@@ -34,19 +53,13 @@ export async function startHistoryAnalysisWorkflow(db, jobId, identity = null, o
         // The hook token is deterministic for this job generation. If this
         // local timeout wins but the SDK later accepts the start request,
         // the next recovery receives HookConflictError and reuses that run ID.
-        const startPromise = start(runHistoryAnalysisWorkflow, [jobId, executionToken, executionGeneration], {
+        const startPromise = startWorkflow(runHistoryAnalysisWorkflow, [jobId, executionToken, executionGeneration], {
           runtime: "quickjs",
           experimental_retention: 0,
           experimental_hook: { token },
           experimental_minRetention: "2 days",
         });
-        const remainingMs = options.deadlineAt == null
-          ? Number.POSITIVE_INFINITY
-          : Number(options.deadlineAt) - Date.now();
-        const timeoutMs = Math.max(1, Math.min(
-          Number(options.startTimeoutMs) > 0 ? Number(options.startTimeoutMs) : 20_000,
-          remainingMs,
-        ));
+        const timeoutMs = Math.max(1, Math.min(startTimeoutLimitMs, remainingMs));
         let timeoutHandle;
         let run;
         try {
@@ -75,7 +88,9 @@ export async function startHistoryAnalysisWorkflow(db, jobId, identity = null, o
     } catch (error) {
       lastError = error;
       if (attempt + 1 >= maxAttempts) break;
-      await new Promise(resolve => setTimeout(resolve, 250 * (2 ** attempt)));
+      const retryDelayMs = 250 * (2 ** attempt);
+      if (absoluteDeadlineAt - Date.now() <= retryDelayMs) break;
+      await new Promise(resolve => setTimeout(resolve, retryDelayMs));
     }
   }
 
