@@ -433,7 +433,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const query = normalizePeopleSearch(url.searchParams.get("q") || "");
+    const query = normalizePeopleSearch(url.searchParams.get("q") || "").replace(/[\\%_]/g, "\\\\const query = normalizePeopleSearch(url.searchParams.get("q") || "");");
     const result = await db.prepare(PEOPLE_QUERY)
       .bind(chatId, query, query, query, query, query, query).all();
     const participants = serializeParticipantDirectory(result?.results || []);
