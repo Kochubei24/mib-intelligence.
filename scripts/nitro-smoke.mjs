@@ -101,6 +101,11 @@ try {
     throw new Error("Nitro-native webhook route was not registered as POST-only");
   }
 
+  const peopleRoute = await fetch("http://127.0.0.1:" + port + "/api/control/people?chatId=-1001234567890");
+  if (![401, 503].includes(peopleRoute.status)) {
+    throw new Error("Creator-only participant directory API route was not registered or did not fail closed");
+  }
+
   smokePool = new Pool({ connectionString: smokeUrl.toString(), max: 1 });
   const migrations = await smokePool.query(
     "SELECT version FROM schema_migrations ORDER BY version"
