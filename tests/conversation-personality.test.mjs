@@ -5,6 +5,7 @@ import {
   MIB_CONVERSATION_LENGTH_RULE,
   MIB_CONVERSATION_PERSONALITY_PROMPT,
   countVisibleCharacters,
+  fitReplyWithinLimit,
   isWithinConversationalReplyLimit,
   shortenAtNaturalBoundary,
 } from "../src/conversation-personality.js";
@@ -48,6 +49,45 @@ test("fallback never splits a joined emoji grapheme at a word boundary", () => {
     assert.ok(!(unit >= 0xD800 && unit <= 0xDBFF && !/^[\uDC00-\uDFFF]/u.test(shortened[index + 1] || "")));
     assert.ok(!(unit >= 0xDC00 && unit <= 0xDFFF && (index === 0 || !/^[\uD800-\uDBFF]/u.test(shortened[index - 1]))));
   }
+});
+
+test("already-short replies do not trigger an unnecessary model rewrite", async () => {
+  let rewriteCalls = 0;
+  const reply = await fitReplyWithinLimit("Да, всё верно. 🖤", async () => {
+    rewriteCalls++;
+    return "unexpected";
+  });
+  assert.equal(reply, "Да, всё верно. 🖤");
+  assert.equal(rewriteCalls, 0);
+});
+
+test("overlong replies use a successful concise rewrite", async () => {
+  let requestedLimit = 0;
+  const source = "Длинный исходный ответ. ".repeat(40);
+  const reply = await fitReplyWithinLimit(source, async (_text, limit) => {
+    requestedLimit = limit;
+    return "Сохранил главное и ответил по существу.";
+  });
+  assert.equal(requestedLimit, MAX_CONVERSATIONAL_REPLY_CHARS);
+  assert.equal(reply, "Сохранил главное и ответил по существу.");
+});
+
+test("failed model rewriting falls back to complete sentences under the hard limit", async () => {
+  const firstSentence = "Главный вывод сохранён полностью.";
+  const source = firstSentence + " " + "Дополнительная деталь. ".repeat(40);
+  const reply = await fitReplyWithinLimit(source, async () => {
+    throw new Error("synthetic model timeout");
+  });
+  assert.ok(countVisibleCharacters(reply) <= MAX_CONVERSATIONAL_REPLY_CHARS);
+  assert.ok(reply.startsWith(firstSentence));
+  assert.ok(reply.endsWith("…"));
+});
+
+test("an overlong model rewrite is also constrained by the local hard limit", async () => {
+  const source = "Короткая исходная мысль. " + "Дальнейшие пояснения. ".repeat(30);
+  const reply = await fitReplyWithinLimit(source, async () => "Переписанный текст. ".repeat(40));
+  assert.ok(countVisibleCharacters(reply) <= MAX_CONVERSATIONAL_REPLY_CHARS);
+  assert.ok(reply.startsWith("Переписанный текст."));
 });
 
 test("personality instructions define an identifiable but non-performative conversational style", () => {
