@@ -87,7 +87,7 @@ MIB Control Center — самостоятельный личный веб-сай
 
 - Домен `https://mib-intelligence.vercel.app` подтверждён в Vercel; SSO-защита оставлена в режиме Preview only.
 - Runtime Vercel согласован с `package.json`: Node.js `24.x`.
-- Production-only `TELEGRAM_LOGIN_REDIRECT_URI` уже задан. Регистрация origin/callback в `@BotFather` и добавление `TELEGRAM_LOGIN_CLIENT_ID` / `TELEGRAM_LOGIN_CLIENT_SECRET` остаются обязательными действиями перед входом.
+- Регистрация Origin и Redirect URI в `@BotFather` подтверждена Творцом. Все три `TELEGRAM_LOGIN_*` переменные присутствуют в Vercel Production; Client ID и Client Secret имеют тип Sensitive. Фактический вход через Telegram и проверка callback остаются post-deploy smoke-тестами.
 - Проверенный конфигурационный и выпускной чек-лист: [PRODUCTION-RELEASE-CHECKLIST.md](PRODUCTION-RELEASE-CHECKLIST.md).
 - Слияние, Production-деплой и переключение Telegram webhook требуют отдельных явных согласований.
 
