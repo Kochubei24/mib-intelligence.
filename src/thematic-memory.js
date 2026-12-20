@@ -407,7 +407,7 @@ export async function processChatMemory(env, chatId, options = {}) {
     const stillAuthorized = await tx.prepare(
       "SELECT chat_id FROM authorized_chats WHERE chat_id = ?"
     ).bind(chatId).first();
-    if (!stillAuthorized) return null;
+    if (!stillAuthorized) return { skipped: "unauthorized_chat" };
     const activeRequest = await tx.prepare(
       "SELECT token FROM mib_processing_lock WHERE id = 1 AND lease_until > ?"
     ).bind(Date.now()).first();
@@ -435,6 +435,7 @@ export async function processChatMemory(env, chatId, options = {}) {
   });
 
   if (!claim) return { skipped: "busy" };
+  if (claim.skipped) return claim;
   const maxMessageId = claim.maxMessageId;
   let shouldRetry = false;
 
