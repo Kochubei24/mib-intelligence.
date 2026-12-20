@@ -255,6 +255,37 @@ export default {
           return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));
         }
 
+        // A Creator-controlled community pause stops fresh automatic replies
+        // without interrupting an already-owned task or losing live conversation.
+        // Messages still enter the ordinary history and memory-learning pipeline.
+        if (isGroup && !existingUpdateTask) {
+          const responseState = await env.DB.prepare(
+            "SELECT responses_paused FROM authorized_chats WHERE chat_id = ?"
+          ).bind(message.chat.id).first();
+          if (responseState?.responses_paused === true) {
+            if (!creator && await isUserBlocked(env.DB, message.from.id)) {
+              return await acknowledgeUpdate(json({ ok: true, responsesPaused: true }));
+            }
+
+            const storedMessage = await storeIncomingMessage(
+              env.DB,
+              message,
+              Boolean(update.edited_message),
+            );
+            if (storedMessage.stored || storedMessage.removed) {
+              memoryChatId = message.chat.id;
+              memoryNeedsProcessing = true;
+            }
+
+            if (!isNewMessageUpdate) {
+              return await acknowledgeUpdate(json({ ok: true, edited: true, responsesPaused: true }));
+            }
+
+            await ignoreTelegramUpdate(env.DB, update.update_id);
+            return json({ ok: true, ignored: "community_responses_paused" });
+          }
+        }
+
         const earlyAdminCommand = isPrivate
           ? (creator && ["block", "unblock", "blocked", "gemini_status", "allow", "deny", "users", "access",
             "deliveries", "delivery_retry", "delivery_cancel", "chat_migrations"].includes(command?.name)) ||
