@@ -93,7 +93,7 @@ function isAllowedProfileText(value) {
   return Boolean(value) && !SENSITIVE_PATTERN.test(value);
 }
 
-function applyFactUpdates(previousValue, updates, removals, category, allowedIds) {
+export function applyFactUpdates(previousValue, updates, removals, category, allowedIds) {
   const previous = Array.isArray(previousValue) ? previousValue : [];
   const result = previous.map(item => ({ ...item }));
   const removeKeys = new Set(
