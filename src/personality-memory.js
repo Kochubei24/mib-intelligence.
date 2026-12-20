@@ -671,7 +671,9 @@ export async function processPendingParticipantProfiles(env, options = {}) {
 export async function getParticipantProfileContext(db, chatId, userId) {
   if (!db || chatId == null || userId == null) return "";
   const row = await db.prepare(
-    "SELECT profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    "SELECT profile FROM participant_profiles AS profile " +
+    "WHERE profile.chat_id = ? AND profile.user_id = ? " +
+    "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = profile.user_id)"
   ).bind(chatId, userId).first();
   if (!row?.profile) return "";
 

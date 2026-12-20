@@ -279,7 +279,7 @@ export default {
                   await tx.prepare(
                     "UPDATE participant_profiles AS owner SET profile = jsonb_set(" +
                     "owner.profile, '{third_party_opinions}', COALESCE((" +
-                    "SELECT jsonb_agg(opinion) FROM jsonb_array_elements(" +
+                    "SELECT jsonb_agg(opinion.value) FROM jsonb_array_elements(" +
                     "COALESCE(owner.profile->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
                     "WHERE opinion.value->>'by_user_id' <> ?::text), '[]'::jsonb)), " +
                     "revision = revision + 1, updated_at = NOW() " +

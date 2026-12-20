@@ -247,6 +247,36 @@ test("personality memory builds durable profiles from group chat and separates t
       "SELECT COUNT(*)::integer AS count FROM participant_profiles WHERE chat_id = ?"
     ).bind(chatId).first();
     assert.equal(Number(persistent.count), 2);
+
+    // Blocking a member also erases their profile and all opinions attributed
+    // to them in other participants' long-term profiles.
+    await db.prepare(
+      "INSERT INTO blocked_users (user_id, blocked_by) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING"
+    ).bind(aliceId, bobId).run();
+    await db.prepare(
+      "DELETE FROM participant_profiles WHERE user_id = ?"
+    ).bind(aliceId).run();
+    await db.prepare(
+      "UPDATE participant_profiles AS owner SET profile = jsonb_set(" +
+      "owner.profile, '{third_party_opinions}', COALESCE((" +
+      "SELECT jsonb_agg(opinion.value) FROM jsonb_array_elements(" +
+      "COALESCE(owner.profile->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+      "WHERE opinion.value->>'by_user_id' <> ?::text), '[]'::jsonb)), " +
+      "revision = revision + 1, updated_at = NOW() " +
+      "WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(" +
+      "COALESCE(owner.profile->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+      "WHERE opinion.value->>'by_user_id' = ?::text)"
+    ).bind(aliceId, aliceId).run();
+
+    const blockedProfile = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, aliceId).first();
+    assert.equal(Number(blockedProfile.count), 0);
+    const bobAfterBlock = await db.prepare(
+      "SELECT profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, bobId).first();
+    assert.deepEqual(bobAfterBlock.profile.third_party_opinions, []);
+    assert.equal(await getParticipantProfileContext(db, chatId, aliceId), "");
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
     await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
