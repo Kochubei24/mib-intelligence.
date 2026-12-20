@@ -1566,6 +1566,10 @@
     logoutButton.disabled = true;
     try {
       const response = await requestSession("DELETE");
+      if (response.status === 401) {
+        showLogin("Сеанс завершён", "Для продолжения подтверди личность через Telegram.");
+        return;
+      }
       if (!response.ok && response.status !== 204) {
         throw new Error("Сервер не подтвердил отзыв сеанса. Попробуй ещё раз.");
       }
