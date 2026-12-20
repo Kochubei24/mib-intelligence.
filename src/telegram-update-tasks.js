@@ -490,6 +490,142 @@ export async function cancelBlockedTelegramUpdateTask(db, updateId, { processing
   });
 }
 
+async function verifyControlProcessingLock(tx, processingLockToken) {
+  if (!processingLockToken) return false;
+  const owner = await tx.prepare(
+    "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? " +
+    "AND lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
+  ).bind(processingLockToken).first();
+  return owner?.token === processingLockToken;
+}
+
+export async function retryBlockedTelegramUpdateTaskFromControl(db, updateId, {
+  processingLockToken,
+  actorTelegramId,
+} = {}) {
+  const id = validUpdateId(updateId);
+  if (id == null) return { retried: false, reason: "invalid_update_id" };
+  if (!actorTelegramId || !/^\d+$/.test(String(actorTelegramId))) {
+    return { retried: false, reason: "invalid_actor" };
+  }
+
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    if (!await verifyControlProcessingLock(tx, processingLockToken)) {
+      return { retried: false, reason: "not_owner" };
+    }
+
+    const task = await tx.prepare(
+      "SELECT task.update_id::text AS update_id, task.chat_id::text AS chat_id, " +
+      "task.attempt_count, task.next_part_index, jsonb_array_length(task.response_parts) AS part_count " +
+      "FROM mib_telegram_update_tasks AS task " +
+      "JOIN authorized_chats AS allowed ON allowed.chat_id = task.chat_id " +
+      "WHERE task.update_id = ? AND task.status = 'blocked' " +
+      "AND task.response_parts IS NOT NULL " +
+      "AND task.next_part_index < jsonb_array_length(task.response_parts) " +
+      "FOR UPDATE OF task"
+    ).bind(id).first();
+    if (!task) return { retried: false, reason: "not_blocked_or_not_authorized" };
+
+    const oldestBlocked = await tx.prepare(
+      "SELECT update_id::text AS update_id FROM mib_telegram_update_tasks " +
+      "WHERE status = 'blocked' ORDER BY created_at ASC, update_id ASC LIMIT 1"
+    ).first();
+    if (String(oldestBlocked?.update_id || "") !== String(task.update_id)) {
+      return { retried: false, reason: "not_oldest_blocked_task" };
+    }
+
+    const leaseToken = crypto.randomUUID();
+    const retried = await tx.prepare(
+      "UPDATE mib_telegram_update_tasks SET status = 'prepared', lease_token = ?, lease_until = NOW(), " +
+      "next_attempt_at = NOW(), delivery_deadline_at = NOW() + INTERVAL '1 day', " +
+      "processing_lock_token = NULL, attempt_count = attempt_count + 1, updated_at = NOW() " +
+      "WHERE update_id = ? AND status = 'blocked' AND response_parts IS NOT NULL " +
+      "AND next_part_index < jsonb_array_length(response_parts) RETURNING attempt_count"
+    ).bind(leaseToken, id).first();
+    if (!retried) return { retried: false, reason: "state_changed" };
+
+    await tx.prepare(
+      "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) " +
+      "VALUES (?, ?, 'telegram_delivery_retried', ?::jsonb)"
+    ).bind(
+      actorTelegramId,
+      task.chat_id,
+      JSON.stringify({
+        updateId: String(task.update_id),
+        attemptCount: Number(retried.attempt_count),
+        completedParts: Number(task.next_part_index),
+        totalParts: Number(task.part_count),
+      }),
+    ).run();
+
+    return {
+      retried: true,
+      updateId: String(task.update_id),
+      chatId: String(task.chat_id),
+      attemptCount: Number(retried.attempt_count),
+      completedParts: Number(task.next_part_index),
+      totalParts: Number(task.part_count),
+    };
+  });
+}
+
+export async function cancelBlockedTelegramUpdateTaskFromControl(db, updateId, {
+  processingLockToken,
+  actorTelegramId,
+} = {}) {
+  const id = validUpdateId(updateId);
+  if (id == null) return { cancelled: false, reason: "invalid_update_id" };
+  if (!actorTelegramId || !/^\d+$/.test(String(actorTelegramId))) {
+    return { cancelled: false, reason: "invalid_actor" };
+  }
+
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    if (!await verifyControlProcessingLock(tx, processingLockToken)) {
+      return { cancelled: false, reason: "not_owner" };
+    }
+
+    const task = await tx.prepare(
+      "SELECT task.update_id::text AS update_id, task.chat_id::text AS chat_id, " +
+      "task.attempt_count, task.next_part_index, jsonb_array_length(task.response_parts) AS part_count " +
+      "FROM mib_telegram_update_tasks AS task " +
+      "JOIN authorized_chats AS allowed ON allowed.chat_id = task.chat_id " +
+      "WHERE task.update_id = ? AND task.status = 'blocked' " +
+      "AND task.response_parts IS NOT NULL FOR UPDATE OF task"
+    ).bind(id).first();
+    if (!task) return { cancelled: false, reason: "not_blocked_or_not_authorized" };
+
+    const cancelled = await tx.prepare(
+      "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
+      "processing_lock_token = NULL, lease_token = NULL, lease_until = NULL, " +
+      "last_error = 'Manually cancelled by Creator', completed_at = NOW(), updated_at = NOW() " +
+      "WHERE update_id = ? AND status = 'blocked' RETURNING update_id"
+    ).bind(id).first();
+    if (!cancelled) return { cancelled: false, reason: "state_changed" };
+
+    await tx.prepare(
+      "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) " +
+      "VALUES (?, ?, 'telegram_delivery_cancelled', ?::jsonb)"
+    ).bind(
+      actorTelegramId,
+      task.chat_id,
+      JSON.stringify({
+        updateId: String(task.update_id),
+        attemptCount: Number(task.attempt_count),
+        completedParts: Number(task.next_part_index),
+        totalParts: Number(task.part_count),
+      }),
+    ).run();
+
+    return {
+      cancelled: true,
+      updateId: String(task.update_id),
+      chatId: String(task.chat_id),
+    };
+  });
+}
+
 export async function pruneTelegramUpdateTasks(db, { limit = 5000 } = {}) {
   const safeLimit = Math.max(1, Math.min(20000, Math.trunc(limit) || 5000));
   const result = await db.prepare(
