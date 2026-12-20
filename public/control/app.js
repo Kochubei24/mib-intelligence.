@@ -536,7 +536,7 @@
         '</div></div>' +
         '<div class="profile-summary-grid">' +
           '<div class="profile-summary-stat"><span>РЕДАКЦИЯ ПРОФИЛЯ</span><b>' + (profile.revision ? formatCount(profile.revision) : "—") + '</b></div>' +
-          '<div class="profile-summary-stat"><span>ПОСЛЕДНЕЕ ОБНОВЛЕНИЕ</span><b>' + escapeHtml(formatCommunityDate(profile.updatedAt)) + '</b></div>' +
+          '<div class="profile-summary-stat"><span>ПОСЛЕДНЕЕ ОБНОВЛЕНИЕ</span><b>' + escapeHtml(profile.updatedAt ? formatCommunityDate(profile.updatedAt) : "Пока не обновлялся") + '</b></div>' +
           '<div class="profile-summary-stat"><span>ОБРАБОТКА ПАМЯТИ</span><b class="profile-learning-state">' + escapeHtml(learning.needsProcessing ? "ОЖИДАЕТ" : "АКТУАЛЬНО") + '</b></div>' +
         '</div>' +
         '<p class="profile-learning-note">' + escapeHtml(learningLabel) + '.</p>' +
