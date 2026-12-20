@@ -133,15 +133,21 @@ export async function verifyTelegramIdToken(token, options = {}) {
   if (typeof claims.sub !== "string" || claims.sub.length === 0 || claims.sub.length > 255) return null;
 
   const audiences = Array.isArray(claims.aud) ? claims.aud.map(String) : [String(claims.aud || "")];
-  if (!audiences.includes(clientId) || (audiences.length > 1 && claims.azp !== clientId)) return null;
+  if (
+    !audiences.includes(clientId) ||
+    (audiences.length > 1 && claims.azp !== clientId) ||
+    (claims.azp !== undefined && claims.azp !== clientId)
+  ) return null;
 
   const nowSeconds = Math.floor((options.now ?? Date.now()) / 1000);
   if (
     !Number.isSafeInteger(claims.exp) ||
     !Number.isSafeInteger(claims.iat) ||
     claims.exp <= nowSeconds ||
+    claims.exp <= claims.iat ||
     claims.iat <= 0 ||
-    claims.iat > nowSeconds + 60
+    claims.iat > nowSeconds + 60 ||
+    (claims.nbf !== undefined && (!Number.isSafeInteger(claims.nbf) || claims.nbf > nowSeconds + 30))
   ) return null;
 
   const telegramUserId = String(claims.id ?? "");
