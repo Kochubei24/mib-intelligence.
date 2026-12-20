@@ -333,6 +333,9 @@ export default {
               } else {
                 await env.DB.transaction(async tx => {
                   await tx.prepare(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))"
+                  ).bind(`mib-profile:${userId}`).run();
+                  await tx.prepare(
                     `INSERT INTO blocked_users (user_id, blocked_by)
                      VALUES (?, ?)
                      ON CONFLICT(user_id) DO UPDATE SET
