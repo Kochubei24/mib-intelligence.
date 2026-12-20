@@ -38,7 +38,7 @@ export function correctOutgoingText(value) {
 export function shouldBlockOutgoingAnswer(candidate, options = {}) {
   const text = String(candidate || "");
   if (CREDENTIAL_DISCLOSURE.test(text) || HIGH_RISK_CONTENT.test(text)) return true;
-  if (options.isCreator) return false;
+  if (hasPrivateCreatorPrivilege(options)) return false;
   return INTERNAL_DISCLOSURE.test(text) ||
     isInternalDisclosureRequest(options.requestText) ||
     (SELF_REFERENCE.test(text) && /(?:внутренн[\p{L}]*|архитектур[\p{L}]*|механизм[\p{L}]*|системн[\p{L}]*\s+инструкц|промпт[\p{L}]*|исходн[\p{L}]*\s+код|памят[\p{L}]*|очеред[\p{L}]*|блокиров[\p{L}]*|workflow|queue|lock|memory|processing|scheduler|pipeline|webhook|outbox|retention|profile|worker|lease|cron|database|backend|infrastructure|system prompt|source code|architecture|mechanism|internal process)/iu.test(text)) ||
