@@ -430,18 +430,32 @@
       }).join("") + '</div>';
   }
 
-  function renderProfileFact(fact, opinion = false) {
+  function renderProfileFact(fact, category, opinion = false) {
     const basisLabels = {
       self_reported: "Сказал о себе",
       observed_behavior: "Наблюдение MIB",
       repeated_pattern: "Повторяющийся рисунок поведения",
     };
+    const creatorEdit = fact.creatorEdit
+      ? '<div class="profile-curator-note">Исправлено Творцом' +
+        (fact.creatorEdit.note ? ': ' + escapeHtml(fact.creatorEdit.note) : '') +
+        (fact.creatorEdit.editedAt ? ' · ' + escapeHtml(formatCommunityDate(fact.creatorEdit.editedAt)) : '') +
+        '</div>'
+      : '';
+    const actions = fact.factId
+      ? '<div class="profile-fact-actions">' +
+        '<button type="button" data-action="edit-profile-fact" data-fact-id="' + escapeHtml(fact.factId) +
+        '" data-fact-category="' + escapeHtml(category) + '">Исправить</button>' +
+        '<button type="button" class="is-danger" data-action="remove-profile-fact" data-fact-id="' +
+        escapeHtml(fact.factId) + '" data-fact-category="' + escapeHtml(category) + '">Удалить</button>' +
+        '</div>'
+      : '';
     return '<article class="profile-fact' + (opinion ? " is-opinion" : "") + '">' +
       '<p class="profile-fact-text">' + escapeHtml(fact.text) + '</p>' +
       '<div class="profile-fact-meta">' +
       '<span>' + escapeHtml(basisLabels[fact.basis] || confidenceLabel(fact.confidence)) + '</span>' +
       (!opinion ? '<span>' + escapeHtml(confidenceLabel(fact.confidence)) + '</span>' : '') +
-      '</div>' + renderEvidence(fact.sources) + '</article>';
+      '</div>' + creatorEdit + renderEvidence(fact.sources) + actions + '</article>';
   }
 
   function renderProfileCategory(category, data) {
@@ -455,7 +469,7 @@
       personality_traits: "Осторожные выводы, для которых нужны повторяющиеся подтверждения. Это не окончательные ярлыки.",
     };
     const body = facts.length
-      ? facts.map(fact => renderProfileFact(fact)).join("")
+      ? facts.map(fact => renderProfileFact(fact, category)).join("")
       : '<p class="profile-empty-fact">Пока нет достаточных подтверждённых наблюдений.</p>';
     return '<section class="profile-category">' +
       '<div class="profile-category-heading"><h3>' + escapeHtml(data?.label || category) + '</h3>' +
