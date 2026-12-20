@@ -260,3 +260,15 @@ test("Telegram HTML splitting keeps tags balanced across message boundaries", ()
   const expected = original.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&");
   assert.equal(visible, expected);
 });
+
+test("webhook wires Telegram migration service messages and Creator recovery commands", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/index.js", import.meta.url), "utf8");
+  assert.match(source, /extractTelegramChatMigration\(message\)/);
+  assert.match(source, /getPendingTelegramChatMigration\(env\.DB, message\.chat\.id\)/);
+  assert.match(source, /listBlockedTelegramUpdateTasks/);
+  assert.match(source, /retryBlockedTelegramUpdateTask/);
+  assert.match(source, /cancelBlockedTelegramUpdateTask/);
+  assert.match(source, /error\?\.migrateToChatId/);
+  assert.doesNotMatch(source, /zai_status|checkZaiConnection/);
+});

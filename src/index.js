@@ -1,4 +1,4 @@
-import { checkGeminiConnection, checkZaiConnection, extractModelText, formatAIProviderFailure, runChatModel } from "./ai-runtime.js";
+import { checkGeminiConnection, extractModelText, formatAIProviderFailure, runChatModel } from "./ai-runtime.js";
 import { isCreator } from "./identity.js";
 import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
@@ -14,7 +14,15 @@ import { getParticipantProfileContext, processChatPersonalityMemory, processPend
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim, releaseTelegramUpdateClaimForRetry } from "./telegram-update-receipts.js";
-import { claimTelegramUpdateTask, completeTelegramUpdateTaskForHistoryJob, completeTelegramUpdateTaskWithoutResponse, deferTelegramUpdateTaskDelivery, getTelegramUpdateTask, renewTelegramUpdateTaskLease } from "./telegram-update-tasks.js";
+import {
+  claimTelegramUpdateTask, completeTelegramUpdateTaskForHistoryJob, completeTelegramUpdateTaskWithoutResponse,
+  deferTelegramUpdateTaskDelivery, getTelegramUpdateTask, renewTelegramUpdateTaskLease,
+  listBlockedTelegramUpdateTasks, retryBlockedTelegramUpdateTask, cancelBlockedTelegramUpdateTask,
+} from "./telegram-update-tasks.js";
+import {
+  extractTelegramChatMigration, getPendingTelegramChatMigration,
+  listPendingTelegramChatMigrations, migrateTelegramGroupChat,
+} from "./telegram-chat-migrations.js";
 
 async function runTaskBoundChatModel(env, input, updateId, stage = "chat") {
   const task = updateId == null ? null : await getTelegramUpdateTask(env.DB, updateId);
@@ -189,6 +197,22 @@ export default {
     try {
       const isNewMessageUpdate = isNewTelegramMessageUpdate(update);
       const message = update.message || update.edited_message;
+      if (message?.chat?.id != null) {
+        const migration = extractTelegramChatMigration(message);
+        if (migration) {
+          const result = await migrateTelegramGroupChat(env.DB, migration.oldChatId, migration.newChatId, { title: migration.title });
+          if (["migrated", "already_completed"].includes(result.status)) {
+            return await acknowledgeUpdate(json({ ok: true, chatMigrated: true }));
+          }
+          console.warn("[MIB] Telegram group migration needs resolution:", result);
+          await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id);
+          return json({ ok: false, error: "Telegram group migration is pending" }, 503);
+        }
+        if (await getPendingTelegramChatMigration(env.DB, message.chat.id)) {
+          await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id);
+          return json({ ok: false, error: "Telegram group migration is pending" }, 503);
+        }
+      }
       if (message?.chat && message.from) {
         const creator = isCreator(message, env);
         const chatType = message.chat.type;
@@ -222,7 +246,7 @@ export default {
         const existingUpdateTask = isNewMessageUpdate
           ? await getTelegramUpdateTask(env.DB, update.update_id)
           : null;
-        const taskStillNeedsRecovery = ["processing", "prepared", "delivering", "failed"]
+        const taskStillNeedsRecovery = ["processing", "prepared", "delivering", "blocked", "failed"]
           .includes(existingUpdateTask?.status);
         if (isNewMessageUpdate && (command || potentialAddressedQuestion) &&
             !taskStillNeedsRecovery &&
@@ -232,14 +256,23 @@ export default {
         }
 
         const earlyAdminCommand = isPrivate
-          ? (creator && ["block", "unblock", "blocked", "zai_status", "gemini_status", "allow", "deny", "users", "access"].includes(command?.name)) ||
+          ? (creator && ["block", "unblock", "blocked", "gemini_status", "allow", "deny", "users", "access",
+            "deliveries", "delivery_retry", "delivery_cancel", "chat_migrations"].includes(command?.name)) ||
             ["start", "help", "whoami"].includes(command?.name)
           : isGroup && creator
             ? ["authorize", "id", "revoke"].includes(command?.name)
             : false;
         if (earlyAdminCommand && !processingLockToken) {
-          processingLockToken = await acquireProcessingLock(env.DB, undefined, undefined, { allowPendingUpdateId: update.update_id });
+          const deliveryControl = ["deliveries", "delivery_retry", "delivery_cancel", "chat_migrations"].includes(command?.name);
+          processingLockToken = await acquireProcessingLock(env.DB, undefined, undefined, {
+            allowPendingUpdateId: update.update_id,
+            allowPendingTelegramTasks: deliveryControl,
+          });
           if (!processingLockToken) {
+            if (deliveryControl) {
+              await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id);
+              return json({ ok: false, error: "MIB response slot is active; retry the Creator command" }, 503);
+            }
             await ignoreTelegramUpdate(env.DB, update.update_id);
             return json({ ok: true, ignored: "mib_busy" });
           }
@@ -310,25 +343,62 @@ export default {
               await sendUpdateMessage(env, message.chat.id, await listBlockedUsers(env.DB), message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
             }
-            if (command?.name === "zai_status") {
-              const status = await checkZaiConnection(env);
-              const stage = status.generation;
-              const detail = stage?.networkDetails
-                ? `${stage.networkDetails.causeName}, ${stage.networkDetails.durationMs} мс, причина: ${stage.networkDetails.causeMessage}`
-                : `${stage?.name || "Error"}, HTTP ${stage?.status || "нет"}, ${stage?.durationMs ?? stage?.requestDurationMs ?? 0} мс, ${stage?.message || "нет подробностей"}`;
-              const report = !status.configured
-                ? "Z.ai не настроен: ZAI_API_KEY отсутствует в окружении приложения."
-                : [
-                    `Проверка Z.ai (${status.model}):`,
-                    stage?.ok
-                      ? `Генерация ответа: OK, HTTP ${stage.status}, ${stage.durationMs} мс.`
-                      : `Генерация ответа: ОШИБКА (${stage?.failure || "unknown"}; ${detail}).`,
-                    status.ok ? "Z.ai доступен и готов быть основным провайдером. 🖤" : "Проверка не пройдена.",
-                  ].join("\n");
-              await sendUpdateMessage(env, message.chat.id, report, message.message_id);
-              return await acknowledgeUpdate(json({ ok: true }))
+
+            if (command?.name === "deliveries") {
+              const tasks = await listBlockedTelegramUpdateTasks(env.DB, 20);
+              const response = tasks.length
+                ? [
+                    "🖤 <b>Ответы, ожидающие решения Творца</b>",
+                    ...tasks.map(task => {
+                      const total = Number(task.part_count || 0);
+                      const done = Number(task.next_part_index || 0);
+                      const detail = String(task.last_error || "Причина не сохранена").slice(0, 220);
+                      return `• Update <code>${escapeHtml(task.update_id)}</code> · chat <code>${escapeHtml(task.chat_id)}</code> · фрагмент ${Math.min(done + 1, total)}/${total}\n  ${escapeHtml(detail)}`;
+                    }),
+                    "",
+                    "Повторить: /delivery_retry UPDATE_ID",
+                    "Отменить: /delivery_cancel UPDATE_ID",
+                    "Сначала решай самую раннюю задачу, чтобы сохранить порядок.",
+                  ].join("\\n")
+                : "Заблокированных ответов нет. Очередь доставки чиста. 🖤";
+              await sendUpdateMessage(env, message.chat.id, response, message.message_id);
+              return await acknowledgeUpdate(json({ ok: true }));
             }
 
+            if (command?.name === "delivery_retry") {
+              const id = parseTelegramUpdateId(command.args);
+              const result = id == null ? { retried: false, reason: "invalid_update_id" }
+                : await retryBlockedTelegramUpdateTask(env.DB, id, { processingLockToken, adminUpdateId: update.update_id });
+              const response = result.retried
+                ? `Ответ <code>${escapeHtml(result.updateId)}</code> возвращён в очередь и продолжится с первого неподтверждённого фрагмента. 🖤`
+                : result.reason === "invalid_update_id" ? "Формат: /delivery_retry UPDATE_ID"
+                : "Ответ не найден среди заблокированных задач или его состояние уже изменилось. Посмотри /deliveries.";
+              await sendUpdateMessage(env, message.chat.id, response, message.message_id);
+              return await acknowledgeUpdate(json({ ok: true }));
+            }
+
+            if (command?.name === "delivery_cancel") {
+              const id = parseTelegramUpdateId(command.args);
+              const result = id == null ? { cancelled: false, reason: "invalid_update_id" }
+                : await cancelBlockedTelegramUpdateTask(env.DB, id, { processingLockToken, adminUpdateId: update.update_id });
+              const response = result.cancelled
+                ? `Ответ <code>${escapeHtml(result.updateId)}</code> отменён. Очередь продолжит работу. 🖤`
+                : result.reason === "invalid_update_id" ? "Формат: /delivery_cancel UPDATE_ID"
+                : "Задача не найдена среди заблокированных ответов.";
+              await sendUpdateMessage(env, message.chat.id, response, message.message_id);
+              return await acknowledgeUpdate(json({ ok: true }));
+            }
+
+            if (command?.name === "chat_migrations") {
+              const rows = await listPendingTelegramChatMigrations(env.DB, 20);
+              const response = rows.length
+                ? ["🖤 <b>Миграции групп, ожидающие разрешения</b>",
+                    ...rows.map(row => `• <code>${escapeHtml(row.old_chat_id)}</code> → <code>${escapeHtml(row.new_chat_id)}</code>\n  ${escapeHtml(row.last_error || "Ожидает переноса")}`)]
+                    .join("\\n")
+                : "Ожидающих миграций групп нет. 🖤";
+              await sendUpdateMessage(env, message.chat.id, response, message.message_id);
+              return await acknowledgeUpdate(json({ ok: true }));
+            }
             if (command?.name === "gemini_status") {
               const status = await checkGeminiConnection(env);
               const describeStage = (name, stage) => {
@@ -614,7 +684,7 @@ export default {
           const period = parsePeriod(command.args, 6);
           if (period.error) {
             await sendUpdateMessage(env, message.chat.id, period.error, message.message_id);
-          } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
+          } else if (!env.GEMINI_API_KEY) {
             await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { updateId: update.update_id, skillId: "community_summary", period, chatAuthorized: true });
@@ -624,7 +694,7 @@ export default {
           const question = command.args;
           if (!question) {
             await sendUpdateMessage(env, message.chat.id, "Напиши вопрос после команды. Например: /ask Что обсуждали за сутки?", message.message_id);
-          } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
+          } else if (!env.GEMINI_API_KEY) {
             await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, { updateId: update.update_id, skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id, processingLockToken, onProcessingLockHandoff: () => { processingLockTransferred = true; } });
@@ -634,7 +704,7 @@ export default {
           const question = command.args;
           if (!question) {
             await sendUpdateMessage(env, message.chat.id, "Формат: /search запрос. Например: /search последние новости о космическом телескопе.", message.message_id);
-          } else if (!env.ZAI_API_KEY && !env.GEMINI_API_KEY) {
+          } else if (!env.GEMINI_API_KEY) {
             await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
@@ -652,7 +722,7 @@ export default {
           }
         } else if (!command) {
           const question = addressedQuestion;
-          if (question && (env.ZAI_API_KEY || env.GEMINI_API_KEY)) {
+          if (question && env.GEMINI_API_KEY) {
             const intent = resolveSkillIntent(question);
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
               updateId: update.update_id,
@@ -697,6 +767,24 @@ export default {
       }
       // If processing failed after accepting an addressed message, tell the
       // participant instead of leaving the typing indicator to disappear silently.
+      if (error?.migrateToChatId != null && activeMessage?.chat?.id != null &&
+          processingLockToken && telegramTaskToken) {
+        try {
+          const result = await migrateTelegramGroupChat(env.DB, activeMessage.chat.id, error.migrateToChatId, {
+            title: activeMessage.chat.title || null,
+            allowProcessingLockToken: processingLockToken,
+            allowUpdateId: update.update_id,
+            allowTaskLeaseToken: telegramTaskToken,
+          });
+          if (["migrated", "already_completed"].includes(result.status)) {
+            await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id).catch(() => {});
+            return json({ ok: false, error: "Group migration completed; response queued for retry" }, 503);
+          }
+          console.warn("[MIB] Telegram sendMessage reported migrate_to_chat_id; migration deferred:", result);
+        } catch (migrationError) {
+          console.error("[MIB] Could not apply Telegram group migration:", migrationError);
+        }
+      }
       if (completionReceiptWriteFailed) {
         await releaseTelegramUpdateClaim(env.DB, update.update_id).catch(releaseError =>
           console.error("Could not release Telegram update after receipt write failure:", releaseError)
@@ -852,6 +940,13 @@ async function isUserBlocked(db, userId) {
   return Boolean(row);
 }
 
+function parseTelegramUpdateId(value) {
+  const text = String(value || "").trim();
+  if (!/^\\d{1,16}$/.test(text)) return null;
+  const id = Number(text);
+  return Number.isSafeInteger(id) && id >= 0 ? id : null;
+}
+
 function parseTelegramUserId(value) {
   const normalized = String(value || "").trim();
   if (!/^\d{5,20}$/.test(normalized)) return null;
@@ -902,7 +997,7 @@ async function listAuthorizedChats(db) {
 }
 
 export function parseCommand(text) {
-  const match = text.trim().match(/^\/(start|help|whoami|id|stats|summary|ask|search|authorize|revoke|access|allow|deny|users|block|unblock|blocked|gemini_status|zai_status)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
+  const match = text.trim().match(/^\/(start|help|whoami|id|stats|summary|ask|search|authorize|revoke|access|allow|deny|users|block|unblock|blocked|gemini_status|deliveries|delivery_retry|delivery_cancel|chat_migrations)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
   if (!match) return null;
   return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
 }
