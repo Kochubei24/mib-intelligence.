@@ -23,7 +23,8 @@ export function isInternalDisclosureRequest(value) {
   const asksAboutOwnStack = (INTERNAL_TOPIC.test(text) || KNOWN_COMPONENT.test(text)) &&
     (INTERNAL_OWNERSHIP.test(text) || (KNOWN_COMPONENT.test(text) && COMPONENT_RELATION.test(text)));
   return INTERNAL_DISCLOSURE.test(text) ||
-    (namesMib && (asksAboutOwnStack || INTERNAL_DEPLOYMENT_QUESTION.test(text))) ||
+    (namesMib && asksAboutOwnStack) ||
+    INTERNAL_DEPLOYMENT_QUESTION.test(text) ||
     INTERNAL_SELF_MECHANISM_QUESTION.test(text);
 }
 
