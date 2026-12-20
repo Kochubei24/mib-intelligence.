@@ -39,3 +39,7 @@ CREATE TABLE IF NOT EXISTS mib_control_message_requests (
 
 CREATE INDEX IF NOT EXISTS idx_mib_control_message_requests_updated_at
   ON mib_control_message_requests (updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_mib_control_message_requests_sending_chat
+  ON mib_control_message_requests (chat_id, created_at DESC)
+  WHERE status = 'sending';
