@@ -1,6 +1,6 @@
 import { checkGeminiConnection, extractModelText, formatAIProviderFailure, runChatModel } from "./ai-runtime.js";
 import { isCreator } from "./identity.js";
-import { correctOutgoingText, isInternalDisclosureRequest, shouldBlockOutgoingAnswer } from "./output-guard.js";
+import { correctOutgoingText, hasPrivateCreatorPrivilege, isInternalDisclosureRequest, shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { getRecentDialogueContext, hasStoredBotReply, storeIncomingMessage } from "./message-memory.js";
@@ -1451,7 +1451,7 @@ export async function buildAnswer(env, chatId, currentMessageId, question, perio
     return escapeHtml("Публичный поиск сейчас отключён. Не буду выдавать ответ из памяти модели как результат свежего поиска. 🖤");
   }
 
-  const canRevealInternals = options.isCreator === true && options.isPrivateChat === true;
+  const canRevealInternals = hasPrivateCreatorPrivilege(options);
   if (isInternalDisclosureRequest(question) && !canRevealInternals) {
     return escapeHtml("Я не раскрываю технические подробности своего внутреннего устройства и принципов работы. 🖤");
   }
