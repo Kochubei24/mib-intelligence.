@@ -3,8 +3,16 @@ import assert from "node:assert/strict";
 import {
   correctOutgoingText,
   isInternalDisclosureRequest,
+  hasPrivateCreatorPrivilege,
   shouldBlockOutgoingAnswer,
 } from "../src/output-guard.js";
+
+test("internal implementation access is granted only to the verified Creator in a private chat", () => {
+  assert.equal(hasPrivateCreatorPrivilege({ isCreator: true, isPrivateChat: true }), true);
+  assert.equal(hasPrivateCreatorPrivilege({ isCreator: true, isPrivateChat: false }), false);
+  assert.equal(hasPrivateCreatorPrivilege({ isCreator: false, isPrivateChat: true }), false);
+  assert.equal(hasPrivateCreatorPrivilege({ isCreator: false, isPrivateChat: false }), false);
+});
 
 test("ordinary conversation is not blocked by the local disclosure guard", () => {
   assert.equal(shouldBlockOutgoingAnswer("Привет! Рад тебя видеть. 🖤"), false);
