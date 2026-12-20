@@ -603,6 +603,13 @@ async function editProfileFact(db, session, body) {
         after: action === "edit_fact" ? replacementText : "",
       }];
 
+      const updated = await tx.prepare(
+        "UPDATE participant_profiles SET profile = ?::jsonb, revision = ?, updated_at = NOW() " +
+        "WHERE chat_id = ? AND user_id = ? AND revision = ? RETURNING revision"
+      ).bind(JSON.stringify(nextProfile), nextRevision, chatId, userId, currentRevision).first();
+      if (!updated) {
+        return { status: 409, error: "profile_revision_conflict", currentRevision };
+      }
       await appendProfileRevision(tx, {
         chatId,
         userId,
@@ -613,13 +620,6 @@ async function editProfileFact(db, session, body) {
         note,
         summary: changeSummary,
       });
-      const updated = await tx.prepare(
-        "UPDATE participant_profiles SET profile = ?::jsonb, revision = ?, updated_at = NOW() " +
-        "WHERE chat_id = ? AND user_id = ? AND revision = ? RETURNING revision"
-      ).bind(JSON.stringify(nextProfile), nextRevision, chatId, userId, currentRevision).first();
-      if (!updated) {
-        return { status: 409, error: "profile_revision_conflict", currentRevision };
-      }
 
       await tx.prepare(
         "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) " +
