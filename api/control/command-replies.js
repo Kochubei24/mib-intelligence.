@@ -67,7 +67,7 @@ export default async function handler(req, res) {
     res.setHeader("Allow", "GET, POST"); return sendJson(res, 405, { ok: false, error: "method_not_allowed" });
   }
   if (!environmentReady(process.env)) return sendJson(res, 503, { ok: false, error: "not_configured" });
-  const session = await verifyControlSession(cookie(req), process.env);
+  const session = await verifyControlSession(cookie(req), { botToken: process.env.TELEGRAM_BOT_TOKEN, creatorId: process.env.CREATOR_TELEGRAM_ID });
   if (!session) return sendJson(res, 401, { ok: false, error: "unauthorized" });
   let db;
   try { db = await getDatabase(); }
@@ -108,11 +108,11 @@ export default async function handler(req, res) {
       await tx.prepare(
         "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES (?, ?, ?) " +
         "ON CONFLICT(command_key) DO UPDATE SET template = EXCLUDED.template, updated_by = EXCLUDED.updated_by, updated_at = NOW()"
-      ).bind(key, template, session.telegramId).run();
+      ).bind(key, template, session.userId).run();
       const digest = createHash("sha256").update(template, "utf8").digest("hex").slice(0, 16);
       await tx.prepare(
         "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) VALUES (?, NULL, 'command_reply_updated', ?::jsonb)"
-      ).bind(session.telegramId, JSON.stringify({ commandKey: key, templateHash: digest })).run();
+      ).bind(session.userId, JSON.stringify({ commandKey: key, templateHash: digest })).run();
     });
     return sendJson(res, 200, { ok: true, reply: serialize(key, { template }) });
   } catch {
