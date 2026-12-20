@@ -617,3 +617,82 @@ test("a recovered history Workflow can complete its original webhook task withou
     await db.close();
   }
 });
+
+
+test("terminal Telegram delivery failure releases ordinary locks but preserves active history Workflow locks", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const ordinaryChatId = -9000000000793;
+  const historyChatId = -9000000000794;
+  const ordinaryUpdateId = 900000000000793;
+  const historyUpdateId = 900000000000794;
+  try {
+    await initializePostgresDatabase(db);
+    for (const [chatId, title] of [
+      [ordinaryChatId, "Ordinary terminal delivery test"],
+      [historyChatId, "History terminal delivery test"],
+    ]) {
+      await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+      await db.prepare(
+        "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', ?)"
+      ).bind(chatId, title).run();
+    }
+
+    const ordinaryLock = "ordinary-terminal-delivery-lock";
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(ordinaryLock, Date.now() + 5 * 60 * 1000).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(ordinaryUpdateId).run();
+    assert.equal((await claimTelegramUpdate(db, ordinaryUpdateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId: ordinaryUpdateId, chatId: ordinaryChatId, commandName: "stats",
+      processingLockToken: ordinaryLock, token: "ordinary-terminal-task",
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(db, ordinaryUpdateId, "ordinary-terminal-task", ["Reply"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, ordinaryUpdateId, "ordinary-terminal-task"));
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET delivery_deadline_at = NOW() + INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(ordinaryUpdateId).run();
+    assert.equal(await deferTelegramUpdateTaskDelivery(
+      db, ordinaryUpdateId, "ordinary-terminal-task", new Error("rate limited"), 5,
+    ), false);
+    assert.equal((await getTelegramUpdateTask(db, ordinaryUpdateId)).status, "failed");
+    assert.equal(await db.prepare("SELECT token FROM mib_processing_lock WHERE id = 1").first(), null);
+
+    const historyLock = "history-terminal-delivery-lock";
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(historyLock, Date.now() + 5 * 60 * 1000).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(historyUpdateId).run();
+    assert.equal((await claimTelegramUpdate(db, historyUpdateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId: historyUpdateId, chatId: historyChatId, commandName: "ask",
+      processingDeadlineMs: 5 * 60 * 1000,
+      processingLockToken: historyLock, token: "history-terminal-task",
+    })).claimed, true);
+    const job = await createHistoryAnalysisJob(db, {
+      chatId: historyChatId, requestMessageId: 794, question: "Analyze the history",
+      processingLockToken: historyLock, telegramUpdateId: historyUpdateId,
+    });
+    assert.equal(await prepareTelegramUpdateResponse(db, historyUpdateId, "history-terminal-task", ["Accepted"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, historyUpdateId, "history-terminal-task"));
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET delivery_deadline_at = NOW() + INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(historyUpdateId).run();
+    assert.equal(await deferTelegramUpdateTaskDelivery(
+      db, historyUpdateId, "history-terminal-task", new Error("rate limited"), 5,
+    ), false);
+    assert.equal((await getTelegramUpdateTask(db, historyUpdateId)).status, "failed");
+    assert.equal((await db.prepare("SELECT token FROM mib_processing_lock WHERE id = 1").first()).token, historyLock);
+    assert.ok(await db.prepare("SELECT id FROM history_analysis_jobs WHERE id = ?").bind(job.id).first());
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_tasks WHERE update_id IN (?, ?)").bind(ordinaryUpdateId, historyUpdateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(ordinaryUpdateId, historyUpdateId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token IN (?, ?)").bind("ordinary-terminal-delivery-lock", "history-terminal-delivery-lock").run();
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(ordinaryChatId, historyChatId).run();
+    await db.close();
+  }
+});

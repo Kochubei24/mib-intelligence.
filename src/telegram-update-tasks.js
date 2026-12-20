@@ -353,10 +353,23 @@ export async function markTelegramUpdateTaskFailed(db, updateId, token, error) {
   const id = validUpdateId(updateId);
   if (id == null || !token) return false;
   const result = await db.prepare(
-    "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, processing_lock_token = NULL, " +
-    "lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = NOW() " +
-    "WHERE update_id = ? AND status IN ('processing', 'prepared', 'delivering') AND lease_token = ? AND lease_until > NOW() RETURNING update_id"
-  ).bind(String(error || "unknown").slice(0, 1000), id, token).first();
+    "WITH candidate AS MATERIALIZED (" +
+    "SELECT update_id, processing_lock_token FROM mib_telegram_update_tasks " +
+    "WHERE update_id = ? AND status IN ('processing', 'prepared', 'delivering') " +
+    "AND lease_token = ? AND lease_until > NOW() FOR UPDATE), " +
+    "released AS (" +
+    "DELETE FROM mib_processing_lock AS lock USING candidate " +
+    "WHERE lock.id = 1 AND lock.token = candidate.processing_lock_token " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs AS job " +
+    "WHERE job.telegram_update_id = candidate.update_id AND job.processing_lock_token = candidate.processing_lock_token " +
+    "AND ((job.status IN ('queued', 'running') AND job.processing_deadline_at > NOW()) " +
+    "OR (job.status IN ('completed', 'sending') AND job.delivery_deadline_at > NOW()))) RETURNING lock.token), " +
+    "failed AS (" +
+    "UPDATE mib_telegram_update_tasks AS task SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
+    "processing_lock_token = NULL, lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = NOW() " +
+    "FROM candidate WHERE task.update_id = candidate.update_id RETURNING task.update_id) " +
+    "SELECT update_id FROM failed"
+  ).bind(id, token, String(error || "unknown").slice(0, 1000)).first();
   return Boolean(result?.update_id);
 }
 
@@ -377,11 +390,23 @@ export async function deferTelegramUpdateTaskDelivery(db, updateId, token, error
       }).slice(0, 1000)
     : rawMessage.slice(0, 1000);
   const terminal = await db.prepare(
-    "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, processing_lock_token = NULL, " +
-    "lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = NOW() " +
+    "WITH candidate AS MATERIALIZED (" +
+    "SELECT update_id, processing_lock_token FROM mib_telegram_update_tasks " +
     "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() " +
-    "AND (delivery_deadline_at <= NOW() OR NOW() + (? * INTERVAL '1 second') >= delivery_deadline_at) RETURNING update_id"
-  ).bind(message, id, token, delaySeconds).first();
+    "AND (delivery_deadline_at <= NOW() OR NOW() + (? * INTERVAL '1 second') >= delivery_deadline_at) FOR UPDATE), " +
+    "released AS (" +
+    "DELETE FROM mib_processing_lock AS lock USING candidate " +
+    "WHERE lock.id = 1 AND lock.token = candidate.processing_lock_token " +
+    "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs AS job " +
+    "WHERE job.telegram_update_id = candidate.update_id AND job.processing_lock_token = candidate.processing_lock_token " +
+    "AND ((job.status IN ('queued', 'running') AND job.processing_deadline_at > NOW()) " +
+    "OR (job.status IN ('completed', 'sending') AND job.delivery_deadline_at > NOW()))) RETURNING lock.token), " +
+    "failed AS (" +
+    "UPDATE mib_telegram_update_tasks AS task SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
+    "processing_lock_token = NULL, lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = NOW() " +
+    "FROM candidate WHERE task.update_id = candidate.update_id RETURNING task.update_id) " +
+    "SELECT update_id FROM failed"
+  ).bind(id, token, delaySeconds, message).first();
   if (terminal?.update_id) return false;
   const result = await db.prepare(
     "UPDATE mib_telegram_update_tasks SET lease_until = NOW(), " +
