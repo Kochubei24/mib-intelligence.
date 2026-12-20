@@ -270,10 +270,12 @@ async function claimManualMessageRequest(db, { requestId, actorId, chatId, textH
         ).run();
         return { kind: "uncertain" };
       }
+      const matchesRequest =
+        String(pending.actor_id) === String(actorId) && pending.text_hash === textHash;
       return {
-        kind: "sending",
+        kind: matchesRequest ? "sending" : "community_busy",
         requestId: pending.request_id,
-        matchesRequest: String(pending.actor_id) === String(actorId) && pending.text_hash === textHash,
+        matchesRequest,
       };
     }
 
@@ -349,6 +351,10 @@ async function handleManualMessage(db, env, session, body, res) {
     const response = { ok: false, error: "request_in_progress" };
     if (claim.matchesRequest && claim.requestId) response.requestId = claim.requestId;
     sendJson(res, 409, response);
+    return;
+  }
+  if (claim.kind === "community_busy") {
+    sendJson(res, 409, { ok: false, error: "community_busy" });
     return;
   }
   if (claim.kind === "uncertain") {
