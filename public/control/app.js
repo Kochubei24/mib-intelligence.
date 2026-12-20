@@ -1605,6 +1605,18 @@
 
       const actionButton = target.closest("[data-action]");
       const action = actionButton?.dataset.action;
+      if (action === "edit-profile-fact") {
+        openProfileFactEditor(actionButton, "edit_fact");
+        return;
+      }
+      if (action === "remove-profile-fact") {
+        openProfileFactEditor(actionButton, "remove_fact");
+        return;
+      }
+      if (action === "cancel-profile-edit") {
+        actionButton.closest(".profile-edit-form")?.remove();
+        return;
+      }
       if (action === "retry-security") { void renderPage("security"); return; }
       if (action === "revoke-control-session") {
         const sessionId = actionButton?.dataset.sessionId || "";
@@ -1689,6 +1701,11 @@
     document.addEventListener("submit", event => {
       const form = event.target;
       if (!(form instanceof HTMLFormElement)) return;
+      if (form.dataset.profileEditForm === "true") {
+        event.preventDefault();
+        void submitProfileEdit(form);
+        return;
+      }
       if (form.id === "manual-message-form") {
         event.preventDefault();
         void sendManualMessage(form);
