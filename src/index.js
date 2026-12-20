@@ -560,8 +560,8 @@ export default {
                  title = excluded.title,
                  authorized_by = excluded.authorized_by,
                  authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
-            ).bind(message.chat.id, chatType, message.chat.title || "Без названия", message.from.id).run();
-            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "authorize_success", { chat_title: message.chat.title || "Без названия", chat_id: message.chat.id }), message.message_id);
+            ).bind(message.chat.id, chatType, message.chat.title || await getCommandReply(env.DB, "chat_title_missing"), message.from.id).run();
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "authorize_success", { chat_title: message.chat.title || await getCommandReply(env.DB, "chat_title_missing"), chat_id: message.chat.id }), message.message_id);
             return await acknowledgeUpdate(json({ ok: true }))
           }
 
@@ -613,7 +613,7 @@ export default {
           if (command?.name === "revoke") {
             if (!creator) return await acknowledgeUpdate(json({ ok: true }))
             await env.DB.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(message.chat.id).run();
-            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "revoke_success", { chat_title: message.chat.title || "Без названия", chat_id: message.chat.id }), message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "revoke_success", { chat_title: message.chat.title || await getCommandReply(env.DB, "chat_title_missing"), chat_id: message.chat.id }), message.message_id);
             return await acknowledgeUpdate(json({ ok: true }))
           }
         }
@@ -739,9 +739,9 @@ export default {
         }
 
         if (command && command.name === "whoami") {
-          await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "whoami", { user_id: message.from?.id ?? "не определён" }), message.message_id);
+          await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "whoami", { user_id: message.from?.id ?? await getCommandReply(env.DB, "whoami_id_unavailable") }), message.message_id);
         } else if (command && (command.name === "start" || command.name === "help")) {
-          await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "help_text", { chat_title: message.chat.title || "Личный чат" }), message.message_id);
+          await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "help_text", { chat_title: message.chat.title || await getCommandReply(env.DB, "private_chat_title") }), message.message_id);
         } else if (command && command.name === "stats") {
           const period = parsePeriod(command.args, 24);
           if (period.error) {
