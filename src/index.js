@@ -1621,7 +1621,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       }
 
       if (!answer || typeof answer !== "string") return "Не получилось сформулировать ответ. Попробуй ещё раз.";
-      const checkedAnswer = await approveOutgoingAnswer(env, answer.trim(), { isCreator: canRevealInternals, requestText: question });
+      const checkedAnswer = await approveOutgoingAnswer(env, answer.trim(), { isCreator: options.isCreator, isPrivateChat: options.isPrivateChat === true, requestText: question });
       if (shouldSearch && !hasValidSearchCitations(checkedAnswer, webSearch?.sources?.length || 0)) {
         console.warn("Search answer failed citation validation", JSON.stringify({
           sourceCount: webSearch?.sources?.length || 0,
@@ -1779,7 +1779,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       console.error("Unexpected AI answer response:", JSON.stringify(aiResult).slice(0, 2000));
       return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
     }
-    const checkedAnswer = await approveOutgoingAnswer(env, answer.trim(), { isCreator: canRevealInternals, requestText: question });
+    const checkedAnswer = await approveOutgoingAnswer(env, answer.trim(), { isCreator: options.isCreator, isPrivateChat: options.isPrivateChat === true, requestText: question });
     return escapeHtml(checkedAnswer);
   } catch (error) {
     console.error("AI question failed:", error);
