@@ -1,10 +1,10 @@
-import { getCommandReply } from "./command-replies.js";
+import { COMMAND_REPLY_CATALOG, getCommandReply } from "./command-replies.js";
 
 export const TELEGRAM_UPDATE_TASK_LEASE_MS = 6 * 60 * 1000;
 export const TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS = 30 * 1000;
 export const TELEGRAM_UPDATE_DELIVERY_DEADLINE_MS = 30 * 1000;
 export const TELEGRAM_PROCESSING_DEADLINE_RESPONSE =
-  "Извините, не удалось завершить обработку запроса в отведённое время. Попробуйте отправить его ещё раз. 🖤";
+  COMMAND_REPLY_CATALOG.processing_deadline.defaults.template;
 
 function validUpdateId(value) {
   const id = Number(value);
