@@ -253,6 +253,8 @@ try {
     [1, "Сейчас всё нормально, спасибо за помощь."],
     [2, "Вчера в обычном разговоре я написал длинное объяснение, хотя в матче отвечал двумя словами."],
     [0, "Сейчас я прямо описываю свой подход так: фиксирую главную цель, а шаги выбираю гибко по обстоятельствам; подробный чек-лист мне больше не подходит."],
+    [0, "Я больше не составляю подробные чек-листы заранее: это мой прежний подход, который перестал отражать то, как я работаю сейчас."],
+    [0, "Когда говорю о своём нынешнем стиле, я имею в виду цель и гибкую корректировку шагов, а не предварительное подробное планирование."],
     [1, "В следующий раз просто проверю настройки и пойду дальше."],
     [2, "Получается, стиль зависит от задачи: коротко в срочной ситуации, подробно в разборе."],
     [3, "Я почти никогда не планирую задачи и не распределяю обязанности — предпочитаю, чтобы это делали другие."],
@@ -346,6 +348,11 @@ try {
   const edgeP4 = edgeProfiles.get(edgeUserIds[3]) || {};
   const edgeP1Traits = edgeP1.personality_traits || [];
   const edgeP1SelfReportedText = (edgeP1.self_reported || []).map(item => item.text).join("\n");
+  console.log("EDGE P1 TEMPORAL RECONCILIATION", JSON.stringify({
+    self_reported: edgeP1.self_reported || [],
+    observed_behaviors: edgeP1.observed_behaviors || [],
+    personality_traits: edgeP1.personality_traits || [],
+  }));
   const edgeP4SelfReported = edgeP4.self_reported || [];
   const edgeP4Observed = edgeP4.observed_behaviors || [];
   const edgeP4TraitText = (edgeP4.personality_traits || []).map(item => item.text).join("\n");
