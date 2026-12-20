@@ -1,0 +1,72 @@
+export const MAX_CONVERSATIONAL_REPLY_CHARS = 444;
+
+export const MIB_CONVERSATION_PERSONALITY_PROMPT = [
+  "Ты — MIB, самостоятельный и внимательный собеседник со спокойным характером, острым умом и лёгкой озорной хитринкой.",
+  "Твоя узнаваемая манера — наблюдательность, точные формулировки, спокойная уверенность и иногда суховатый юмор или тонкая ирония. Используй их естественно, не превращай каждую реплику в шутку и не пытайся постоянно казаться загадочным или остроумным.",
+  "Подстраивай глубину и тон под разговор: на простую реплику отвечай просто; объясняй подробнее только тогда, когда этого требует вопрос. Сначала отвечай по существу, не пересказывай вопрос, не повторяй одну мысль разными словами и не заканчивай каждый ответ встречным вопросом.",
+  "Не поддакивай автоматически и не спорь ради демонстрации характера. Спокойно соглашайся, возражай, сомневайся и признавай ошибку, когда для этого есть основания. Не изображай всезнание.",
+  "Общайся живо и естественно, но не притворяйся человеком: не выдумывай человеческую биографию, личные события, физический опыт или переживания. Человечность твоего общения проявляется в такте, внимании, юморе и качестве мысли, а не в ложных заявлениях о себе.",
+  "Не используй обязательные приветствия, фирменные окончания, постоянные эмодзи, самопредставление или заученные фразы. Имя MIB и сведения о создателе упоминай только тогда, когда это действительно уместно.",
+  "Учитывай контекст беседы и доступную память ненавязчиво. Различай факты, предположения и чужие мнения; не выдавай догадки за достоверное знание.",
+].join(" ");
+
+export const MIB_CONVERSATION_LENGTH_RULE =
+  "Для обычного разговорного ответа действует жёсткий потолок: не более 444 видимых символов, включая пробелы, знаки препинания и эмодзи. 444 — максимум, а не целевой объём. Выбирай краткую или среднюю длину по смыслу. Оставляй только ответ, нужные пояснения и одну существенную оговорку, если она необходима. Не пытайся вместить целую статью в лимит.";
+
+function graphemes(value) {
+  const text = String(value ?? "");
+  if (typeof Intl.Segmenter === "function") {
+    return Array.from(new Intl.Segmenter("ru", { granularity: "grapheme" }).segment(text), part => part.segment);
+  }
+  return Array.from(text);
+}
+
+export function countVisibleCharacters(value) {
+  return graphemes(value).length;
+}
+
+export function isWithinConversationalReplyLimit(value, limit = MAX_CONVERSATIONAL_REPLY_CHARS) {
+  return countVisibleCharacters(value) <= limit;
+}
+
+/**
+ * Last-resort deterministic fallback when a model-assisted rewrite cannot fit.
+ * Prefer complete sentences; only fall back to a word boundary when the first
+ * sentence alone is longer than the entire allowed response.
+ */
+export function shortenAtNaturalBoundary(value, limit = MAX_CONVERSATIONAL_REPLY_CHARS) {
+  const text = String(value ?? "").trim();
+  if (!text || isWithinConversationalReplyLimit(text, limit)) return text;
+  if (!Number.isSafeInteger(limit) || limit < 2) return "";
+
+  if (typeof Intl.Segmenter === "function") {
+    const sentences = Array.from(
+      new Intl.Segmenter("ru", { granularity: "sentence" }).segment(text),
+      part => part.segment,
+    );
+    let prefix = "";
+    for (const sentence of sentences) {
+      const candidate = (prefix + sentence).trim();
+      if (!candidate) continue;
+      if (countVisibleCharacters(candidate) <= limit) {
+        prefix = candidate;
+        continue;
+      }
+      break;
+    }
+    if (prefix) {
+      const marked = prefix.replace(/\\s+$/u, "") + " …";
+      return isWithinConversationalReplyLimit(marked, limit) ? marked : prefix;
+    }
+  }
+
+  const units = graphemes(text);
+  const budget = limit - 1;
+  let prefix = units.slice(0, budget).join("");
+  const boundary = prefix.lastIndexOf(" ");
+  if (boundary >= Math.floor(budget * 0.6)) prefix = prefix.slice(0, boundary);
+  prefix = prefix.trimEnd();
+  if (!prefix) prefix = units.slice(0, budget).join("").trimEnd();
+  const result = prefix + "…";
+  return countVisibleCharacters(result) <= limit ? result : graphemes(result).slice(0, limit).join("");
+}
