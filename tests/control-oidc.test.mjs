@@ -85,11 +85,24 @@ test("Telegram OIDC rejects invalid issuer, audience, nonce, and time claims", a
     { nonce: "wrong" },
     { exp: Math.floor(NOW / 1000) - 1 },
     { iat: Math.floor(NOW / 1000) + 120 },
+    { exp: Math.floor(NOW / 1000) - 1, iat: Math.floor(NOW / 1000) - 60 },
+    { nbf: Math.floor(NOW / 1000) + 60 },
+    { nbf: "not-a-timestamp" },
+    { azp: "987654321" },
   ]) {
     assert.equal(await verifyTelegramIdToken(makeToken(claims), {
       clientId: CLIENT_ID, creatorId: CREATOR_ID, nonce: NONCE, now: NOW, jwks,
     }), null);
   }
+});
+
+test("Telegram OIDC accepts multiple audiences only when authorized party matches", async () => {
+  assert.deepEqual(await verifyTelegramIdToken(makeToken({
+    aud: [CLIENT_ID, "another-audience"],
+    azp: CLIENT_ID,
+  }), {
+    clientId: CLIENT_ID, creatorId: CREATOR_ID, nonce: NONCE, now: NOW, jwks,
+  }), { userId: CREATOR_ID, name: "Creator", username: "creator" });
 });
 
 test("Telegram OIDC rejects unknown signing keys and non-RS256 algorithms", async () => {
