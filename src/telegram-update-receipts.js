@@ -88,7 +88,8 @@ export async function releaseTelegramUpdateClaim(db, updateId) {
 }
 
 // Make a failed webhook invocation retryable without deleting its receipt or
-// cascading away a durable Telegram task. A previously delivered response stays terminal.
+// cascading away a durable Telegram task. Even a partially delivered response remains
+// retryable until the task itself reaches a terminal state.
 export async function releaseTelegramUpdateClaimForRetry(db, updateId) {
   if (!isValidTelegramUpdateId(updateId)) return false;
   const released = await db.prepare(
