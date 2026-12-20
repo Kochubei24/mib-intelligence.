@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 export const CONTROL_SESSION_COOKIE = "mib_control_session";
 export const CONTROL_SESSION_TTL_SECONDS = 8 * 60 * 60;
@@ -87,6 +87,7 @@ export function createControlSessionForUser(userId, options = {}) {
     iat: issuedAt,
     exp: issuedAt + CONTROL_SESSION_TTL_SECONDS,
     nonce: randomBytes(16).toString("base64url"),
+    sid: randomUUID(),
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const signature = createHmac("sha256", deriveSessionKey(botToken))
@@ -96,6 +97,7 @@ export function createControlSessionForUser(userId, options = {}) {
   return {
     token: encodedPayload + "." + signature,
     expiresAt: payload.exp,
+    sessionId: payload.sid,
   };
 }
 
@@ -136,8 +138,10 @@ export function verifyControlSession(token, options = {}) {
     payload.iat > nowSeconds + 30 ||
     payload.exp - payload.iat !== CONTROL_SESSION_TTL_SECONDS ||
     typeof payload.nonce !== "string" ||
-    payload.nonce.length < 16
+    payload.nonce.length < 16 ||
+    typeof payload.sid !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.sid)
   ) return null;
 
-  return { userId: payload.sub, expiresAt: payload.exp };
+  return { userId: payload.sub, expiresAt: payload.exp, sessionId: payload.sid };
 }
