@@ -267,6 +267,7 @@ async function claimManualMessageRequest(db, { requestId, actorId, chatId, textH
           chatId,
           JSON.stringify({ errorCode: "stale_send_claim", requestId: pending.request_id }),
         ).run();
+        return { kind: "uncertain" };
       }
       return { kind: "sending" };
     }
