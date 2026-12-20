@@ -57,13 +57,11 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
 
   try {
     await initializePostgresDatabase(db);
-    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.prepare(
       "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
     ).bind(chatId, "Thematic memory test", userId).run();
-
     for (let id = 1; id <= 20; id++) {
       await storeIncomingMessage(db, {
         chat: { id: chatId, type: "supergroup", title: "Thematic memory test" },
@@ -225,7 +223,6 @@ test("persisted messages durably enqueue memory work across multiple chats", {
     }
   } finally {
     for (const fixture of fixtures) {
-      await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM users WHERE user_id = ?").bind(fixture.userId).run();
     }
@@ -259,9 +256,11 @@ test("memory workers defer database commits when a MIB request acquires the glob
 
   try {
     await initializePostgresDatabase(db);
-    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+    ).bind(chatId, "Memory write race test", userId).run();
     for (let id = 1; id <= 20; id++) {
       await storeIncomingMessage(db, {
         chat: { id: chatId, type: "supergroup", title: "Memory write race test" },
@@ -326,10 +325,11 @@ test("thematic memory recovery enforces one shared model-call budget and preserv
 
   try {
     await initializePostgresDatabase(db);
-    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
-
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+    ).bind(chatId, "Memory rebuild budget test", userId).run();
     for (let id = 1; id <= 20; id++) {
       await storeIncomingMessage(db, {
         chat: { id: chatId, type: "supergroup", title: "Memory budget test" },
