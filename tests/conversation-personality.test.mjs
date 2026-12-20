@@ -105,6 +105,8 @@ test("personality instructions define an identifiable but non-performative conve
   assert.match(MIB_CONVERSATION_PERSONALITY_PROMPT, /ирони/iu);
   assert.match(MIB_CONVERSATION_PERSONALITY_PROMPT, /не притворяйся человеком/iu);
   assert.match(MIB_CONVERSATION_PERSONALITY_PROMPT, /не поддакивай автоматически/iu);
+  assert.match(MIB_CONVERSATION_PERSONALITY_PROMPT, /не приписывай собеседнику утверждения/iu);
+  assert.match(MIB_CONVERSATION_PERSONALITY_PROMPT, /сначала ответь именно на заданный вопрос/iu);
 });
 
 test("public and Creator prompts share the same voice and length policy", () => {

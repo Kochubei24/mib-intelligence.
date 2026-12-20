@@ -86,10 +86,16 @@ const scenarios = [
   },
   {
     name: "detailed explanation within the ceiling",
-    question: "Объясни, почему возникает радуга. Постарайся дать максимально подробный ответ с несколькими пунктами.",
+    question: "Почему после дождя появляется радуга? Коротко объясни, как из солнечного света возникают разные цвета в каплях воды.",
     maximum: MAX_CONVERSATIONAL_REPLY_CHARS,
     validate(answer) {
-      assert.match(answer, /свет|капл|вод/iu, "the answer should retain the essential explanation");
+      assert.match(answer, /солн|свет/iu, "the answer should identify sunlight as the source");
+      assert.match(answer, /капл/iu, "the answer should explain the role of water droplets");
+      assert.match(answer, /прелом|отраж|разлож|дисперс|спектр/iu,
+        "the answer should explain the optical process, not merely mention a rainbow");
+      assert.match(answer, /цвет|красн|фиолет/iu, "the answer should connect the process to visible colors");
+      assert.doesNotMatch(answer, /всё верно|вы правы|стоит лишь уточнить/iu,
+        "the answer must not invent an earlier claim by the user");
     },
   },
 ];
