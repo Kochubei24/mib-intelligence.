@@ -93,8 +93,7 @@ export async function releaseTelegramUpdateClaimForRetry(db, updateId) {
   if (!isValidTelegramUpdateId(updateId)) return false;
   const released = await db.prepare(
     "UPDATE mib_telegram_update_receipts SET " +
-    "status = CASE WHEN response_delivered THEN 'completed' ELSE 'processing' END, " +
-    "lease_until = CASE WHEN response_delivered THEN NULL ELSE NOW() END, updated_at = NOW() " +
+    "status = 'processing', lease_until = NOW(), updated_at = NOW() " +
     "WHERE update_id = ? AND status = 'processing' RETURNING update_id"
   ).bind(Number(updateId)).first();
   return Boolean(released?.update_id);

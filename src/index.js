@@ -218,7 +218,13 @@ export default {
 
         // A previous invocation may have sent a reply but failed to
         // checkpoint the Telegram update receipt. Do not execute the update twice.
+        const existingUpdateTask = isNewMessageUpdate
+          ? await getTelegramUpdateTask(env.DB, update.update_id)
+          : null;
+        const taskStillNeedsRecovery = ["processing", "prepared", "delivering", "failed"]
+          .includes(existingUpdateTask?.status);
         if (isNewMessageUpdate && (command || potentialAddressedQuestion) &&
+            !taskStillNeedsRecovery &&
             (await hasTelegramUpdateResponseDelivered(env.DB, update.update_id) ||
              await hasStoredBotReply(env.DB, message.chat.id, message.message_id))) {
           return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));

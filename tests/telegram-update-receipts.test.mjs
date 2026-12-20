@@ -35,15 +35,10 @@ function createReceiptDb() {
             }
             return null;
           }
-          if (sql.includes("SET status = CASE WHEN response_delivered")) {
+          if (sql.includes("SET status = 'processing', lease_until = NOW()")) {
             const row = rows.get(Number(id));
             if (!row || row.status !== "processing") return null;
-            if (row.responseDelivered) {
-              row.status = "completed";
-              row.leaseUntil = null;
-            } else {
-              row.leaseUntil = Date.now();
-            }
+            row.leaseUntil = Date.now();
             return { update_id: Number(id) };
           }
           if (sql.includes("response_delivered = TRUE")) {
@@ -124,6 +119,12 @@ test("retry release preserves the receipt and makes it reclaimable", async () =>
   const retry = await claimTelegramUpdate(db, 1006);
   assert.equal(retry.claimed, true);
   assert.equal(retry.tracked, true);
+
+  // A partial response marker must not make a still-delivering task terminal.
+  assert.equal(await markTelegramUpdateResponseDelivered(db, 1006), true);
+  assert.equal(await releaseTelegramUpdateClaimForRetry(db, 1006), true);
+  assert.equal(db.rows.get(1006).status, "processing");
+  assert.equal((await claimTelegramUpdate(db, 1006)).claimed, true);
 });
 
 test("a different update ignored while MIB is busy remains terminal", async () => {
