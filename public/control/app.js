@@ -576,11 +576,51 @@
     }
   }
 
+  function renderProfileRevisionHistory(revisions) {
+    if (!Array.isArray(revisions) || !revisions.length) {
+      return '<p class="profile-empty-fact">История изменений начнётся с первой новой редакции профиля.</p>';
+    }
+    const categoryLabels = {
+      self_reported: "Собственные слова",
+      interests: "Интересы",
+      communication_style: "Стиль общения",
+      values: "Выраженные ценности",
+      observed_behaviors: "Наблюдаемое поведение",
+      personality_traits: "Осторожные выводы",
+      third_party_opinions: "Мнения других участников",
+    };
+    return '<div class="profile-revision-list">' + revisions.map(item => {
+      const changes = (Array.isArray(item.changes) ? item.changes : []).map(change => {
+        const label = categoryLabels[change.category] || change.category;
+        if (change.action === "edited") {
+          return '<div class="profile-revision-change"><b>' + escapeHtml(label) + ' · исправлено</b>' +
+            '<p><span>Было:</span> ' + escapeHtml(change.before) + '</p>' +
+            '<p><span>Стало:</span> ' + escapeHtml(change.after) + '</p></div>';
+        }
+        if (change.action === "removed") {
+          return '<div class="profile-revision-change"><b>' + escapeHtml(label) + ' · удалено</b>' +
+            '<p>' + escapeHtml(change.before) + '</p></div>';
+        }
+        return '<div class="profile-revision-change"><b>' + escapeHtml(label) + '</b>' +
+          '<p>Добавлено: ' + formatCount(change.added) + ' · удалено: ' + formatCount(change.removed) + '</p></div>';
+      }).join("");
+      return '<article class="profile-revision-item">' +
+        '<div class="profile-revision-heading"><b>Редакция ' + formatCount(item.revision) + '</b>' +
+        '<time>' + escapeHtml(formatCommunityDate(item.createdAt)) + '</time></div>' +
+        '<div class="profile-revision-source">' + escapeHtml(item.label || "Изменение профиля") + '</div>' +
+        (item.note ? '<p class="profile-revision-note">' + escapeHtml(item.note) + '</p>' : '') +
+        (changes ? '<div class="profile-revision-changes">' + changes + '</div>' : '') +
+        '</article>';
+    }).join("") + '</div>';
+  }
+
   function renderPersonMemory(data, chatId, fromSection, version) {
     if (!data || version !== renderVersion) return;
     const person = data.person;
     const profile = data.profile;
     const learning = data.learning || {};
+    currentProfileUserId = person.userId;
+    currentProfileRevision = Number(profile.revision || 0);
     const categories = profile.categories || {};
     const opinionFacts = Array.isArray(profile.thirdPartyOpinions) ? profile.thirdPartyOpinions : [];
     const learningLabel = learning.needsProcessing
@@ -604,17 +644,31 @@
       renderProfileCategory(category, categories[category])
     ).join("");
     const opinionsMarkup = opinionFacts.length
-      ? opinionFacts.map(opinion =>
-          '<article class="profile-opinion">' +
+      ? opinionFacts.map(opinion => {
+          const actions = opinion.factId
+            ? '<div class="profile-fact-actions">' +
+              '<button type="button" data-action="edit-profile-fact" data-fact-id="' + escapeHtml(opinion.factId) +
+              '" data-fact-category="third_party_opinions">Исправить</button>' +
+              '<button type="button" class="is-danger" data-action="remove-profile-fact" data-fact-id="' +
+              escapeHtml(opinion.factId) + '" data-fact-category="third_party_opinions">Удалить</button>' +
+              '</div>'
+            : '';
+          const curatorNote = opinion.creatorEdit
+            ? '<div class="profile-curator-note">Исправлено Творцом' +
+              (opinion.creatorEdit.note ? ': ' + escapeHtml(opinion.creatorEdit.note) : '') + '</div>'
+            : '';
+          return '<article class="profile-opinion">' +
             '<div class="profile-opinion-heading"><span>МНЕНИЕ ДРУГОГО УЧАСТНИКА</span>' +
             '<b>НЕ ПРОВЕРЕНО</b></div>' +
             '<p>' + escapeHtml(opinion.text) + '</p>' +
             '<div class="profile-opinion-author">Автор: ' + escapeHtml(opinion.author?.displayName || "Участник") +
             (opinion.author?.username ? ' · @' + escapeHtml(opinion.author.username) : "") + '</div>' +
-            renderEvidence(opinion.sources) +
-          '</article>'
-        ).join("")
+            curatorNote + renderEvidence(opinion.sources) + actions +
+          '</article>';
+        }).join("")
       : '<p class="profile-empty-fact">Пока нет сохранённых мнений других участников.</p>';
+
+    const revisionHistoryMarkup = renderProfileRevisionHistory(profile.revisionHistory);
 
     pageContent.innerHTML =
       '<div class="community-detail-toolbar">' +
@@ -647,6 +701,12 @@
           '<div class="section-kicker">THIRD-PARTY OPINIONS</div><h3 class="profile-section-title">Что сообщали другие</h3>' +
           '<p class="profile-category-note">Это чужие мнения, а не подтверждённые факты о человеке. Автор каждого мнения указан отдельно.</p>' +
           opinionsMarkup +
+        '</section>' +
+        '<div class="community-detail-divider"></div>' +
+        '<section class="profile-revisions-section">' +
+          '<div class="section-kicker">PROFILE HISTORY</div><h3 class="profile-section-title">История редакций</h3>' +
+          '<p class="profile-category-note">Изменения MIB и исправления Творца сохраняются отдельно. Последние редакции показаны сверху.</p>' +
+          revisionHistoryMarkup +
         '</section>' +
         '<div class="community-detail-divider"></div>' +
         '<div class="profile-footnote">Профиль независим от обычного срока хранения сообщений. Исходные сообщения могут со временем исчезать по правилам хранения, но сохранённые обобщения остаются. ' +
