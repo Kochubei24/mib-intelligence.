@@ -9,7 +9,7 @@ Telegram community assistant running on Vercel with the Nitro v3 Vercel preset, 
 - **Durable processing:** Vercel Workflow SDK for resumable full-history analysis; a PostgreSQL response outbox also checkpoints synchronous Telegram webhook replies fragment by fragment.
 - **Database:** Neon PostgreSQL, pooled connection in Frankfurt.
 - **Function region:** Frankfurt (`fra1`), colocated with Neon.
-- **AI provider:** Google Gemini 3.5 Flash-Lite; Z.ai can be configured as an additional provider.
+- **AI provider:** Google Gemini 3.5 Flash-Lite only. Z.ai code is dormant and is never selected as an automatic fallback in MIB v1.
 - **Optional integrations:** LangSearch is disabled unless `LANGSEARCH_API_KEY` is configured.
 - **Messaging:** Telegram webhook at `/webhook`.
 - **Maintenance:** Vercel Schedules in `Europe/Kyiv`; cleanup runs every 6 hours and recovery every 30 minutes.
@@ -24,7 +24,8 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 - Optional model-directed public web search when LangSearch is configured.
 - Chat-scoped message history and activity statistics.
 - Durable, resumable analysis of retained community history.
-- Durable webhook-response delivery: persist the complete reply before sending, checkpoint each Telegram fragment, and resume only the unsent fragments after an expired delivery lease. A pending reply retains the global MIB processing slot; unrelated updates are ignored rather than queued.
+- Durable webhook-response delivery: persist the complete reply before sending, checkpoint each Telegram fragment, and resume only unsent fragments. A permanent Telegram rejection or exhausted delivery deadline moves the response to a blocked state without deleting its text or accepted-fragment checkpoints. The Creator can inspect, retry, or explicitly cancel the oldest blocked delivery; a blocked response remains at the head of the queue.
+- Telegram group migration: update the chat ID and all message, statistics, thematic-memory, personality-memory, and history-analysis references atomically. Independent destination data is never merged automatically.
 - Chat-history policy: ordinary conversation and `/search` requests/replies are stored in `messages`; other slash-command inputs and bot replies are excluded. Temporary Workflow state, update receipts, and delivery outbox fragments remain in service tables where required; completed response text is cleared immediately. Terminal task metadata and old receipts are pruned after seven days, while pending processing/delivery tasks and their receipts are retained for recovery.
 
 ## Repository structure
@@ -67,7 +68,7 @@ Required Vercel Production environment variables:
 
 Optional:
 
-- `ZAI_API_KEY` — additional AI provider.
+- `ZAI_API_KEY` — ignored by MIB v1; reserved for a deliberate future provider change.
 - `LANGSEARCH_API_KEY` — leave unset to keep public web search disabled.
 
 Configure `CRON_SECRET` in every environment where scheduled routes may run. Use separate random values for Preview and Production if both are enabled. Vercel sends it to path schedules as `Authorization: Bearer <CRON_SECRET>`; both routes return HTTP 401 when it is missing or incorrect.
@@ -123,6 +124,10 @@ Keep the current Cloudflare Worker and D1 database intact as a rollback target u
 - `/stats` — activity over the last 24 hours (new conversations only).
 - `/stats 6h`, `/stats 24h`, `/stats 7d`, `/stats 30d`.
 - `/gemini_status` — creator-only Gemini API access and generation check.
+- `/deliveries` — list blocked Telegram responses.
+- `/delivery_retry UPDATE_ID` — retry from the first unconfirmed fragment.
+- `/delivery_cancel UPDATE_ID` — explicitly cancel a blocked response.
+- `/chat_migrations` — list group migrations requiring attention.
 - `/allow TELEGRAM_ID` — grant private-chat access.
 - `/deny TELEGRAM_ID` — revoke private-chat access.
 - `/authorize` — authorize the current group.
