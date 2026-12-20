@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { extractModelText, runChatModel } from "../src/ai-runtime.js";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { storeIncomingMessage } from "../src/message-memory.js";
 import {
@@ -278,20 +277,7 @@ try {
   const edgeResult = await processChatPersonalityMemory(
     { DB: db, GEMINI_API_KEY: apiKey },
     edgeChatId,
-    {
-      maxModelCalls: 1,
-      modelRunner: async (modelEnv, input, options) => {
-        const payload = JSON.parse(input.messages.at(-1).content);
-        console.log("EDGE P3 INPUT MESSAGES", JSON.stringify(
-          payload.messages.filter(message => message.author === "P3"),
-          null,
-          2,
-        ));
-        const response = await runChatModel(modelEnv, input, options);
-        console.log("EDGE GEMINI RAW RESPONSE", extractModelText(response));
-        return response;
-      },
-    },
+    { maxModelCalls: 1 },
   );
   assert.equal(edgeResult.processed, edgeTranscript.length,
     "Gemini must process the complete edge-case batch in one model call");
@@ -314,10 +300,6 @@ try {
     ...(edgeP3.observed_behaviors || []),
   ].map(item => item.text).join("\n");
 
-  // Print the full stored profile before assertions so a future model
-  // classification mismatch is diagnosable from CI logs, even on failure.
-  console.log("EDGE P3 FULL PROFILE", JSON.stringify(edgeP3, null, 2));
-
   assert.ok(!edgeP1Traits.some(item => item.text === priorTraitText),
     "a clearly changed habit must remove the obsolete stable-planning trait");
   assert.match(edgeP1Text, /импровиз|гибк|по ситуации|по ходу/i,
@@ -331,6 +313,99 @@ try {
   assert.match(edgeP3Style, /срочн|спокойн|ситуац|контекст|задач|разбор/i,
     "the profile should qualify communication style by context rather than generalize one side");
 
+
+  // A third chronological stage checks that unchanged observations survive
+  // another Gemini pass without accumulating synonymous copies.
+  const followupTranscript = [
+    [0, "В новой задаче я снова записал только главную цель, а детали выберу по мере проверки."],
+    [1, "Проверил результат на другом устройстве, явных проблем больше нет."],
+    [2, "В срочном игровом чате я отвечаю коротко, чтобы не задерживать команду."],
+    [0, "Подробный список заранее не составлял: мне удобнее корректировать порядок действий по ходу."],
+    [1, "Сравнил два варианта и записал, чем они отличаются."],
+    [2, "Когда новичку нужна помощь, я могу подробно объяснить механику на примерах."],
+    [0, "Сначала определяю результат, а следующие шаги выбираю после первых наблюдений."],
+    [1, "Настройки сохранились, повторять проверку пока не требуется."],
+    [2, "Если нужно быстро принять решение, ограничиваюсь парой коротких сообщений."],
+    [0, "Такой гибкий способ работы мне по-прежнему подходит."],
+    [1, "В спокойном обсуждении могу расписать причины и ответить на дополнительные вопросы."],
+    [2, "При обучении я не спешу и разбираю сложный вопрос последовательно."],
+    [0, "Фиксирую важные договорённости, но не расписываю каждое действие заранее."],
+    [1, "Срочные сообщения делаю короткими, чтобы быстро согласовать следующий шаг."],
+    [2, "В длинном разборе мне удобно приводить подробные примеры."],
+    [0, "По ходу задачи могу изменить последовательность, если появились новые данные."],
+    [1, "Если времени достаточно, объясняю решение подробно и с аргументами."],
+    [2, "Короткие ответы оставляю для ситуации, когда команда ждёт немедленного действия."],
+    [0, "Главная цель остаётся неизменной, а конкретный план адаптирую к результатам."],
+    [2, "В спокойной беседе могу развёрнуто ответить на уточняющие вопросы."],
+  ];
+  for (let index = 0; index < followupTranscript.length; index++) {
+    const [participantIndex, messageText] = followupTranscript[index];
+    await storeIncomingMessage(db, {
+      chat: { id: edgeChatId, type: "supergroup", title: "Synthetic personality edge-case evaluation" },
+      from: {
+        id: edgeUserIds[participantIndex],
+        username: edgeParticipants[participantIndex].username,
+        first_name: "Edge participant " + (participantIndex + 1),
+      },
+      message_id: index + 45,
+      date: nowSeconds - 3600 + index * 20,
+      text: messageText,
+    });
+  }
+  await db.prepare(
+    "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() - INTERVAL '1 minute', updated_at = NOW() " +
+    "WHERE chat_id = ?"
+  ).bind(edgeChatId).run();
+
+  const followupResult = await processChatPersonalityMemory(
+    { DB: db, GEMINI_API_KEY: apiKey },
+    edgeChatId,
+    { maxModelCalls: 1 },
+  );
+  assert.equal(followupResult.processed, followupTranscript.length,
+    "the second chronological batch must be processed as a separate Gemini pass");
+
+  const followupRows = await db.prepare(
+    "SELECT user_id::text AS user_id, profile FROM participant_profiles WHERE chat_id = ?"
+  ).bind(edgeChatId).all();
+  const followupProfiles = new Map((followupRows.results || []).map(row => [String(row.user_id), row.profile]));
+  const followupP1 = followupProfiles.get(edgeUserIds[0]) || {};
+  const followupP2 = followupProfiles.get(edgeUserIds[1]) || {};
+  const followupP3 = followupProfiles.get(edgeUserIds[2]) || {};
+  const followupP3Style = followupP3.communication_style || [];
+  const followupP3StyleText = followupP3Style.map(item => item.text).join("\n");
+  const followupP1Traits = followupP1.personality_traits || [];
+
+  assert.ok(!followupP1Traits.some(item => /подробн.{0,20}(?:план|чек.?лист)|заранее планир/i.test(item.text)),
+    "an obsolete planning trait must not reappear in a later batch");
+  assert.equal(followupP3Style.length, 1,
+    "the same context-dependent communication style must not accumulate synonymous profile entries");
+  assert.match(followupP3StyleText, /коротк|кратк|лаконич/i,
+    "the urgent-context concise style must survive a later batch");
+  assert.match(followupP3StyleText, /подробн|развернут|с примерами/i,
+    "the calm-context detailed style must survive a later batch");
+  assert.doesNotMatch(
+    [...(followupP3.self_reported || []), ...(followupP3.observed_behaviors || [])]
+      .map(item => item.text).join("\n"),
+    /краткий стиль ответов.{0,80}подробн|подробн.{0,80}краткий стиль ответов/i,
+    "the same communication-style fact must not be duplicated in neighboring categories",
+  );
+
+  console.log("LIVE GEMINI LONGITUDINAL PERSONALITY EVALUATION PASSED");
+  console.log(JSON.stringify({
+    followupMessages: followupTranscript.length,
+    chronologicalBatches: 2,
+    p1CurrentProfile: profileText(followupP1),
+    p2StableTraits: (followupP2.personality_traits || []).map(item => item.text),
+    p3CommunicationStyleEntries: followupP3Style.length,
+    p3CommunicationStyle: followupP3StyleText,
+    assertions: [
+      "obsolete facts remain removed after a subsequent batch",
+      "unchanged context-dependent style is not duplicated",
+      "both contextual communication modes survive the later update",
+    ],
+  }, null, 2));
+
   const edgeSourceIdsByUser = new Map(edgeUserIds.map((userId, participantIndex) => [
     userId,
     new Set([
@@ -339,6 +414,9 @@ try {
       ),
       ...edgeTranscript.flatMap(([authorIndex], messageIndex) =>
         authorIndex === participantIndex ? [String(messageIndex + 21)] : []
+      ),
+      ...followupTranscript.flatMap(([authorIndex], messageIndex) =>
+        authorIndex === participantIndex ? [String(messageIndex + 45)] : []
       ),
     ]),
   ]));
@@ -354,8 +432,8 @@ try {
 
   console.log("LIVE GEMINI EDGE-CASE PERSONALITY EVALUATION PASSED");
   console.log(JSON.stringify({
-    syntheticMessages: priorTranscript.length + edgeTranscript.length,
-    newMessagesAnalyzed: edgeTranscript.length,
+    syntheticMessages: priorTranscript.length + edgeTranscript.length + followupTranscript.length,
+    newMessagesAnalyzed: edgeTranscript.length + followupTranscript.length,
     participants: edgeParticipants.length,
     obsoleteP1TraitRemoved: !edgeP1Traits.some(item => item.text === priorTraitText),
     p1CurrentProfile: edgeP1Text,
