@@ -136,7 +136,8 @@ function applyFactUpdates(previousValue, updates, removals, category, allowedIds
         : existing.confidence;
       retained[existingIndex] = {
         ...existing,
-        text,
+        // Keep the established canonical wording for normalized duplicates.
+        text: existing.text || text,
         confidence,
         basis: fact.basis,
         source_message_ids: [...new Set([
