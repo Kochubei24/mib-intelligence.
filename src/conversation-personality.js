@@ -29,6 +29,24 @@ export function isWithinConversationalReplyLimit(value, limit = MAX_CONVERSATION
   return countVisibleCharacters(value) <= limit;
 }
 
+export async function fitReplyWithinLimit(candidate, rewrite, limit = MAX_CONVERSATIONAL_REPLY_CHARS) {
+  const original = String(candidate ?? "").trim();
+  if (!original || isWithinConversationalReplyLimit(original, limit)) return original;
+
+  let rewritten = "";
+  if (typeof rewrite === "function") {
+    try {
+      rewritten = await rewrite(original, limit);
+    } catch {
+      // A failed model-assisted rewrite must not bypass the hard local ceiling.
+    }
+  }
+
+  const compact = String(rewritten || original).trim();
+  if (isWithinConversationalReplyLimit(compact, limit)) return compact;
+  return shortenAtNaturalBoundary(compact, limit);
+}
+
 /**
  * Last-resort deterministic fallback when a model-assisted rewrite cannot fit.
  * Prefer complete sentences; only fall back to a word boundary when the first
