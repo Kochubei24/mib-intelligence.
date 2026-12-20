@@ -240,6 +240,7 @@ async function claimManualMessageRequest(db, { requestId, actorId, chatId, textH
 
       return {
         kind: existing.status,
+        requestId: existing.request_id,
         telegramMessageId: existing.telegram_message_id == null ? null : String(existing.telegram_message_id),
       };
     }
@@ -247,7 +248,7 @@ async function claimManualMessageRequest(db, { requestId, actorId, chatId, textH
     // Do not permit a second manual send to start while an earlier request for
     // this community still has a live sending claim.
     const pending = await tx.prepare(
-      "SELECT request_id::text AS request_id, actor_telegram_id::text AS actor_id " +
+      "SELECT request_id::text AS request_id, actor_telegram_id::text AS actor_id, text_hash " +
       "FROM mib_control_message_requests WHERE chat_id = ? AND status = 'sending' " +
       "ORDER BY created_at DESC LIMIT 1 FOR UPDATE"
     ).bind(chatId).first();
@@ -269,7 +270,11 @@ async function claimManualMessageRequest(db, { requestId, actorId, chatId, textH
         ).run();
         return { kind: "uncertain" };
       }
-      return { kind: "sending" };
+      return {
+        kind: "sending",
+        requestId: pending.request_id,
+        matchesRequest: String(pending.actor_id) === String(actorId) && pending.text_hash === textHash,
+      };
     }
 
     const inserted = await tx.prepare(
@@ -278,7 +283,7 @@ async function claimManualMessageRequest(db, { requestId, actorId, chatId, textH
       "VALUES (?::uuid, ?, ?, ?, 'sending') " +
       "ON CONFLICT(request_id) DO NOTHING RETURNING request_id"
     ).bind(requestId, chatId, actorId, textHash).first();
-    return inserted ? { kind: "claimed" } : { kind: "request_in_progress" };
+    return inserted ? { kind: "claimed" } : { kind: "request_in_progress", requestId };
   });
 }
 
@@ -341,7 +346,9 @@ async function handleManualMessage(db, env, session, body, res) {
     return;
   }
   if (claim.kind === "sending") {
-    sendJson(res, 409, { ok: false, error: "request_in_progress" });
+    const response = { ok: false, error: "request_in_progress" };
+    if (claim.matchesRequest && claim.requestId) response.requestId = claim.requestId;
+    sendJson(res, 409, response);
     return;
   }
   if (claim.kind === "uncertain") {
