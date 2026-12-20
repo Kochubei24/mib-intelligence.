@@ -36,6 +36,12 @@ test("every catalog default is valid under the same rules as saved templates", (
     );
     assert.equal(typeof renderCommandReplyTemplate(definition.defaults.template, definition.defaults.variables), "string", key);
   }
+  const statsHeader = renderCommandReplyTemplate(
+    COMMAND_REPLY_CATALOG.stats_report_heading.defaults.template,
+    { period_label: "за последние 24 часа", total_messages: 12, active_participants: 3 },
+  );
+  assert.ok(statsHeader.includes("\n"));
+  assert.equal(statsHeader.includes("\\n"), false);
 });
 
 test("Telegram update IDs accept only bounded decimal values", () => {
