@@ -120,14 +120,23 @@ async function readTelegramWebhookHealth(botToken) {
   }
 }
 
-async function readQueueHealth(db) {
+export async function readQueueHealth(db) {
   try {
     const row = await db.prepare(
       "SELECT " +
-      "(SELECT COUNT(*) FROM mib_telegram_update_tasks WHERE status IN ('processing','prepared','delivering','blocked'))::text AS incoming_pending, " +
-      "(SELECT COUNT(*) FROM history_analysis_jobs WHERE status IN ('queued','running','completed','sending'))::text AS history_pending, " +
-      "(SELECT COUNT(*) FROM history_analysis_job_notifications WHERE status IN ('pending','sending'))::text AS notifications_pending, " +
-      "(SELECT COUNT(*) FROM chat_personality_memory_state WHERE needs_processing = TRUE)::text AS personality_pending"
+      "(SELECT COUNT(*) FROM mib_telegram_update_tasks AS task " +
+      "WHERE task.status IN ('processing','prepared','delivering','blocked') " +
+      "AND EXISTS (SELECT 1 FROM authorized_chats AS allowed WHERE allowed.chat_id = task.chat_id))::text AS incoming_pending, " +
+      "(SELECT COUNT(*) FROM history_analysis_jobs AS job " +
+      "JOIN authorized_chats AS allowed ON allowed.chat_id = job.chat_id " +
+      "WHERE job.status IN ('queued','running','completed','sending'))::text AS history_pending, " +
+      "(SELECT COUNT(*) FROM history_analysis_job_notifications AS notice " +
+      "JOIN history_analysis_jobs AS job ON job.id = notice.job_id " +
+      "JOIN authorized_chats AS allowed ON allowed.chat_id = job.chat_id " +
+      "WHERE notice.status IN ('pending','sending'))::text AS notifications_pending, " +
+      "(SELECT COUNT(*) FROM chat_personality_memory_state AS state " +
+      "JOIN authorized_chats AS allowed ON allowed.chat_id = state.chat_id " +
+      "WHERE state.needs_processing = TRUE)::text AS personality_pending"
     ).first();
     return {
       status: "ok",
