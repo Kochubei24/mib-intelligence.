@@ -6,6 +6,7 @@ import {
   completeTelegramUpdate,
   ignoreTelegramUpdate,
   releaseTelegramUpdateClaim,
+  releaseTelegramUpdateClaimForRetry,
   markTelegramUpdateResponseDelivered,
   hasTelegramUpdateResponseDelivered,
   isTelegramUpdateProcessed,
@@ -33,6 +34,17 @@ function createReceiptDb() {
               return { update_id: Number(id) };
             }
             return null;
+          }
+          if (sql.includes("SET status = CASE WHEN response_delivered")) {
+            const row = rows.get(Number(id));
+            if (!row || row.status !== "processing") return null;
+            if (row.responseDelivered) {
+              row.status = "completed";
+              row.leaseUntil = null;
+            } else {
+              row.leaseUntil = Date.now();
+            }
+            return { update_id: Number(id) };
           }
           if (sql.includes("response_delivered = TRUE")) {
             const row = rows.get(Number(id));
@@ -97,6 +109,19 @@ test("an interrupted processing claim can be released and retried", async () => 
   assert.equal(await releaseTelegramUpdateClaim(db, 1002), true);
 
   const retry = await claimTelegramUpdate(db, 1002);
+  assert.equal(retry.claimed, true);
+  assert.equal(retry.tracked, true);
+});
+
+test("retry release preserves the receipt and makes it reclaimable", async () => {
+  const db = createReceiptDb();
+  assert.equal((await claimTelegramUpdate(db, 1006)).claimed, true);
+  assert.equal(await releaseTelegramUpdateClaimForRetry(db, 1006), true);
+  assert.equal(db.rows.has(1006), true);
+  assert.equal(db.rows.get(1006).status, "processing");
+  assert.ok(db.rows.get(1006).leaseUntil <= Date.now());
+
+  const retry = await claimTelegramUpdate(db, 1006);
   assert.equal(retry.claimed, true);
   assert.equal(retry.tracked, true);
 });

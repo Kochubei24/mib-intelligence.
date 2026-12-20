@@ -12,7 +12,7 @@ import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "./thematic-memory.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
-import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
+import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim, releaseTelegramUpdateClaimForRetry } from "./telegram-update-receipts.js";
 import { claimTelegramUpdateTask, completeTelegramUpdateTaskForHistoryJob, completeTelegramUpdateTaskWithoutResponse, deferTelegramUpdateTaskDelivery, getTelegramUpdateTask, renewTelegramUpdateTaskLease } from "./telegram-update-tasks.js";
 
 async function runTaskBoundChatModel(env, input, updateId, stage = "chat") {
@@ -483,7 +483,7 @@ export default {
               if (historyJob.workflow_run_id || ["sent", "failed"].includes(historyJob.status)) {
                 const existingTask = await getTelegramUpdateTask(env.DB, update.update_id);
                 if (["prepared", "delivering"].includes(existingTask?.status)) {
-                  await releaseTelegramUpdateClaim(env.DB, update.update_id);
+                  await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id);
                   return json({ ok: false, error: "History acknowledgement delivery is pending" }, 503);
                 }
                 await completeTelegramUpdateTaskForHistoryJob(env.DB, update.update_id, historyJob.id);
@@ -510,7 +510,7 @@ export default {
                 if (refreshedJob?.workflow_run_id || ["sent", "failed"].includes(refreshedJob?.status)) {
                   const existingTask = await getTelegramUpdateTask(env.DB, update.update_id);
                   if (["prepared", "delivering"].includes(existingTask?.status)) {
-                    await releaseTelegramUpdateClaim(env.DB, update.update_id);
+                    await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id);
                     return json({ ok: false, error: "History acknowledgement delivery is pending" }, 503);
                   }
                   await completeTelegramUpdateTaskForHistoryJob(env.DB, update.update_id, historyJob.id);
@@ -521,6 +521,17 @@ export default {
                 );
               }
             }
+          }
+
+          const retryableTask = await getTelegramUpdateTask(env.DB, update.update_id);
+          const retryableTaskDeadline = retryableTask?.status === "processing"
+            ? new Date(retryableTask.processing_deadline_at).getTime()
+            : ["prepared", "delivering"].includes(retryableTask?.status)
+              ? new Date(retryableTask.delivery_deadline_at).getTime()
+              : 0;
+          if (retryableTaskDeadline > Date.now()) {
+            await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id);
+            return json({ ok: false, error: "Telegram update task is still pending" }, 503);
           }
 
           processingLockToken = await acquireProcessingLock(env.DB, undefined, undefined, { allowPendingUpdateId: update.update_id });
@@ -654,8 +665,8 @@ export default {
       if (error instanceof HistoryWorkflowStartUncertainError) {
         // Telegram retries non-2xx webhook deliveries. Do not acknowledge an
         // uncertain Workflow start or send a success-shaped fallback message.
-        await releaseTelegramUpdateClaim(env.DB, update.update_id).catch(releaseError =>
-          console.error("Could not release uncertain Telegram update claim:", releaseError)
+        await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id).catch(releaseError =>
+          console.error("Could not release uncertain Telegram update claim for retry:", releaseError)
         );
         return json({ ok: false, error: "History workflow start is pending retry" }, 503);
       }
@@ -687,15 +698,22 @@ export default {
             }
           }
           // Never retry inside this catch: Telegram may have accepted a fragment
-          // whose database checkpoint failed.
+          // whose database checkpoint failed. Let Telegram reclaim the receipt later;
+          // keep the durable response task intact for the recovery worker.
+          await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id).catch(releaseError =>
+            console.error("Could not release Telegram receipt for delivery retry:", releaseError)
+          );
           return json({ ok: false, error: "Telegram response delivery is pending recovery" }, 503);
         }
       } else {
         const task = await getTelegramUpdateTask(env.DB, update.update_id).catch(() => null);
         if (task?.status === "failed") {
-          // A failed execution may have already performed side effects. Keep its
-          // receipt so Telegram retries can receive the terminal failure notice
-          // without re-running the command.
+          // A failed execution may have already performed side effects. Release only
+          // the receipt lease; keep the terminal task so the next delivery can send
+          // its failure notice without re-running the command.
+          await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id).catch(releaseError =>
+            console.error("Could not release failed Telegram task receipt for retry:", releaseError)
+          );
           return json({ ok: false, error: "Telegram command execution is terminally failed" }, 503);
         }
       }
@@ -717,9 +735,11 @@ export default {
         if (task?.status === "completed") {
           return await acknowledgeUpdate(json({ ok: true, recovered: true }));
         }
-        // Keep the receipt and its foreign-keyed task intact. If execution is
-        // still uncertain, its expired lease becomes terminal; prepared delivery
-        // remains available to the scheduled recovery worker.
+        // Keep the task, but release the receipt lease so Telegram can retry it.
+        // Expired processing tasks become terminal; prepared delivery remains recoverable.
+        await releaseTelegramUpdateClaimForRetry(env.DB, update.update_id).catch(releaseError =>
+          console.error("Could not release pending Telegram task receipt for retry:", releaseError)
+        );
         return json({ ok: false, error: "Telegram update task is pending recovery" }, 503);
       }
       await releaseTelegramUpdateClaim(env.DB, update.update_id).catch(releaseError =>

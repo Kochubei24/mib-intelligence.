@@ -87,6 +87,19 @@ export async function releaseTelegramUpdateClaim(db, updateId) {
   return Number(released.meta?.changes || 0) === 1;
 }
 
+// Make a failed webhook invocation retryable without deleting its receipt or
+// cascading away a durable Telegram task. A previously delivered response stays terminal.
+export async function releaseTelegramUpdateClaimForRetry(db, updateId) {
+  if (!isValidTelegramUpdateId(updateId)) return false;
+  const released = await db.prepare(
+    "UPDATE mib_telegram_update_receipts SET " +
+    "status = CASE WHEN response_delivered THEN 'completed' ELSE 'processing' END, " +
+    "lease_until = CASE WHEN response_delivered THEN NULL ELSE NOW() END, updated_at = NOW() " +
+    "WHERE update_id = ? AND status = 'processing' RETURNING update_id"
+  ).bind(Number(updateId)).first();
+  return Boolean(released?.update_id);
+}
+
 export async function isTelegramUpdateProcessed(db, updateId) {
   if (!isValidTelegramUpdateId(updateId)) return false;
   const row = await db.prepare(
