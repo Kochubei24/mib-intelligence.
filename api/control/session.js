@@ -147,7 +147,8 @@ export default async function handler(req, res) {
       return;
     }
     if (!session) {
-            sendJson(res, 401, { ok: false, error: "unauthorized" });
+      clearSessionCookie(res);
+      sendJson(res, 401, { ok: false, error: "unauthorized" });
       return;
     }
     sendJson(res, 200, {
