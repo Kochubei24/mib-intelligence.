@@ -65,7 +65,7 @@ export function shortenAtNaturalBoundary(value, limit = MAX_CONVERSATIONAL_REPLY
   const prefixUnits = units.slice(0, budget);
   let boundary = -1;
   for (let index = 0; index < prefixUnits.length; index++) {
-    if (/^\\s$/u.test(prefixUnits[index])) boundary = index;
+    if (/^\s$/u.test(prefixUnits[index])) boundary = index;
   }
   const keptUnits = boundary >= Math.floor(budget * 0.6)
     ? prefixUnits.slice(0, boundary)
