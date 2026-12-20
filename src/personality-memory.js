@@ -430,6 +430,7 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
   });
 
   if (!claim) return { skipped: "busy" };
+  if (claim.skipped) return claim;
 
   let shouldRetry = false;
   let committed = false;
