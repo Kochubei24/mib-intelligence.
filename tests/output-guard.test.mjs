@@ -18,6 +18,8 @@ test("ordinary conversation is not blocked by the local disclosure guard", () =>
   assert.equal(shouldBlockOutgoingAnswer("Привет! Рад тебя видеть. 🖤"), false);
   assert.equal(shouldBlockOutgoingAnswer("Жак Фреско был футурологом и дизайнером."), false);
   assert.equal(shouldBlockOutgoingAnswer("Gemini — семейство моделей Google."), false);
+  assert.equal(shouldBlockOutgoingAnswer("Архитектура микросервисов позволяет разделить систему на независимые компоненты."), false);
+  assert.equal(shouldBlockOutgoingAnswer("Хороший промпт должен ясно описывать задачу."), false);
 });
 
 test("internal implementation disclosures are blocked for community members", () => {
