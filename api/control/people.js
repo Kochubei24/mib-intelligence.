@@ -302,7 +302,7 @@ function serializeProfileRevisionHistory(rows) {
     creator_edit: "Исправление Творца",
     blocked_cleanup: "Очистка после блокировки",
   };
-  return rows.slice(0, 20).flatMap(row => {
+  return rows.slice(0, 50).flatMap(row => {
     const revision = Number(row?.revision);
     if (!Number.isSafeInteger(revision) || revision < 1) return [];
     const source = String(row?.change_source || "memory_analysis");
@@ -514,7 +514,7 @@ async function getPersonDetail(db, chatId, userId) {
   const revisionRows = await db.prepare(
     "SELECT revision, change_source, change_note, change_summary, created_at " +
     "FROM participant_profile_revisions WHERE chat_id = ? AND user_id = ? " +
-    "ORDER BY revision DESC LIMIT 20"
+    "ORDER BY revision DESC LIMIT 50"
   ).bind(chatId, userId).all();
 
   return creatorProfileResponse(
