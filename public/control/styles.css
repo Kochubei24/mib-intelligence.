@@ -1093,3 +1093,61 @@ a { color: inherit; text-decoration: none; }
   .ops-system-state { align-items: flex-start; flex-wrap: wrap; padding: 11px; line-height: 1.5; }
   .ops-system-state small { width: 100%; margin: 0 0 0 19px; }
 }
+
+/* Blocked Telegram delivery controls and durable operational event journal */
+.ops-action-notice {
+  padding: 12px 15px; border: 1px solid rgba(112,226,220,.2); border-radius: 10px;
+  color: #a8d7d1; background: rgba(67,161,157,.07); font-size: 10px; line-height: 1.7;
+}
+.ops-blocked-section { padding: 17px; border: 1px solid rgba(218,133,119,.2); border-radius: 15px; background: rgba(52,26,25,.14); }
+.ops-blocked-list { display: flex; flex-direction: column; gap: 10px; }
+.ops-blocked-card {
+  display: flex; justify-content: space-between; align-items: center; gap: 18px;
+  padding: 15px; border: 1px solid rgba(218,133,119,.16); border-radius: 11px;
+  background: rgba(15,22,29,.8);
+}
+.ops-blocked-main { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
+.ops-blocked-main > span { color: #a4b4bc; font-size: 10px; }
+.ops-blocked-main > small { color: #758994; font-size: 9px; line-height: 1.7; }
+.ops-blocked-main > p { max-width: 720px; margin: 2px 0 0; color: #bd988e; font-size: 9px; line-height: 1.7; }
+.ops-blocked-actions { flex: 0 0 auto; display: flex; flex-direction: column; gap: 7px; min-width: 128px; }
+.ops-action-button {
+  min-height: 34px; padding: 0 11px; border: 1px solid rgba(126,158,173,.2);
+  border-radius: 8px; color: #b9c9ce; background: rgba(15,26,33,.8);
+  font: inherit; font-size: 9px; font-weight: 700; cursor: pointer;
+}
+.ops-action-button:disabled { opacity: .5; cursor: wait; }
+.ops-action-button.is-retry { border-color: rgba(112,226,220,.26); color: #9edbd2; }
+.ops-action-button.is-cancel { border-color: rgba(218,133,119,.22); color: #d3a69b; }
+.ops-blocked-note { margin: 1px 0 0; color: #b58f83; font-size: 9px; line-height: 1.75; }
+.ops-journal-section { margin-top: 5px; }
+.ops-event-list { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--line); border-radius: 13px; overflow: hidden; background: rgba(13,21,28,.62); }
+.ops-event-row { display: flex; align-items: flex-start; gap: 12px; padding: 13px 14px; border-bottom: 1px solid rgba(126,158,173,.1); }
+.ops-event-row:last-child { border-bottom: 0; }
+.ops-event-marker { flex: 0 0 auto; width: 7px; height: 7px; margin-top: 6px; border: 1px solid rgba(112,226,220,.52); border-radius: 50%; background: rgba(112,226,220,.16); box-shadow: 0 0 10px rgba(112,226,220,.13); }
+.ops-event-main { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.ops-event-topline { width: 100%; display: flex; justify-content: space-between; gap: 12px; color: #6f8791; font-size: 7px; font-weight: 750; letter-spacing: .09em; }
+.ops-event-topline time { flex: 0 0 auto; color: #718590; font-size: 8px; font-weight: 500; letter-spacing: 0; }
+.ops-event-main > b { color: #d7e3e5; font-size: 10px; font-weight: 650; }
+.ops-event-community { max-width: 100%; overflow: hidden; color: #879ba5; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.ops-event-main > small { color: #6d838e; font-size: 8px; line-height: 1.65; overflow-wrap: anywhere; }
+.ops-event-side { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; color: #526872; font-size: 7px; }
+.ops-event-entity { max-width: 150px; overflow: hidden; color: #8499a3; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.ops-load-more-button {
+  min-height: 38px; padding: 0 14px; border: 1px solid rgba(126,158,173,.18);
+  border-radius: 9px; color: #a6bdc4; background: rgba(14,22,30,.8);
+  font: inherit; font-size: 9px; cursor: pointer;
+}
+.ops-load-more-button:disabled { opacity: .5; cursor: wait; }
+@media (max-width: 760px) {
+  .ops-blocked-section { padding: 13px; }
+  .ops-blocked-card { align-items: stretch; flex-direction: column; gap: 12px; padding: 12px; }
+  .ops-blocked-actions { display: grid; grid-template-columns: 1fr 1fr; min-width: 0; }
+  .ops-action-button { min-width: 0; padding: 0 6px; font-size: 8px; }
+  .ops-event-row { gap: 8px; padding: 11px 10px; }
+  .ops-event-side { max-width: 64px; }
+  .ops-event-entity { max-width: 64px; font-size: 7px; }
+  .ops-event-topline { font-size: 6px; }
+  .ops-event-topline time { font-size: 7px; }
+  .ops-event-main > b { font-size: 9px; }
+}
