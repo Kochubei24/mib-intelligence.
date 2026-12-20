@@ -417,7 +417,7 @@ export async function processChatMemory(env, chatId, options = {}) {
       }
     }
 
-    let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId);
+    let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId, options.rebuildLimit);
     if (result.deferred) {
       shouldRetry = true;
       return result;
@@ -436,7 +436,7 @@ export async function processChatMemory(env, chatId, options = {}) {
           return { waiting_for_rebuild: true };
         }
       }
-      result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId);
+      result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId, options.rebuildLimit);
     }
     shouldRetry = Boolean(result.retry || result.waiting_for_rebuild || result.error || result.indexed >= BATCH_SIZE);
     return result;
