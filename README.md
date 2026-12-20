@@ -36,8 +36,11 @@ The standalone, Creator-only browser dashboard is served at `/control`. It is de
 - Browser sign-in uses Telegram OpenID Connect Authorization Code Flow with PKCE.
 - The server validates the signed ID token, issuer, audience, subject, nonce, expiry, and Telegram user ID against `CREATOR_TELEGRAM_ID`.
 - The bot token and Telegram Login Client Secret stay server-side. The browser receives only a short-lived HttpOnly session cookie.
-- The initial panel is intentionally read-only. Navigation placeholders are visual structure only; no group, user, memory, or delivery data is changed.
-- Future control APIs must verify the Creator session on the server before returning private data or performing an action.
+- The Communities module reads the live authorized-group list and exposes Creator-only per-group controls.
+- Automatic replies can be paused per group while incoming messages continue to be stored and personality memory continues to learn from newly received messages.
+- The Creator can send a manual message as MIB to a selected group even while automatic replies are paused. Manual message attempts are idempotency-protected and the resulting MIB message is saved in conversation history.
+- Control actions are checked on the server, tied to the verified Creator Telegram ID, and recorded in an audit table. Raw manual message text is not copied into the audit log.
+- Personality memory is formed from messages received by MIB after it is operating in the group. Historical archive import is not part of the Control Center.
 
 The current roadmap is documented in [docs/CONTROL-CENTER-ROADMAP.md](docs/CONTROL-CENTER-ROADMAP.md). Before enabling browser login, register the Production origin and exact callback URL in the Telegram Login settings through `@BotFather`, then configure `TELEGRAM_LOGIN_CLIENT_ID`, `TELEGRAM_LOGIN_CLIENT_SECRET`, and `TELEGRAM_LOGIN_REDIRECT_URI` as server-only Vercel environment variables. Do not configure these credentials in Git or browser code.
 
