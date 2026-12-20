@@ -436,20 +436,36 @@ export default {
             }
             if (command?.name === "gemini_status") {
               const status = await checkGeminiConnection(env);
-              const describeStage = (name, stage) => {
-                if (stage?.skipped) return `${name}: пропущен (${stage.reason}).`;
-                if (stage?.ok) return `${name}: OK, HTTP ${stage.status}, ${stage.durationMs} мс.`;
+              const describeStage = async (labelKey, stage) => {
+                const stageLabel = await getCommandReply(env.DB, labelKey);
+                if (stage?.skipped) {
+                  return await getCommandReply(env.DB, "gemini_status_stage_skipped", {
+                    stage_label: stageLabel,
+                    reason: stage.reason || "нет причины",
+                  });
+                }
+                if (stage?.ok) {
+                  return await getCommandReply(env.DB, "gemini_status_stage_ok", {
+                    stage_label: stageLabel,
+                    status: stage.status,
+                    duration_ms: stage.durationMs,
+                  });
+                }
                 const detail = stage?.networkDetails
                   ? `${stage.networkDetails.causeName}, ${stage.networkDetails.durationMs} мс, причина: ${stage.networkDetails.causeMessage}`
                   : `${stage?.name || "Error"}, HTTP ${stage?.status || "нет"}, ${stage?.durationMs ?? stage?.requestDurationMs ?? 0} мс, ${stage?.message || "нет подробностей"}`;
-                return `${name}: ОШИБКА (${stage?.failure || "unknown"}; ${detail}).`;
+                return await getCommandReply(env.DB, "gemini_status_stage_error", {
+                  stage_label: stageLabel,
+                  failure: stage?.failure || "unknown",
+                  detail,
+                });
               };
               const report = !status.configured
                 ? await getCommandReply(env.DB, "gemini_status_unconfigured")
                 : [
-                    `Проверка Gemini (${status.model}):`,
-                    describeStage("Доступ к API и ключ", status.apiAccess),
-                    describeStage("Генерация ответа", status.generation),
+                    await getCommandReply(env.DB, "gemini_status_heading", { model: status.model }),
+                    await describeStage("gemini_status_api_label", status.apiAccess),
+                    await describeStage("gemini_status_generation_label", status.generation),
                     status.ok ? await getCommandReply(env.DB, "gemini_status_success") : await getCommandReply(env.DB, "gemini_status_failure"),
                   ].join("\n");
               await sendUpdateMessage(env, message.chat.id, report, message.message_id);
