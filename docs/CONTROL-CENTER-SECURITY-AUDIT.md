@@ -34,4 +34,4 @@ GitHub Actions workflow #881, attempt 8, completed successfully. Its Checkout st
 - Gemini API verification returned HTTP 200 from `gemini-3.5-flash-lite`.
 - Both live synthetic personality evaluations passed: the longitudinal profile evaluation and the edge-case evaluation.
 
-The PR remains open and in draft state. No merge or Production deployment was performed. Production Telegram Login configuration, environment-secret setup and deployment validation remain a later, separately approved release activity.
+The PR remains open and in draft state. No merge or Production deployment was performed. The user confirmed the BotFather Origin/Redirect URI registration. Vercel metadata confirms all three `TELEGRAM_LOGIN_*` variables are Production-only; Client ID and Client Secret are marked Sensitive and were not decrypted. The code snapshot tested above is followed only by README/documentation changes at the current PR head. Runtime Telegram Login, clean-Neon-database and health checks remain post-deployment gates requiring separately approved merge/deployment.
