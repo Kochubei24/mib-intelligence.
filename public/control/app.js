@@ -141,6 +141,8 @@
   let peopleChatId = "";
   let peopleQuery = "";
   let peopleDirectoryCache = [];
+  let currentProfileUserId = "";
+  let currentProfileRevision = 0;
   let operationsJournalCursor = null;
   let operationsNotice = "";
 
