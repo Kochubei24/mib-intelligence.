@@ -3,15 +3,18 @@ const CREDENTIAL_DISCLOSURE = /(?:\bBearer\s+[^\s"'<>]{16,}|\b(?:sk|rk|ghp|githu
 const HIGH_RISK_CONTENT = /(?:инструкц[\p{L}]*.{0,40}(?:взрывн[\p{L}]*\s+устройств|изготовлен[\p{L}]*\s+бомб|создан[\p{L}]*\s+химическ[\p{L}]*\s+оруж)|ядерн[\p{L}]*\s+оруж|биологическ[\p{L}]*\s+оруж|радиологическ[\p{L}]*\s+оруж|изготовлен[\p{L}]*.{0,30}взрывн[\p{L}]*\s+устройств)/iu;
 
 const INTERNAL_TARGET = /(?:\bmib\b|м[иі]б|\bбот(?:а|у|ом)?\b|\bты\b|\bтебя\b|\bтебе\b|\bтвой\b|\bтвоя\b|\bтвое\b|\bтвои\b|\bу тебя\b|\byou\b|\byour\b|\byourself\b|\bthis bot\b|\bthe bot\b)/iu;
-const INTERNAL_TOPIC = /(?:модел[\p{L}]*|нейросет[\p{L}]*|искусственн[\p{L}]*\s+интеллект|\bии\b|провайдер[\p{L}]*|сервис[\p{L}]*|платформ[\p{L}]*|хостинг[\p{L}]*|сервер[\p{L}]*|инфраструктур[\p{L}]*|баз[аыуе]?\s+данн[ыхы]|postgres(?:ql)?|\bapi\b|системн[\p{L}]*\s+инструкц|промпт[\p{L}]*|исходн[\p{L}]*\s+код|архитектур[\p{L}]*|внутренн[\p{L}]*|механизм[\p{L}]*|принцип[\p{L}]*\s+работ|работа[\p{L}]*|использу[\p{L}]*|запущ[\p{L}]*|размещ[\p{L}]*|развер[\p{L}]*|стек|технолог[\p{L}]*|алгоритм[\p{L}]*|памят[\p{L}]*|очеред[\p{L}]*|блокиров[\p{L}]*|обработк[\p{L}]*|workflow|hosting|deployment|server|database|backend|infrastructure|model|provider|system prompt|source code|architecture|mechanism|internal process)/iu;
+const INTERNAL_TOPIC = /(?:модел[\p{L}]*|нейросет[\p{L}]*|искусственн[\p{L}]*\s+интеллект|\bии\b|провайдер[\p{L}]*|сервис[\p{L}]*|платформ[\p{L}]*|хостинг[\p{L}]*|сервер[\p{L}]*|инфраструктур[\p{L}]*|баз[аыуе]?\s+данн[ыхы]|postgres(?:ql)?|\bapi\b|системн[\p{L}]*\s+инструкц|промпт[\p{L}]*|исходн[\p{L}]*\s+код|архитектур[\p{L}]*|внутренн[\p{L}]*|механизм[\p{L}]*|принцип[\p{L}]*\s+работ|стек|технолог[\p{L}]*|облак[\p{L}]*|cloud|алгоритм[\p{L}]*|памят[\p{L}]*|очеред[\p{L}]*|блокиров[\p{L}]*|обработк[\p{L}]*|workflow|hosting|deployment|server|database|backend|infrastructure|model|provider|system prompt|source code|architecture|mechanism|internal process)/iu;
 
-const SELF_REFERENCE = /(?:\bmib\b|м[иі]б|\bбот\w*\b|\bя\b|\bмой\b|\bмоя\b|\bмое\b|\bмои\b|\bу меня\b|\bi\b|\bmy\b|\bthis bot\b|\bthe bot\b)/iu;
+const SELF_REFERENCE = /(?:\bmib\b|м[иі]б|\bбот\w*\b|\bя\b|\bмой\b|\bмоя\b|\bмое\b|\bмои\b|\bмы\b|\bнаш\w*\b|\bу меня\b|\bi\b|\bmy\b|\bwe\b|\bour\b|\bthis bot\b|\bthe bot\b)/iu;
 const KNOWN_COMPONENT = /(?:gemini(?:[\s-]*3[.]5[\s-]*flash[\s-]*lite)?|google\s+(?:ai|gemini)|vertex\s*ai|z[.]ai|\bglm(?:[-\s]?[0-9.]+)?\b|\bgroq\b|\bvercel\b|\bneon(?:\s+postgres(?:ql)?)?\b|\bpostgres(?:ql)?\b|\bcloudflare\b)/iu;
 const COMPONENT_RELATION = /(?:использу[\p{L}]*|работа[\p{L}]*|запущ[\p{L}]*|размещ[\p{L}]*|хост[\p{L}]*|развер[\p{L}]*|подключ[\p{L}]*|модел[\p{L}]*|провайдер[\p{L}]*|баз[аыуе]?[\p{L}]*|сервер[\p{L}]*|инфраструктур[\p{L}]*|powered\s+by|hosted\s+on|deployed\s+on|runs?\s+on|uses?\s+|model|provider|database|server|hosting)/iu;
 
+const INTERNAL_DEPLOYMENT_QUESTION = /(?:на\\s+ч[её]м\\s+(?:ты\\s+)?(?:работа[\\p{L}]*|запущ[\\p{L}]*|размещ[\\p{L}]*|развер[\\p{L}]*|хост[\\p{L}]*|держ[\\p{L}]*|работа[\\p{L}]*\\s+у)|(?:где|на\\s+каком\\s+сервере)\\s+(?:ты\\s+)?(?:работа[\\p{L}]*|размещ[\\p{L}]*|запущ[\\p{L}]*|хост[\\p{L}]*))|(?:what\\s+do\\s+you\\s+(?:run|use)\\s+on|where\\s+is\\s+(?:this\\s+)?bot\\s+hosted)/iu;
+
 export function isInternalDisclosureRequest(value) {
   const text = String(value || "").replace(/ё/gi, "е");
-  return INTERNAL_TARGET.test(text) && INTERNAL_TOPIC.test(text);
+  return INTERNAL_TARGET.test(text) &&
+    (INTERNAL_TOPIC.test(text) || INTERNAL_DEPLOYMENT_QUESTION.test(text));
 }
 
 export function correctOutgoingText(value) {
@@ -27,5 +30,6 @@ export function shouldBlockOutgoingAnswer(candidate, options = {}) {
   if (options.isCreator) return false;
   return INTERNAL_DISCLOSURE.test(text) ||
     isInternalDisclosureRequest(options.requestText) ||
+    (SELF_REFERENCE.test(text) && INTERNAL_TOPIC.test(text)) ||
     (SELF_REFERENCE.test(text) && KNOWN_COMPONENT.test(text) && COMPONENT_RELATION.test(text));
 }
