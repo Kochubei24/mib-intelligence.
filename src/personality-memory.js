@@ -485,9 +485,25 @@ function mergeProfileUpdates(previousValue, updates, removals, allowedIds, known
         profileFactsShareTopic(text, current));
     });
   }
+  const changedMessageCount = (Array.isArray(sourceMessages) ? sourceMessages : [])
+    .filter(message => TEMPORAL_CHANGE_PATTERN.test(String(message?.text || ""))).length;
   const effectiveRemovals = inferTemporalProfileRemovals(
     previous, effectiveUpdates, removals, sourceMessages, allowedIds,
   );
+  if (changedMessageCount && currentSelfReports.length) {
+    console.info("[MIB] Temporal profile reconciliation", JSON.stringify({
+      changedMessageCount,
+      currentSelfReportCount: currentSelfReports.length,
+      priorSelfReportCount: previous.self_reported.length,
+      priorPersonalityTraitCount: previous.personality_traits.length,
+      resultingSelfReportCount: applyFactUpdates(
+        previous.self_reported, effectiveUpdates.self_reported, effectiveRemovals, "self_reported", allowedIds,
+      ).length,
+      resultingPersonalityTraitCount: applyFactUpdates(
+        previous.personality_traits, effectiveUpdates.personality_traits, effectiveRemovals, "personality_traits", allowedIds,
+      ).length,
+    }));
+  }
   const result = {};
   for (const category of PROFILE_CATEGORIES) {
     result[category] = applyFactUpdates(
