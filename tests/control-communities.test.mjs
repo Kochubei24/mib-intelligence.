@@ -1,13 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {\n  escapeTelegramHtml,\n  isValidControlRequestId,\n  normalizeControlChatId,\n  normalizeManualMessage,\n  serializeAuthorizedCommunities,\n} from "../api/control/communities.js";
+import {
+  escapeTelegramHtml,
+  isValidControlRequestId,
+  normalizeControlChatId,
+  normalizeManualMessage,
+  serializeAuthorizedCommunities,
+} from "../api/control/communities.js";
 
-test("community serialization preserves Telegram chat IDs as strings and returns safe counters", () => {
+test("community serialization preserves Telegram chat IDs and exposes response pause state", () => {
   const result = serializeAuthorizedCommunities([{
     chat_id: "-1001234567890123456",
     title: "MIB Test Group",
     chat_type: "supergroup",
     authorized_at: "2026-12-20T10:00:00.000Z",
+    responses_paused: true,
     message_count: "10000",
     participant_count: "34",
     last_message_at: new Date("2026-12-20T11:30:00.000Z"),
@@ -18,13 +25,14 @@ test("community serialization preserves Telegram chat IDs as strings and returns
     title: "MIB Test Group",
     chatType: "supergroup",
     authorizedAt: "2026-12-20T10:00:00.000Z",
+    responsesPaused: true,
     messageCount: "10000",
     participantCount: "34",
     lastMessageAt: "2026-12-20T11:30:00.000Z",
   }]);
 });
 
-test("community serialization uses safe empty defaults and ignores malformed identifiers", () => {
+test("community serialization uses safe defaults and ignores malformed identifiers", () => {
   const result = serializeAuthorizedCommunities([
     { chat_id: "-123", chat_type: "group", title: null, message_count: null, participant_count: "oops" },
     { chat_id: "not-a-chat-id", title: "Not a Telegram group" },
@@ -35,12 +43,12 @@ test("community serialization uses safe empty defaults and ignores malformed ide
     title: "Сообщество без названия",
     chatType: "group",
     authorizedAt: "",
+    responsesPaused: false,
     messageCount: "0",
     participantCount: "0",
     lastMessageAt: null,
   }]);
 });
-
 
 test("community pause defaults to false and only accepts explicit true", () => {
   const [paused, active] = serializeAuthorizedCommunities([
@@ -61,9 +69,9 @@ test("manual message chat IDs are negative signed 64-bit integers", () => {
 });
 
 test("manual message normalization trims whitespace and rejects empty, oversized or control text", () => {
-  assert.equal(normalizeManualMessage("  hello\\r\\nworld  "), "hello\\nworld");
+  assert.equal(normalizeManualMessage("  hello\r\nworld  "), "hello\nworld");
   assert.equal(normalizeManualMessage("   "), null);
-  assert.equal(normalizeManualMessage("bad\\u0000text"), null);
+  assert.equal(normalizeManualMessage("bad\u0000text"), null);
   assert.equal(normalizeManualMessage("x".repeat(3501)), null);
   assert.equal(normalizeManualMessage("😀".repeat(3500)), "😀".repeat(3500));
 });
