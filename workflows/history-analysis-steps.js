@@ -1,7 +1,7 @@
 import { FatalError, RetryableError } from "workflow";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { runChatModel } from "../src/ai-runtime.js";
-import { shouldBlockOutgoingAnswer } from "../src/output-guard.js";
+import { correctOutgoingText, shouldBlockOutgoingAnswer } from "../src/output-guard.js";
 import {
   buildHistoryEvidenceQuotes,
   chunkHistoryRowsWithMetadata,
@@ -324,10 +324,15 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
     isCreator: Boolean(job.is_creator),
     modelRunner: createDeadlineBoundModelRunner(job),
   });
-  const checkedAnswer = !rawAnswer || rawAnswer.length > 12000 ||
-    shouldBlockOutgoingAnswer(rawAnswer, { isCreator: Boolean(job.is_creator) })
+  const correctedAnswer = correctOutgoingText(rawAnswer || "").trim();
+  const checkedAnswer = !correctedAnswer || correctedAnswer.length > 12000 ||
+    shouldBlockOutgoingAnswer(correctedAnswer, {
+      isCreator: Boolean(job.is_creator),
+      isPrivateChat: Boolean(job.is_creator),
+      requestText: job.question,
+    })
     ? "Кажется, в этом ответе есть информация, которую нельзя передавать. Попробую оставить эту часть за кадром. 🖤"
-    : rawAnswer;
+    : correctedAnswer;
 
   const evidenceIds = extractHistoryMessageIds(checkedAnswer).slice(0, 6);
   let evidenceRows = [];
