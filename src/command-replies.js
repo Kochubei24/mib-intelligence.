@@ -1,6 +1,8 @@
 const ALLOWED_TAGS = new Set(["b","strong","i","em","u","ins","s","strike","del","code","pre"]);
 const MAX_TEMPLATE_LENGTH = 3500;
 
+const fixedReply = (label, description, template, variables = {}) => ({ label, description, variables: Object.keys(variables), defaults: { template, variables } });
+
 export const COMMAND_REPLY_CATALOG = Object.freeze({
   help_text: {
     label: "Справка — /start и /help",
@@ -65,6 +67,52 @@ export const COMMAND_REPLY_CATALOG = Object.freeze({
     variables: ["chat_title", "chat_id"],
     defaults: { template: "Доступ для группы «{chat_title}» отключён. Новые сообщения больше не будут обрабатываться или сохраняться.", variables: { chat_title: "MIB Community", chat_id: "-1001234567890" } },
   },
+  block_usage: fixedReply("Формат — /block", "Подсказка по формату команды блокировки.", "Формат: /block TELEGRAM_ID"),
+  block_creator_protected: fixedReply("Защита Творца — /block", "Сообщение при попытке добавить Творца в чёрный список.", "Творца нельзя добавить в чёрный список."),
+  block_success: fixedReply("Пользователь заблокирован — /block", "Подтверждение блокировки.", "Пользователь <code>{user_id}</code> добавлен в чёрный список. 🖤", {"user_id":"123456789"}),
+  unblock_usage: fixedReply("Формат — /unblock", "Подсказка по формату команды разблокировки.", "Формат: /unblock TELEGRAM_ID"),
+  unblock_success: fixedReply("Пользователь разблокирован — /unblock", "Подтверждение удаления из чёрного списка.", "Пользователь <code>{user_id}</code> удалён из чёрного списка. 🖤", {"user_id":"123456789"}),
+  unblock_missing: fixedReply("Пользователь не найден — /unblock", "Ответ, если Telegram ID отсутствует в чёрном списке.", "Пользователь не найден в чёрном списке."),
+  blocked_empty: fixedReply("Чёрный список пуст — /blocked", "Сообщение при отсутствии заблокированных пользователей.", "Чёрный список пока пуст. Добавить пользователя: /block TELEGRAM_ID."),
+  blocked_heading: fixedReply("Заголовок чёрного списка — /blocked", "Заголовок динамического списка заблокированных пользователей.", "🖤 <b>Чёрный список MIB</b>"),
+  blocked_footer: fixedReply("Подсказка чёрного списка — /blocked", "Подсказка в конце динамического списка.", "Удалить пользователя из списка: /unblock TELEGRAM_ID"),
+  deliveries_empty: fixedReply("Очередь доставок пуста — /deliveries", "Ответ, когда нет заблокированных доставок.", "Заблокированных ответов нет. Очередь доставки чиста. 🖤"),
+  deliveries_heading: fixedReply("Заголовок доставок — /deliveries", "Заголовок списка заблокированных доставок.", "🖤 <b>Ответы, ожидающие решения Творца</b>"),
+  deliveries_retry_hint: fixedReply("Подсказка повтора доставки — /deliveries", "Формат команды повтора доставки.", "Повторить: /delivery_retry UPDATE_ID"),
+  deliveries_cancel_hint: fixedReply("Подсказка отмены доставки — /deliveries", "Формат команды отмены доставки.", "Отменить: /delivery_cancel UPDATE_ID"),
+  deliveries_order_hint: fixedReply("Порядок доставки — /deliveries", "Напоминание сохранять FIFO-порядок очереди.", "Сначала решай самую раннюю задачу, чтобы сохранить порядок."),
+  delivery_retry_success: fixedReply("Доставка возвращена в очередь — /delivery_retry", "Подтверждение успешного возврата доставки.", "Ответ <code>{update_id}</code> возвращён в очередь и продолжится с первого неподтверждённого фрагмента. 🖤", {"update_id":"123456"}),
+  delivery_retry_usage: fixedReply("Формат — /delivery_retry", "Подсказка по формату команды повтора.", "Формат: /delivery_retry UPDATE_ID"),
+  delivery_retry_missing: fixedReply("Доставка не найдена — /delivery_retry", "Ответ, если задача не найдена или уже изменила состояние.", "Ответ не найден среди заблокированных задач или его состояние уже изменилось. Посмотри /deliveries."),
+  delivery_cancel_success: fixedReply("Доставка отменена — /delivery_cancel", "Подтверждение отмены оставшихся фрагментов доставки.", "Ответ <code>{update_id}</code> отменён. Очередь продолжит работу. 🖤", {"update_id":"123456"}),
+  delivery_cancel_usage: fixedReply("Формат — /delivery_cancel", "Подсказка по формату команды отмены.", "Формат: /delivery_cancel UPDATE_ID"),
+  delivery_cancel_missing: fixedReply("Доставка не найдена — /delivery_cancel", "Ответ, если задача не найдена среди заблокированных доставок.", "Задача не найдена среди заблокированных ответов."),
+  chat_migrations_empty: fixedReply("Миграций нет — /chat_migrations", "Сообщение при отсутствии ожидающих миграций групп.", "Ожидающих миграций групп нет. 🖤"),
+  chat_migrations_heading: fixedReply("Заголовок миграций — /chat_migrations", "Заголовок динамического списка миграций.", "🖤 <b>Миграции групп, ожидающие разрешения</b>"),
+  gemini_status_unconfigured: fixedReply("Gemini не настроен — /gemini_status", "Ответ, если Gemini API key отсутствует.", "Gemini не настроен: GEMINI_API_KEY отсутствует в окружении приложения."),
+  gemini_status_success: fixedReply("Gemini доступен — /gemini_status", "Итоговое сообщение при успешной проверке Gemini.", "Обе проверки пройдены. Gemini доступен. 🖤"),
+  gemini_status_failure: fixedReply("Gemini недоступен — /gemini_status", "Итоговое сообщение при неуспешной проверке Gemini.", "Проверка не пройдена."),
+  allow_usage: fixedReply("Формат — /allow", "Подсказка по формату открытия личного доступа.", "Формат: /allow TELEGRAM_ID\nУчастник может узнать свой ID командой /whoami в личке со мной."),
+  allow_success: fixedReply("Личный доступ открыт — /allow", "Подтверждение открытия личного доступа.", "🖤 Доступ к личному общению открыт для пользователя <code>{user_id}</code>.", {"user_id":"123456789"}),
+  deny_usage: fixedReply("Формат — /deny", "Подсказка по формату отзыва личного доступа.", "Формат: /deny TELEGRAM_ID"),
+  deny_success: fixedReply("Личный доступ отозван — /deny", "Подтверждение отзыва личного доступа.", "Доступ для пользователя <code>{user_id}</code> отозван.", {"user_id":"123456789"}),
+  deny_missing: fixedReply("Личный доступ не найден — /deny", "Ответ, если пользователя нет в списке личного доступа.", "Пользователь не найден в списке доступа."),
+  users_empty: fixedReply("Список личного доступа пуст — /users", "Сообщение при отсутствии пользователей с личным доступом.", "Список личного доступа пока пуст. Чтобы добавить участника, отправь /allow TELEGRAM_ID."),
+  users_heading: fixedReply("Заголовок пользователей — /users", "Заголовок списка личного доступа.", "🖤 <b>Пользователи с доступом к личному общению</b>"),
+  users_footer: fixedReply("Подсказка пользователей — /users", "Подсказка в конце списка личного доступа.", "Отозвать доступ: /deny TELEGRAM_ID"),
+  access_empty: fixedReply("Нет разрешённых групп — /access", "Сообщение при отсутствии разрешённых групп.", "Сейчас нет ни одной разрешённой группы. Чтобы подключить эту группу, отправь здесь /authorize."),
+  access_heading: fixedReply("Заголовок групп — /access", "Заголовок списка разрешённых групп.", "🖤 <b>Разрешённые группы MIB</b>"),
+  access_footer: fixedReply("Подсказка групп — /access", "Подсказка в конце списка разрешённых групп.", "Чтобы отключить группу, отправь в ней /revoke от имени Творца."),
+  id_success: fixedReply("ID найден — /id", "Ответ с ID участника, на чьё сообщение ответил Творец.", "Telegram ID: <code>{user_id}</code>", {"user_id":"123456789"}),
+  id_unresolvable: fixedReply("Нельзя определить ID по username — /id", "Объяснение ограничения Telegram при поиске по username или ссылке.", "Я не могу получить ID личного аккаунта только по @username или ссылке на профиль — Telegram не передаёт мне эти сведения. Ответь командой /id на сообщение этого пользователя."),
+  id_usage: fixedReply("Как получить ID — /id", "Подсказка по использованию команды /id.", "Ответь командой /id на сообщение нужного пользователя — я покажу его Telegram ID."),
+  stats_period_format: fixedReply("Неверный период — /stats", "Подсказка по допустимым периодам статистики.", "Формат периода: 6h, 24h, 7d, 30d или YYYY-MM-DD YYYY-MM-DD."),
+  stats_date_range: fixedReply("Неверный диапазон дат — /stats", "Сообщение при некорректном диапазоне дат статистики.", "Неверный диапазон дат. Пример: /stats 2026-12-01 2026-12-16"),
+  summary_period_format: fixedReply("Неверный период — /summary", "Подсказка по допустимым периодам обзора.", "Формат периода: 6h, 24h, 7d, 30d или YYYY-MM-DD YYYY-MM-DD."),
+  summary_date_range: fixedReply("Неверный диапазон дат — /summary", "Сообщение при некорректном диапазоне дат обзора.", "Неверный диапазон дат. Пример: /summary 2026-12-01 2026-12-16"),
+  ask_usage: fixedReply("Как задать вопрос — /ask", "Подсказка, если команда вызвана без текста вопроса.", "Напиши вопрос после команды. Например: /ask Что обсуждали за сутки?"),
+  search_usage: fixedReply("Формат поиска — /search", "Подсказка, если команда вызвана без поискового запроса.", "Формат: /search запрос. Например: /search последние новости о космическом телескопе."),
+  ai_unavailable: fixedReply("ИИ-модуль недоступен", "Ответ, если Gemini API key отсутствует.", "ИИ-модуль пока не подключён. Попробуйте позже."),
 });
 
 export function escapeTelegramTemplateValue(value) {
