@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
+import { CONTROL_SESSION_COOKIE } from "../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../src/control-session-store.js";
 import {
   COMMAND_REPLY_CATALOG, normalizeCommandReplyTemplate, renderCommandReplyTemplate,
 } from "../../src/command-replies.js";
@@ -67,11 +68,11 @@ export default async function handler(req, res) {
     res.setHeader("Allow", "GET, POST"); return sendJson(res, 405, { ok: false, error: "method_not_allowed" });
   }
   if (!environmentReady(process.env)) return sendJson(res, 503, { ok: false, error: "not_configured" });
-  const session = await verifyControlSession(cookie(req), { botToken: process.env.TELEGRAM_BOT_TOKEN, creatorId: process.env.CREATOR_TELEGRAM_ID });
-  if (!session) return sendJson(res, 401, { ok: false, error: "unauthorized" });
   let db;
   try { db = await getDatabase(); }
   catch { return sendJson(res, 503, { ok: false, error: "database_unavailable" }); }
+  const session = await verifyStoredControlSession(db, cookie(req), { botToken: process.env.TELEGRAM_BOT_TOKEN, creatorId: process.env.CREATOR_TELEGRAM_ID });
+  if (!session) return sendJson(res, 401, { ok: false, error: "unauthorized" });
 
   if (req.method === "GET") {
     try {
