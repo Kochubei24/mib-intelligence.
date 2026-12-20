@@ -68,6 +68,10 @@ test("migration runner applies ordered migrations once under a transaction", asy
   assert.match(journalMigration, /CREATE TRIGGER trg_log_mib_history_delivery_part_event/);
   assert.match(journalMigration, /CREATE TRIGGER trg_log_mib_history_notification_event/);
   assert.match(journalMigration, /CREATE TRIGGER trg_log_mib_control_audit_event/);
+  const commandReplyMigration = await readFile(new URL("../migrations/022_command_reply_templates.sql", import.meta.url), "utf8");
+  assert.match(commandReplyMigration, /CREATE TABLE command_reply_templates/);
+  assert.match(commandReplyMigration, /command_reply_updated/);
+  assert.match(commandReplyMigration, /CHECK \(action IN/);
   assert.ok(statements.includes("BEGIN"));
   assert.ok(statements.includes("COMMIT"));
   assert.ok(statements.some(statement => statement.includes("pg_advisory_xact_lock")));
