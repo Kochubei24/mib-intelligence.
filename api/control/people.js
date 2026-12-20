@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { appendProfileRevision } from "../../src/profile-revisions.js";
 import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
 import { verifyStoredControlSession } from "../../src/control-session-store.js";
 import { getDatabase } from "../../src/vercel-runtime.js";
@@ -23,6 +25,10 @@ const CATEGORY_LABELS = {
 const MAX_SEARCH_LENGTH = 80;
 const MAX_EVIDENCE_MESSAGES = 180;
 const MAX_EVIDENCE_PER_FACT = 6;
+const MAX_PROFILE_EDIT_BODY_BYTES = 8_000;
+const MAX_PROFILE_EDIT_NOTE_LENGTH = 180;
+const PROFILE_EDITABLE_CATEGORIES = new Set([...PROFILE_CATEGORIES, "third_party_opinions"]);
+const PROFILE_SENSITIVE_PATTERN = /(?:диагноз|депресс|тревожн(?:ое|ый|ость)|психическ\\w* расстрой|болезн|заболеван|лечени|религи|вероисповед|политическ\\w* взгляд|партейн\\w* принадлеж|национальност|этническ|раса|сексуальн\\w* ориентац|сексуальн\\w* жизнь|судимост|преступлен|доход|зарплат|долг\\w*|кредит|точн\\w* адрес|место жительств)/iu;
 const MIN_SIGNED_BIGINT = -(2n ** 63n);
 const MAX_SIGNED_BIGINT = (2n ** 63n) - 1n;
 
@@ -37,7 +43,7 @@ function setSecurityHeaders(res) {
   res.setHeader("Pragma", "no-cache");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader("Vary", "Cookie");
+  res.setHeader("Vary", "Cookie, Origin");
 }
 
 function getCookie(req, name) {
@@ -56,6 +62,52 @@ function environmentIsConfigured(env) {
     env?.TELEGRAM_BOT_TOKEN &&
     /^\d+$/.test(String(env?.CREATOR_TELEGRAM_ID || "").trim()),
   );
+}
+
+function isSameOrigin(req) {
+  const origin = String(req.headers?.origin || "");
+  const hostHeader = req.headers?.["x-forwarded-host"] || req.headers?.host || "";
+  const protocol = String(req.headers?.["x-forwarded-proto"] || "")
+    .split(",")[0].trim().toLowerCase();
+  const host = String(hostHeader).split(",")[0].trim().toLowerCase();
+  if (!origin || !host || protocol !== "https") return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === "https:" && parsed.host.toLowerCase() === host;
+  } catch {
+    return false;
+  }
+}
+
+function readBody(req) {
+  const contentLength = Number(req.headers?.["content-length"]);
+  if (Number.isFinite(contentLength) && contentLength > MAX_PROFILE_EDIT_BODY_BYTES) return null;
+  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) {
+    return Buffer.byteLength(JSON.stringify(req.body), "utf8") <= MAX_PROFILE_EDIT_BODY_BYTES ? req.body : null;
+  }
+  const raw = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : req.body;
+  if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") > MAX_PROFILE_EDIT_BODY_BYTES) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+function normalizeProfileEditText(value, maxLength) {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/\\s+/g, " ").trim();
+  if (!text || text.length > maxLength || /[\\u0000-\\u001F\\u007F]/u.test(text) || PROFILE_SENSITIVE_PATTERN.test(text)) return null;
+  return text;
+}
+
+function createProfileFactId(category, value) {
+  const text = String(value?.text || "").replace(/\\s+/g, " ").trim();
+  const sourceIds = [...new Set(
+    (Array.isArray(value?.source_message_ids) ? value.source_message_ids : [])
+      .map(String).filter(id => /^\\d{1,19}$/.test(id)),
+  )].sort();
+  const authorId = category === "third_party_opinions" ? String(value?.by_user_id || "") : "";
+  return createHash("sha256")
+    .update([category, text, authorId, sourceIds.join(",")].join("\\u0000"))
+    .digest("hex")
+    .slice(0, 24);
 }
 
 function normalizeTimestamp(value) {
@@ -136,18 +188,31 @@ function parseProfile(value) {
   return {};
 }
 
-function normalizeFact(value) {
+function normalizeFact(value, category) {
   if (!value || typeof value !== "object") return null;
-  const text = String(value.text || "").replace(/\s+/g, " ").trim().slice(0, 240);
+  const text = String(value.text || "").replace(/\\s+/g, " ").trim().slice(0, 240);
   if (!text) return null;
   const confidence = ["low", "medium", "high"].includes(value.confidence)
     ? value.confidence
     : "low";
   const basis = String(value.basis || "").slice(0, 40);
   const sourceMessageIds = Array.isArray(value.source_message_ids)
-    ? [...new Set(value.source_message_ids.map(String).filter(id => /^\d{1,19}$/.test(id)))].slice(-20)
+    ? [...new Set(value.source_message_ids.map(String).filter(id => /^\\d{1,19}$/.test(id)))].slice(-20)
     : [];
-  return { text, confidence, basis, sourceMessageIds };
+  const creatorEdit = value.creator_edit && typeof value.creator_edit === "object"
+    ? {
+        editedAt: normalizeTimestamp(value.creator_edit.edited_at),
+        note: String(value.creator_edit.note || "").slice(0, MAX_PROFILE_EDIT_NOTE_LENGTH),
+      }
+    : null;
+  return {
+    text,
+    confidence,
+    basis,
+    sourceMessageIds,
+    factId: createProfileFactId(category, value),
+    creatorEdit,
+  };
 }
 
 function collectProfileFacts(profile) {
@@ -156,7 +221,7 @@ function collectProfileFacts(profile) {
   for (const category of PROFILE_CATEGORIES) {
     const entries = Array.isArray(profile?.[category]) ? profile[category].slice(-8) : [];
     facts[category] = entries.flatMap(value => {
-      const fact = normalizeFact(value);
+      const fact = normalizeFact(value, category);
       if (!fact) return [];
       for (const id of fact.sourceMessageIds.slice(-MAX_EVIDENCE_PER_FACT)) evidenceIds.add(id);
       return [fact];
@@ -166,7 +231,7 @@ function collectProfileFacts(profile) {
   const opinions = Array.isArray(profile?.third_party_opinions)
     ? profile.third_party_opinions.slice(-20).flatMap(value => {
         if (!value || typeof value !== "object") return [];
-        const fact = normalizeFact(value);
+        const fact = normalizeFact(value, "third_party_opinions");
         const byUserId = normalizePeopleUserId(value.by_user_id);
         if (!fact || !byUserId) return [];
         fact.byUserId = byUserId;
@@ -207,6 +272,8 @@ function attachSources(fact, evidence, loadedEvidenceIds) {
     text: fact.text,
     confidence: fact.confidence,
     basis: fact.basis,
+    factId: fact.factId,
+    creatorEdit: fact.creatorEdit,
     sources: fact.sourceMessageIds.slice(-MAX_EVIDENCE_PER_FACT)
       .filter(id => loadedEvidenceIds.has(id))
       .map(id => evidence[id] || {
