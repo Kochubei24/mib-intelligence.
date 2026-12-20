@@ -440,8 +440,11 @@ function inferTemporalProfileRemovals(previous, updates, removals, sourceMessage
   }
 
   const result = Array.isArray(removals) ? removals.slice() : [];
-  const removalKeys = new Set(result.map(item =>
-    String(item?.category || "") + "\u0000" + normalizeKey(item?.text)));
+  // An invalid model-provided removal must not suppress this deterministic
+  // fallback: applyFactUpdates will reject removals without current evidence.
+  const removalKeys = new Set(result
+    .filter(item => sanitizeMessageIds(item?.source_message_ids, allowedIds).length > 0)
+    .map(item => String(item?.category || "") + "\u0000" + normalizeKey(item?.text)));
   for (const update of incomingSelfReports) {
     const text = normalizeText(typeof update === "string" ? update : update?.text);
     if (!text || !sanitizeMessageIds(update?.source_message_ids, allowedIds).length) continue;
@@ -485,33 +488,9 @@ function mergeProfileUpdates(previousValue, updates, removals, allowedIds, known
         profileFactsShareTopic(text, current));
     });
   }
-  const changedMessageCount = (Array.isArray(sourceMessages) ? sourceMessages : [])
-    .filter(message => TEMPORAL_CHANGE_PATTERN.test(String(message?.text || ""))).length;
   const effectiveRemovals = inferTemporalProfileRemovals(
     previous, effectiveUpdates, removals, sourceMessages, allowedIds,
   );
-  if (changedMessageCount && currentSelfReports.length) {
-    console.info("[MIB] Temporal profile reconciliation", JSON.stringify({
-      changedMessageCount,
-      currentSelfReportCount: currentSelfReports.length,
-      priorSelfReportCount: previous.self_reported.length,
-      priorPersonalityTraitCount: previous.personality_traits.length,
-      currentSelfReportSourceCount: (Array.isArray(effectiveUpdates.self_reported) ? effectiveUpdates.self_reported : [])
-        .filter(item => sanitizeMessageIds(item?.source_message_ids, allowedIds).length > 0).length,
-      matchedPriorSelfReports: previous.self_reported.filter(fact =>
-        currentSelfReports.some(current => profileFactsShareTopic(fact.text, current))).length,
-      matchedPriorPersonalityTraits: previous.personality_traits.filter(fact =>
-        currentSelfReports.some(current => profileFactsShareTopic(fact.text, current))).length,
-      inferredSelfReportRemovals: effectiveRemovals.filter(item => item.category === "self_reported").length,
-      inferredTraitRemovals: effectiveRemovals.filter(item => item.category === "personality_traits").length,
-      resultingSelfReportCount: applyFactUpdates(
-        previous.self_reported, effectiveUpdates.self_reported, effectiveRemovals, "self_reported", allowedIds,
-      ).length,
-      resultingPersonalityTraitCount: applyFactUpdates(
-        previous.personality_traits, effectiveUpdates.personality_traits, effectiveRemovals, "personality_traits", allowedIds,
-      ).length,
-    }));
-  }
   const result = {};
   for (const category of PROFILE_CATEGORIES) {
     result[category] = applyFactUpdates(
