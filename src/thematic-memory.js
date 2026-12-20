@@ -334,7 +334,7 @@ function createMemoryModelBudget(options = {}) {
     calls: 0,
     maxCalls: Number.isFinite(configuredMaxCalls) && configuredMaxCalls > 0
       ? Math.max(1, Math.min(20, configuredMaxCalls))
-      : Number.POSITIVE_INFINITY,
+      : 3,
     deadlineAt: Number.isFinite(Number(options.deadlineAt)) && Number(options.deadlineAt) > 0
       ? Number(options.deadlineAt)
       : null,
