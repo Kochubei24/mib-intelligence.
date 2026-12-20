@@ -90,7 +90,11 @@ The static schedules in `vercel.json` are:
 | `history-artifact-cleanup` | `/api/cron/cleanup-history-jobs` | Every 6 hours |
 | `history-workflow-recovery` | `/api/cron/recover-history-jobs` | Every 15 minutes |
 
-The recovery route also resumes abandoned webhook replies from their saved response fragments without re-running the command. Expired execution leases are marked terminal rather than replaying commands with uncertain side effects. Both schedules use `GET` and the `Europe/Kyiv` timezone. On Vercel Preview deployments, static schedules start inactive; invoke them manually from the Vercel Schedules view after confirming the Preview `CRON_SECRET` is configured. Production schedules become active when the configuration is deployed to Production. Vercel Schedules is currently a Beta feature; check the team plan's shared monthly run allowance before adding more schedules.
+The recovery route also resumes abandoned webhook replies from their saved response fragments without re-running the command. Expired execution leases are marked terminal rather than replaying commands with uncertain side effects. Both schedules use `GET` and the `Europe/Kyiv` timezone.
+
+Vercel Schedules is currently in public Beta and is available on Hobby. Hobby uses a 15-minute jitter window, so the 15-minute recovery schedule is the most frequent interval allowed and is not guaranteed to start at the exact cron minute. Hobby allows up to 100 static schedules per deployment and 5,000 scheduled/manual runs per team per billing period. These two schedules generate about 100 runs per day (roughly 3,000 per 30-day month), below that allowance. See the [Schedules limits](https://vercel.com/docs/schedules/limits) and [timing model](https://vercel.com/docs/schedules#schedules-and-cron-jobs).
+
+Static schedules are deployed with the application and can run in Production, Preview, or custom environments. This repository intentionally disables automatic Vercel deployments for `feat/**` branches to preserve the Hobby Preview deployment allowance, so the current feature branch does not create a Preview schedule. Production schedules become available when this configuration is deployed to Production. Configure `CRON_SECRET` in each enabled environment; handlers reject requests with a missing or incorrect bearer token.
 
 ## Fresh database migration — no conversation history
 
