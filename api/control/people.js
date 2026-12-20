@@ -578,7 +578,7 @@ async function editProfileFact(db, session, body) {
       if (index < 0) return { status: 404, error: "profile_fact_not_found" };
 
       const previousFact = entries[index];
-      const before = String(previousFact?.text || "").replace(/\\s+/g, " ").trim().slice(0, 240);
+      const before = String(previousFact?.text || "").replace(/\s+/g, " ").trim().slice(0, 240);
       if (action === "edit_fact") {
         if (replacementText === before) return { status: 400, error: "profile_fact_unchanged" };
         entries[index] = {
