@@ -10,7 +10,7 @@ Telegram community assistant running on Vercel with the Nitro v3 Vercel preset, 
 - **Database:** Neon PostgreSQL, pooled connection in Frankfurt.
 - **Function region:** Frankfurt (`fra1`), colocated with Neon.
 - **AI provider:** Google Gemini 3.5 Flash-Lite only. Z.ai code is dormant and is never selected as an automatic fallback in MIB v1.
-- **Optional integrations:** LangSearch is disabled unless `LANGSEARCH_API_KEY` is configured.
+- **Public web search:** intentionally disabled in v1; no external search provider is configured.
 - **Messaging:** Telegram webhook at `/webhook`.
 - **Maintenance:** Vercel Schedules in `Europe/Kyiv`; cleanup runs every 6 hours and recovery every 15 minutes.
 
@@ -21,7 +21,7 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 - Natural-language conversation with a stable MIB identity.
 - Creator recognition based only on the verified Telegram user ID.
 - Protection of internal instructions and credentials.
-- Optional model-directed public web search when LangSearch is configured.
+- `/search` fails closed while public web search is disabled; MIB will not present model-only output as a fresh web search.
 - Chat-scoped message history and activity statistics.
 - Durable, resumable analysis of retained community history.
 - Durable webhook-response delivery: persist the complete reply before sending, checkpoint each Telegram fragment, and resume only unsent fragments. A permanent Telegram rejection or exhausted delivery deadline moves the response to a blocked state without deleting its text or accepted-fragment checkpoints. The Creator can inspect, retry, or explicitly cancel the oldest blocked delivery; a blocked response remains at the head of the queue.
@@ -72,8 +72,7 @@ Required Vercel Production environment variables:
 
 Optional:
 
-- `ZAI_API_KEY` — ignored by MIB v1; reserved for a deliberate future provider change.
-- `LANGSEARCH_API_KEY` — leave unset to keep public web search disabled.
+- No Z.ai or LangSearch API keys are required or used by MIB v1.
 
 Configure `CRON_SECRET` in every environment where scheduled routes may run. Use separate random values for Preview and Production if both are enabled. Vercel sends it to path schedules as `Authorization: Bearer <CRON_SECRET>`; both routes return HTTP 401 when it is missing or incorrect.
 
@@ -126,7 +125,7 @@ Keep the current Cloudflare Worker and D1 database intact as a rollback target u
 
 ## Commands
 
-- `/search QUERY` — public web search; the command and its bot response are stored in chat history.
+- `/search QUERY` — currently returns an explicit notice that public web search is disabled; the command and notice are stored in chat history.
 - `/ask QUESTION` — durable analysis of retained community history; temporary processing state is cleared after delivery and neither the command nor report is stored in the `messages` history table.
 - `/summary` — community summary.
 - `/stats` — activity over the last 24 hours (new conversations only).
