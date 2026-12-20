@@ -193,8 +193,18 @@ test("personality memory builds durable profiles from group chat and separates t
       "SELECT profile::text AS profile, revision FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
     ).bind(chatId, aliceId).first();
     const bob = await db.prepare(
-      "SELECT profile::text AS profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+      "SELECT profile::text AS profile, revision FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
     ).bind(chatId, bobId).first();
+    const initialRevisionRows = await db.prepare(
+      "SELECT revision, change_source, profile_snapshot FROM participant_profile_revisions " +
+      "WHERE chat_id = ? AND user_id = ? ORDER BY revision ASC"
+    ).bind(chatId, aliceId).all();
+    assert.equal(alice.revision, 1);
+    assert.equal(initialRevisionRows.results.length, 1);
+    assert.equal(initialRevisionRows.results[0].revision, 1);
+    assert.equal(initialRevisionRows.results[0].change_source, "memory_analysis");
+    assert.equal(initialRevisionRows.results[0].profile_snapshot.interests.length, 1);
+    assert.equal(bob.revision, 1);
     assert.match(alice.profile, /стратегическими играми/);
     assert.match(bob.profile, /надёжным партнёром/);
     const bobProfile = JSON.parse(bob.profile);
