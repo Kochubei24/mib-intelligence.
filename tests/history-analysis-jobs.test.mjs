@@ -33,6 +33,17 @@ test("an uncertain Workflow start can be retried with the same still-active exec
     ).bind(chatId).run();
     const token = await acquireProcessingLock(db, "workflow-start-retry-owner");
     assert.equal(token, "workflow-start-retry-owner");
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    const task = await claimTelegramUpdateTask(db, {
+      updateId,
+      chatId,
+      commandName: "ask",
+      processingDeadlineMs: 5 * 60 * 1000,
+      processingLockToken: token,
+      token: "workflow-start-retry-task",
+    });
+    assert.equal(task.claimed, true);
     const created = await createHistoryAnalysisJob(db, {
       chatId,
       requestMessageId: 791,
@@ -50,6 +61,8 @@ test("an uncertain Workflow start can be retried with the same still-active exec
     ).bind(token).run();
     assert.equal(await getActiveHistoryJobProcessingIdentity(db, jobId), null);
   } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_tasks WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token IN ('workflow-start-retry-owner', 'another-owner')").run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
