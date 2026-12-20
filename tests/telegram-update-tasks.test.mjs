@@ -610,6 +610,7 @@ test("a recovered history Workflow can complete its original webhook task withou
     assert.equal((await getTelegramUpdateTask(db, updateId)).status, "completed");
     assert.equal((await db.prepare("SELECT token FROM mib_processing_lock WHERE id = 1").first()).token, lockToken);
   } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_tasks WHERE update_id = ?").bind(updateId).run();
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'recovered-history-task-lock'").run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
