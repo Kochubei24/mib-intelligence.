@@ -707,7 +707,8 @@ export default {
         } else if (command && command.name === "stats") {
           const period = parsePeriod(command.args, 24);
           if (period.error) {
-            await sendUpdateMessage(env, message.chat.id, period.error, message.message_id);
+            const replyKey = period.error.startsWith("Неверный диапазон") ? "stats_date_range" : "stats_period_format";
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, replyKey), message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "статистика", { updateId: update.update_id, skillId: "community_stats", period, chatAuthorized: true });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
@@ -715,7 +716,8 @@ export default {
         } else if (command && command.name === "summary") {
           const period = parsePeriod(command.args, 6);
           if (period.error) {
-            await sendUpdateMessage(env, message.chat.id, period.error, message.message_id);
+            const replyKey = period.error.startsWith("Неверный диапазон") ? "summary_date_range" : "summary_period_format";
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, replyKey), message.message_id);
           } else if (!env.GEMINI_API_KEY) {
             await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ai_unavailable"), message.message_id);
           } else {
@@ -972,9 +974,9 @@ async function isUserBlocked(db, userId) {
   return Boolean(row);
 }
 
-function parseTelegramUpdateId(value) {
+export function parseTelegramUpdateId(value) {
   const text = String(value || "").trim();
-  if (!/^\\d{1,16}$/.test(text)) return null;
+  if (!/^\d{1,16}$/.test(text)) return null;
   const id = Number(text);
   return Number.isSafeInteger(id) && id >= 0 ? id : null;
 }
@@ -991,13 +993,13 @@ async function listAuthorizedUsers(db) {
     "SELECT user_id, authorized_at FROM authorized_users ORDER BY authorized_at DESC"
   ).all();
   if (!result.results?.length) {
-    return "Список личного доступа пока пуст. Чтобы добавить участника, отправь /allow TELEGRAM_ID.";
+    return await getCommandReply(db, "users_empty");
   }
-  const lines = ["🖤 <b>Пользователи с доступом к личному общению</b>"];
+  const lines = [await getCommandReply(db, "users_heading")];
   for (const row of result.results) {
     lines.push(`• <code>${escapeHtml(row.user_id)}</code> — с ${escapeHtml(row.authorized_at)}`);
   }
-  lines.push("", "Отозвать доступ: /deny TELEGRAM_ID");
+  lines.push("", await getCommandReply(db, "users_footer"));
   return lines.join("\n");
 }
 
@@ -1005,12 +1007,12 @@ async function listBlockedUsers(db) {
   const result = await db.prepare(
     "SELECT user_id, blocked_at FROM blocked_users ORDER BY blocked_at DESC"
   ).all();
-  if (!result.results?.length) return "Чёрный список пока пуст. Добавить пользователя: /block TELEGRAM_ID.";
-  const lines = ["🖤 <b>Чёрный список MIB</b>"];
+  if (!result.results?.length) return await getCommandReply(db, "blocked_empty");
+  const lines = [await getCommandReply(db, "blocked_heading")];
   for (const row of result.results) {
     lines.push(`• <code>${escapeHtml(row.user_id)}</code> — с ${escapeHtml(row.blocked_at)}`);
   }
-  lines.push("", "Удалить пользователя из списка: /unblock TELEGRAM_ID");
+  lines.push("", await getCommandReply(db, "blocked_footer"));
   return lines.join("\n");
 }
 
@@ -1018,13 +1020,12 @@ async function listAuthorizedChats(db) {
   const result = await db.prepare(
     "SELECT chat_id, title, chat_type, authorized_at FROM authorized_chats ORDER BY authorized_at DESC"
   ).all();
-  if (!result.results?.length) {
-    return "Сейчас нет ни одной разрешённой группы. Чтобы подключить эту группу, отправь здесь /authorize.";
-  }
-  const lines = ["🖤 <b>Разрешённые группы MIB</b>"];
+  if (!result.results?.length) return await getCommandReply(db, "access_empty");
+  const lines = [await getCommandReply(db, "access_heading")];
   for (const row of result.results) {
     lines.push(`• ${escapeHtml(row.title || "Без названия")} — <code>${escapeHtml(row.chat_id)}</code>`);
-  }  lines.push("", "Чтобы отключить группу, отправь в ней /revoke от имени Творца.");
+  }
+  lines.push("", await getCommandReply(db, "access_footer"));
   return lines.join("\n");
 }
 
