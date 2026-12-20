@@ -59,7 +59,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
   const db = { pool: { async connect() { return client; } } };
 
   await initializePostgresDatabase(db);
-  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql"]);
+  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql", "023_control_center_security_settings.sql"]);
   assert.equal(migrationScripts.length, 23);
   const journalMigration = await readFile(new URL("../migrations/021_control_center_operations_journal.sql", import.meta.url), "utf8");
   assert.match(journalMigration, /CREATE TABLE mib_operation_events/);
@@ -81,8 +81,9 @@ test("migration runner applies ordered migrations once under a transaction", asy
   assert.ok(statements.includes("COMMIT"));
   assert.ok(statements.some(statement => statement.includes("pg_advisory_xact_lock")));
 
+  const appliedScriptCount = migrationScripts.length;
   await initializePostgresDatabase(db);
-  assert.equal(migrationScripts.length, 22, "already applied migrations must not execute again");
+  assert.equal(migrationScripts.length, appliedScriptCount, "already applied migrations must not execute again");
   assert.equal(statements.filter(statement => statement === "BEGIN").length, 2);
   assert.equal(statements.filter(statement => statement === "COMMIT").length, 2);
 });
