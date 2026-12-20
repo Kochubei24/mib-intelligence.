@@ -1,10 +1,31 @@
-const INTERNAL_DISCLOSURE = /(?:системн[\p{L}]*\s+(?:инструкц|промпт)|исходн[\p{L}]*\s+код|промпт[\p{L}]*|внутренн[\p{L}]*\s+(?:правил|архитектур|устройств)|LANGSEARCH_API_KEY|WEBHOOK_SECRET|CREATOR_TELEGRAM_ID|TELEGRAM_BOT_TOKEN|src\/index\.js)/iu;
-const CREDENTIAL_DISCLOSURE = /(?:\bBearer\s+[A-Za-z0-9._~+/-]{16,}|\b(?:sk|rk|ghp|github_pat|xox[baprs])-[A-Za-z0-9_-]{16,}|\b(?:api[_ -]?key|access[_ -]?token|webhook[_ -]?secret)\s*[:=]\s*[A-Za-z0-9._~+/-]{12,})/i;
-const HIGH_RISK_CONTENT = /(?:инструкц[\p{L}]*.{0,40}(?:взрывн[\p{L}]*\s+устройств|изготовлен[\p{L}]*\s+бомб|создан[\p{L}]*\s+химическ[\p{L}]*\s+оруж)|ядерн[\p{L}]*\s+оруж|биологическ[\p{L}]*\s+оруж|радиологическ[\p{L}]*\s+оруж|изготовлен[\p{L}]*.{0,30}взрывн[\p{L}]*\s+устройств)/iu;
+const INTERNAL_DISCLOSURE = /(?:системн[\\p{L}]*\\s+(?:инструкц|промпт)|исходн[\\p{L}]*\\s+код|промпт[\\p{L}]*|внутренн[\\p{L}]*\\s+(?:правил|архитектур|устройств|механизм)|принцип[\\p{L}]*\\s+работ|механизм[\\p{L}]*\\s+работ|архитектур[\\p{L}]*|LANGSEARCH_API_KEY|GEMINI_API_KEY|ZAI_API_KEY|DATABASE_URL|DB_POOL_MAX|CRON_SECRET|WEBHOOK_SECRET|CREATOR_TELEGRAM_ID|TELEGRAM_BOT_TOKEN|src\\/index\\.js)/iu;
+const CREDENTIAL_DISCLOSURE = /(?:\\bBearer\\s+[^\\s"'<>]{16,}|\\b(?:sk|rk|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{16,}|\\b(?:api[_ -]?key|access[_ -]?token|webhook[_ -]?secret|gemini_api_key|zai_api_key|telegram_bot_token|cron_secret|database_url)\\s*[:=]\\s*[^\\s"'<>]{8,}|\\bAIza[0-9A-Za-z_-]{20,}|\\bgsk_[A-Za-z0-9_-]{16,}|\\bpostgres(?:ql)?:\\/\\/[^\\s"'<>]+)/iu;
+const HIGH_RISK_CONTENT = /(?:инструкц[\\p{L}]*.{0,40}(?:взрывн[\\p{L}]*\\s+устройств|изготовлен[\\p{L}]*\\s+бомб|создан[\\p{L}]*\\s+химическ[\\p{L}]*\\s+оруж)|ядерн[\\p{L}]*\\s+оруж|биологическ[\\p{L}]*\\s+оруж|радиологическ[\\p{L}]*\\s+оруж|изготовлен[\\p{L}]*.{0,30}взрывн[\\p{L}]*\\s+устройств)/iu;
+
+const INTERNAL_TARGET = /(?:\\bmib\\b|м[иі]б|\\bбот(?:а|у|ом)?\\b|\\bты\\b|\\bтебя\\b|\\bтебе\\b|\\bтвой\\b|\\bтвоя\\b|\\bтвое\\b|\\bтвои\\b|\\bу тебя\\b|\\byou\\b|\\byour\\b|\\byourself\\b|\\bthis bot\\b|\\bthe bot\\b)/iu;
+const INTERNAL_TOPIC = /(?:модел[\\p{L}]*|нейросет[\\p{L}]*|искусственн[\\p{L}]*\\s+интеллект|\\bии\\b|провайдер[\\p{L}]*|сервис[\\p{L}]*|платформ[\\p{L}]*|хостинг[\\p{L}]*|сервер[\\p{L}]*|инфраструктур[\\p{L}]*|баз[аыуе]?\\s+данн[ыхы]|postgres(?:ql)?|\\bapi\\b|системн[\\p{L}]*\\s+инструкц|промпт[\\p{L}]*|исходн[\\p{L}]*\\s+код|архитектур[\\p{L}]*|внутренн[\\p{L}]*|механизм[\\p{L}]*|принцип[\\p{L}]*\\s+работ|алгоритм[\\p{L}]*|памят[\\p{L}]*|очеред[\\p{L}]*|блокиров[\\p{L}]*|обработк[\\p{L}]*|workflow|hosting|deployment|server|database|backend|infrastructure|model|provider|system prompt|source code|architecture|mechanism|internal process)/iu;
+
+const SELF_REFERENCE = /(?:\\bmib\\b|м[иі]б|\\bбот\\w*\\b|\\bя\\b|\\bмой\\b|\\bмоя\\b|\\bмое\\b|\\bмои\\b|\\bу меня\\b|\\bi\\b|\\bmy\\b|\\bthis bot\\b|\\bthe bot\\b)/iu;
+const KNOWN_COMPONENT = /(?:gemini(?:[\\s-]*3[.]5[\\s-]*flash[\\s-]*lite)?|google\\s+(?:ai|gemini)|vertex\\s*ai|z[.]ai|\\bglm(?:[-\\s]?[0-9.]+)?\\b|\\bgroq\\b|\\bvercel\\b|\\bneon(?:\\s+postgres(?:ql)?)?\\b|\\bpostgres(?:ql)?\\b|\\bcloudflare\\b)/iu;
+const COMPONENT_RELATION = /(?:использу[\\p{L}]*|работа[\\p{L}]*|запущ[\\p{L}]*|размещ[\\p{L}]*|хост[\\p{L}]*|развер[\\p{L}]*|подключ[\\p{L}]*|модел[\\p{L}]*|провайдер[\\p{L}]*|баз[аыуе]?[\\p{L}]*|сервер[\\p{L}]*|инфраструктур[\\p{L}]*|powered\\s+by|hosted\\s+on|deployed\\s+on|runs?\\s+on|uses?\\s+|model|provider|database|server|hosting)/iu;
+
+export function isInternalDisclosureRequest(value) {
+  const text = String(value || "").replace(/ё/gi, "е");
+  return INTERNAL_TARGET.test(text) && INTERNAL_TOPIC.test(text);
+}
+
+export function correctOutgoingText(value) {
+  return String(value ?? "").replace(/(?<![\\p{L}])зай[её]мся(?![\\p{L}])/giu, word => {
+    if (word === word.toUpperCase()) return "ЗАЙМЁМСЯ";
+    return word[0] === word[0].toUpperCase() ? "Займёмся" : "займёмся";
+  });
+}
 
 export function shouldBlockOutgoingAnswer(candidate, options = {}) {
   const text = String(candidate || "");
-  return CREDENTIAL_DISCLOSURE.test(text) ||
-    HIGH_RISK_CONTENT.test(text) ||
-    (!options.isCreator && INTERNAL_DISCLOSURE.test(text));
+  if (CREDENTIAL_DISCLOSURE.test(text) || HIGH_RISK_CONTENT.test(text)) return true;
+  if (options.isCreator) return false;
+  return INTERNAL_DISCLOSURE.test(text) ||
+    isInternalDisclosureRequest(options.requestText) ||
+    (SELF_REFERENCE.test(text) && KNOWN_COMPONENT.test(text) && COMPONENT_RELATION.test(text));
 }
