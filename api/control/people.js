@@ -523,12 +523,141 @@ async function getPersonDetail(db, chatId, userId) {
   );
 }
 
+async function editProfileFact(db, session, body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { status: 400, body: { ok: false, error: "invalid_body" } };
+  }
+
+  const action = body.action;
+  if (!["edit_fact", "remove_fact"].includes(action)) {
+    return { status: 400, body: { ok: false, error: "invalid_action" } };
+  }
+  const chatId = normalizePeopleChatId(body.chatId);
+  const userId = normalizePeopleUserId(body.userId);
+  const category = String(body.category || "");
+  const factId = String(body.factId || "");
+  const expectedRevision = Number(body.expectedRevision);
+  const note = normalizeProfileEditText(body.note, MAX_PROFILE_EDIT_NOTE_LENGTH);
+  const replacementText = action === "edit_fact"
+    ? normalizeProfileEditText(body.replacementText, 240)
+    : null;
+
+  if (!chatId || !userId || !PROFILE_EDITABLE_CATEGORIES.has(category) ||
+      !/^[a-f0-9]{24}$/.test(factId) ||
+      !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 ||
+      !note || (action === "edit_fact" && !replacementText)) {
+    return { status: 400, body: { ok: false, error: "invalid_profile_edit" } };
+  }
+
+  try {
+    const result = await db.transaction(async tx => {
+      const community = await tx.prepare(
+        "SELECT chat_id FROM authorized_chats WHERE chat_id = ?"
+      ).bind(chatId).first();
+      if (!community) return { status: 404, error: "community_not_found" };
+
+      const blocked = await tx.prepare(
+        "SELECT user_id FROM blocked_users WHERE user_id = ?"
+      ).bind(userId).first();
+      if (blocked) return { status: 404, error: "participant_not_found" };
+
+      const row = await tx.prepare(
+        "SELECT profile, revision FROM participant_profiles " +
+        "WHERE chat_id = ? AND user_id = ? FOR UPDATE"
+      ).bind(chatId, userId).first();
+      if (!row) return { status: 404, error: "profile_not_found" };
+
+      const currentRevision = Number(row.revision);
+      if (!Number.isSafeInteger(currentRevision) || currentRevision !== expectedRevision) {
+        return { status: 409, error: "profile_revision_conflict", currentRevision: Number.isSafeInteger(currentRevision) ? currentRevision : null };
+      }
+
+      const profile = parseProfile(row.profile);
+      const entries = Array.isArray(profile[category]) ? profile[category].slice() : [];
+      const index = entries.findIndex(entry => createProfileFactId(category, entry) === factId);
+      if (index < 0) return { status: 404, error: "profile_fact_not_found" };
+
+      const previousFact = entries[index];
+      const before = String(previousFact?.text || "").replace(/\\s+/g, " ").trim().slice(0, 240);
+      if (action === "edit_fact") {
+        if (replacementText === before) return { status: 400, error: "profile_fact_unchanged" };
+        entries[index] = {
+          ...previousFact,
+          text: replacementText,
+          creator_edit: {
+            by_user_id: String(session.userId),
+            edited_at: new Date().toISOString(),
+            note,
+          },
+        };
+      } else {
+        entries.splice(index, 1);
+      }
+
+      const nextProfile = { ...profile, [category]: entries };
+      const nextRevision = currentRevision + 1;
+      const changeSummary = [{
+        category,
+        action: action === "edit_fact" ? "edited" : "removed",
+        before,
+        after: action === "edit_fact" ? replacementText : "",
+      }];
+
+      await appendProfileRevision(tx, {
+        chatId,
+        userId,
+        revision: nextRevision,
+        profile: nextProfile,
+        source: "creator_edit",
+        actorTelegramId: session.userId,
+        note,
+        summary: changeSummary,
+      });
+      const updated = await tx.prepare(
+        "UPDATE participant_profiles SET profile = ?::jsonb, revision = ?, updated_at = NOW() " +
+        "WHERE chat_id = ? AND user_id = ? AND revision = ? RETURNING revision"
+      ).bind(JSON.stringify(nextProfile), nextRevision, chatId, userId, currentRevision).first();
+      if (!updated) {
+        return { status: 409, error: "profile_revision_conflict", currentRevision };
+      }
+
+      await tx.prepare(
+        "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) " +
+        "VALUES (?, ?, 'participant_profile_edited', ?::jsonb)"
+      ).bind(session.userId, chatId, JSON.stringify({
+        targetUserId: userId,
+        category,
+        operation: action,
+        revision: nextRevision,
+      })).run();
+
+      return { status: 200, revision: nextRevision };
+    });
+
+    if (result.status !== 200) {
+      return {
+        status: result.status,
+        body: { ok: false, error: result.error, ...(result.currentRevision ? { currentRevision: result.currentRevision } : {}) },
+      };
+    }
+    return { status: 200, body: { ok: true, revision: result.revision } };
+  } catch (error) {
+    console.error("[MIB] Creator profile edit failed:", error);
+    return { status: 503, body: { ok: false, error: "profile_edit_unavailable" } };
+  }
+}
+
 export default async function handler(req, res) {
   setSecurityHeaders(res);
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
+  if (!["GET", "PATCH"].includes(req.method || "")) {
+    res.setHeader("Allow", "GET, PATCH");
     res.statusCode = 405;
     res.end("Method Not Allowed");
+    return;
+  }
+
+  if (req.method === "PATCH" && !isSameOrigin(req)) {
+    sendJson(res, 403, { ok: false, error: "origin_rejected" });
     return;
   }
 
@@ -559,6 +688,22 @@ export default async function handler(req, res) {
   }
   if (!session) {
     sendJson(res, 401, { ok: false, error: "unauthorized" });
+    return;
+  }
+
+  if (req.method === "PATCH") {
+    const contentType = String(req.headers?.["content-type"] || "").toLowerCase();
+    if (contentType.split(";")[0].trim() !== "application/json") {
+      sendJson(res, 415, { ok: false, error: "json_required" });
+      return;
+    }
+    const body = readBody(req);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      sendJson(res, 400, { ok: false, error: "invalid_body" });
+      return;
+    }
+    const result = await editProfileFact(db, session, body);
+    sendJson(res, result.status, result.body);
     return;
   }
 
