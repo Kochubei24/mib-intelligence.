@@ -12,7 +12,7 @@ Telegram community assistant running on Vercel with the Nitro v3 Vercel preset, 
 - **AI provider:** Google Gemini 3.5 Flash-Lite only. Z.ai code is dormant and is never selected as an automatic fallback in MIB v1.
 - **Optional integrations:** LangSearch is disabled unless `LANGSEARCH_API_KEY` is configured.
 - **Messaging:** Telegram webhook at `/webhook`.
-- **Maintenance:** Vercel Schedules in `Europe/Kyiv`; cleanup runs every 6 hours and recovery every 30 minutes.
+- **Maintenance:** Vercel Schedules in `Europe/Kyiv`; cleanup runs every 6 hours and recovery every 15 minutes.
 
 Cloudflare Workers and D1 are not part of the target runtime architecture. The existing Cloudflare deployment remains active until the Telegram webhook is deliberately switched.
 
@@ -37,7 +37,7 @@ The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the 
 - `nitro.config.ts` — Nitro routes, Vercel preset, and Workflow module registration.
 - `server/webhook.js` — public Nitro-native Telegram webhook and Vercel `waitUntil` integration.
 - `server/cleanup-history-jobs.js` — authenticated six-hour cleanup of expired Workflow artifacts, Telegram response tasks, and old update receipts.
-- `server/recover-history-jobs.js` — authenticated 30-minute recovery of Workflow starts, failure notifications, pending thematic memory, and abandoned Telegram response deliveries.
+- `server/recover-history-jobs.js` — authenticated 15-minute recovery of Workflow starts, failure notifications, pending thematic memory, and abandoned Telegram response deliveries.
 - `api/webhook.js` — legacy Node adapter retained as a fallback for `/api/webhook`.
 - `api/health.js` — health endpoint, including a database connectivity check.
 - `src/index.js` — Telegram command handling and bot logic.
@@ -88,7 +88,7 @@ The static schedules in `vercel.json` are:
 | Schedule | Route | Cadence |
 | --- | --- | --- |
 | `history-artifact-cleanup` | `/api/cron/cleanup-history-jobs` | Every 6 hours |
-| `history-workflow-recovery` | `/api/cron/recover-history-jobs` | Every 30 minutes |
+| `history-workflow-recovery` | `/api/cron/recover-history-jobs` | Every 15 minutes |
 
 The recovery route also resumes abandoned webhook replies from their saved response fragments without re-running the command. Expired execution leases are marked terminal rather than replaying commands with uncertain side effects. Both schedules use `GET` and the `Europe/Kyiv` timezone. On Vercel Preview deployments, static schedules start inactive; invoke them manually from the Vercel Schedules view after confirming the Preview `CRON_SECRET` is configured. Production schedules become active when the configuration is deployed to Production. Vercel Schedules is currently a Beta feature; check the team plan's shared monthly run allowance before adding more schedules.
 
