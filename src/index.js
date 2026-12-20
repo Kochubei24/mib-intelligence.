@@ -1854,13 +1854,14 @@ ${String(options.replyContext.text).slice(0, 4000)}
 }
 
 async function approveOutgoingAnswer(env, candidate, options = {}) {
-  const blockedReply = await getCommandReply(env.DB, "outgoing_answer_blocked");
   const text = String(candidate || "").trim();
-  if (!text || text.length > 12000) return blockedReply;
+  if (!text || text.length > 12000) return await getCommandReply(env.DB, "outgoing_answer_blocked");
 
   // Keep the final disclosure boundary local to the application. The
   // Candidate answers are checked locally and are never sent to an external model for this security check.
-  if (shouldBlockOutgoingAnswer(text, options)) return blockedReply;
+  if (shouldBlockOutgoingAnswer(text, options)) {
+    return await getCommandReply(env.DB, "outgoing_answer_blocked");
+  }
   return text;
 }
 
