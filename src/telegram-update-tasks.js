@@ -456,13 +456,14 @@ export async function retryBlockedTelegramUpdateTask(db, updateId, { processingL
     if (!await verifyCreatorDeliveryAction(tx, processingLockToken, adminUpdateId)) {
       return { retried: false, reason: "not_owner" };
     }
+    const leaseToken = crypto.randomUUID();
     const retried = await tx.prepare(
-      "UPDATE mib_telegram_update_tasks SET status = 'prepared', lease_token = NULL, lease_until = NOW(), " +
+      "UPDATE mib_telegram_update_tasks SET status = 'prepared', lease_token = ?, lease_until = NOW(), " +
       "next_attempt_at = NOW(), delivery_deadline_at = NOW() + INTERVAL '1 day', processing_lock_token = NULL, " +
       "attempt_count = attempt_count + 1, updated_at = NOW() " +
       "WHERE update_id = ? AND status = 'blocked' AND response_parts IS NOT NULL " +
       "AND next_part_index < jsonb_array_length(response_parts) RETURNING update_id"
-    ).bind(id).first();
+    ).bind(leaseToken, id).first();
     return retried?.update_id
       ? { retried: true, updateId: String(retried.update_id) }
       : { retried: false, reason: "not_blocked_or_response_missing" };

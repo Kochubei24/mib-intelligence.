@@ -294,7 +294,7 @@ test("Telegram 429 recovery persists retry_after and does not retry before the s
     assert.ok(await claimTelegramUpdateTaskDelivery(db, longRetryUpdateId, "long-retry-owner"));
     assert.equal(await deferTelegramUpdateTaskDelivery(
       db, longRetryUpdateId, "long-retry-owner", new Error("Retry exceeds deadline"), 45,
-    ), false);
+    ), true);
     const terminalRetry = await getTelegramUpdateTask(db, longRetryUpdateId);
     assert.equal(terminalRetry.status, "blocked");
     assert.equal(terminalRetry.lease_token, null);

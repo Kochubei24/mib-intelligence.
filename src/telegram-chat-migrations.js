@@ -123,14 +123,14 @@ export async function migrateTelegramGroupChat(db,oldValue,newValue,{
     await tx.prepare("UPDATE mib_telegram_update_tasks SET chat_id=? WHERE chat_id=?").bind(newId,oldId).run();
     const errorPattern='%"migrateToChatId":'+newId+'%';
     await tx.prepare(
-      "UPDATE mib_telegram_update_tasks SET status='prepared',lease_token=NULL,lease_until=NOW(),next_attempt_at=NOW(),"+
+      "UPDATE mib_telegram_update_tasks SET status='prepared',lease_token=gen_random_uuid()::text,lease_until=NOW(),next_attempt_at=NOW(),"+
       "delivery_deadline_at=NOW()+INTERVAL '1 day',processing_lock_token=NULL,attempt_count=attempt_count+1,updated_at=NOW() "+
       "WHERE chat_id=? AND status='blocked' AND last_error LIKE ? AND response_parts IS NOT NULL "+
       "AND next_part_index<jsonb_array_length(response_parts)"
     ).bind(newId,errorPattern).run();
     if(allowUpdateId!=null&&allowTaskLeaseToken){
       const requeued=await tx.prepare(
-        "UPDATE mib_telegram_update_tasks SET status='prepared',lease_token=NULL,lease_until=NOW(),next_attempt_at=NOW(),"+
+        "UPDATE mib_telegram_update_tasks SET status='prepared',lease_token=gen_random_uuid()::text,lease_until=NOW(),next_attempt_at=NOW(),"+
         "delivery_deadline_at=NOW()+INTERVAL '1 day',processing_lock_token=NULL,updated_at=NOW() "+
         "WHERE update_id=? AND chat_id=? AND status='delivering' AND lease_token=? AND response_parts IS NOT NULL "+
         "AND next_part_index<jsonb_array_length(response_parts) RETURNING update_id"
