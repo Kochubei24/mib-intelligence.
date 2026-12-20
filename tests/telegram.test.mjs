@@ -161,6 +161,7 @@ test("durable Telegram sender persists the full response before sending and chec
     telegram_message_ids: [],
   };
   const DB = {
+    async transaction(callback) { return callback(DB); },
     prepare(sql) {
       let params = [];
       const statement = {
