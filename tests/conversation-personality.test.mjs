@@ -37,6 +37,19 @@ test("fallback never cuts a word when one sentence alone exceeds the limit", () 
   assert.ok(!shortened.slice(0, -1).endsWith("важно"));
 });
 
+test("fallback never splits a joined emoji grapheme at a word boundary", () => {
+  const source = ("👩‍💻 важное слово ").repeat(80);
+  const shortened = shortenAtNaturalBoundary(source);
+  assert.ok(countVisibleCharacters(shortened) <= MAX_CONVERSATIONAL_REPLY_CHARS);
+  assert.ok(shortened.endsWith("…"));
+  assert.ok(!shortened.endsWith("\u200d…"));
+  for (let index = 0; index < shortened.length; index++) {
+    const unit = shortened.charCodeAt(index);
+    assert.ok(!(unit >= 0xD800 && unit <= 0xDBFF && !/^[\uDC00-\uDFFF]/u.test(shortened[index + 1] || "")));
+    assert.ok(!(unit >= 0xDC00 && unit <= 0xDFFF && (index === 0 || !/^[\uD800-\uDBFF]/u.test(shortened[index - 1]))));
+  }
+});
+
 test("personality instructions define an identifiable but non-performative conversational style", () => {
   assert.match(MIB_CONVERSATION_PERSONALITY_PROMPT, /наблюдательност/iu);
   assert.match(MIB_CONVERSATION_PERSONALITY_PROMPT, /ирони/iu);
