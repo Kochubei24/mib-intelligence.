@@ -110,6 +110,10 @@ try {
   if (![401, 503].includes(operationsRoute.status)) {
     throw new Error("Creator-only operations API route was not registered or did not fail closed");
   }
+  const commandRepliesRoute = await fetch("http://127.0.0.1:" + port + "/api/control/command-replies");
+  if (![401, 503].includes(commandRepliesRoute.status)) {
+    throw new Error("Creator-only command replies API route was not registered or did not fail closed");
+  }
 
   smokePool = new Pool({ connectionString: smokeUrl.toString(), max: 1 });
   const migrations = await smokePool.query(
@@ -138,6 +142,7 @@ try {
     "019_telegram_delivery_and_chat_migration.sql",
     "020_control_center_community_controls.sql",
     "021_control_center_operations_journal.sql",
+    "022_command_reply_templates.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
@@ -158,7 +163,8 @@ try {
     !String(pauseColumn.column_default || "").includes("false") ||
     !controlTables.rows[0]?.audit_table ||
     !controlTables.rows[0]?.request_table ||
-    !(await smokePool.query("SELECT to_regclass('public.mib_operation_events') AS event_table")).rows[0]?.event_table
+    !(await smokePool.query("SELECT to_regclass('public.mib_operation_events') AS event_table")).rows[0]?.event_table ||
+    !(await smokePool.query("SELECT to_regclass('public.command_reply_templates') AS reply_table")).rows[0]?.reply_table
   ) {
     throw new Error("Control Center community control schema was not fully applied");
   }
