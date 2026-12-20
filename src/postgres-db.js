@@ -71,6 +71,10 @@ export function createPostgresDatabase(env = process.env) {
   const socketPath = env.INSTANCE_CONNECTION_NAME
     ? `/cloudsql/${env.INSTANCE_CONNECTION_NAME}`
     : undefined;
+  const configuredStatementTimeout = Number(env.DB_STATEMENT_TIMEOUT_MS || 15_000);
+  const statementTimeout = Number.isSafeInteger(configuredStatementTimeout) && configuredStatementTimeout > 0
+    ? configuredStatementTimeout
+    : 15_000;
   const pool = new Pool({
     ...(env.DATABASE_URL
       ? { connectionString: env.DATABASE_URL }
@@ -84,6 +88,9 @@ export function createPostgresDatabase(env = process.env) {
     max: Number(env.DB_POOL_MAX || 5),
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
+    // Bound server-side query execution so a stalled statement cannot outlive
+    // the Vercel invocation or the request's durable processing deadline.
+    statement_timeout: statementTimeout,
   });
 
   return {
