@@ -551,7 +551,7 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       next.third_party_opinions = mergeThirdPartyOpinions(
         current.third_party_opinions,
         [{ text, by_user_id: authorId, source_message_ids: ids }],
-        sourceIds,
+        new Set(ids),
         knownUserIds,
       );
       if (profileHasContent(next) && JSON.stringify(next) !== JSON.stringify(current)) {
