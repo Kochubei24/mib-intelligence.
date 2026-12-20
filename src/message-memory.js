@@ -283,7 +283,11 @@ async function persistMessage(db, input, {
       ).bind(String(skipHistoryJobInvalidationForJobId)).run();
     }
     if (wasInserted && !deferRetention) await enforceRetention(tx, chat.id);
-    return { stored: wasInserted, duplicate: !wasInserted };
+    return {
+      stored: wasInserted,
+      duplicate: !wasInserted,
+      deliveryCheckpointed: Boolean(telegramTaskDelivery),
+    };
   });
 }
 

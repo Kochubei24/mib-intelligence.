@@ -100,6 +100,7 @@ test("non-history command replies checkpoint delivery per Telegram fragment with
   const statements = [];
   let telegramCalls = 0;
   const DB = {
+    async transaction(callback) { return callback(DB); },
     prepare(sql) {
       let params = [];
       const statement = {
