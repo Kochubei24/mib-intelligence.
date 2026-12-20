@@ -1,9 +1,11 @@
+import { getCommandReply } from "./command-replies.js";
 import { sendTelegramMessage } from "./telegram.js";
 
-function failureMessage(errorCode) {
-  return errorCode === "source_history_changed"
-    ? "За время анализа часть исходных сообщений исчезла из сохранённой истории. Запусти анализ ещё раз — я возьму актуальную версию. 🖤"
-    : "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤";
+async function failureMessage(db, errorCode) {
+  const key = errorCode === "source_history_changed"
+    ? "history_failure_source_changed"
+    : "history_failure_technical";
+  return getCommandReply(db, key);
 }
 
 export async function processPendingHistoryJobFailureNotifications(db, env = process.env, {
@@ -42,7 +44,7 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
     if (deadlineAt != null && deadlineAt - Date.now() <= 1_000) break;
     try {
       if (notification.telegram_message_id == null) {
-        const message = failureMessage(notification.error_code);
+        const message = await failureMessage(db, notification.error_code);
         const delivered = await sendTelegramMessage(
           { ...env, DB: db },
           notification.chat_id,
