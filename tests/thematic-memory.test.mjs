@@ -57,8 +57,25 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
 
   try {
     await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+    ).bind(chatId, "Memory test", userId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+    ).bind(chatId, "Memory test", userId).run();
+    const unauthorized = await processChatMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" }, chatId, { modelRunner: fakeModel },
+    );
+    assert.equal(unauthorized.skipped, "unauthorized_chat");
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+    ).bind(chatId, "Thematic memory test", userId).run();
 
     for (let id = 1; id <= 20; id++) {
       await storeIncomingMessage(db, {
@@ -145,6 +162,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     assert.equal(state.needs_rebuild, false);
     assert.equal(Number(state.last_processed_message_id), 20);
   } finally {
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.close();
@@ -168,8 +186,13 @@ test("persisted messages durably enqueue memory work across multiple chats", {
   try {
     await initializePostgresDatabase(db);
     for (const fixture of fixtures) {
+      await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(fixture.chatId).run();
+      await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM users WHERE user_id = ?").bind(fixture.userId).run();
+      await db.prepare(
+        "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+      ).bind(fixture.chatId, "Memory recovery test", fixture.userId).run();
       for (let id = 1; id <= 20; id++) {
         await storeIncomingMessage(db, {
           chat: { id: fixture.chatId, type: "supergroup", title: "Memory recovery test" },
@@ -216,6 +239,7 @@ test("persisted messages durably enqueue memory work across multiple chats", {
     }
   } finally {
     for (const fixture of fixtures) {
+      await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM users WHERE user_id = ?").bind(fixture.userId).run();
     }
@@ -249,6 +273,7 @@ test("memory workers defer database commits when a MIB request acquires the glob
 
   try {
     await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     for (let id = 1; id <= 20; id++) {
@@ -291,6 +316,7 @@ test("memory workers defer database commits when a MIB request acquires the glob
     assert.equal(Number(completedState.last_processed_message_id), 20);
   } finally {
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'memory-write-race'").run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.close();
@@ -314,6 +340,7 @@ test("thematic memory recovery enforces one shared model-call budget and preserv
 
   try {
     await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
 
@@ -358,6 +385,7 @@ test("thematic memory recovery enforces one shared model-call budget and preserv
     ).bind(chatId).first();
     assert.equal(Number(stale.count), 2);
   } finally {
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.close();
