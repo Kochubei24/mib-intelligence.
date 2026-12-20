@@ -35,7 +35,7 @@ The standalone, Creator-only browser dashboard is served at `/control`. It is de
 
 - Browser sign-in uses Telegram OpenID Connect Authorization Code Flow with PKCE.
 - The server validates the signed ID token, issuer, audience, subject, nonce, expiry, and Telegram user ID against `CREATOR_TELEGRAM_ID`.
-- Browser sessions are stored and revocable in Neon. Every protected API verifies both the signed HttpOnly cookie and its active server-side session record; logout and Creator revocation invalidate the record immediately.
+- Browser sessions are stored and revocable in Neon. Every protected API verifies both the signed HttpOnly cookie and its active server-side session record; logout and Creator revocation invalidate the record immediately. Expired and revoked session records are pruned after 30 days by the existing six-hour maintenance job.
 - The bot token and Telegram Login Client Secret stay server-side. The browser receives only a short-lived HttpOnly session cookie.
 - The Communities module reads the live authorized-group list and exposes Creator-only per-group controls.
 - The Users and Personality Memory modules provide a Creator-only participant directory per authorized community and profiles built only from messages received after MIB starts operating there.
