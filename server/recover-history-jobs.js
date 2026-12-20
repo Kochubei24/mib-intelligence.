@@ -22,7 +22,9 @@ export default defineHandler(async event => {
     if (isDailyLearningQuietWindow()) {
       // Fallback in case the dedicated 04:15 schedule was delayed or missed.
       // The daily workflow hook token makes this safe on every 15-minute tick.
-      const dailyLearning = await startDailyLearningWorkflow(db, getKyivDateKey());
+      const dailyLearning = process.env.VERCEL_ENV === "production"
+        ? await startDailyLearningWorkflow(db, getKyivDateKey())
+        : { skipped: "non_production" };
       return Response.json({ ok: true, quietWindow: true, dailyLearning });
     }
     const telegramDeliveries = await recoverPendingTelegramDeliveries(db, {
