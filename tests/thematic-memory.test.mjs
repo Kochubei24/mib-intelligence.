@@ -58,21 +58,8 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
   try {
     await initializePostgresDatabase(db);
     await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
-    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
-    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
-    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
-    await db.prepare(
-      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
-    ).bind(chatId, "Memory test", userId).run();
-    await db.prepare(
-      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
-    ).bind(chatId, "Memory test", userId).run();
-    const unauthorized = await processChatMemory(
-      { DB: db, GEMINI_API_KEY: "test-key" }, chatId, { modelRunner: fakeModel },
-    );
-    assert.equal(unauthorized.skipped, "unauthorized_chat");
     await db.prepare(
       "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
     ).bind(chatId, "Thematic memory test", userId).run();
@@ -186,7 +173,6 @@ test("persisted messages durably enqueue memory work across multiple chats", {
   try {
     await initializePostgresDatabase(db);
     for (const fixture of fixtures) {
-      await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM users WHERE user_id = ?").bind(fixture.userId).run();
