@@ -14,10 +14,10 @@ export default defineHandler(async event => {
   }
 
   try {
-    const db = await getDatabase(process.env);
-    // Reserve a minute of the five-minute Vercel limit for response and runtime overhead.
-    // Durable queue markers remain pending when this shared budget is exhausted.
+    // Start the shared budget before database connection setup so its latency
+    // is included in the five-minute Vercel invocation limit.
     const deadlineAt = Date.now() + 240_000;
+    const db = await getDatabase(process.env);
     const telegramDeliveries = await recoverPendingTelegramDeliveries(db, {
       ...process.env, DB: db,
     }, { limit: 2, deadlineAt });
