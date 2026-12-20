@@ -53,8 +53,8 @@ test("questions about MIB's model, providers, hosting, database, or mechanisms a
 });
 
 test("creator may discuss implementation in the explicitly privileged private path, but credentials remain blocked", () => {
-  assert.equal(shouldBlockOutgoingAnswer("Архитектура построена на Vercel и Neon.", { isCreator: true, isPrivateChat: true }), false);
-  assert.equal(shouldBlockOutgoingAnswer("Архитектура построена на Vercel и Neon.", { isCreator: true, isPrivateChat: false }), true);
+  assert.equal(shouldBlockOutgoingAnswer("Моя архитектура построена на Vercel и Neon.", { isCreator: true, isPrivateChat: true }), false);
+  assert.equal(shouldBlockOutgoingAnswer("Моя архитектура построена на Vercel и Neon.", { isCreator: true, isPrivateChat: false }), true);
   assert.equal(shouldBlockOutgoingAnswer("Bearer abcdefghijklmnopqrstuvwxyz123456", { isCreator: true }), true);
   assert.equal(shouldBlockOutgoingAnswer("postgres://user:secret@db.example.com/app", { isCreator: true }), true);
 });
