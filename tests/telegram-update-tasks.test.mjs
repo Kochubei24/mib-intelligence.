@@ -10,7 +10,9 @@ import {
   listRecoverableTelegramUpdateTasks, pruneTelegramUpdateTasks,
   completeTelegramUpdateTaskWithoutResponse, completeTelegramUpdateTaskForHistoryJob, markTelegramUpdateTaskFailed,
   failExpiredTelegramUpdateTasks, deferTelegramUpdateTaskDelivery,
-  hasActiveTelegramUpdateTaskLease,
+  hasActiveTelegramUpdateTaskLease, prepareTelegramUpdateDeadlineFailureResponse,
+  retryBlockedTelegramUpdateTaskFromControl,
+  cancelBlockedTelegramUpdateTaskFromControl,
 } from "../src/telegram-update-tasks.js";
 
 test("webhook renews active Telegram execution leases until its invocation finishes", async () => {
@@ -350,6 +352,10 @@ test("processing deadline creates a bounded error response instead of abandoning
   const updateId = 900000000000250;
   try {
     await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'processing_deadline'").run();
+    await db.prepare(
+      "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('processing_deadline', ?, 1)"
+    ).bind("Настраиваемый ответ о превышении времени обработки.").run();
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
     const processingLockToken = "processing-lock-for-timeout";
@@ -377,7 +383,7 @@ test("processing deadline creates a bounded error response instead of abandoning
     ).bind(processingLockToken).first(), null);
     assert.equal(prepared.next_part_index, 0);
     assert.deepEqual(prepared.response_parts, [
-      "Извините, не удалось завершить обработку запроса в отведённое время. Попробуйте отправить его ещё раз. 🖤",
+      "Настраиваемый ответ о превышении времени обработки.",
     ]);
     assert.ok(new Date(prepared.delivery_deadline_at).getTime() > Date.now());
     assert.deepEqual(await listRecoverableTelegramUpdateTasks(db), [updateId]);
@@ -393,8 +399,44 @@ test("processing deadline creates a bounded error response instead of abandoning
     ), true);
     assert.equal(await completeTelegramUpdateTask(db, updateId, "timeout-response-delivery"), true);
   } finally {
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'processing_deadline'").run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'processing-lock-for-timeout'").run();
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
+
+test("late model responses use the Creator-configured processing deadline message", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000251;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'processing_deadline'").run();
+    await db.prepare(
+      "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('processing_deadline', ?, 1)"
+    ).bind("Пользовательская реплика для слишком долгого ответа.").run();
+    await db.prepare("DELETE FROM mib_telegram_update_tasks WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, token: "late-model-response-owner",
+    })).claimed, true);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET processing_deadline_at = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(updateId).run();
+
+    assert.equal(await prepareTelegramUpdateDeadlineFailureResponse(
+      db, updateId, "late-model-response-owner",
+    ), true);
+    const task = await getTelegramUpdateTask(db, updateId);
+    assert.equal(task.status, "prepared");
+    assert.deepEqual(task.response_parts, ["Пользовательская реплика для слишком долгого ответа."]);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_tasks WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'processing_deadline'").run();
     await db.close();
   }
 });
@@ -699,6 +741,135 @@ test("terminal Telegram delivery failure releases ordinary locks but preserves a
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(ordinaryUpdateId, historyUpdateId).run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token IN (?, ?)").bind("ordinary-terminal-delivery-lock", "history-terminal-delivery-lock").run();
     await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(ordinaryChatId, historyChatId).run();
+    await db.close();
+  }
+});
+
+
+test("Creator Control Center can retry the oldest blocked delivery and cancel another without exposing task text", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const chatId = -9000000000870;
+  const firstUpdateId = 900000000000870;
+  const secondUpdateId = firstUpdateId + 1;
+  const actorId = "123456789";
+  const initialLock = "control-delivery-action-lock";
+  const cancelLock = "control-delivery-cancel-lock";
+
+  async function createBlockedTask(updateId, token) {
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId, chatId, commandName: "ask", token,
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(db, updateId, token, [
+      "Already confirmed fragment",
+      "Unconfirmed fragment that may have reached Telegram",
+    ]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, updateId, token));
+    assert.equal(await advanceTelegramUpdateDelivery(db, updateId, token, 0, 9900870 + updateId % 10), true);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET status = 'blocked', lease_token = NULL, lease_until = NULL, " +
+      "processing_lock_token = NULL, next_attempt_at = NULL, " +
+      "delivery_deadline_at = NOW() - INTERVAL '1 second', last_error = 'private Telegram error details' " +
+      "WHERE update_id = ?"
+    ).bind(updateId).run();
+  }
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Control delivery actions test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'Control delivery actions test', ?)"
+    ).bind(chatId, actorId).run();
+
+    await createBlockedTask(firstUpdateId, "control-first-task");
+    await createBlockedTask(secondUpdateId, "control-second-task");
+
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(initialLock, Date.now() + 5 * 60 * 1000).run();
+
+    const wrongOwner = await retryBlockedTelegramUpdateTaskFromControl(db, firstUpdateId, {
+      processingLockToken: "not-the-lock-owner",
+      actorTelegramId: actorId,
+    });
+    assert.equal(wrongOwner.retried, false);
+    assert.equal(wrongOwner.reason, "not_owner");
+
+    const outOfOrder = await retryBlockedTelegramUpdateTaskFromControl(db, secondUpdateId, {
+      processingLockToken: initialLock,
+      actorTelegramId: actorId,
+    });
+    assert.equal(outOfOrder.retried, false);
+    assert.equal(outOfOrder.reason, "not_oldest_blocked_task");
+
+    const retried = await retryBlockedTelegramUpdateTaskFromControl(db, firstUpdateId, {
+      processingLockToken: initialLock,
+      actorTelegramId: actorId,
+    });
+    assert.equal(retried.retried, true);
+    assert.equal(retried.completedParts, 1);
+    assert.equal(retried.totalParts, 2);
+    assert.equal(retried.attemptCount, 2);
+
+    const resumed = await getTelegramUpdateTask(db, firstUpdateId);
+    assert.equal(resumed.status, "prepared");
+    assert.equal(resumed.next_part_index, 1);
+    assert.deepEqual(resumed.telegram_message_ids, [9900870]);
+    assert.deepEqual(resumed.response_parts, [
+      "Already confirmed fragment",
+      "Unconfirmed fragment that may have reached Telegram",
+    ]);
+
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(cancelLock, Date.now() + 5 * 60 * 1000).run();
+
+    const cancelled = await cancelBlockedTelegramUpdateTaskFromControl(db, secondUpdateId, {
+      processingLockToken: cancelLock,
+      actorTelegramId: actorId,
+    });
+    assert.equal(cancelled.cancelled, true);
+    const terminal = await getTelegramUpdateTask(db, secondUpdateId);
+    assert.equal(terminal.status, "failed");
+    assert.equal(terminal.response_parts, null);
+    assert.equal(terminal.last_error, "Manually cancelled by Creator");
+
+    const audit = await db.prepare(
+      "SELECT action FROM control_audit_events WHERE actor_telegram_id = ? AND chat_id = ? " +
+      "AND action IN ('telegram_delivery_retried', 'telegram_delivery_cancelled') ORDER BY id ASC"
+    ).bind(actorId, chatId).all();
+    assert.deepEqual((audit.results || []).map(row => row.action), [
+      "telegram_delivery_retried",
+      "telegram_delivery_cancelled",
+    ]);
+
+    const journal = await db.prepare(
+      "SELECT event_type FROM mib_operation_events WHERE chat_id = ? " +
+      "AND event_type IN ('telegram_delivery_retried', 'telegram_delivery_cancelled') ORDER BY id ASC"
+    ).bind(chatId).all();
+    assert.deepEqual((journal.results || []).map(row => row.event_type), [
+      "telegram_delivery_retried",
+      "telegram_delivery_cancelled",
+    ]);
+  } finally {
+    await db.prepare("DELETE FROM mib_operation_events WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM control_audit_events WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_tasks WHERE update_id IN (?, ?)").bind(firstUpdateId, secondUpdateId).run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(firstUpdateId, secondUpdateId).run().catch(() => {});
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token IN (?, ?)").bind(initialLock, cancelLock).run().catch(() => {});
     await db.close();
   }
 });

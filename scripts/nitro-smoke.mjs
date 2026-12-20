@@ -101,6 +101,25 @@ try {
     throw new Error("Nitro-native webhook route was not registered as POST-only");
   }
 
+  const peopleRoute = await fetch("http://127.0.0.1:" + port + "/api/control/people?chatId=-1001234567890");
+  if (![401, 503].includes(peopleRoute.status)) {
+    throw new Error("Creator-only participant directory API route was not registered or did not fail closed");
+  }
+
+  const operationsRoute = await fetch("http://127.0.0.1:" + port + "/api/control/operations");
+  if (![401, 503].includes(operationsRoute.status)) {
+    throw new Error("Creator-only operations API route was not registered or did not fail closed");
+  }
+  const commandRepliesRoute = await fetch("http://127.0.0.1:" + port + "/api/control/command-replies");
+  if (![401, 503].includes(commandRepliesRoute.status)) {
+    throw new Error("Creator-only command replies API route was not registered or did not fail closed");
+  }
+
+  const securityRoute = await fetch("http://127.0.0.1:" + port + "/api/control/security");
+  if (![401, 503].includes(securityRoute.status)) {
+    throw new Error("Creator-only security API route was not registered or did not fail closed");
+  }
+
   smokePool = new Pool({ connectionString: smokeUrl.toString(), max: 1 });
   const migrations = await smokePool.query(
     "SELECT version FROM schema_migrations ORDER BY version"
@@ -126,9 +145,38 @@ try {
     "017_absolute_request_deadlines.sql",
     "018_personality_memory.sql",
     "019_telegram_delivery_and_chat_migration.sql",
+    "020_control_center_community_controls.sql",
+    "021_control_center_operations_journal.sql",
+    "022_command_reply_templates.sql",
+    "023_control_center_security_settings.sql",
+    "024_personality_profile_revisions.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
+  }
+
+  const controlSchema = await smokePool.query(
+    "SELECT column_name, is_nullable, column_default FROM information_schema.columns " +
+    "WHERE table_schema = 'public' AND table_name = 'authorized_chats' AND column_name = 'responses_paused'"
+  );
+  const pauseColumn = controlSchema.rows[0];
+  const controlTables = await smokePool.query(
+    "SELECT to_regclass('public.control_audit_events') AS audit_table, " +
+    "to_regclass('public.mib_control_message_requests') AS request_table"
+  );
+  if (
+    !pauseColumn ||
+    pauseColumn.is_nullable !== "NO" ||
+    !String(pauseColumn.column_default || "").includes("false") ||
+    !controlTables.rows[0]?.audit_table ||
+    !controlTables.rows[0]?.request_table ||
+    !(await smokePool.query("SELECT to_regclass('public.mib_operation_events') AS event_table")).rows[0]?.event_table ||
+    !(await smokePool.query("SELECT to_regclass('public.command_reply_templates') AS reply_table")).rows[0]?.reply_table ||
+    !(await smokePool.query("SELECT to_regclass('public.control_sessions') AS sessions_table")).rows[0]?.sessions_table ||
+    !(await smokePool.query("SELECT to_regclass('public.control_global_settings') AS settings_table")).rows[0]?.settings_table ||
+    !(await smokePool.query("SELECT to_regclass('public.participant_profile_revisions') AS profile_revisions_table")).rows[0]?.profile_revisions_table
+  ) {
+    throw new Error("Control Center community, journal, command reply, security, and profile revision schema was not fully applied");
   }
 
   process.stdout.write("Nitro Vercel health, independent scheduled maintenance routes, and clean-database migration smoke tests passed.\n");

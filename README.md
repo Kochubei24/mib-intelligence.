@@ -28,6 +28,35 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 - Telegram group migration: update the chat ID and all message, statistics, thematic-memory, personality-memory, and history-analysis references atomically. Independent destination data is never merged automatically.
 - Chat-history policy: ordinary conversation and `/search` requests/replies are stored in `messages`; other slash-command inputs and bot replies are excluded. Temporary Workflow state, update receipts, and delivery outbox fragments remain in service tables where required; completed response text is cleared immediately. Terminal task metadata and old receipts are pruned after seven days, while pending processing/delivery tasks and their receipts are retained for recovery.
 
+
+## MIB Control Center
+
+The standalone, Creator-only browser dashboard is served at `/control`. It is designed for desktop and mobile browsers and does not depend on Telegram Mini Apps.
+
+- Browser sign-in uses Telegram OpenID Connect Authorization Code Flow with PKCE.
+- The server validates the signed ID token, issuer, audience, subject, nonce, expiry, and Telegram user ID against `CREATOR_TELEGRAM_ID`.
+- Browser sessions are stored and revocable in Neon. Every protected API verifies both the signed HttpOnly cookie and its active server-side session record; logout and Creator revocation invalidate the record immediately. Expired and revoked session records are pruned after 30 days by the existing six-hour maintenance job.
+- The bot token and Telegram Login Client Secret stay server-side. The browser receives only a short-lived HttpOnly session cookie.
+- The Communities module reads the live authorized-group list and exposes Creator-only per-group controls.
+- The Users and Personality Memory modules provide a Creator-only participant directory per authorized community and profiles built only from messages received after MIB starts operating there.
+- The Operations and Delivery module reads live incoming-update, history-analysis, and failure-notification queues; it shows state counts, attempts, deadlines, delivery-part progress, personality-memory backlog, and the global processing lock.
+- The Operations module provides Creator-only retry/cancel actions for blocked Telegram response deliveries. A retry resumes at the first uncheckpointed fragment and requires explicit browser confirmation because Telegram may have accepted an unacknowledged fragment; cancellation discards only the remaining fragments.
+- The «Реплики команд» module lets the Creator preview and edit 105 fixed service replies across `/start`, `/help`, `/whoami`, `/id`, `/authorize`, `/revoke`, `/allow`, `/deny`, `/users`, `/access`, `/block`, `/unblock`, `/blocked`, `/deliveries`, `/delivery_retry`, `/delivery_cancel`, `/chat_migrations`, and `/gemini_status`, plus usage/error replies and fixed report headings/empty states for `/ask`, `/search`, `/stats`, and `/summary`. It also covers generic technical-failure and timeout notices, plus background history-analysis failure notices, deadline handling, editable list rows and Gemini diagnostic detail formats, skill availability messages, history-analysis states, empty-report and malformed-answer messages, and the safety-filter notice (without changing the filter). Dynamic reports and queue contents remain data-driven. Server validation restricts placeholders and Telegram HTML; dynamic values are escaped, defaults remain available, and changes are audited without copying template text into the journal.
+- A PostgreSQL-triggered operational journal records queue transitions, attempts, report-part delivery, and Creator actions without storing message text, request text, Gemini results, Telegram payloads, or raw errors. Journal rows are retained for 180 days and pruned by the existing six-hour cleanup job.
+- The Security module shows current browser sessions and allows the Creator to revoke one session or all other sessions. It reports bounded health indicators for Neon, Gemini, Telegram webhook and background queues without returning API keys or the webhook URL.
+- Two server-validated global settings are available: ordinary reply delay (0–15 seconds, default 7) and conversation context size (20–100 messages, default 50). Retention, access rules, busy-lock and delivery guarantees remain non-configurable invariants.
+- History-analysis Workflow starts and failure notifications continue to use their existing automatic recovery paths; the Control Center does not bypass their deadlines or manually rerun them.
+- Profile sections distinguish self-reports, interests, communication style, expressed values, observed behavior, cautious repeated-pattern assessments, and unverified third-party opinions with their authors.
+- Available source messages are shown beside profile summaries; evidence removed by normal retention is identified as unavailable rather than fabricated.
+- The Creator can correct or remove individual profile facts and unverified opinions with a required reason. Each change creates a durable profile revision with before/after details; MIB cannot automatically remove a Creator-corrected fact, and stale model work cannot overwrite a newer edit. The latest 50 revisions are retained per participant.
+- Blocking a participant removes their own profile and revision history and purges their authored opinions from other participants' current profiles and retained revision snapshots/summaries.
+- Automatic replies can be paused per group while incoming messages continue to be stored and personality memory continues to learn from newly received messages.
+- The Creator can send a manual message as MIB to a selected group even while automatic replies are paused. Manual message attempts are idempotency-protected and the resulting MIB message is saved in conversation history.
+- Control actions are checked on the server, tied to the verified Creator Telegram ID, and recorded in an audit table. Raw manual message text is not copied into the audit log.
+- Personality memory is formed from messages received by MIB after it is operating in the group. Historical archive import is not part of the Control Center.
+
+The current roadmap is documented in [docs/CONTROL-CENTER-ROADMAP.md](docs/CONTROL-CENTER-ROADMAP.md), and the verified Production preparation steps are tracked in [docs/PRODUCTION-RELEASE-CHECKLIST.md](docs/PRODUCTION-RELEASE-CHECKLIST.md). Before enabling browser login, register the Production origin and exact callback URL in the Telegram Login settings through `@BotFather`, then configure `TELEGRAM_LOGIN_CLIENT_ID`, `TELEGRAM_LOGIN_CLIENT_SECRET`, and `TELEGRAM_LOGIN_REDIRECT_URI` as server-only Vercel environment variables. Do not configure these credentials in Git or browser code.
+
 ## Dependency security
 
 The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the old `filelist`-scoped 5.1.9 stays unchanged). CI enforces `npm audit --audit-level=moderate`.
@@ -40,6 +69,8 @@ The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the 
 - `server/recover-history-jobs.js` — authenticated 15-minute recovery of Workflow starts, failure notifications, pending thematic memory, and abandoned Telegram response deliveries.
 - `api/webhook.js` — legacy Node adapter retained as a fallback for `/api/webhook`.
 - `api/health.js` — health endpoint, including a database connectivity check.
+- `api/control/operations.js` — Creator-only operational queues, event journal, and guarded blocked-delivery controls.
+- `src/operation-events.js` — bounded 180-day operational journal cleanup.
 - `src/index.js` — Telegram command handling and bot logic.
 - `src/vercel-runtime.js` — reusable Neon connection and schema initialization.
 - `src/postgres-db.js` — PostgreSQL adapter and ordered migration runner.

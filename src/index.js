@@ -1,5 +1,9 @@
 import { checkGeminiConnection, extractModelText, formatAIProviderFailure, runChatModel } from "./ai-runtime.js";
 import { isCreator } from "./identity.js";
+import { getCommandReply } from "./command-replies.js";
+import { getGlobalSetting } from "./global-settings.js";
+import { parseTelegramUpdateId } from "./telegram-identifiers.js";
+export { parseTelegramUpdateId } from "./telegram-identifiers.js";
 import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
@@ -187,7 +191,7 @@ export default {
           return await acknowledgeUpdate(json({ ok: true, historyWorkflowOwnsRequest: true }));
         }
         await sendMessage(env, activeMessage.chat.id,
-          "Предыдущая попытка обработки завершилась с неопределённым результатом. Я не стал запускать команду повторно. Отправь её ещё раз новым сообщением. 🖤",
+          await getCommandReply(env.DB, "execution_failed_uncertain"),
           activeMessage.message_id,
           { persistHistory: Boolean(claimed.task?.persist_history), updateId: update.update_id });
         return await acknowledgeUpdate(json({ ok: true, executionFailed: true }));
@@ -255,6 +259,37 @@ export default {
           return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));
         }
 
+        // A Creator-controlled community pause stops fresh automatic replies
+        // without interrupting an already-owned task or losing live conversation.
+        // Messages still enter the ordinary history and memory-learning pipeline.
+        if (isGroup && !existingUpdateTask) {
+          const responseState = await env.DB.prepare(
+            "SELECT responses_paused FROM authorized_chats WHERE chat_id = ?"
+          ).bind(message.chat.id).first();
+          if (responseState?.responses_paused === true) {
+            if (!creator && await isUserBlocked(env.DB, message.from.id)) {
+              return await acknowledgeUpdate(json({ ok: true, responsesPaused: true }));
+            }
+
+            const storedMessage = await storeIncomingMessage(
+              env.DB,
+              message,
+              Boolean(update.edited_message),
+            );
+            if (storedMessage.stored || storedMessage.removed) {
+              memoryChatId = message.chat.id;
+              memoryNeedsProcessing = true;
+            }
+
+            if (!isNewMessageUpdate) {
+              return await acknowledgeUpdate(json({ ok: true, edited: true, responsesPaused: true }));
+            }
+
+            await ignoreTelegramUpdate(env.DB, update.update_id);
+            return json({ ok: true, ignored: "community_responses_paused" });
+          }
+        }
+
         const earlyAdminCommand = isPrivate
           ? (creator && ["block", "unblock", "blocked", "gemini_status", "allow", "deny", "users", "access",
             "deliveries", "delivery_retry", "delivery_cancel", "chat_migrations"].includes(command?.name)) ||
@@ -292,11 +327,14 @@ export default {
             if (command?.name === "block") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendUpdateMessage(env, message.chat.id, "Формат: /block TELEGRAM_ID", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "block_usage"), message.message_id);
               } else if (userId === Number(env.CREATOR_TELEGRAM_ID)) {
-                await sendUpdateMessage(env, message.chat.id, "Творца нельзя добавить в чёрный список.", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "block_creator_protected"), message.message_id);
               } else {
                 await env.DB.transaction(async tx => {
+                  await tx.prepare(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))"
+                  ).bind(`mib-profile:${userId}`).run();
                   await tx.prepare(
                     `INSERT INTO blocked_users (user_id, blocked_by)
                      VALUES (?, ?)
@@ -305,11 +343,38 @@ export default {
                        blocked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
                   ).bind(userId, message.from.id).run();
                   // A globally blocked member must not retain a long-term
-                  // profile or remain the author of stored third-party opinions.
+                  // profile, an old revision snapshot, or authorship of opinions.
                   await tx.prepare(
                     "DELETE FROM participant_profiles WHERE user_id = ?"
                   ).bind(userId).run();
                   await tx.prepare(
+                    "DELETE FROM participant_profile_revisions WHERE user_id = ?"
+                  ).bind(userId).run();
+                  // Remove the blocked author's opinions from both retained
+                  // profile snapshots and edit summaries in other participants' histories.
+                  await tx.prepare(
+                    "UPDATE participant_profile_revisions AS history SET " +
+                    "profile_snapshot = jsonb_set(history.profile_snapshot, '{third_party_opinions}', COALESCE((" +
+                    "SELECT jsonb_agg(opinion.value) FROM jsonb_array_elements(" +
+                    "COALESCE(history.profile_snapshot->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+                    "WHERE opinion.value->>'by_user_id' <> ?::text), '[]'::jsonb)), " +
+                    "change_summary = COALESCE((" +
+                    "SELECT jsonb_agg(change.value) FROM jsonb_array_elements(" +
+                    "COALESCE(history.change_summary, '[]'::jsonb)) AS change(value) " +
+                    "WHERE NOT (change.value->>'category' = 'third_party_opinions' " +
+                    "AND change.value->>'by_user_id' = ?::text)), '[]'::jsonb) " +
+                    "WHERE history.user_id <> ? AND (" +
+                    "EXISTS (SELECT 1 FROM jsonb_array_elements(" +
+                    "COALESCE(history.profile_snapshot->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+                    "WHERE opinion.value->>'by_user_id' = ?::text) OR " +
+                    "EXISTS (SELECT 1 FROM jsonb_array_elements(" +
+                    "COALESCE(history.change_summary, '[]'::jsonb)) AS change(value) " +
+                    "WHERE change.value->>'category' = 'third_party_opinions' " +
+                    "AND change.value->>'by_user_id' = ?::text))"
+                  ).bind(userId, userId, userId, userId, userId).run();
+                  // Record the cleaned current profile as a new revision.
+                  await tx.prepare(
+                    "WITH updated_profiles AS (" +
                     "UPDATE participant_profiles AS owner SET profile = jsonb_set(" +
                     "owner.profile, '{third_party_opinions}', COALESCE((" +
                     "SELECT jsonb_agg(opinion.value) FROM jsonb_array_elements(" +
@@ -318,10 +383,22 @@ export default {
                     "revision = revision + 1, updated_at = NOW() " +
                     "WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(" +
                     "COALESCE(owner.profile->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
-                    "WHERE opinion.value->>'by_user_id' = ?::text)"
+                    "WHERE opinion.value->>'by_user_id' = ?::text) " +
+                    "RETURNING chat_id, user_id, revision, profile) " +
+                    "INSERT INTO participant_profile_revisions " +
+                    "(chat_id, user_id, revision, profile_snapshot, change_source, change_note, change_summary) " +
+                    "SELECT chat_id, user_id, revision, profile, 'blocked_cleanup', " +
+                    "'Удалены мнения заблокированного участника', '[]'::jsonb FROM updated_profiles"
                   ).bind(userId, userId).run();
+                  await tx.prepare(
+                    "DELETE FROM participant_profile_revisions AS old WHERE old.revision_id IN (" +
+                    "SELECT revision_id FROM (" +
+                    "SELECT revision_id, ROW_NUMBER() OVER (" +
+                    "PARTITION BY chat_id, user_id ORDER BY revision DESC) AS position " +
+                    "FROM participant_profile_revisions) AS ranked WHERE position > 50)"
+                  ).run();
                 });
-                await sendUpdateMessage(env, message.chat.id, `Пользователь <code>${userId}</code> добавлен в чёрный список. 🖤`, message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "block_success", { user_id: userId }), message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -329,12 +406,12 @@ export default {
             if (command?.name === "unblock") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendUpdateMessage(env, message.chat.id, "Формат: /unblock TELEGRAM_ID", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "unblock_usage"), message.message_id);
               } else {
                 const result = await env.DB.prepare("DELETE FROM blocked_users WHERE user_id = ?").bind(userId).run();
                 await sendUpdateMessage(env, message.chat.id, result.meta?.changes
-                  ? `Пользователь <code>${userId}</code> удалён из чёрного списка. 🖤`
-                  : `Пользователь <code>${userId}</code> не найден в чёрном списке.`, message.message_id);
+                  ? await getCommandReply(env.DB, "unblock_success", { user_id: userId })
+                  : await getCommandReply(env.DB, "unblock_missing"), message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -348,19 +425,25 @@ export default {
               const tasks = await listBlockedTelegramUpdateTasks(env.DB, 20);
               const response = tasks.length
                 ? [
-                    "🖤 <b>Ответы, ожидающие решения Творца</b>",
-                    ...tasks.map(task => {
+                    await getCommandReply(env.DB, "deliveries_heading"),
+                    ...(await Promise.all(tasks.map(async task => {
                       const total = Number(task.part_count || 0);
                       const done = Number(task.next_part_index || 0);
-                      const detail = String(task.last_error || "Причина не сохранена").slice(0, 220);
-                      return `• Update <code>${escapeHtml(task.update_id)}</code> · chat <code>${escapeHtml(task.chat_id)}</code> · фрагмент ${Math.min(done + 1, total)}/${total}\n  ${escapeHtml(detail)}`;
-                    }),
+                      const detail = String(task.last_error || await getCommandReply(env.DB, "deliveries_reason_missing")).slice(0, 220);
+                      return getCommandReply(env.DB, "deliveries_row", {
+                        update_id: task.update_id,
+                        chat_id: task.chat_id,
+                        part_index: Math.min(done + 1, total),
+                        part_count: total,
+                        reason: detail,
+                      });
+                    }))),
                     "",
-                    "Повторить: /delivery_retry UPDATE_ID",
-                    "Отменить: /delivery_cancel UPDATE_ID",
-                    "Сначала решай самую раннюю задачу, чтобы сохранить порядок.",
-                  ].join("\\n")
-                : "Заблокированных ответов нет. Очередь доставки чиста. 🖤";
+                    await getCommandReply(env.DB, "deliveries_retry_hint"),
+                    await getCommandReply(env.DB, "deliveries_cancel_hint"),
+                    await getCommandReply(env.DB, "deliveries_order_hint"),
+                  ].join("\n")
+                : await getCommandReply(env.DB, "deliveries_empty");
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }));
             }
@@ -370,9 +453,9 @@ export default {
               const result = id == null ? { retried: false, reason: "invalid_update_id" }
                 : await retryBlockedTelegramUpdateTask(env.DB, id, { processingLockToken, adminUpdateId: update.update_id });
               const response = result.retried
-                ? `Ответ <code>${escapeHtml(result.updateId)}</code> возвращён в очередь и продолжится с первого неподтверждённого фрагмента. 🖤`
-                : result.reason === "invalid_update_id" ? "Формат: /delivery_retry UPDATE_ID"
-                : "Ответ не найден среди заблокированных задач или его состояние уже изменилось. Посмотри /deliveries.";
+                ? await getCommandReply(env.DB, "delivery_retry_success", { update_id: result.updateId })
+                : result.reason === "invalid_update_id" ? await getCommandReply(env.DB, "delivery_retry_usage")
+                : await getCommandReply(env.DB, "delivery_retry_missing");
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }));
             }
@@ -382,9 +465,9 @@ export default {
               const result = id == null ? { cancelled: false, reason: "invalid_update_id" }
                 : await cancelBlockedTelegramUpdateTask(env.DB, id, { processingLockToken, adminUpdateId: update.update_id });
               const response = result.cancelled
-                ? `Ответ <code>${escapeHtml(result.updateId)}</code> отменён. Очередь продолжит работу. 🖤`
-                : result.reason === "invalid_update_id" ? "Формат: /delivery_cancel UPDATE_ID"
-                : "Задача не найдена среди заблокированных ответов.";
+                ? await getCommandReply(env.DB, "delivery_cancel_success", { update_id: result.updateId })
+                : result.reason === "invalid_update_id" ? await getCommandReply(env.DB, "delivery_cancel_usage")
+                : await getCommandReply(env.DB, "delivery_cancel_missing");
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }));
             }
@@ -392,30 +475,59 @@ export default {
             if (command?.name === "chat_migrations") {
               const rows = await listPendingTelegramChatMigrations(env.DB, 20);
               const response = rows.length
-                ? ["🖤 <b>Миграции групп, ожидающие разрешения</b>",
-                    ...rows.map(row => `• <code>${escapeHtml(row.old_chat_id)}</code> → <code>${escapeHtml(row.new_chat_id)}</code>\n  ${escapeHtml(row.last_error || "Ожидает переноса")}`)]
-                    .join("\\n")
-                : "Ожидающих миграций групп нет. 🖤";
+                ? [await getCommandReply(env.DB, "chat_migrations_heading"),
+                    ...(await Promise.all(rows.map(async row => getCommandReply(env.DB, "chat_migrations_row", {
+                      old_chat_id: row.old_chat_id,
+                      new_chat_id: row.new_chat_id,
+                      last_error: row.last_error || await getCommandReply(env.DB, "chat_migrations_pending_reason"),
+                    }))))]
+                    .join("\n")
+                : await getCommandReply(env.DB, "chat_migrations_empty");
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }));
             }
             if (command?.name === "gemini_status") {
               const status = await checkGeminiConnection(env);
-              const describeStage = (name, stage) => {
-                if (stage?.skipped) return `${name}: пропущен (${stage.reason}).`;
-                if (stage?.ok) return `${name}: OK, HTTP ${stage.status}, ${stage.durationMs} мс.`;
+              const describeStage = async (labelKey, stage) => {
+                const stageLabel = await getCommandReply(env.DB, labelKey);
+                if (stage?.skipped) {
+                  return await getCommandReply(env.DB, "gemini_status_stage_skipped", {
+                    stage_label: stageLabel,
+                    reason: stage.reason || await getCommandReply(env.DB, "gemini_status_reason_missing"),
+                  });
+                }
+                if (stage?.ok) {
+                  return await getCommandReply(env.DB, "gemini_status_stage_ok", {
+                    stage_label: stageLabel,
+                    status: stage.status,
+                    duration_ms: stage.durationMs,
+                  });
+                }
                 const detail = stage?.networkDetails
-                  ? `${stage.networkDetails.causeName}, ${stage.networkDetails.durationMs} мс, причина: ${stage.networkDetails.causeMessage}`
-                  : `${stage?.name || "Error"}, HTTP ${stage?.status || "нет"}, ${stage?.durationMs ?? stage?.requestDurationMs ?? 0} мс, ${stage?.message || "нет подробностей"}`;
-                return `${name}: ОШИБКА (${stage?.failure || "unknown"}; ${detail}).`;
+                  ? await getCommandReply(env.DB, "gemini_status_network_failure_detail", {
+                      cause_name: stage.networkDetails.causeName || await getCommandReply(env.DB, "gemini_status_stage_name_unknown"),
+                      duration_ms: stage.networkDetails.durationMs ?? 0,
+                      cause_message: stage.networkDetails.causeMessage || await getCommandReply(env.DB, "gemini_status_stage_detail_missing"),
+                    })
+                  : await getCommandReply(env.DB, "gemini_status_stage_error_detail", {
+                      stage_name: stage?.name || await getCommandReply(env.DB, "gemini_status_stage_name_unknown"),
+                      http_status: stage?.status || await getCommandReply(env.DB, "gemini_status_http_status_missing"),
+                      duration_ms: stage?.durationMs ?? stage?.requestDurationMs ?? 0,
+                      message: stage?.message || await getCommandReply(env.DB, "gemini_status_stage_detail_missing"),
+                    });
+                return await getCommandReply(env.DB, "gemini_status_stage_error", {
+                  stage_label: stageLabel,
+                  failure: stage?.failure || await getCommandReply(env.DB, "gemini_status_failure_unknown"),
+                  detail,
+                });
               };
               const report = !status.configured
-                ? "Gemini не настроен: GEMINI_API_KEY отсутствует в окружении приложения."
+                ? await getCommandReply(env.DB, "gemini_status_unconfigured")
                 : [
-                    `Проверка Gemini (${status.model}):`,
-                    describeStage("Доступ к API и ключ", status.apiAccess),
-                    describeStage("Генерация ответа", status.generation),
-                    status.ok ? "Обе проверки пройдены. Gemini доступен. 🖤" : "Проверка не пройдена.",
+                    await getCommandReply(env.DB, "gemini_status_heading", { model: status.model }),
+                    await describeStage("gemini_status_api_label", status.apiAccess),
+                    await describeStage("gemini_status_generation_label", status.generation),
+                    status.ok ? await getCommandReply(env.DB, "gemini_status_success") : await getCommandReply(env.DB, "gemini_status_failure"),
                   ].join("\n");
               await sendUpdateMessage(env, message.chat.id, report, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
@@ -424,7 +536,7 @@ export default {
             if (command?.name === "allow") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendUpdateMessage(env, message.chat.id, "Формат: /allow TELEGRAM_ID\nУчастник может узнать свой ID командой /whoami в личке со мной.", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "allow_usage"), message.message_id);
               } else {
                 await env.DB.prepare(
                   `INSERT INTO authorized_users (user_id, authorized_by)
@@ -433,7 +545,7 @@ export default {
                      authorized_by = excluded.authorized_by,
                      authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
                 ).bind(userId, message.from.id).run();
-                await sendUpdateMessage(env, message.chat.id, `🖤 Доступ к личному общению открыт для пользователя <code>${userId}</code>.`, message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "allow_success", { user_id: userId }), message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -441,12 +553,12 @@ export default {
             if (command?.name === "deny") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendUpdateMessage(env, message.chat.id, "Формат: /deny TELEGRAM_ID", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "deny_usage"), message.message_id);
               } else {
                 const result = await env.DB.prepare("DELETE FROM authorized_users WHERE user_id = ?").bind(userId).run();
                 await sendUpdateMessage(env, message.chat.id, result.meta?.changes
-                  ? `Доступ для пользователя <code>${userId}</code> отозван.`
-                  : `Пользователь <code>${userId}</code> не найден в списке доступа.`, message.message_id);
+                  ? await getCommandReply(env.DB, "deny_success", { user_id: userId })
+                  : await getCommandReply(env.DB, "deny_missing"), message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -463,9 +575,9 @@ export default {
           } else {
             if (command?.name === "whoami" || command?.name === "start" || command?.name === "help") {
               const allowed = await isUserAuthorized(env.DB, message.from.id);
-              const response = allowed
-                ? `Твой Telegram ID: <code>${escapeHtml(message.from.id)}</code>. Доступ к личному общению открыт. 🖤`
-                : `Привет! Мой Творец управляет доступом к личному общению. Твой Telegram ID: <code>${escapeHtml(message.from.id)}</code>. Передай его Творцу, чтобы он мог открыть тебе доступ. 🖤`;
+              const suffix = allowed ? "allowed" : "unallowed";
+              const responseKey = `private_${command.name}_${suffix}`;
+              const response = await getCommandReply(env.DB, responseKey, { user_id: message.from.id });
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -490,8 +602,8 @@ export default {
                  title = excluded.title,
                  authorized_by = excluded.authorized_by,
                  authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
-            ).bind(message.chat.id, chatType, message.chat.title || "Без названия", message.from.id).run();
-            await sendUpdateMessage(env, message.chat.id, "🖤 Эта группа добавлена в список разрешённых. Теперь я могу здесь работать и сохранять историю.", message.message_id);
+            ).bind(message.chat.id, chatType, message.chat.title || await getCommandReply(env.DB, "chat_title_missing"), message.from.id).run();
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "authorize_success", { chat_title: message.chat.title || await getCommandReply(env.DB, "chat_title_missing"), chat_id: message.chat.id }), message.message_id);
             return await acknowledgeUpdate(json({ ok: true }))
           }
 
@@ -521,19 +633,19 @@ export default {
               ? forwardedUser?.is_bot
               : targetMessage?.from?.is_bot;
             if (targetId != null && !targetIsBot) {
-              await sendUpdateMessage(env, message.chat.id, `Telegram ID: <code>${escapeHtml(targetId)}</code>`, message.message_id);
+              await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "id_success", { user_id: targetId }), message.message_id);
             } else if (command.args) {
               await sendUpdateMessage(
                 env,
                 message.chat.id,
-                "Я не могу получить ID личного аккаунта только по @username или ссылке на профиль — Telegram не передаёт мне эти сведения. Ответь командой /id на сообщение этого пользователя.",
+                await getCommandReply(env.DB, "id_unresolvable"),
                 message.message_id,
               );
             } else {
               await sendUpdateMessage(
                 env,
                 message.chat.id,
-                "Ответь командой /id на сообщение нужного пользователя — я покажу его Telegram ID.",
+                await getCommandReply(env.DB, "id_usage"),
                 message.message_id,
               );
             }
@@ -543,7 +655,7 @@ export default {
           if (command?.name === "revoke") {
             if (!creator) return await acknowledgeUpdate(json({ ok: true }))
             await env.DB.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(message.chat.id).run();
-            await sendUpdateMessage(env, message.chat.id, "Доступ для этой группы отключён. Новые сообщения больше не будут обрабатываться или сохраняться.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "revoke_success", { chat_title: message.chat.title || await getCommandReply(env.DB, "chat_title_missing"), chat_id: message.chat.id }), message.message_id);
             return await acknowledgeUpdate(json({ ok: true }))
           }
         }
@@ -669,13 +781,14 @@ export default {
         }
 
         if (command && command.name === "whoami") {
-          await sendUpdateMessage(env, message.chat.id, `Твой Telegram ID: <code>${escapeHtml(message.from?.id ?? "не определён")}</code>`, message.message_id);
+          await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "whoami", { user_id: message.from?.id ?? await getCommandReply(env.DB, "whoami_id_unavailable") }), message.message_id);
         } else if (command && (command.name === "start" || command.name === "help")) {
-          await sendUpdateMessage(env, message.chat.id, helpText(), message.message_id);
+          await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "help_text", { chat_title: message.chat.title || await getCommandReply(env.DB, "private_chat_title") }), message.message_id);
         } else if (command && command.name === "stats") {
           const period = parsePeriod(command.args, 24);
           if (period.error) {
-            await sendUpdateMessage(env, message.chat.id, period.error, message.message_id);
+            const replyKey = period.error.startsWith("Неверный диапазон") ? "stats_date_range" : "stats_period_format";
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, replyKey), message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "статистика", { updateId: update.update_id, skillId: "community_stats", period, chatAuthorized: true });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
@@ -683,9 +796,10 @@ export default {
         } else if (command && command.name === "summary") {
           const period = parsePeriod(command.args, 6);
           if (period.error) {
-            await sendUpdateMessage(env, message.chat.id, period.error, message.message_id);
+            const replyKey = period.error.startsWith("Неверный диапазон") ? "summary_date_range" : "summary_period_format";
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, replyKey), message.message_id);
           } else if (!env.GEMINI_API_KEY) {
-            await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ai_unavailable"), message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { updateId: update.update_id, skillId: "community_summary", period, chatAuthorized: true });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
@@ -693,9 +807,9 @@ export default {
         } else if (command && command.name === "ask") {
           const question = command.args;
           if (!question) {
-            await sendUpdateMessage(env, message.chat.id, "Напиши вопрос после команды. Например: /ask Что обсуждали за сутки?", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ask_usage"), message.message_id);
           } else if (!env.GEMINI_API_KEY) {
-            await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ai_unavailable"), message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, { updateId: update.update_id, skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id, processingLockToken, onProcessingLockHandoff: () => { processingLockTransferred = true; } });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
@@ -703,9 +817,9 @@ export default {
         } else if (command && command.name === "search") {
           const question = command.args;
           if (!question) {
-            await sendUpdateMessage(env, message.chat.id, "Формат: /search запрос. Например: /search последние новости о космическом телескопе.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "search_usage"), message.message_id);
           } else if (!env.GEMINI_API_KEY) {
-            await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ai_unavailable"), message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
               updateId: update.update_id,
@@ -835,7 +949,7 @@ export default {
           await sendUpdateMessage(
             env,
             activeMessage.chat.id,
-            "Не удалось завершить ответ из-за технического сбоя. Попробуй отправить сообщение ещё раз. 🖤",
+            await getCommandReply(env.DB, "technical_failure"),
             activeMessage.message_id,
           );
           return await acknowledgeUpdate(json({ ok: true, recovered: true }));
@@ -940,13 +1054,6 @@ async function isUserBlocked(db, userId) {
   return Boolean(row);
 }
 
-function parseTelegramUpdateId(value) {
-  const text = String(value || "").trim();
-  if (!/^\\d{1,16}$/.test(text)) return null;
-  const id = Number(text);
-  return Number.isSafeInteger(id) && id >= 0 ? id : null;
-}
-
 function parseTelegramUserId(value) {
   const normalized = String(value || "").trim();
   if (!/^\d{5,20}$/.test(normalized)) return null;
@@ -959,13 +1066,16 @@ async function listAuthorizedUsers(db) {
     "SELECT user_id, authorized_at FROM authorized_users ORDER BY authorized_at DESC"
   ).all();
   if (!result.results?.length) {
-    return "Список личного доступа пока пуст. Чтобы добавить участника, отправь /allow TELEGRAM_ID.";
+    return await getCommandReply(db, "users_empty");
   }
-  const lines = ["🖤 <b>Пользователи с доступом к личному общению</b>"];
+  const lines = [await getCommandReply(db, "users_heading")];
   for (const row of result.results) {
-    lines.push(`• <code>${escapeHtml(row.user_id)}</code> — с ${escapeHtml(row.authorized_at)}`);
+    lines.push(await getCommandReply(db, "users_row", {
+      user_id: row.user_id,
+      authorized_at: row.authorized_at,
+    }));
   }
-  lines.push("", "Отозвать доступ: /deny TELEGRAM_ID");
+  lines.push("", await getCommandReply(db, "users_footer"));
   return lines.join("\n");
 }
 
@@ -973,12 +1083,15 @@ async function listBlockedUsers(db) {
   const result = await db.prepare(
     "SELECT user_id, blocked_at FROM blocked_users ORDER BY blocked_at DESC"
   ).all();
-  if (!result.results?.length) return "Чёрный список пока пуст. Добавить пользователя: /block TELEGRAM_ID.";
-  const lines = ["🖤 <b>Чёрный список MIB</b>"];
+  if (!result.results?.length) return await getCommandReply(db, "blocked_empty");
+  const lines = [await getCommandReply(db, "blocked_heading")];
   for (const row of result.results) {
-    lines.push(`• <code>${escapeHtml(row.user_id)}</code> — с ${escapeHtml(row.blocked_at)}`);
+    lines.push(await getCommandReply(db, "blocked_row", {
+      user_id: row.user_id,
+      blocked_at: row.blocked_at,
+    }));
   }
-  lines.push("", "Удалить пользователя из списка: /unblock TELEGRAM_ID");
+  lines.push("", await getCommandReply(db, "blocked_footer"));
   return lines.join("\n");
 }
 
@@ -986,14 +1099,16 @@ async function listAuthorizedChats(db) {
   const result = await db.prepare(
     "SELECT chat_id, title, chat_type, authorized_at FROM authorized_chats ORDER BY authorized_at DESC"
   ).all();
-  if (!result.results?.length) {
-    return "Сейчас нет ни одной разрешённой группы. Чтобы подключить эту группу, отправь здесь /authorize.";
-  }
-  const lines = ["🖤 <b>Разрешённые группы MIB</b>"];
+  if (!result.results?.length) return await getCommandReply(db, "access_empty");
+  const lines = [await getCommandReply(db, "access_heading")];
   for (const row of result.results) {
-    lines.push(`• ${escapeHtml(row.title || "Без названия")} — <code>${escapeHtml(row.chat_id)}</code>`);
-  }  lines.push("", "Чтобы отключить группу, отправь в ней /revoke от имени Творца.");
-  return lines.join("\\n");
+    lines.push(await getCommandReply(db, "access_row", {
+      chat_title: row.title || await getCommandReply(db, "access_missing_title"),
+      chat_id: row.chat_id,
+    }));
+  }
+  lines.push("", await getCommandReply(db, "access_footer"));
+  return lines.join("\n");
 }
 
 export function parseCommand(text) {
@@ -1120,23 +1235,31 @@ export async function buildStats(db, chatId, period) {
 
   const totalMessages = Number(fullTotals?.messages || 0) + Number(edgeTotals?.messages || 0);
   const lines = [
-    "<b>📊 Статистика MIB Intelligence</b>",
-    escapeHtml(period.label),
-    "Сообщений: <b>" + totalMessages + "</b>",
-    "Активных участников: <b>" + (authors.results || []).length + "</b>",
+    await getCommandReply(db, "stats_report_heading", {
+      period_label: period.label,
+      total_messages: totalMessages,
+      active_participants: (authors.results || []).length,
+    }),
     "",
-    "<b>Топ-5 по сообщениям:</b>",
+    await getCommandReply(db, "stats_top_heading"),
   ];
 
   if (!top.results?.length) {
-    lines.push("Пока нет сообщений за этот период.");
+    lines.push(await getCommandReply(db, "stats_empty"));
   } else {
-    top.results.forEach((row, index) => {
-      const name = row.username
+    for (const [index, row] of top.results.entries()) {
+      const profileName = row.username
         ? "@" + row.username
-        : [row.first_name, row.last_name].filter(Boolean).join(" ") || "ID " + row.user_id;
-      lines.push((index + 1) + ". " + escapeHtml(name) + " — <b>" + Number(row.messages) + "</b>");
-    });
+        : [row.first_name, row.last_name].filter(Boolean).join(" ");
+      const name = profileName || await getCommandReply(db, "stats_participant_missing_name", {
+        user_id: row.user_id,
+      });
+      lines.push(await getCommandReply(db, "stats_participant_row", {
+        rank: index + 1,
+        participant_name: name,
+        message_count: Number(row.messages),
+      }));
+    }
   }
   return lines.join("\n");
 }
@@ -1399,9 +1522,9 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
   const missing = skill.permissions.filter(permission => !permissionAvailable[permission]);
   if (missing.length) {
     if (missing.includes("conversation.respond")) {
-      return escapeHtml("ИИ-модуль сейчас недоступен. Попробуй немного позже. 🖤");
+      return await getCommandReply(env.DB, "skill_ai_unavailable");
     }
-    return escapeHtml("У этого навыка сейчас нет доступа к необходимым данным текущего чата. 🖤");
+    return await getCommandReply(env.DB, "skill_chat_data_unavailable");
   }
 
   const period = options.period || detectQuestionPeriod(question, skill.defaultPeriodHours);
@@ -1427,7 +1550,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
     });
   }
 
-  return escapeHtml("Этот навык пока не подключён.");
+  return await getCommandReply(env.DB, "skill_not_configured");
 }
 
 export function buildConversationSystemPrompt(isCreator = false) {
@@ -1468,7 +1591,8 @@ export async function buildAnswer(env, chatId, currentMessageId, question, perio
 
   if (!options.historyMode) {
     const speakerName = options.isCreator ? "Творец" : (options.speakerName || "Участник");
-    const recentDialogue = await getRecentDialogueContext(env.DB, chatId, currentMessageId, 50);
+    const contextLimit = await getGlobalSetting(env.DB, "context_message_limit");
+    const recentDialogue = await getRecentDialogueContext(env.DB, chatId, currentMessageId, contextLimit);
     const participantProfile = await getParticipantProfileContext(
       env.DB, chatId, options.requesterUserId,
     ).catch(error => {
@@ -1589,7 +1713,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       }
 
       let answer = extractAnswer(aiResult);
-      if (!answer || typeof answer !== "string") return "Не получилось сформулировать ответ. Попробуй ещё раз.";
+      if (!answer || typeof answer !== "string") return await getCommandReply(env.DB, "ai_answer_empty");
 
       // Retry once with an explicit citation-format correction instead of
       // silently rejecting an otherwise useful grounded answer.
@@ -1608,7 +1732,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
         answer = extractAnswer(aiResult);
       }
 
-      if (!answer || typeof answer !== "string") return "Не получилось сформулировать ответ. Попробуй ещё раз.";
+      if (!answer || typeof answer !== "string") return await getCommandReply(env.DB, "ai_answer_empty");
       const checkedAnswer = await approveOutgoingAnswer(env, answer.trim(), { isCreator: options.isCreator });
       if (shouldSearch && !hasValidSearchCitations(checkedAnswer, webSearch?.sources?.length || 0)) {
         console.warn("Search answer failed citation validation", JSON.stringify({
@@ -1647,8 +1771,8 @@ ${String(options.replyContext.text).slice(0, 4000)}
     }
 
     if (job.duplicate) {
-      if (job.status === "sent") return "Этот запрос на анализ истории уже был обработан. 🖤";
-      if (job.status === "failed") return "Предыдущая попытка анализа завершилась с ошибкой. Отправь новый запрос, чтобы повторить её. 🖤";
+      if (job.status === "sent") return await getCommandReply(env.DB, "history_analysis_already_sent");
+      if (job.status === "failed") return await getCommandReply(env.DB, "history_analysis_failed");
 
       // A true ownership transfer increments the generation and must start a
       // fresh Workflow under its generation-specific hook token.
@@ -1673,14 +1797,14 @@ ${String(options.replyContext.text).slice(0, 4000)}
           );
         }
       }
-      return "Этот анализ уже выполняется. Я пришлю результат отдельным сообщением, когда он будет готов. 🖤";
+      return await getCommandReply(env.DB, "history_analysis_running");
     }
 
     if (!Number(job.message_count)) {
       await failHistoryAnalysisStart(
         env.DB, job.id, job.processing_lock_token, Number(job.execution_generation || 1),
       );
-      return "В сохранённой истории пока нет сообщений для анализа. 🖤";
+      return await getCommandReply(env.DB, "history_analysis_no_messages");
     }
 
     options.onProcessingLockHandoff?.();
@@ -1689,7 +1813,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
         token: job.processing_lock_token,
         generation: Number(job.execution_generation || 1),
       });
-      return "Приняла запрос на полный анализ сохранённой истории. Обработаю её поэтапно и пришлю результат отдельным сообщением. 🖤";
+      return await getCommandReply(env.DB, "history_analysis_acknowledged");
     } catch (error) {
       console.error("[MIB] Could not start durable history analysis:", error);
       // Keep the queued job and its source snapshot. Return a non-2xx webhook
@@ -1715,7 +1839,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
 
   const rows = (result.results || []).reverse();
   if (!rows.length && !topicMemory) {
-    return `🖤 <b>MIB Intelligence</b>\nВ переписке ${escapeHtml(period.label)} пока нет подходящих сообщений для ответа.`;
+    return await getCommandReply(env.DB, "history_answer_empty", { period_label: period.label });
   }
 
   let transcript = "";
@@ -1761,7 +1885,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
     const answer = extractModelText(aiResult);
     if (!answer || typeof answer !== "string") {
       console.error("Unexpected AI answer response:", JSON.stringify(aiResult).slice(0, 2000));
-      return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
+      return await getCommandReply(env.DB, "history_answer_invalid");
     }
     const checkedAnswer = await approveOutgoingAnswer(env, answer.trim(), { isCreator: options.isCreator });
     return escapeHtml(checkedAnswer);
@@ -1772,13 +1896,14 @@ ${String(options.replyContext.text).slice(0, 4000)}
 }
 
 async function approveOutgoingAnswer(env, candidate, options = {}) {
-  const blockedReply = "Кажется, в этом ответе есть информация, которую нельзя передавать. Попробую оставить эту часть за кадром. 🖤";
   const text = String(candidate || "").trim();
-  if (!text || text.length > 12000) return blockedReply;
+  if (!text || text.length > 12000) return await getCommandReply(env.DB, "outgoing_answer_blocked");
 
   // Keep the final disclosure boundary local to the application. The
   // Candidate answers are checked locally and are never sent to an external model for this security check.
-  if (shouldBlockOutgoingAnswer(text, options)) return blockedReply;
+  if (shouldBlockOutgoingAnswer(text, options)) {
+    return await getCommandReply(env.DB, "outgoing_answer_blocked");
+  }
   return text;
 }
 
@@ -1795,7 +1920,7 @@ async function buildSummary(env, chatId, period, updateId = null) {
 
   const rows = (result.results || []).reverse();
   if (!rows.length) {
-    return `🖤 <b>Обзор обсуждений</b>\n${escapeHtml(period.label)}\n\nЗа этот период текстовых сообщений не найдено.`;
+    return await getCommandReply(env.DB, "summary_empty", { period_label: period.label });
   }
 
   let transcript = "";
@@ -1837,10 +1962,13 @@ async function buildSummary(env, chatId, period, updateId = null) {
     const text = extractModelText(result);
     if (!text || typeof text !== "string") {
       console.error("Unexpected AI response:", JSON.stringify(result).slice(0, 2000));
-      return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
+      return await getCommandReply(env.DB, "summary_answer_invalid");
     }
     const checkedSummary = await approveOutgoingAnswer(env, text.trim(), { isCreator: false });
-    return `🖤 <b>Обзор обсуждений</b>\n${escapeHtml(period.label)}\n\n${escapeHtml(checkedSummary)}`;
+    return await getCommandReply(env.DB, "summary_report", {
+      period_label: period.label,
+      summary_text: checkedSummary,
+    });
   } catch (error) {
     console.error("AI summary failed:", error);
     return escapeHtml(formatAIProviderFailure(error, { isCreator: false }));
@@ -1897,10 +2025,9 @@ function escapeHtml(value) {
 }
 
 
-const HUMAN_RESPONSE_DELAY_MS = 7000;
-
 async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt, options = {}) {
-  const remaining = HUMAN_RESPONSE_DELAY_MS - (Date.now() - receivedAt);
+  const delaySeconds = await getGlobalSetting(env.DB, "response_delay_seconds");
+  const remaining = delaySeconds * 1000 - (Date.now() - receivedAt);
   if (remaining > 0) {
     await new Promise(resolve => setTimeout(resolve, remaining));
   }

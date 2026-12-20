@@ -23,6 +23,11 @@ export const MIGRATION_ASSETS = [
   { version: "017_absolute_request_deadlines.sql", url: new URL("../migrations/017_absolute_request_deadlines.sql", import.meta.url) },
   { version: "018_personality_memory.sql", url: new URL("../migrations/018_personality_memory.sql", import.meta.url) },
   { version: "019_telegram_delivery_and_chat_migration.sql", url: new URL("../migrations/019_telegram_delivery_and_chat_migration.sql", import.meta.url) },
+  { version: "020_control_center_community_controls.sql", url: new URL("../migrations/020_control_center_community_controls.sql", import.meta.url) },
+  { version: "021_control_center_operations_journal.sql", url: new URL("../migrations/021_control_center_operations_journal.sql", import.meta.url) },
+  { version: "022_command_reply_templates.sql", url: new URL("../migrations/022_command_reply_templates.sql", import.meta.url) },
+  { version: "023_control_center_security_settings.sql", url: new URL("../migrations/023_control_center_security_settings.sql", import.meta.url) },
+  { version: "024_personality_profile_revisions.sql", url: new URL("../migrations/024_personality_profile_revisions.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {

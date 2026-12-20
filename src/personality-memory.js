@@ -1,5 +1,6 @@
 import { extractModelText, runChatModel } from "./ai-runtime.js";
 import { enforceMessageRetention } from "./message-memory.js";
+import { appendProfileRevision, summarizeProfileChanges } from "./profile-revisions.js";
 
 const PROFILE_BATCH_SIZE = 50;
 const PROFILE_MIN_BATCH_SIZE = 20;
@@ -19,7 +20,7 @@ const PROFILE_CATEGORIES = [
 ];
 const PROFILE_FIELDS = [...PROFILE_CATEGORIES, "third_party_opinions"];
 const CONFIDENCE_LEVELS = ["low", "medium", "high"];
-const SENSITIVE_PATTERN = /(?:диагноз|депресс|тревожн(?:ое|ый|ость)|психическ\w* расстрой|болезн|заболеван|лечени|религи|вероисповед|политическ\w* взгляд|партейн\w* принадлеж|национальност|этническ|раса|сексуальн\w* ориентац|сексуальн\w* жизнь|судимост|преступлен|доход|зарплат|долг\w*|кредит|точн\w* адрес|место жительств)/iu;
+const SENSITIVE_PATTERN = /(?:диагноз|депресс|тревожн(?:ое|ый|ость)|психическ\w* расстрой|болезн|заболеван|лечени|религи|вероисповед|политическ\w* взгляд|парт\w* принадлеж|национальност|этническ|раса|сексуальн\w* ориентац|сексуальн\w* жизнь|судимост|преступлен|доход|зарплат|долг\w*|кредит|точн\w* адрес|место жительств)/iu;
 
 function emptyProfile() {
   return Object.fromEntries(PROFILE_FIELDS.map(field => [field, []]));
@@ -92,7 +93,7 @@ function isAllowedProfileText(value) {
   return Boolean(value) && !SENSITIVE_PATTERN.test(value);
 }
 
-function applyFactUpdates(previousValue, updates, removals, category, allowedIds) {
+export function applyFactUpdates(previousValue, updates, removals, category, allowedIds) {
   const previous = Array.isArray(previousValue) ? previousValue : [];
   const result = previous.map(item => ({ ...item }));
   const removeKeys = new Set(
@@ -102,7 +103,9 @@ function applyFactUpdates(previousValue, updates, removals, category, allowedIds
       .map(item => normalizeKey(item.text))
       .filter(Boolean),
   );
-  const retained = result.filter(item => !removeKeys.has(normalizeKey(item.text)));
+  const retained = result.filter(item =>
+    Boolean(item?.creator_edit) || !removeKeys.has(normalizeKey(item.text))
+  );
   const evidenceKey = (text, basis) => String(basis || "observed_behavior") + "\u0000" + normalizeKey(text);
   const byKey = new Map(retained.map((item, index) => [
     evidenceKey(item.text, sanitizeBasis(item?.basis, category) || item?.basis),
@@ -355,7 +358,7 @@ async function getParticipantDirectory(db, chatId) {
 async function getProfilesForUsers(db, chatId, userIds) {
   if (!userIds.length) return [];
   const result = await db.prepare(
-    "SELECT user_id::text AS user_id, profile FROM participant_profiles " +
+    "SELECT user_id::text AS user_id, profile, revision FROM participant_profiles " +
     "WHERE chat_id = ? AND user_id = ANY(?::bigint[])"
   ).bind(chatId, userIds).all();
   return result.results || [];
@@ -640,12 +643,25 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       .filter(userId => participantKeyById.has(userId)))];
     const currentProfiles = await getProfilesForUsers(env.DB, chatId, authorIds);
     const currentProfileByUser = new Map(currentProfiles.map(row => [String(row.user_id), asProfile(row.profile)]));
+    const profileRevisionByUser = new Map(currentProfiles.map(row => [
+      String(row.user_id),
+      Number.isSafeInteger(Number(row.revision)) ? Number(row.revision) : 0,
+    ]));
     const currentProfilesForModel = currentProfiles.map(row => {
       const profile = asProfile(row.profile);
       return {
         participant_key: participantKeyById.get(String(row.user_id)),
-        // Third-party opinions are not evidence for the subject's own traits.
-        profile: Object.fromEntries(PROFILE_CATEGORIES.map(category => [category, profile[category]])),
+        // Third-party opinions and Creator-only correction metadata are not
+        // model evidence. Preserve Creator edits locally when updates merge.
+        profile: Object.fromEntries(PROFILE_CATEGORIES.map(category => [
+          category,
+          profile[category].map(fact => ({
+            text: fact.text,
+            confidence: fact.confidence,
+            basis: fact.basis,
+            source_message_ids: fact.source_message_ids,
+          })),
+        ])),
       };
     });
     const messages = rows.map(row => transcriptMessage(row, participantKeyById));
@@ -693,9 +709,16 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       if (!subjectId || !authorId || subjectId === authorId || !authorIds.includes(authorId) || !isAllowedProfileText(text)) continue;
       const ids = sanitizeMessageIds(opinion.source_message_ids, sourceIdsByUser.get(authorId) || new Set());
       if (!ids.length) continue;
-      const current = writes.get(subjectId) ||
-        currentProfileByUser.get(subjectId) ||
-        asProfile((await getProfilesForUsers(env.DB, chatId, [subjectId]))[0]?.profile);
+      let current = writes.get(subjectId) || currentProfileByUser.get(subjectId);
+      if (!current) {
+        const [subjectProfile] = await getProfilesForUsers(env.DB, chatId, [subjectId]);
+        current = asProfile(subjectProfile?.profile);
+        profileRevisionByUser.set(
+          subjectId,
+          Number.isSafeInteger(Number(subjectProfile?.revision)) ? Number(subjectProfile.revision) : 0,
+        );
+        currentProfileByUser.set(subjectId, current);
+      }
       const next = { ...current };
       next.third_party_opinions = mergeThirdPartyOpinions(
         current.third_party_opinions,
@@ -720,23 +743,79 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       if (currentCursor !== cursor) return false;
       if (!await verifyMessageSnapshot(tx, chatId, rows)) return false;
 
+      const proposedOpinionAuthors = [...new Set([...writes.values()].flatMap(profile =>
+        (Array.isArray(profile.third_party_opinions) ? profile.third_party_opinions : [])
+          .map(opinion => String(opinion?.by_user_id || ""))
+          .filter(id => /^\d{1,19}$/.test(id))
+      ))];
+      const blockedOpinionIds = new Set(proposedOpinionAuthors.length
+        ? ((await tx.prepare(
+            "SELECT user_id::text AS user_id FROM blocked_users WHERE user_id = ANY(?::bigint[])"
+          ).bind(proposedOpinionAuthors).all()).results || []).map(row => String(row.user_id))
+        : []);
+
+      // Share per-user transaction locks with the /block path so a newly
+      // blocked author cannot race the final profile snapshot write.
+      const profileLockIds = [...new Set([...writes.keys(), ...proposedOpinionAuthors])].sort();
+      for (const profileUserId of profileLockIds) {
+        await tx.prepare(
+          "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))"
+        ).bind(`mib-profile:${profileUserId}`).run();
+      }
+
       for (const [userId, profile] of writes.entries()) {
-        if (!profileHasContent(profile)) {
-          await tx.prepare(
-            "DELETE FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
-          ).bind(chatId, userId).run();
+        const blockedOwner = await tx.prepare(
+          "SELECT user_id FROM blocked_users WHERE user_id = ?"
+        ).bind(userId).first();
+        if (blockedOwner) continue;
+
+        const safeProfile = {
+          ...profile,
+          third_party_opinions: (Array.isArray(profile.third_party_opinions) ? profile.third_party_opinions : [])
+            .filter(opinion => !blockedOpinionIds.has(String(opinion?.by_user_id || ""))),
+        };
+        const currentRow = await tx.prepare(
+          "SELECT profile, revision FROM participant_profiles WHERE chat_id = ? AND user_id = ? FOR UPDATE"
+        ).bind(chatId, userId).first();
+        const actualRevision = Number.isSafeInteger(Number(currentRow?.revision))
+          ? Number(currentRow.revision)
+          : 0;
+        const expectedRevision = profileRevisionByUser.get(userId) ?? 0;
+        // A Creator edit or another profile write may happen while Gemini is
+        // analyzing. Never let a stale model result overwrite that newer edit.
+        if (actualRevision !== expectedRevision) return false;
+
+        const previous = currentRow ? asProfile(currentRow.profile) : emptyProfile();
+        const nextRevision = actualRevision + 1;
+        if (JSON.stringify(safeProfile) === JSON.stringify(previous)) {
+          if (currentRow) {
+            await tx.prepare(
+              "UPDATE participant_profiles SET analyzed_through_message_id = GREATEST(" +
+              "COALESCE(analyzed_through_message_id, 0), ?) WHERE chat_id = ? AND user_id = ?"
+            ).bind(lastMessageId, chatId, userId).run();
+          }
           continue;
         }
+        const summary = summarizeProfileChanges(previous, safeProfile);
+        await appendProfileRevision(tx, {
+          chatId,
+          userId,
+          revision: nextRevision,
+          profile: safeProfile,
+          source: "memory_analysis",
+          note: "MIB обновил профиль по новым сообщениям",
+          summary,
+        });
         await tx.prepare(
           "INSERT INTO participant_profiles " +
-          "(chat_id, user_id, profile, analyzed_through_message_id, created_at, updated_at) " +
-          "VALUES (?, ?, ?::jsonb, ?, NOW(), NOW()) " +
+          "(chat_id, user_id, profile, revision, analyzed_through_message_id, created_at, updated_at) " +
+          "VALUES (?, ?, ?::jsonb, ?, ?, NOW(), NOW()) " +
           "ON CONFLICT(chat_id, user_id) DO UPDATE SET " +
-          "profile = excluded.profile, revision = participant_profiles.revision + 1, " +
+          "profile = excluded.profile, revision = excluded.revision, " +
           "analyzed_through_message_id = GREATEST(" +
           "COALESCE(participant_profiles.analyzed_through_message_id, 0), " +
           "COALESCE(excluded.analyzed_through_message_id, 0)), updated_at = NOW()"
-        ).bind(chatId, userId, JSON.stringify(profile), lastMessageId).run();
+        ).bind(chatId, userId, JSON.stringify(safeProfile), nextRevision, lastMessageId).run();
       }
       await tx.prepare(
         "UPDATE chat_personality_memory_state SET last_processed_message_id = ?, " +
