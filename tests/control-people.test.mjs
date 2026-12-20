@@ -2,9 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import handler from "../api/control/people.js";
 import { createControlSessionForUser } from "../src/control-auth.js";
-import { initializePostgresDatabase } from "../src/postgres-db.js";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { saveControlSession } from "../src/control-session-store.js";
-import { getDatabase } from "../src/vercel-runtime.js";
 import {
   normalizePeopleChatId,
   normalizePeopleSearch,
@@ -168,7 +167,7 @@ test("Creator can correct and remove profile facts with revision history and opt
 }, async () => {
   const envKeys = ["DATABASE_URL", "TELEGRAM_BOT_TOKEN", "CREATOR_TELEGRAM_ID"];
   const originalEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
-  const db = await getDatabase({ ...process.env, TELEGRAM_BOT_TOKEN: TEST_BOT_TOKEN, CREATOR_TELEGRAM_ID: TEST_CREATOR_ID });
+  const db = createPostgresDatabase({ ...process.env, DB_POOL_MAX: "2" });
   const chatId = "-9000000000921";
   const userId = "9000000000921";
   const messageId = "9000000000921001";
