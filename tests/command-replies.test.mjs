@@ -75,6 +75,15 @@ test("dynamic Telegram values are escaped before insertion into configured HTML"
   );
 });
 
+test("summary report formatting escapes Gemini output before inserting it into the Creator template", () => {
+  const rendered = renderCommandReplyTemplate(
+    COMMAND_REPLY_CATALOG.summary_report.defaults.template,
+    { period_label: "за сегодня", summary_text: "<b>непроверенный текст</b>" },
+  );
+  assert.ok(rendered.includes("&lt;b&gt;непроверенный текст&lt;/b&gt;"));
+  assert.equal(rendered.includes("<b>непроверенный текст</b>"), false);
+});
+
 test("authored ampersands are escaped for Telegram without double-escaping valid entities", () => {
   assert.equal(renderCommandReplyTemplate("MIB & friends &amp; allies"), "MIB &amp; friends &amp; allies");
 });
