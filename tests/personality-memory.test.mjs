@@ -3,9 +3,45 @@ import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { storeIncomingMessage } from "../src/message-memory.js";
 import {
+  applyFactUpdates,
   getParticipantProfileContext,
   processChatPersonalityMemory,
 } from "../src/personality-memory.js";
+
+test("MIB memory cannot automatically remove a Creator-corrected profile fact", () => {
+  const creatorCorrected = {
+    text: "Увлекается шахматами и стратегическими играми",
+    confidence: "medium",
+    basis: "observed_behavior",
+    source_message_ids: ["9001"],
+    creator_edit: {
+      by_user_id: "7000000000001",
+      edited_at: "2026-12-20T20:00:00.000Z",
+      note: "Уточнена формулировка",
+    },
+  };
+  const ordinaryFact = {
+    text: "Играет в шашки",
+    confidence: "low",
+    basis: "observed_behavior",
+    source_message_ids: ["9002"],
+  };
+
+  const merged = applyFactUpdates(
+    [creatorCorrected, ordinaryFact],
+    [],
+    [
+      { category: "interests", text: creatorCorrected.text, source_message_ids: ["9001"] },
+      { category: "interests", text: ordinaryFact.text, source_message_ids: ["9002"] },
+    ],
+    "interests",
+    new Set(["9001", "9002"]),
+  );
+
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].text, creatorCorrected.text);
+  assert.deepEqual(merged[0].creator_edit, creatorCorrected.creator_edit);
+});
 
 const databaseUrl = process.env.DATABASE_URL;
 
