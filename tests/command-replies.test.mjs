@@ -38,6 +38,10 @@ test("dynamic Telegram values are escaped before insertion into configured HTML"
   );
 });
 
+test("authored ampersands are escaped for Telegram without double-escaping valid entities", () => {
+  assert.equal(renderCommandReplyTemplate("MIB & friends &amp; allies"), "MIB &amp; friends &amp; allies");
+});
+
 test("database settings fall back to safe defaults if absent or unavailable", async () => {
   const emptyDb = { prepare() { return { bind() { return this; }, async first() { return null; } }; } };
   assert.equal(await getCommandReply(emptyDb, "whoami", { user_id: "123" }), "Твой Telegram ID: <code>123</code>");
