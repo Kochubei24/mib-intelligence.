@@ -73,7 +73,8 @@ test("manual message normalization trims whitespace and rejects empty, oversized
   assert.equal(normalizeManualMessage("   "), null);
   assert.equal(normalizeManualMessage("bad\u0000text"), null);
   assert.equal(normalizeManualMessage("x".repeat(3501)), null);
-  assert.equal(normalizeManualMessage("😀".repeat(3500)), "😀".repeat(3500));
+  assert.equal(normalizeManualMessage("😀".repeat(1750)), "😀".repeat(1750));
+  assert.equal(normalizeManualMessage("😀".repeat(1751)), null);
 });
 
 test("manual message text is escaped before Telegram HTML delivery", () => {
