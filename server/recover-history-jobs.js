@@ -2,9 +2,9 @@ import { defineHandler } from "nitro";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { recoverPendingHistoryAnalysisWorkflowStarts } from "../src/history-analysis-workflow.js";
-import { processPendingChatMemories } from "../src/thematic-memory.js";
-import { processPendingParticipantProfiles } from "../src/personality-memory.js";
 import { recoverPendingTelegramDeliveries } from "../src/telegram-update-recovery.js";
+import { getKyivDateKey, isDailyLearningQuietWindow } from "../src/daily-learning-time.js";
+import { startDailyLearningWorkflow } from "../src/daily-learning-workflow.js";
 
 export default defineHandler(async event => {
   const secret = process.env.CRON_SECRET;
@@ -19,6 +19,14 @@ export default defineHandler(async event => {
     // is included in the five-minute Vercel invocation limit.
     const deadlineAt = Date.now() + 240_000;
     const db = await getDatabase(process.env);
+    if (isDailyLearningQuietWindow()) {
+      // Fallback in case the dedicated 04:15 schedule was delayed or missed.
+      // The daily workflow hook token makes this safe on every 15-minute tick.
+      const dailyLearning = process.env.VERCEL_ENV === "production"
+        ? await startDailyLearningWorkflow(db, getKyivDateKey())
+        : { skipped: "non_production" };
+      return Response.json({ ok: true, quietWindow: true, dailyLearning });
+    }
     const telegramDeliveries = await recoverPendingTelegramDeliveries(db, {
       ...process.env, DB: db,
     }, { limit: 2, deadlineAt });
@@ -31,20 +39,7 @@ export default defineHandler(async event => {
       limit: 1, deadlineAt,
     });
 
-    // Both memory queues share one bounded Gemini budget and the same
-    // per-chat worker lease; no additional Vercel schedule is needed.
-    const modelBudget = { calls: 0, maxCalls: 3, deadlineAt };
-    const personalityMemory = await processPendingParticipantProfiles(
-      { ...process.env, DB: db },
-      { limit: 1, modelBudget },
-    );
-    const thematicMemory = await processPendingChatMemories(
-      { ...process.env, DB: db },
-      { limit: 1, maxBatches: 1, rebuildLimit: 2, modelBudget },
-    );
-    return Response.json({
-      ok: true, recovery, telegramDeliveries, notifications, personalityMemory, thematicMemory,
-    });
+    return Response.json({ ok: true, recovery, telegramDeliveries, notifications });
   } catch (error) {
     console.error("[MIB] Scheduled history recovery failed:", error);
     return Response.json({ ok: false, error: "History recovery failed" }, { status: 500 });

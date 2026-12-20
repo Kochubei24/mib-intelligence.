@@ -15,7 +15,6 @@ import { sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegr
 import { enforceMessageRetention } from "../src/message-memory.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { PROCESSING_LOCK_TTL_MS, extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock, hasCurrentHistoryJobExecutionIdentity, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
-import { processChatMemory, processPendingChatMemories } from "../src/thematic-memory.js";
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"]/g, char => ({
@@ -634,46 +633,4 @@ export async function notifyHistoryJobFailureStep(jobId, executionToken, executi
     jobId,
     limit: 1,
   });
-}
-
-
-export async function processHistoryJobMemoryAfterReleaseStep(jobId, executionToken, executionGeneration) {
-  "use step";
-  try {
-    const db = await getDatabase(process.env);
-    const job = await getJob(db, jobId);
-    if (!job?.chat_id) return { skipped: "missing_job" };
-    // A stale Workflow must not run post-release memory work while a successor
-    // generation still owns this job, or when this generation failed to release.
-    if (job.processing_lock_token != null ||
-        Number(job.execution_generation) !== Number(executionGeneration)) {
-      return { skipped: "execution_not_released" };
-    }
-    const env = { ...process.env, DB: db };
-    // This post-workflow step has its own bounded slice of model work. Share
-    // one budget across the current chat and the pending-chat drain so neither
-    // call can silently multiply the other one's allowance.
-    const modelBudget = {
-      calls: 0,
-      maxCalls: 3,
-      deadlineAt: Date.now() + 60_000,
-    };
-    const current = await processChatMemory(env, job.chat_id, {
-      rebuildLimit: 2,
-      modelBudget,
-    });
-    const pending = modelBudget.calls < modelBudget.maxCalls
-      ? await processPendingChatMemories(env, {
-        limit: 1,
-        maxBatches: 1,
-        rebuildLimit: 2,
-        excludeChatId: String(job.chat_id),
-        modelBudget,
-      })
-      : { processed: 0, skipped: "model_budget_exhausted" };
-    return { current, pending };
-  } catch (error) {
-    console.warn("[MIB] Post-workflow thematic memory processing failed:", error);
-    return { error: true };
-  }
 }

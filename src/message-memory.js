@@ -134,6 +134,9 @@ async function enforceRetention(tx, chatId, { force = false } = {}) {
     " AND NOT EXISTS (SELECT 1 FROM chat_personality_memory_state AS profile_state " +
     " WHERE profile_state.chat_id = stored.chat_id AND " +
     " (profile_state.last_processed_message_id IS NULL OR stored.message_id > profile_state.last_processed_message_id)) " +
+    " AND NOT EXISTS (SELECT 1 FROM chat_memory_state AS thematic_state " +
+    " WHERE thematic_state.chat_id = stored.chat_id AND " +
+    " (thematic_state.last_processed_message_id IS NULL OR stored.message_id > thematic_state.last_processed_message_id)) " +
     " AND NOT EXISTS (SELECT 1 FROM history_analysis_job_messages AS jm " +
     " JOIN history_analysis_jobs AS job ON job.id = jm.job_id " +
     " WHERE jm.chat_id = stored.chat_id AND jm.message_id = stored.message_id AND job.status = 'sending' " +

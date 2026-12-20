@@ -549,7 +549,7 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       "FROM chat_personality_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
     if (!profileState?.needs_processing) return { skipped: "not_pending" };
-    if (!profileState.attempt_due) return { skipped: "throttled" };
+    if (!options.scheduledLearning && !profileState.attempt_due) return { skipped: "throttled" };
 
     const activeRequest = await tx.prepare(
       "SELECT token FROM mib_processing_lock WHERE id = 1 AND lease_until > ?"
@@ -559,9 +559,11 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
     await tx.prepare(
       "INSERT INTO chat_memory_state (chat_id, updated_at) VALUES (?, NOW()) ON CONFLICT(chat_id) DO NOTHING"
     ).bind(chatId).run();
-    const latest = await tx.prepare(
-      "SELECT MAX(message_id) AS max_message_id FROM messages WHERE chat_id = ?"
-    ).bind(chatId).first();
+    const latest = options.snapshotMessageId !== undefined
+      ? { max_message_id: options.snapshotMessageId }
+      : await tx.prepare(
+          "SELECT MAX(message_id) AS max_message_id FROM messages WHERE chat_id = ?"
+        ).bind(chatId).first();
     const acquired = await tx.prepare(
       "UPDATE chat_memory_state SET processing_token = ?, " +
       "processing_until = NOW() + INTERVAL '" + PROFILE_LEASE_MINUTES + " minutes', updated_at = NOW() " +
@@ -592,7 +594,7 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
 
     const batch = await readNextProfileBatch(env.DB, chatId, cursor, claim.maxMessageId);
     const rows = batch.results || [];
-    if (rows.length > 0 && rows.length < PROFILE_MIN_BATCH_SIZE) {
+    if (!options.scheduledLearning && rows.length > 0 && rows.length < PROFILE_MIN_BATCH_SIZE) {
       const newestMessageAt = new Date(rows[rows.length - 1].message_date).getTime();
       if (Date.now() - newestMessageAt < PROFILE_MAX_BATCH_AGE_MS) {
         shouldRetry = true;
