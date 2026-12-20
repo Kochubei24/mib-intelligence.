@@ -106,6 +106,11 @@ try {
     throw new Error("Creator-only participant directory API route was not registered or did not fail closed");
   }
 
+  const operationsRoute = await fetch("http://127.0.0.1:" + port + "/api/control/operations");
+  if (![401, 503].includes(operationsRoute.status)) {
+    throw new Error("Creator-only operations API route was not registered or did not fail closed");
+  }
+
   smokePool = new Pool({ connectionString: smokeUrl.toString(), max: 1 });
   const migrations = await smokePool.query(
     "SELECT version FROM schema_migrations ORDER BY version"
