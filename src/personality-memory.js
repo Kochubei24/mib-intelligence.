@@ -778,7 +778,15 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
 
         const previous = currentRow ? asProfile(currentRow.profile) : emptyProfile();
         const nextRevision = actualRevision + 1;
-        if (JSON.stringify(safeProfile) === JSON.stringify(previous)) continue;
+        if (JSON.stringify(safeProfile) === JSON.stringify(previous)) {
+          if (currentRow) {
+            await tx.prepare(
+              "UPDATE participant_profiles SET analyzed_through_message_id = GREATEST(" +
+              "COALESCE(analyzed_through_message_id, 0), ?) WHERE chat_id = ? AND user_id = ?"
+            ).bind(lastMessageId, chatId, userId).run();
+          }
+          continue;
+        }
         const summary = summarizeProfileChanges(previous, safeProfile);
         await appendProfileRevision(tx, {
           chatId,
