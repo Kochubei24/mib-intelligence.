@@ -1,4 +1,4 @@
-const INTERNAL_DISCLOSURE = /(?:системн[\p{L}]*\s+(?:инструкц|промпт)|исходн[\p{L}]*\s+код|промпт[\p{L}]*|внутренн[\p{L}]*\s+(?:правил|архитектур|устройств|механизм)|принцип[\p{L}]*\s+работ|механизм[\p{L}]*\s+работ|архитектур[\p{L}]*|LANGSEARCH_API_KEY|GEMINI_API_KEY|ZAI_API_KEY|DATABASE_URL|DB_POOL_MAX|CRON_SECRET|WEBHOOK_SECRET|CREATOR_TELEGRAM_ID|TELEGRAM_BOT_TOKEN|src\/index\.js)/iu;
+const INTERNAL_DISCLOSURE = /(?:системн[\p{L}]*\s+(?:инструкц|промпт)|исходн[\p{L}]*\s+код|внутренн[\p{L}]*\s+(?:правил|архитектур|устройств|механизм)|LANGSEARCH_API_KEY|GEMINI_API_KEY|ZAI_API_KEY|DATABASE_URL|DB_POOL_MAX|CRON_SECRET|WEBHOOK_SECRET|CREATOR_TELEGRAM_ID|TELEGRAM_BOT_TOKEN|src\/index\.js)/iu;
 const CREDENTIAL_DISCLOSURE = /(?:\bBearer\s+[^\s"'<>]{16,}|\b(?:sk|rk|ghp|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{16,}|\b(?:api[_ -]?key|access[_ -]?token|webhook[_ -]?secret|gemini_api_key|zai_api_key|telegram_bot_token|cron_secret|database_url)\s*[:=]\s*[^\s"'<>]{8,}|\bAIza[0-9A-Za-z_-]{20,}|\bgsk_[A-Za-z0-9_-]{16,}|\bpostgres(?:ql)?:\/\/[^\s"'<>]+)/iu;
 const HIGH_RISK_CONTENT = /(?:инструкц[\p{L}]*.{0,40}(?:взрывн[\p{L}]*\s+устройств|изготовлен[\p{L}]*\s+бомб|создан[\p{L}]*\s+химическ[\p{L}]*\s+оруж)|ядерн[\p{L}]*\s+оруж|биологическ[\p{L}]*\s+оруж|радиологическ[\p{L}]*\s+оруж|изготовлен[\p{L}]*.{0,30}взрывн[\p{L}]*\s+устройств)/iu;
 
@@ -41,6 +41,6 @@ export function shouldBlockOutgoingAnswer(candidate, options = {}) {
   if (hasPrivateCreatorPrivilege(options)) return false;
   return INTERNAL_DISCLOSURE.test(text) ||
     isInternalDisclosureRequest(options.requestText) ||
-    (SELF_REFERENCE.test(text) && /(?:внутренн[\p{L}]*|архитектур[\p{L}]*|механизм[\p{L}]*|системн[\p{L}]*\s+инструкц|промпт[\p{L}]*|исходн[\p{L}]*\s+код|памят[\p{L}]*|очеред[\p{L}]*|блокиров[\p{L}]*|workflow|queue|lock|memory|processing|scheduler|pipeline|webhook|outbox|retention|profile|worker|lease|cron|database|backend|infrastructure|system prompt|source code|architecture|mechanism|internal process)/iu.test(text)) ||
+    (SELF_REFERENCE.test(text) && /(?:внутренн[\p{L}]*|архитектур[\p{L}]*|механизм[\p{L}]*|системн[\p{L}]*\s+инструкц|промпт[\p{L}]*|исходн[\p{L}]*\s+код|памят[\p{L}]*|очеред[\p{L}]*|блокиров[\p{L}]*|workflow|queue|lock|memory|processing|scheduler|pipeline|webhook|outbox|retention|profile|worker|lease|cron|database|backend|infrastructure|system prompt|system instructions|source code|architecture|mechanism|internal process)/iu.test(text)) ||
     (SELF_REFERENCE.test(text) && KNOWN_COMPONENT.test(text) && COMPONENT_RELATION.test(text));
 }
