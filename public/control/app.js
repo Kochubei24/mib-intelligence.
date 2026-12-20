@@ -323,6 +323,7 @@
       const error = new Error(messages[result.data.error] || "Не удалось выполнить действие. Попробуй ещё раз.");
       error.code = result.data.error || "request_failed";
       error.status = response.status;
+      error.requestId = typeof result.data.requestId === "string" ? result.data.requestId : "";
       throw error;
     }
     return result.data;
@@ -406,7 +407,11 @@
       }
     } catch (error) {
       if (feedback) feedback.textContent = error.message;
-      if (error.code === "request_in_progress" || error.code === "delivery_uncertain") {
+      if (error.code === "request_in_progress" && error.requestId) {
+        form.dataset.requestId = error.requestId;
+        writeManualRequestId(chatId, error.requestId);
+        textarea.readOnly = true;
+      } else if (error.code === "delivery_uncertain") {
         textarea.readOnly = true;
       }
       if (["delivery_uncertain", "telegram_rejected", "previous_attempt_failed", "request_id_conflict", "control_action_unavailable"].includes(error.code) ||
