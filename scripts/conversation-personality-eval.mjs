@@ -84,14 +84,28 @@ const userInstruction = [
   scenarioText,
 ].join("\n\n");
 
-const result = await runChatModel(env, {
-  messages: [
-    { role: "system", content: systemPrompt },
-    { role: "user", content: userInstruction },
-  ],
-  max_tokens: 1600,
-  temperature: 0.25,
-}, { stage: "conversation_personality_eval", timeoutMs: 45_000 });
+let result;
+for (let attempt = 1; attempt <= 3; attempt++) {
+  try {
+    result = await runChatModel(env, {
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userInstruction },
+      ],
+      max_tokens: 1600,
+      temperature: 0.25,
+    }, { stage: "conversation_personality_eval", timeoutMs: 45_000 });
+    break;
+  } catch (error) {
+    const retryable = error?.status === 429 || error?.status >= 500;
+    if (!retryable || attempt === 3) throw error;
+    const delayMs = attempt * 15_000;
+    console.warn("[MIB personality] Gemini rate-limited the batch; retrying after backoff", {
+      attempt, delayMs, status: error.status,
+    });
+    await new Promise(resolve => setTimeout(resolve, delayMs));
+  }
+}
 
 const raw = extractModelText(result);
 if (!raw || typeof raw !== "string") throw new Error("Gemini returned an empty batch evaluation");
