@@ -518,3 +518,172 @@ a { color: inherit; text-decoration: none; }
   .community-stat { min-height: 78px; }
   .community-stat > b { margin-top: 8px; }
 }
+
+
+/* Creator controls for community responses and direct MIB messages */
+.community-paused-label {
+  align-self: flex-start;
+  margin: -5px 0 11px;
+  padding: 5px 8px;
+  border: 1px solid rgba(235, 179, 111, .22);
+  border-radius: 6px;
+  color: #e5b77d;
+  background: rgba(235, 179, 111, .07);
+  font-size: 7px;
+  font-weight: 750;
+  letter-spacing: .12em;
+}
+.community-control-section { min-width: 0; }
+.community-control-heading {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.community-control-heading h3,
+.community-control-section > h3 {
+  margin: 0 0 7px;
+  color: #e5eff1;
+  font-size: 18px;
+  font-weight: 590;
+  letter-spacing: -.025em;
+}
+.community-control-heading p,
+.community-control-section > p {
+  margin: 0;
+  color: #8296a1;
+  font-size: 11px;
+  line-height: 1.75;
+}
+.response-state {
+  flex: 0 0 auto;
+  padding: 7px 10px;
+  border: 1px solid rgba(112, 226, 177, .20);
+  border-radius: 8px;
+  color: #82d7b4;
+  background: rgba(112, 226, 177, .07);
+  font-size: 8px;
+  font-weight: 750;
+  letter-spacing: .1em;
+}
+.response-state.is-paused {
+  border-color: rgba(235, 179, 111, .25);
+  color: #e5b77d;
+  background: rgba(235, 179, 111, .07);
+}
+.community-action-button {
+  min-height: 42px;
+  margin-top: 17px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid rgba(112, 226, 220, .27);
+  border-radius: 10px;
+  color: #a9e6de;
+  background: rgba(112, 226, 220, .08);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color .18s ease, background .18s ease, opacity .18s ease;
+}
+.community-action-button:hover:not(:disabled) {
+  border-color: rgba(112, 226, 220, .52);
+  background: rgba(112, 226, 220, .13);
+}
+.community-action-button.is-resume {
+  border-color: rgba(112, 226, 177, .25);
+  color: #92dfb9;
+  background: rgba(112, 226, 177, .08);
+}
+.community-action-button.is-send {
+  margin-top: 0;
+  white-space: nowrap;
+}
+.community-action-button:disabled {
+  opacity: .55;
+  cursor: wait;
+}
+.community-control-note {
+  max-width: 720px;
+  margin-top: 13px !important;
+  color: #738995 !important;
+  font-size: 10px !important;
+}
+.manual-message-form {
+  margin-top: 19px;
+  display: grid;
+  gap: 9px;
+}
+.manual-message-form label {
+  color: #8fa5af;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+.manual-message-form textarea {
+  width: 100%;
+  min-height: 130px;
+  padding: 14px 15px;
+  resize: vertical;
+  border: 1px solid rgba(126, 158, 173, .18);
+  border-radius: 11px;
+  outline: none;
+  color: #e4edef;
+  background: rgba(7, 13, 19, .62);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+  transition: border-color .18s ease, background .18s ease;
+}
+.manual-message-form textarea::placeholder { color: #596d79; }
+.manual-message-form textarea:focus {
+  border-color: rgba(112, 226, 220, .48);
+  background: rgba(7, 15, 21, .84);
+}
+.manual-message-form textarea:read-only {
+  opacity: .72;
+  cursor: not-allowed;
+}
+.manual-message-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.manual-message-footer > span {
+  color: #657b87;
+  font-size: 9px;
+}
+.control-feedback {
+  min-height: 18px;
+  margin-top: 10px;
+  color: #8fa9b4;
+  font-size: 10px;
+  line-height: 1.7;
+}
+.manual-reset-button {
+  min-height: 34px;
+  margin-top: 5px;
+  padding: 0 11px;
+  border: 1px solid rgba(235, 179, 111, .24);
+  border-radius: 8px;
+  color: #e3bd8c;
+  background: rgba(235, 179, 111, .06);
+  font: inherit;
+  font-size: 9px;
+  cursor: pointer;
+}
+.is-hidden { display: none !important; }
+@media (max-width: 760px) {
+  .community-control-heading { align-items: flex-start; flex-direction: column; gap: 10px; }
+  .community-action-button { min-height: 44px; }
+  .community-action-button.is-send { width: 100%; }
+  .manual-message-footer { align-items: stretch; flex-direction: column; }
+  .manual-message-footer > span { order: 2; }
+  .manual-message-footer > button { order: 1; }
+}
