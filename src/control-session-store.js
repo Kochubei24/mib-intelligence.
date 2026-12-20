@@ -51,3 +51,17 @@ export async function listActiveControlSessions(db, userId, currentSessionId) {
     isCurrent: String(row.session_id) === String(currentSessionId),
   }));
 }
+
+export async function pruneControlSessions(db, { limit = 1_000 } = {}) {
+  const safeLimit = Math.max(1, Math.min(5_000, Math.trunc(limit) || 1_000));
+  const result = await db.prepare(
+    "WITH stale AS (" +
+    "SELECT session_id FROM control_sessions " +
+    "WHERE expires_at < NOW() - INTERVAL '30 days' " +
+    "OR revoked_at < NOW() - INTERVAL '30 days' " +
+    "ORDER BY COALESCE(revoked_at, expires_at) ASC, session_id ASC LIMIT ?) " +
+    "DELETE FROM control_sessions AS session USING stale " +
+    "WHERE session.session_id = stale.session_id RETURNING session.session_id"
+  ).bind(safeLimit).all();
+  return (result.results || []).length;
+}
