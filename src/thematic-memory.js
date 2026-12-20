@@ -360,7 +360,7 @@ export async function processPendingChatMemories(env, options = {}) {
     let batchCount = 0;
     let totalIndexed = 0;
     let totalTopics = 0;
-    const modelBudget = createMemoryModelBudget(options);
+    const modelBudget = options.modelBudget || createMemoryModelBudget(options);
     // Recheck the durable marker after each pass. This also catches messages
     // that arrived while the previous pass still held the per-chat lease.
     const maxBatches = Math.max(1, Math.min(3, Math.trunc(Number(options.maxBatches) || 3)));

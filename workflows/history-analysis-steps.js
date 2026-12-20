@@ -644,8 +644,27 @@ export async function processHistoryJobMemoryAfterReleaseStep(jobId) {
     const job = await getJob(db, jobId);
     if (!job?.chat_id) return { skipped: "missing_job" };
     const env = { ...process.env, DB: db };
-    const current = await processChatMemory(env, job.chat_id);
-    const pending = await processPendingChatMemories(env, { limit: 3 });
+    // This post-workflow step has its own bounded slice of model work. Share
+    // one budget across the current chat and the pending-chat drain so neither
+    // call can silently multiply the other one's allowance.
+    const modelBudget = {
+      calls: 0,
+      maxCalls: 3,
+      deadlineAt: Date.now() + 60_000,
+    };
+    const current = await processChatMemory(env, job.chat_id, {
+      rebuildLimit: 2,
+      modelBudget,
+    });
+    const pending = modelBudget.calls < modelBudget.maxCalls
+      ? await processPendingChatMemories(env, {
+        limit: 1,
+        maxBatches: 1,
+        rebuildLimit: 2,
+        excludeChatId: String(job.chat_id),
+        modelBudget,
+      })
+      : { processed: 0, skipped: "model_budget_exhausted" };
     return { current, pending };
   } catch (error) {
     console.warn("[MIB] Post-workflow thematic memory processing failed:", error);
