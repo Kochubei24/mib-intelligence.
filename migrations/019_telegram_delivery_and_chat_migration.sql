@@ -7,7 +7,7 @@ ALTER TABLE mib_telegram_update_tasks
 
 -- When Telegram upgrades a basic group to a supergroup, one parent key update
 -- carries chat-scoped child rows with it in the same PostgreSQL transaction.
-DO $
+DO $mib$
 DECLARE
   item RECORD;
   old_constraint TEXT;
@@ -39,8 +39,8 @@ BEGIN
     END IF;
     old_constraint := NULL;
   END LOOP;
-END
-$;
+END;
+$mib$;
 
 ALTER TABLE messages ADD CONSTRAINT messages_chat_id_fkey
   FOREIGN KEY (chat_id) REFERENCES chats(chat_id) ON DELETE CASCADE ON UPDATE CASCADE;
