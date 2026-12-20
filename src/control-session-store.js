@@ -18,7 +18,7 @@ export async function saveControlSession(db, session, userId, userAgent = "") {
     session.sessionId,
     String(userId),
     session.expiresAt,
-    Array.from(String(userAgent || "")).filter(character => { const code = character.charCodeAt(0); return code >= 0x20 && code !== 0x7f; }).join("").slice(0, 240),
+    Array.from(String(userAgent || "")).map(character => { const code = character.charCodeAt(0); return code < 0x20 || code === 0x7f ? " " : character; }).join("").slice(0, 240),
   ).run();
 }
 
