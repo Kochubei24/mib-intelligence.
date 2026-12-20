@@ -1564,10 +1564,20 @@
 
   async function logout() {
     logoutButton.disabled = true;
-    try { await requestSession("DELETE"); }
-    finally {
-      logoutButton.disabled = false;
+    try {
+      const response = await requestSession("DELETE");
+      if (!response.ok && response.status !== 204) {
+        throw new Error("Сервер не подтвердил отзыв сеанса. Попробуй ещё раз.");
+      }
       showLogin("Сеанс завершён", "Для продолжения подтверди личность через Telegram.");
+    } catch (error) {
+      sessionState.textContent = "ВЫХОД НЕ ПОДТВЕРЖДЁН";
+      const notice = document.createElement("p");
+      notice.className = "security-action-result";
+      notice.textContent = error.message || "Не удалось завершить сеанс.";
+      pageContent.prepend(notice);
+    } finally {
+      logoutButton.disabled = false;
     }
   }
 
