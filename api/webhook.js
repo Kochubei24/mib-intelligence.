@@ -1,3 +1,4 @@
+import { waitUntil } from "@vercel/functions";
 import application from "../src/index.js";
 import { getDatabase } from "../src/vercel-runtime.js";
 
@@ -37,9 +38,7 @@ export default async function handler(req, res) {
     const DB = await getDatabase(process.env);
     const request = toWebRequest(req);
     const response = await application.fetch(request, { ...process.env, DB }, {
-      waitUntil(promise) {
-        Promise.resolve(promise).catch(error => console.error("[MIB] Background task failed:", error));
-      },
+      waitUntil,
     });
 
     res.statusCode = response.status;

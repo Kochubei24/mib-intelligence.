@@ -12,15 +12,21 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
-          VERCEL_PROJECT_URL: ${{ vars.VERCEL_PROJECT_URL }}
+          VERCEL_PROJECT_URL: ${{ vars.VERCEL_PROJECT_URL || 'https://mib-intelligence.vercel.app' }}
         run: |
           set -euo pipefail
           test -n "$TELEGRAM_BOT_TOKEN"
           test -n "$WEBHOOK_SECRET"
           test -n "$VERCEL_PROJECT_URL"
-          health="$(curl --silent --show-error --fail "${VERCEL_PROJECT_URL%/}/")"
+          if ! health="$(curl --silent --show-error --fail "${VERCEL_PROJECT_URL%/}/")"; then
+            echo "::error::Vercel Production health endpoint is not publicly reachable. Set Vercel Authentication to Preview only before registering the Telegram webhook."
+            exit 1
+          fi
           echo "$health"
-          echo "$health" | grep -q '"status":"running"'
+          if ! echo "$health" | grep -q '"status":"running"'; then
+            echo "::error::Vercel health endpoint did not return the expected running status."
+            exit 1
+          fi
           response="$(curl --silent --show-error --fail-with-body \
             --request POST \
             --data-urlencode "url=${VERCEL_PROJECT_URL%/}/webhook" \

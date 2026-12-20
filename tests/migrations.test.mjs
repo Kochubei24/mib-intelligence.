@@ -1,0 +1,72 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { initializePostgresDatabase, MIGRATION_ASSETS } from "../src/postgres-db.js";
+
+test("text-only memory migration consolidates human and MIB messages", async () => {
+  const sql = await readFile(new URL("../migrations/002_text_only_memory.sql", import.meta.url), "utf8");
+
+  assert.match(sql, /ALTER TABLE messages RENAME TO messages_legacy_001/);
+  assert.match(sql, /ALTER TABLE bot_messages RENAME TO bot_messages_legacy_001/);
+  assert.ok(sql.includes("CASE WHEN authorized.chat_id IS NOT NULL THEN authorized.chat_type ELSE 'private' END"));
+  assert.ok(sql.includes("LEFT JOIN authorized_chats AS authorized"));
+  assert.match(sql, /sender_type TEXT NOT NULL CHECK \(sender_type IN \('user', 'bot'\)\)/);
+  assert.match(sql, /WHERE text IS NOT NULL\s+AND btrim\(text\) <> ''/);
+  assert.match(sql, /text !~ '\^\[\[:space:\]\]\*\//);
+  assert.match(sql, /content_kind IN \('text', 'caption'\)/);
+  assert.ok(sql.includes("COALESCE(to_jsonb(messages_legacy_001)->>'content_type', 'text')"));
+  assert.ok(sql.includes("COALESCE(to_jsonb(messages_legacy_001)->>'is_edited', '0') IN ('1', 'true', 't', 'yes')"));
+  assert.match(sql, /ON DELETE CASCADE/);
+  assert.match(sql, /ranked\.position > 25000/);
+  assert.match(sql, /DROP TABLE messages_legacy_001/);
+  assert.match(sql, /DROP TABLE bot_messages_legacy_001/);
+  assert.doesNotMatch(sql, /media_file_id|file_id|file_size|media_url/i);
+
+  const workerSql = await readFile(new URL("../migrations/003_thematic_memory_worker.sql", import.meta.url), "utf8");
+  assert.match(workerSql, /processing_token TEXT/);
+  assert.match(workerSql, /processing_until TIMESTAMPTZ/);
+});
+
+test("migration assets enumerate every versioned SQL file for Nitro bundling", () => {
+  assert.deepEqual(
+    MIGRATION_ASSETS.map(asset => asset.version),
+    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql"],
+  );
+});
+
+test("migration runner applies ordered migrations once under a transaction", async () => {
+  const applied = new Set();
+  const migrationScripts = [];
+  const statements = [];
+  const client = {
+    async query(sql, params = []) {
+      const statement = String(sql).trim();
+      statements.push(statement);
+      if (statement.startsWith("SELECT version FROM schema_migrations")) {
+        return { rowCount: applied.has(params[0]) ? 1 : 0, rows: [] };
+      }
+      if (statement.startsWith("INSERT INTO schema_migrations")) {
+        applied.add(params[0]);
+        return { rowCount: 1, rows: [] };
+      }
+      if (statement.startsWith("-- PostgreSQL schema") || statement.startsWith("-- Unify human") || statement.startsWith("-- Per-chat lease") || statement.startsWith("CREATE TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE history_analysis_job_deliveries") || statement.startsWith("CREATE TABLE history_analysis_job_notifications") || statement.startsWith("ALTER TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE IF NOT EXISTS mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE chat_memory_state") || statement.startsWith("ALTER TABLE mib_telegram_update_receipts") || statement.startsWith("ALTER TABLE history_analysis_job_notifications") || statement.startsWith("CREATE TABLE mib_telegram_update_tasks") || statement.startsWith("ALTER TABLE mib_telegram_update_tasks") || statement.startsWith("-- Absolute processing and delivery deadlines") || statement.startsWith("-- Long-lived participant profiles") || statement.startsWith("-- Preserve delivery payloads")) {
+        migrationScripts.push(statement);
+      }
+      return { rowCount: 0, rows: [] };
+    },
+    release() {},
+  };
+  const db = { pool: { async connect() { return client; } } };
+
+  await initializePostgresDatabase(db);
+  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql"]);
+  assert.equal(migrationScripts.length, 19);
+  assert.ok(statements.includes("BEGIN"));
+  assert.ok(statements.includes("COMMIT"));
+  assert.ok(statements.some(statement => statement.includes("pg_advisory_xact_lock")));
+
+  await initializePostgresDatabase(db);
+  assert.equal(migrationScripts.length, 19, "already applied migrations must not execute again");
+  assert.equal(statements.filter(statement => statement === "BEGIN").length, 2);
+  assert.equal(statements.filter(statement => statement === "COMMIT").length, 2);
+});

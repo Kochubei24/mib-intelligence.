@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { toWebRequest } from "../api/webhook.js";
 
 test("adapts Telegram JSON updates and preserves the webhook secret header", async () => {
@@ -49,4 +50,20 @@ test("creates GET requests without a request body", () => {
   const request = toWebRequest({ method: "GET", url: "/", headers: { host: "mib-example.vercel.app" } });
   assert.equal(request.method, "GET");
   assert.equal(request.body, null);
+});
+
+test("Vercel cleanup and recovery schedules stay independently budgeted", async () => {
+  const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
+  assert.equal(config.schedules["history-artifact-cleanup"].schedule, "0 */6 * * *");
+  assert.equal(config.schedules["history-workflow-recovery"].schedule, "*/15 * * * *");
+  assert.equal(config.schedules["history-artifact-cleanup"].path, "/api/cron/cleanup-history-jobs");
+  assert.equal(config.schedules["history-workflow-recovery"].path, "/api/cron/recover-history-jobs");
+  assert.equal(config.schedules["history-artifact-cleanup"].timezone, "Europe/Kyiv");
+  assert.equal(config.schedules["history-workflow-recovery"].timezone, "Europe/Kyiv");
+  assert.equal(config.schedules["history-artifact-cleanup"].requestMethod, "GET");
+  assert.equal(config.schedules["history-workflow-recovery"].requestMethod, "GET");
+  assert.deepEqual(Object.keys(config.schedules).sort(), [
+    "history-artifact-cleanup",
+    "history-workflow-recovery",
+  ]);
 });

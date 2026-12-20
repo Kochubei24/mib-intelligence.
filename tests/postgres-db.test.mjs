@@ -68,3 +68,22 @@ test("preserves existing PostgreSQL-compatible UPSERT statements", () => {
     "INSERT INTO users (user_id) VALUES ($1) ON CONFLICT(user_id) DO UPDATE SET user_id = excluded.user_id",
   );
 });
+
+
+test("PostgreSQL statements are bounded by a configurable server-side timeout", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({
+    DATABASE_URL: databaseUrl,
+    DB_POOL_MAX: "1",
+    DB_STATEMENT_TIMEOUT_MS: "100",
+  });
+  try {
+    await assert.rejects(
+      db.prepare("SELECT pg_sleep(0.5)").first(),
+      error => error?.code === "57014" && /statement timeout/i.test(error.message),
+    );
+  } finally {
+    await db.close();
+  }
+});

@@ -1,0 +1,537 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
+import { storeIncomingMessage } from "../src/message-memory.js";
+import {
+  getParticipantProfileContext,
+  processChatPersonalityMemory,
+} from "../src/personality-memory.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+
+test("personality memory builds durable profiles from group chat and separates third-party opinions", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const chatId = -9000000000711;
+  const temporalChatId = -9000000000713;
+  const aliceId = 9000000000711;
+  const bobId = 9000000000712;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  let modelCalls = 0;
+
+  const fakeModel = async (_env, input, options) => {
+    modelCalls++;
+    assert.equal(options.provider, "gemini");
+    assert.equal(options.stage, "personality_memory");
+    const payload = JSON.parse(input.messages.at(-1).content);
+    assert.equal(payload.messages.length, 12);
+    assert.ok(payload.messages.some(item => item.author === "P1"));
+    assert.ok(payload.messages.some(item => item.author === "P2"));
+    assert.ok(payload.messages.every(item => !("telegram_id" in item)));
+
+    const alice = payload.participants.find(item => item.participant_key === "P1");
+    const bob = payload.participants.find(item => item.participant_key === "P2");
+    assert.ok(alice && bob);
+
+    return {
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            profiles: [{
+              participant_key: alice.participant_key,
+              updates: {
+                self_reported: [{
+                  text: "Интересуется стратегическими играми",
+                  confidence: "high",
+                  basis: "self_reported",
+                  source_message_ids: ["1", "3", "5"],
+                }, {
+                  text: "Раньше предпочитала заранее подробно планировать командные задачи",
+                  confidence: "high",
+                  basis: "self_reported",
+                  source_message_ids: ["1", "3", "5"],
+                }],
+                interests: [
+                  {
+                    text: "Регулярно обсуждает игровые стратегии",
+                    confidence: "high",
+                    basis: "repeated_pattern",
+                    source_message_ids: ["1", "3", "5"],
+                  },
+                  {
+                    text: "регулярно  обсуждает игровые стратегии!",
+                    confidence: "medium",
+                    basis: "repeated_pattern",
+                    source_message_ids: ["7", "9"],
+                  },
+                ],
+                communication_style: [{
+                  text: "Предпочитает обстоятельные обсуждения",
+                  confidence: "high",
+                  basis: "repeated_pattern",
+                  source_message_ids: ["1", "5"],
+                }],
+                observed_behaviors: [{
+                  text: "Системно организует обсуждения",
+                  confidence: "medium",
+                  basis: "observed_behavior",
+                  source_message_ids: ["1", "5"],
+                }, {
+                  text: "Системно организует обсуждения",
+                  confidence: "high",
+                  basis: "repeated_pattern",
+                  source_message_ids: ["3", "7", "9"],
+                }],
+                personality_traits: [{
+                  text: "Последовательно организует совместную работу",
+                  confidence: "high",
+                  basis: "repeated_pattern",
+                  source_message_ids: ["1", "5", "9"],
+                }],
+              },
+              remove: [],
+            }, {
+              participant_key: bob.participant_key,
+              updates: {
+                self_reported: [{
+                  text: "Сам описывает себя как нетерпеливого",
+                  confidence: "medium",
+                  basis: "self_reported",
+                  source_message_ids: ["2"],
+                }],
+                observed_behaviors: [{
+                  text: "Кратковременная особенность поведения",
+                  confidence: "high",
+                  basis: "observed_behavior",
+                  source_message_ids: ["2"],
+                }, {
+                  text: "Сам считает себя нетерпеливым",
+                  confidence: "high",
+                  basis: "self_reported",
+                  source_message_ids: ["2"],
+                }],
+                personality_traits: [
+                  {
+                    text: "Склонен к вспыльчивости",
+                    confidence: "high",
+                    basis: "observed_behavior",
+                    source_message_ids: ["2"],
+                  },
+                  {
+                    text: "Всегда действует импульсивно",
+                    confidence: "high",
+                    basis: "observed_behavior",
+                    source_message_ids: ["2", "4", "6"],
+                  },
+                  {
+                    text: "Сохраняет терпение в обсуждениях",
+                    confidence: "high",
+                    basis: "repeated_pattern",
+                    source_message_ids: ["2", "4"],
+                  },
+                  {
+                    text: "Сам описывает себя как нетерпеливого",
+                    confidence: "medium",
+                    basis: "self_reported",
+                    source_message_ids: ["2"],
+                  },
+                ],
+              },
+              remove: [],
+            }],
+            third_party_opinions: [{
+              about_participant_key: bob.participant_key,
+              by_participant_key: alice.participant_key,
+              text: "Считает его надёжным партнёром по игре",
+              source_message_ids: ["11"],
+            }],
+          }),
+        },
+      }],
+    };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id IN (?, ?)").bind(chatId, temporalChatId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?), (?, 'supergroup', ?, ?)"
+    ).bind(chatId, "Personality memory test", aliceId, temporalChatId, "Temporal profile reconciliation test", aliceId).run();
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run();
+
+    for (let id = 1; id <= 12; id++) {
+      const fromAlice = id % 2 === 1;
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Personality memory test" },
+        from: fromAlice
+          ? { id: aliceId, username: "profile_alice", first_name: "Alice" }
+          : { id: bobId, username: "profile_bob", first_name: "Bob" },
+        message_id: id,
+        date: nowSeconds - 1800 + id,
+        text: "Обычное сообщение участника номер " + id,
+      });
+    }
+
+    const before = await db.prepare(
+      "SELECT needs_processing, last_processed_message_id FROM chat_personality_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(before.needs_processing, true);
+    assert.equal(before.last_processed_message_id, null);
+
+    const result = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(result.processed, 12);
+    assert.equal(result.profilesUpdated, 2);
+    assert.equal(modelCalls, 1);
+
+    const alice = await db.prepare(
+      "SELECT profile::text AS profile, revision FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, aliceId).first();
+    const bob = await db.prepare(
+      "SELECT profile::text AS profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, bobId).first();
+    assert.match(alice.profile, /стратегическими играми/);
+    assert.match(bob.profile, /надёжным партнёром/);
+    const bobProfile = JSON.parse(bob.profile);
+    assert.equal(bobProfile.observed_behaviors.length, 1,
+      "a self-description mislabeled as observed behavior must be rejected");
+    assert.equal(bobProfile.observed_behaviors[0].confidence, "low");
+    assert.equal(bobProfile.observed_behaviors[0].basis, "observed_behavior");
+    assert.deepEqual(bobProfile.personality_traits, [],
+      "self-reported or weakly supported items must not be stored as inferred personality traits");
+    assert.deepEqual(bobProfile.self_reported.map(item => item.text),
+      ["Сам описывает себя как нетерпеливого"],
+      "direct self-descriptions belong in the self_reported category");
+    const aliceProfile = JSON.parse(alice.profile);
+    assert.equal(aliceProfile.personality_traits[0].source_message_ids.length, 3);
+    assert.equal(aliceProfile.observed_behaviors.length, 2,
+      "same wording with different evidence bases must remain separate facts");
+    assert.deepEqual(
+      aliceProfile.observed_behaviors.map(item => item.basis).sort(),
+      ["observed_behavior", "repeated_pattern"],
+    );
+    const aliceInterests = aliceProfile.interests;
+    assert.equal(aliceInterests.length, 1, "case/spacing/punctuation variants must not create duplicate facts");
+    assert.equal(aliceInterests[0].source_message_ids.length, 5, "duplicate evidence must be merged");
+    assert.doesNotMatch(alice.profile, /Обычное сообщение участника/);
+
+    const personalizedContext = await getParticipantProfileContext(db, chatId, aliceId);
+    assert.match(personalizedContext, /обстоятельные обсуждения/);
+    assert.doesNotMatch(personalizedContext, /надёжным партнёром/);
+
+    const completed = await db.prepare(
+      "SELECT needs_processing, last_processed_message_id FROM chat_personality_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(completed.needs_processing, false);
+    assert.equal(Number(completed.last_processed_message_id), 12);
+
+    await storeIncomingMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Personality memory test" },
+      from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
+      message_id: 13,
+      date: nowSeconds,
+      text: "Сейчас мне удобнее определить главную цель, а шаги выбирать по обстоятельствам, а не составлять подробный план.",
+    });
+    const throttled = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(throttled.skipped, "throttled");
+    assert.equal(modelCalls, 1);
+
+    await db.prepare(
+      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() - INTERVAL '1 minute' WHERE chat_id = ?"
+    ).bind(chatId).run();
+    const deferred = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(deferred.deferred, true);
+    assert.equal(modelCalls, 1);
+
+    await db.prepare(
+      "UPDATE messages SET message_date = NOW() - INTERVAL '30 minutes' WHERE chat_id = ? AND message_id = 13"
+    ).bind(chatId).run();
+    await storeIncomingMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Personality memory test" },
+      from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
+      message_id: 1,
+      date: nowSeconds - 1799,
+      edit_date: nowSeconds + 20,
+      text: "Исправленная реплика участника.",
+    }, true);
+    await db.prepare(
+      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() - INTERVAL '1 minute' WHERE chat_id = ?"
+    ).bind(chatId).run();
+    const editState = await db.prepare(
+      "SELECT needs_processing, last_processed_message_id FROM chat_personality_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(editState.needs_processing, true);
+    assert.equal(Number(editState.last_processed_message_id), 0);
+
+    const aliceAfterEvidenceInvalidation = await db.prepare(
+      "SELECT profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, aliceId).first();
+    assert.deepEqual(aliceAfterEvidenceInvalidation.profile.personality_traits, [],
+      "an edited source must remove a non-self-reported stable trait once fewer than three sources remain");
+    assert.equal(aliceAfterEvidenceInvalidation.profile.communication_style[0].confidence, "low",
+      "confidence must be reduced when editing leaves only one supporting message");
+
+    const corrected = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      {
+        modelRunner: async (_env, input) => {
+          const payload = JSON.parse(input.messages.at(-1).content);
+          const aliceProfile = payload.current_profiles.find(item => item.participant_key === "P1");
+          assert.ok(aliceProfile);
+          assert.equal(Object.hasOwn(aliceProfile.profile, "third_party_opinions"), false);
+          const priorInterest = aliceProfile.profile.interests.find(item =>
+            item.text === "Регулярно обсуждает игровые стратегии"
+          );
+          assert.ok(priorInterest);
+          assert.equal(priorInterest.source_message_ids.includes("1"), false);
+          const priorSelfDescription = aliceProfile.profile.self_reported.find(item =>
+            item.text === "Раньше предпочитала заранее подробно планировать командные задачи"
+          );
+          assert.ok(priorSelfDescription,
+            "the previous self-description should remain available for an explicit temporal update");
+          assert.equal(priorSelfDescription.source_message_ids.includes("1"), false);
+          return {
+            choices: [{
+              message: {
+                content: JSON.stringify({
+                  profiles: [{
+                    participant_key: "P1",
+                    updates: {
+                      self_reported: [{
+                        text: "Сейчас предпочитает гибко выбирать шаги по обстоятельствам",
+                        confidence: "high",
+                        basis: "self_reported",
+                        source_message_ids: ["13"],
+                      }],
+                      interests: [{
+                        text: "Прежний интерес к игровым стратегиям больше не подтверждается",
+                        confidence: "medium",
+                        basis: "self_reported",
+                        source_message_ids: ["13"],
+                      }],
+                    },
+                    remove: [{
+                      category: "self_reported",
+                      text: "Раньше предпочитала заранее подробно планировать командные задачи",
+                      source_message_ids: ["13"],
+                    }, {
+                      category: "interests",
+                      text: "Регулярно обсуждает игровые стратегии",
+                      source_message_ids: ["13"],
+                    }],
+                  }],
+                  third_party_opinions: [],
+                }),
+              },
+            }],
+          };
+        },
+      },
+    );
+    assert.equal(corrected.processed, 13);
+    const aliceAfterCorrection = await db.prepare(
+      "SELECT profile::text AS profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, aliceId).first();
+    assert.doesNotMatch(aliceAfterCorrection.profile, /Регулярно обсуждает игровые стратегии/);
+    assert.match(aliceAfterCorrection.profile, /больше не подтверждается/);
+    assert.doesNotMatch(aliceAfterCorrection.profile, /Раньше предпочитала заранее подробно планировать командные задачи/);
+    assert.match(aliceAfterCorrection.profile, /Сейчас предпочитает гибко выбирать шаги по обстоятельствам/);
+
+    // A clear current self-report must supersede stale profile facts even if
+    // Gemini omits the corresponding remove entries from its JSON response.
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(temporalChatId).run();
+    for (let id = 1; id <= 3; id++) {
+      await storeIncomingMessage(db, {
+        chat: { id: temporalChatId, type: "supergroup", title: "Temporal profile reconciliation test" },
+        from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
+        message_id: id,
+        date: nowSeconds - 3600 + id,
+        text: "Раньше я предпочитал заранее подробно планировать задачи и составлять чек-листы.",
+      });
+    }
+    await db.prepare(
+      "INSERT INTO participant_profiles " +
+      "(chat_id, user_id, profile, analyzed_through_message_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?::jsonb, 3, NOW(), NOW())"
+    ).bind(temporalChatId, aliceId, JSON.stringify({
+      self_reported: [{
+        text: "Предпочитает заранее подробно планировать задачи и составлять чек-листы",
+        confidence: "high",
+        basis: "self_reported",
+        source_message_ids: ["1", "2", "3"],
+      }],
+      interests: [],
+      communication_style: [],
+      values: [],
+      observed_behaviors: [],
+      personality_traits: [{
+        text: "Заранее планирует задачи и предпочитает подробные чек-листы",
+        confidence: "high",
+        basis: "repeated_pattern",
+        source_message_ids: ["1", "2", "3"],
+      }],
+      third_party_opinions: [],
+    })).run();
+    await db.prepare(
+      "UPDATE chat_personality_memory_state SET last_processed_message_id = 3, " +
+      "needs_processing = FALSE, next_attempt_at = NOW() - INTERVAL '1 minute' " +
+      "WHERE chat_id = ?"
+    ).bind(temporalChatId).run();
+
+    await storeIncomingMessage(db, {
+      chat: { id: temporalChatId, type: "supergroup", title: "Temporal profile reconciliation test" },
+      from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
+      message_id: 4,
+      date: nowSeconds - 1800,
+      text: "Раньше я составлял подробные планы, но этот подход перестал отражать мой нынешний способ работы.",
+    });
+    await storeIncomingMessage(db, {
+      chat: { id: temporalChatId, type: "supergroup", title: "Temporal profile reconciliation test" },
+      from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
+      message_id: 5,
+      date: nowSeconds - 1799,
+      text: "Я больше не составляю подробные чек-листы: сейчас фиксирую главную цель и гибко выбираю шаги по обстоятельствам.",
+    });
+
+    const temporalResult = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      temporalChatId,
+      {
+        modelRunner: async (_env, input) => {
+          const payload = JSON.parse(input.messages.at(-1).content);
+          assert.match(payload.messages.map(message => message.text).join("\n"), /больше не составляю/);
+          return {
+            choices: [{
+              message: {
+                content: JSON.stringify({
+                  profiles: [{
+                    participant_key: "P1",
+                    updates: {
+                      self_reported: [{
+                        text: "Сейчас предпочитает фиксировать главную цель и гибко выбирать шаги по обстоятельствам вместо подробных планов",
+                        confidence: "high",
+                        basis: "self_reported",
+                        source_message_ids: ["5"],
+                      }],
+                      personality_traits: [{
+                        text: "Заранее планирует задачи и предпочитает подробные чек-листы",
+                        confidence: "high",
+                        basis: "repeated_pattern",
+                        source_message_ids: ["4", "5"],
+                      }],
+                    },
+                    // Repeat the stale trait and provide an invalid removal
+                    // using only old evidence IDs. The fallback must create a
+                    // valid removal from the current explicit self-report.
+                    remove: [
+                      {
+                        category: "self_reported",
+                        text: "Предпочитает заранее подробно планировать задачи и составлять чек-листы",
+                        source_message_ids: ["1", "2", "3"],
+                      },
+                      {
+                        category: "personality_traits",
+                        text: "Заранее планирует задачи и предпочитает подробные чек-листы",
+                        source_message_ids: ["1", "2", "3"],
+                      },
+                    ],
+                  }],
+                  third_party_opinions: [],
+                }),
+              },
+            }],
+          };
+        },
+      },
+    );
+    assert.equal(temporalResult.processed, 2);
+    const temporalStored = await db.prepare(
+      "SELECT profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(temporalChatId, aliceId).first();
+    assert.ok(temporalStored);
+    assert.ok(
+      !temporalStored.profile.self_reported.some(item => item.text ===
+        "Предпочитает заранее подробно планировать задачи и составлять чек-листы"),
+      "explicit temporal self-report must remove the obsolete self-reported preference",
+    );
+    assert.deepEqual(
+      temporalStored.profile.personality_traits,
+      [],
+      "explicit temporal self-report must remove the matching obsolete inferred trait",
+    );
+    assert.match(
+      temporalStored.profile.self_reported.map(item => item.text).join("\n"),
+      /гибко выбирать шаги/,
+      "the new current self-report must be retained",
+    );
+
+    const deletedEdit = await storeIncomingMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Personality memory test" },
+      from: { id: bobId, username: "profile_bob", first_name: "Bob" },
+      message_id: 2,
+      date: nowSeconds + 2,
+    }, true);
+    assert.equal(deletedEdit.removed, true);
+    const bobAfterRemoval = await db.prepare(
+      "SELECT profile::text AS profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, bobId).first();
+    assert.doesNotMatch(bobAfterRemoval.profile, /Кратковременная особенность поведения/);
+    assert.match(bobAfterRemoval.profile, /надёжным партнёром/);
+
+    await db.prepare("DELETE FROM messages WHERE chat_id = ?").bind(chatId).run();
+    const persistent = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_profiles WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(Number(persistent.count), 2);
+
+    // Blocking a member also erases their profile and all opinions attributed
+    // to them in other participants' long-term profiles.
+    await db.prepare(
+      "INSERT INTO blocked_users (user_id, blocked_by) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING"
+    ).bind(aliceId, bobId).run();
+    await db.prepare(
+      "DELETE FROM participant_profiles WHERE user_id = ?"
+    ).bind(aliceId).run();
+    await db.prepare(
+      "UPDATE participant_profiles AS owner SET profile = jsonb_set(" +
+      "owner.profile, '{third_party_opinions}', COALESCE((" +
+      "SELECT jsonb_agg(opinion.value) FROM jsonb_array_elements(" +
+      "COALESCE(owner.profile->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+      "WHERE opinion.value->>'by_user_id' <> ?::text), '[]'::jsonb)), " +
+      "revision = revision + 1, updated_at = NOW() " +
+      "WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(" +
+      "COALESCE(owner.profile->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+      "WHERE opinion.value->>'by_user_id' = ?::text)"
+    ).bind(aliceId, aliceId).run();
+
+    const blockedProfile = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, aliceId).first();
+    assert.equal(Number(blockedProfile.count), 0);
+    const bobAfterBlock = await db.prepare(
+      "SELECT profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, bobId).first();
+    assert.deepEqual(bobAfterBlock.profile.third_party_opinions, []);
+    assert.equal(await getParticipantProfileContext(db, chatId, aliceId), "");
+  } finally {
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id IN (?, ?)").bind(chatId, temporalChatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(temporalChatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
+    await db.close();
+  }
+});

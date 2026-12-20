@@ -1,15 +1,18 @@
 # MIB Intelligence
 
-Telegram community assistant running as Vercel Functions with Neon PostgreSQL and Google Gemini.
+Telegram community assistant running on Vercel with the Nitro v3 Vercel preset, durable Vercel Workflows, Neon PostgreSQL, and Google Gemini.
 
 ## Architecture
 
-- **Hosting:** Vercel Hobby, Node.js Functions.
+- **Hosting:** Vercel Hobby, Nitro v3 Vercel preset, Node.js 24 runtime.
+- **HTTP runtime:** Nitro-native Telegram POST handler at `/webhook`; the Workflow SDK is compiled into the same server bundle.
+- **Durable processing:** Vercel Workflow SDK for resumable full-history analysis; a PostgreSQL response outbox also checkpoints synchronous Telegram webhook replies fragment by fragment.
 - **Database:** Neon PostgreSQL, pooled connection in Frankfurt.
 - **Function region:** Frankfurt (`fra1`), colocated with Neon.
-- **AI provider:** Google Gemini 3.5 Flash-Lite.
-- **Optional integrations:** LangSearch is disabled unless `LANGSEARCH_API_KEY` is configured.
+- **AI provider:** Google Gemini 3.5 Flash-Lite only. Z.ai code is dormant and is never selected as an automatic fallback in MIB v1.
+- **Public web search:** intentionally disabled in v1; no external search provider is configured.
 - **Messaging:** Telegram webhook at `/webhook`.
+- **Maintenance:** Vercel Schedules in `Europe/Kyiv`; cleanup runs every 6 hours and recovery every 15 minutes.
 
 Cloudflare Workers and D1 are not part of the target runtime architecture. The existing Cloudflare deployment remains active until the Telegram webhook is deliberately switched.
 
@@ -18,21 +21,40 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 - Natural-language conversation with a stable MIB identity.
 - Creator recognition based only on the verified Telegram user ID.
 - Protection of internal instructions and credentials.
-- Optional model-directed public web search when LangSearch is configured.
-- Fresh chat-scoped message history and activity statistics.
+- `/search` fails closed while public web search is disabled; MIB will not present model-only output as a fresh web search.
+- Chat-scoped message history and activity statistics.
+- Durable, resumable analysis of retained community history.
+- Durable webhook-response delivery: persist the complete reply before sending, checkpoint each Telegram fragment, and resume only unsent fragments. A permanent Telegram rejection or exhausted delivery deadline moves the response to a blocked state without deleting its text or accepted-fragment checkpoints. The Creator can inspect, retry, or explicitly cancel the oldest blocked delivery; a blocked response remains at the head of the queue.
+- Telegram group migration: update the chat ID and all message, statistics, thematic-memory, personality-memory, and history-analysis references atomically. Independent destination data is never merged automatically.
+- Chat-history policy: ordinary conversation and `/search` requests/replies are stored in `messages`; other slash-command inputs and bot replies are excluded. Temporary Workflow state, update receipts, and delivery outbox fragments remain in service tables where required; completed response text is cleared immediately. Terminal task metadata and old receipts are pruned after seven days, while pending processing/delivery tasks and their receipts are retained for recovery.
+
+## Dependency security
+
+The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the old `filelist`-scoped 5.1.9 stays unchanged). CI enforces `npm audit --audit-level=moderate`.
 
 ## Repository structure
 
-- `src/index.js` — Telegram webhook and bot logic.
-- `api/webhook.js` — Vercel Function adapter for Telegram updates.
+- `nitro.config.ts` — Nitro routes, Vercel preset, and Workflow module registration.
+- `server/webhook.js` — public Nitro-native Telegram webhook and Vercel `waitUntil` integration.
+- `server/cleanup-history-jobs.js` — authenticated six-hour cleanup of expired Workflow artifacts, Telegram response tasks, and old update receipts.
+- `server/recover-history-jobs.js` — authenticated 15-minute recovery of Workflow starts, failure notifications, pending thematic memory, and abandoned Telegram response deliveries.
+- `api/webhook.js` — legacy Node adapter retained as a fallback for `/api/webhook`.
 - `api/health.js` — health endpoint, including a database connectivity check.
+- `src/index.js` — Telegram command handling and bot logic.
 - `src/vercel-runtime.js` — reusable Neon connection and schema initialization.
-- `src/postgres-db.js` — PostgreSQL adapter preserving the D1-compatible query interface.
-- `migrations/001_postgres.sql` — PostgreSQL application schema.
-- `src/ai-runtime.js` — Gemini inference and diagnostics.
+- `src/postgres-db.js` — PostgreSQL adapter and ordered migration runner.
+- `migrations/` — versioned PostgreSQL application schema and durable processing state.
+- `workflows/history-analysis.js` and `workflows/history-analysis-steps.js` — resumable full-history analysis and report delivery.
+- `src/history-analysis-jobs.js` — durable job state, source snapshots, and cleanup.
+- `src/telegram-update-receipts.js` — Telegram update deduplication and response-delivery receipts.
+- `src/telegram-update-tasks.js` — durable webhook execution tasks, prepared response fragments, delivery leases, and per-fragment checkpoints.
+- `src/telegram-update-recovery.js` — scheduled recovery of partially delivered webhook replies under the global processing lock.
+- Recovery preserves Telegram update order: an expired later reply is not sent while an earlier request or prepared reply still owns the response slot.
+- `src/ai-runtime.js` — AI inference and provider diagnostics.
 - `src/identity.js` — creator identity verification.
 - `src/intelligence-core.js` — reasoning and evidence principles.
 - `src/output-guard.js` — outgoing disclosure guard.
+- `scripts/nitro-smoke.mjs` — clean-database Nitro and scheduled-route smoke tests.
 
 ## Vercel project configuration
 
@@ -46,14 +68,32 @@ Required Vercel Production environment variables:
 - `WEBHOOK_SECRET`
 - `CREATOR_TELEGRAM_ID`
 - `GEMINI_API_KEY`
+- `CRON_SECRET` — at least 16 random characters; authenticates both scheduled maintenance routes.
 
 Optional:
 
-- `LANGSEARCH_API_KEY` — leave unset to keep public web search disabled.
+- No Z.ai or LangSearch API keys are required or used by MIB v1.
+
+Configure `CRON_SECRET` in every environment where scheduled routes may run. Use separate random values for Preview and Production if both are enabled. Vercel sends it to path schedules as `Authorization: Bearer <CRON_SECRET>`; both routes return HTTP 401 when it is missing or incorrect.
 
 Keep credentials in Vercel Environment Variables. Never commit them or paste them into chat. Redeploy after changing environment variables.
 
 The root health endpoint `/` checks both the Vercel Function and its Neon database connection. The schema is initialized automatically on the first request.
+
+### Scheduled maintenance
+
+The static schedules in `vercel.json` are:
+
+| Schedule | Route | Cadence |
+| --- | --- | --- |
+| `history-artifact-cleanup` | `/api/cron/cleanup-history-jobs` | Every 6 hours |
+| `history-workflow-recovery` | `/api/cron/recover-history-jobs` | Every 15 minutes |
+
+The recovery route also resumes abandoned webhook replies from their saved response fragments without re-running the command. Expired execution leases are marked terminal rather than replaying commands with uncertain side effects. Both schedules use `GET` and the `Europe/Kyiv` timezone.
+
+Vercel Schedules is currently in public Beta and is available on Hobby. Hobby uses a 15-minute jitter window, so the 15-minute recovery schedule is the most frequent interval allowed and is not guaranteed to start at the exact cron minute. Hobby allows up to 100 static schedules per deployment and 5,000 scheduled/manual runs per team per billing period. These two schedules generate about 100 runs per day (roughly 3,000 per 30-day month), below that allowance. See the [Schedules limits](https://vercel.com/docs/schedules/limits) and [timing model](https://vercel.com/docs/schedules#schedules-and-cron-jobs).
+
+Static schedules are deployed with the application and can run in Production, Preview, or custom environments. This repository intentionally disables automatic Vercel deployments for `feat/**` branches to preserve the Hobby Preview deployment allowance, so the current feature branch does not create a Preview schedule. Production schedules become available when this configuration is deployed to Production. Configure `CRON_SECRET` in each enabled environment; handlers reject requests with a missing or incorrect bearer token.
 
 ## Fresh database migration — no conversation history
 
@@ -75,19 +115,27 @@ Creator identity itself is not stored in D1; it is verified from `CREATOR_TELEGR
 
 The GitHub Actions workflows are manual:
 
-1. Confirm the Vercel Production deployment is healthy and the Neon schema is initialized.
-2. Run **Pause Telegram webhook for Vercel cutover**. It removes the existing webhook with `drop_pending_updates=false`, preserving Telegram's queued updates.
-3. Run **Connect Telegram webhook to Vercel**. It checks the Vercel health endpoint before registering the webhook.
-4. Restore the authorized groups and private users using `/authorize` and `/allow`.
-5. Verify MIB responds in the intended private chat and group.
+1. Before cutover, scope Vercel Authentication to **Preview only** (`ssoProtection.deploymentType: "preview"`). The current `all_except_custom_domains` scope also protects the default `.vercel.app` Production alias, so Telegram cannot reach the webhook without an interactive Vercel login. Preview-only protection keeps Preview deployments protected while allowing the Production domain to receive Telegram requests. Do not set `ssoProtection: null`, which makes all deployment URLs public. See [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection).
+2. Confirm the Vercel Production deployment is healthy and the Neon schema is initialized.
+3. Run **Pause Telegram webhook for Vercel cutover**. It removes the existing webhook with `drop_pending_updates=false`, preserving Telegram's queued updates.
+4. Run **Connect Telegram webhook to Vercel**. It checks that the Production health endpoint is publicly reachable before registering the webhook.
+5. Restore the authorized groups and private users using `/authorize` and `/allow`.
+6. Verify MIB responds in the intended private chat and group.
 
 Keep the current Cloudflare Worker and D1 database intact as a rollback target until the Vercel bot is verified. No D1 export, SQL dump, JSON conversion, or historical data import is required.
 
 ## Commands
 
+- `/search QUERY` — currently returns an explicit notice that public web search is disabled; the command and notice are stored in chat history.
+- `/ask QUESTION` — durable analysis of retained community history; temporary processing state is cleared after delivery and neither the command nor report is stored in the `messages` history table.
+- `/summary` — community summary.
 - `/stats` — activity over the last 24 hours (new conversations only).
 - `/stats 6h`, `/stats 24h`, `/stats 7d`, `/stats 30d`.
 - `/gemini_status` — creator-only Gemini API access and generation check.
+- `/deliveries` — list blocked Telegram responses.
+- `/delivery_retry UPDATE_ID` — retry from the first unconfirmed fragment.
+- `/delivery_cancel UPDATE_ID` — explicitly cancel a blocked response.
+- `/chat_migrations` — list group migrations requiring attention.
 - `/allow TELEGRAM_ID` — grant private-chat access.
 - `/deny TELEGRAM_ID` — revoke private-chat access.
 - `/authorize` — authorize the current group.

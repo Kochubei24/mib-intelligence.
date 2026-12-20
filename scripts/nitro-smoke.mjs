@@ -1,0 +1,161 @@
+import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
+
+const { Pool } = pg;
+const port = 3187;
+const output = [];
+const adminUrl = new URL(process.env.DATABASE_URL);
+adminUrl.pathname = "/postgres";
+const smokeUrl = new URL(process.env.DATABASE_URL);
+smokeUrl.pathname = "/mib_nitro_smoke";
+const adminPool = new Pool({ connectionString: adminUrl.toString(), max: 1 });
+let smokePool;
+let child;
+
+try {
+  await adminPool.query("DROP DATABASE IF EXISTS mib_nitro_smoke WITH (FORCE)");
+  await adminPool.query("CREATE DATABASE mib_nitro_smoke");
+
+  child = spawn("npx", ["nitro", "preview", "--host", "127.0.0.1", "--port", String(port)], {
+    detached: process.platform !== "win32",
+    env: {
+      ...process.env,
+      DATABASE_URL: smokeUrl.toString(),
+      CRON_SECRET: "mib-smoke-cron-secret",
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      NITRO_HOST: "127.0.0.1",
+      NITRO_PORT: String(port),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  child.stdout.on("data", chunk => output.push(String(chunk)));
+  child.stderr.on("data", chunk => output.push(String(chunk)));
+
+  let response = null;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (child.exitCode !== null) {
+      throw new Error("Nitro preview exited before becoming ready");
+    }
+    try {
+      response = await fetch("http://127.0.0.1:" + port + "/api/health");
+      if (response.ok) break;
+    } catch {}
+    await delay(500);
+  }
+
+  if (!response?.ok) {
+    throw new Error("Nitro preview health route did not return HTTP 200");
+  }
+  const health = await response.json();
+  if (health?.ok !== true || health?.status !== "running") {
+    throw new Error("Nitro preview returned an unexpected health response");
+  }
+
+  const cleanupUrl = "http://127.0.0.1:" + port + "/api/cron/cleanup-history-jobs";
+  const recoveryUrl = "http://127.0.0.1:" + port + "/api/cron/recover-history-jobs";
+  for (const [name, url] of [["cleanup", cleanupUrl], ["recovery", recoveryUrl]]) {
+    const unauthorized = await fetch(url);
+    if (unauthorized.status !== 401) {
+      throw new Error("Scheduled " + name + " route did not reject unauthenticated requests");
+    }
+    const invalidAuthorization = await fetch(url, {
+      headers: { authorization: "Bearer invalid-smoke-secret" },
+    });
+    if (invalidAuthorization.status !== 401) {
+      throw new Error("Scheduled " + name + " route did not reject an invalid bearer token");
+    }
+    const wrongMethod = await fetch(url, { method: "POST" });
+    if (wrongMethod.status !== 405) {
+      throw new Error("Scheduled " + name + " route accepted a non-GET request");
+    }
+  }
+
+  const authorization = { authorization: "Bearer mib-smoke-cron-secret" };
+  const authorizedCleanup = await fetch(cleanupUrl, { headers: authorization });
+  if (!authorizedCleanup.ok) {
+    throw new Error("Scheduled cleanup route did not complete an authenticated cleanup run");
+  }
+  const cleanupResult = await authorizedCleanup.json();
+  if (cleanupResult?.ok !== true || cleanupResult?.cleanup?.jobsPruned !== 0) {
+    throw new Error("Scheduled cleanup route returned unexpected results for an empty database");
+  }
+
+  const authorizedRecovery = await fetch(recoveryUrl, { headers: authorization });
+  if (!authorizedRecovery.ok) {
+    throw new Error("Scheduled recovery route did not complete an authenticated recovery run");
+  }
+  const recoveryResult = await authorizedRecovery.json();
+  if (
+    recoveryResult?.ok !== true ||
+    recoveryResult?.recovery?.checked !== 0 ||
+    recoveryResult?.notifications?.claimed !== 0
+  ) {
+    throw new Error("Scheduled recovery route returned unexpected results for an empty database");
+  }
+
+  const webhookRoute = await fetch("http://127.0.0.1:" + port + "/webhook");
+  if (webhookRoute.status !== 405) {
+    throw new Error("Nitro-native webhook route was not registered as POST-only");
+  }
+
+  smokePool = new Pool({ connectionString: smokeUrl.toString(), max: 1 });
+  const migrations = await smokePool.query(
+    "SELECT version FROM schema_migrations ORDER BY version"
+  );
+  const versions = migrations.rows.map(row => row.version);
+  const expected = [
+    "001_postgres.sql",
+    "002_text_only_memory.sql",
+    "003_thematic_memory_worker.sql",
+    "004_history_analysis_jobs.sql",
+    "005_history_analysis_delivery.sql",
+    "006_history_analysis_failure_notifications.sql",
+    "007_history_workflow_start_retries.sql",
+    "008_history_analysis_processing_lock.sql",
+    "009_ignored_telegram_updates.sql",
+    "010_telegram_update_receipts.sql",
+    "011_pending_thematic_memory.sql",
+    "012_telegram_response_delivery.sql",
+    "013_history_notification_delivery.sql",
+    "014_telegram_update_tasks.sql",
+    "015_telegram_delivery_retry_schedule.sql",
+    "016_history_analysis_execution_generation.sql",
+    "017_absolute_request_deadlines.sql",
+    "018_personality_memory.sql",
+    "019_telegram_delivery_and_chat_migration.sql",
+  ];
+  if (JSON.stringify(versions) !== JSON.stringify(expected)) {
+    throw new Error("Nitro preview did not apply the complete versioned migration set");
+  }
+
+  process.stdout.write("Nitro Vercel health, independent scheduled maintenance routes, and clean-database migration smoke tests passed.\n");
+} catch (error) {
+  process.stderr.write(output.join(""));
+  throw error;
+} finally {
+  if (child?.pid) {
+    try {
+      if (process.platform !== "win32") process.kill(-child.pid, "SIGTERM");
+      else child.kill("SIGTERM");
+    } catch {}
+    await delay(500);
+    try {
+      if (process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
+      else child.kill("SIGKILL");
+    } catch {}
+    await Promise.race([
+      new Promise(resolve => child.once("close", resolve)),
+      delay(1000),
+    ]);
+  }
+  await smokePool?.end().catch(() => {});
+  await adminPool.query(
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity " +
+    "WHERE datname = 'mib_nitro_smoke' AND pid <> pg_backend_pid()"
+  ).catch(() => {});
+  await adminPool.query("DROP DATABASE IF EXISTS mib_nitro_smoke").catch(() => {});
+  await adminPool.end();
+}

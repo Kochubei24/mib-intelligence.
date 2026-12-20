@@ -4,6 +4,7 @@ import {
   checkGeminiConnection,
   checkZaiConnection,
   extractModelText,
+  extractUsageMetrics,
   formatAIProviderFailure,
   runChatModel,
 } from "../src/ai-runtime.js";
@@ -22,12 +23,35 @@ test("extracts supported provider response shapes", () => {
   assert.equal(extractModelText({ output: [{ type: "reasoning", summary: [] }] }), null);
 });
 
-test("uses Z.ai as primary provider and preserves OpenAI tool calling", async () => {
+test("extracts provider token usage and cached-token metrics without storing prompt content", () => {
+  assert.deepEqual(extractUsageMetrics({
+    usage: {
+      prompt_tokens: 100,
+      completion_tokens: 20,
+      total_tokens: 120,
+      prompt_tokens_details: { cached_tokens: 60 },
+    },
+  }), { inputTokens: 100, outputTokens: 20, totalTokens: 120, cachedInputTokens: 60 });
+
+  assert.deepEqual(extractUsageMetrics({
+    usageMetadata: {
+      promptTokenCount: 200,
+      candidatesTokenCount: 30,
+      totalTokenCount: 230,
+      cachedContentTokenCount: 150,
+    },
+  }), { inputTokens: 200, outputTokens: 30, totalTokens: 230, cachedInputTokens: 150 });
+
+  assert.equal(extractUsageMetrics({ choices: [{ message: { content: "no usage" } }] }), null);
+});
+
+
+test("uses Gemini as the sole inference provider even when a Z.ai key is configured", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), body: JSON.parse(init.body), authorization: init.headers.authorization });
-    return jsonResponse({ choices: [{ message: { role: "assistant", content: "Z.ai answer" } }] });
+    return jsonResponse({ choices: [{ message: { role: "assistant", content: "Gemini answer" } }] });
   };
   try {
     const env = { ZAI_API_KEY: "zai-test-key", GEMINI_API_KEY: "gemini-test-key" };
@@ -38,27 +62,26 @@ test("uses Z.ai as primary provider and preserves OpenAI tool calling", async ()
       max_tokens: 700,
     };
     const result = await runChatModel(env, input, { stage: "test" });
-    assert.equal(result.choices[0].message.content, "Z.ai answer");
+    assert.equal(result.choices[0].message.content, "Gemini answer");
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, "https://api.z.ai/api/paas/v4/chat/completions");
-    assert.equal(calls[0].body.model, "glm-4.7-flash");
+    assert.equal(calls[0].url, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    assert.equal(calls[0].body.model, "gemini-3.5-flash-lite");
     assert.equal(calls[0].body.tools[0].type, "function");
     assert.equal(calls[0].body.tools[0].function.name, "search_public_web");
     assert.equal(calls[0].body.tool_choice, "auto");
-    assert.equal(calls[0].authorization, "Bearer zai-test-key");
+    assert.equal(calls[0].authorization, "Bearer gemini-test-key");
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test("uses Gemini when Z.ai returns an error and never calls Cloudflare", async () => {
+test("does not call Z.ai or Cloudflare while Gemini is the v1 inference provider", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   let cloudflareCalls = 0;
   globalThis.fetch = async (url, init) => {
     calls.push(String(url));
-    if (String(url).includes("api.z.ai")) return jsonResponse({ error: { message: "temporarily overloaded", code: 1305 } }, 503);
-    return jsonResponse({ choices: [{ message: { content: "Gemini fallback answer" } }] });
+    return jsonResponse({ choices: [{ message: { content: "Gemini answer" } }] });
   };
   try {
     const env = {
@@ -67,39 +90,56 @@ test("uses Gemini when Z.ai returns an error and never calls Cloudflare", async 
       AI: { run: async () => { cloudflareCalls++; throw new Error("Cloudflare must not be called"); } },
     };
     const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
-    assert.equal(result.choices[0].message.content, "Gemini fallback answer");
-    assert.deepEqual(calls, [
-      "https://api.z.ai/api/paas/v4/chat/completions",
-      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    ]);
+    assert.equal(result.choices[0].message.content, "Gemini answer");
+    assert.deepEqual(calls, ["https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"]);
     assert.equal(cloudflareCalls, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test("reports both provider failures to the creator without exposing them to ordinary users", async () => {
+test("reports only Gemini failures to the Creator without exposing provider details publicly", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async url => String(url).includes("api.z.ai")
-    ? jsonResponse({ error: { message: "Z.ai overloaded", code: 1305 } }, 503)
-    : jsonResponse({ error: { message: "Invalid API key AIza123456789012345678901234567890", status: "UNAUTHENTICATED", code: 401 } }, 401);
+  const calls = [];
+  globalThis.fetch = async url => {
+    calls.push(String(url));
+    return jsonResponse({ error: { message: "Invalid API key AIza123456789012345678901234567890", status: "UNAUTHENTICATED", code: 401 } }, 401);
+  };
   try {
     let failure;
     try {
       await runChatModel({ ZAI_API_KEY: "zai-secret", GEMINI_API_KEY: "gemini-secret" }, { messages: [] });
-    } catch (error) {
-      failure = error;
-    }
+    } catch (error) { failure = error; }
     assert.ok(failure);
     assert.equal(failure.provider, "gemini");
+    assert.deepEqual(calls, ["https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"]);
     const creatorText = formatAIProviderFailure(failure, { isCreator: true });
     assert.match(creatorText, /Gemini/);
     assert.match(creatorText, /HTTP 401/);
-    assert.match(creatorText, /Z.ai: zai \(provider_error\)/);
-    assert.match(creatorText, /HTTP 503/);
-    assert.doesNotMatch(creatorText, /AIza[0-9A-Za-z_-]+|zai-secret|gemini-secret/);
+    assert.doesNotMatch(creatorText, /Z.ai|AIza[0-9A-Za-z_-]+|zai-secret|gemini-secret/);
     const publicText = formatAIProviderFailure(failure);
     assert.doesNotMatch(publicText, /Gemini|Z.ai|401|503|UNAUTHENTICATED/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+test("history analysis explicitly selects Gemini and respects the caller's request timeout", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), signal: init.signal });
+    return jsonResponse({ choices: [{ message: { content: "Gemini only" } }] });
+  };
+  try {
+    const result = await runChatModel(
+      { ZAI_API_KEY: "unused-zai-key", GEMINI_API_KEY: "gemini-test-key" },
+      { messages: [{ role: "user", content: "Analyze history" }] },
+      { provider: "gemini", timeoutMs: 4321, stage: "history_analysis" },
+    );
+    assert.equal(result.choices[0].message.content, "Gemini only");
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /generativelanguage/);
+    assert.equal(calls[0].signal instanceof AbortSignal, true);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -128,37 +168,39 @@ test("uses Gemini directly when Z.ai is not configured", async () => {
   }
 });
 
-test("returns Z.ai failure when Gemini is not configured", async () => {
+
+test("does not use dormant Z.ai code when Gemini is not configured", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => jsonResponse({ error: { message: "Z.ai unavailable" } }, 503);
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error("Unexpected provider call"); };
   try {
     await assert.rejects(
       () => runChatModel({ ZAI_API_KEY: "zai-test-key" }, { messages: [] }),
-      /Z.ai unavailable/,
+      /Gemini API key is not configured/,
     );
+    assert.equal(calls, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
-
 test("does not call any provider when neither credential is configured", async () => {
   let calls = 0;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => { calls++; throw new Error("Unexpected request"); };
   try {
-    await assert.rejects(() => runChatModel({ AI: { run: async () => { calls++; } } }, {}), /No AI provider is configured/);
+    await assert.rejects(() => runChatModel({ AI: { run: async () => { calls++; } } }, {}), /Gemini API key is not configured/);
     assert.equal(calls, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test("flattens completed tool history before the Gemini fallback", async () => {
+
+test("flattens completed tool history before the sole Gemini provider call", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), body: JSON.parse(init.body) });
-    if (String(url).includes("api.z.ai")) return jsonResponse({ error: { message: "overloaded" } }, 503);
     return jsonResponse({ choices: [{ message: { content: "Search summary" } }] });
   };
   try {
@@ -171,10 +213,11 @@ test("flattens completed tool history before the Gemini fallback", async () => {
       ],
       tools: [{ name: "search_public_web", parameters: { type: "object" } }],
     };
-    const result = await runChatModel({ ZAI_API_KEY: "zai-test-key", GEMINI_API_KEY: "gemini-test-key" }, input);
+    const result = await runChatModel({ ZAI_API_KEY: "unused-zai-key", GEMINI_API_KEY: "gemini-test-key" }, input);
     assert.equal(result.choices[0].message.content, "Search summary");
-    assert.equal(calls.length, 2);
-    const body = calls[1].body;
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    const body = calls[0].body;
     assert.equal("tools" in body, false);
     assert.equal("tool_choice" in body, false);
     assert.equal(body.messages.some(message => message.role === "tool"), false);
@@ -184,7 +227,6 @@ test("flattens completed tool history before the Gemini fallback", async () => {
     globalThis.fetch = originalFetch;
   }
 });
-
 test("does not send protected outgoing-review content to either external provider", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
