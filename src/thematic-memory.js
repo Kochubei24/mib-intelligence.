@@ -157,7 +157,7 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId,
 }
 
 
-async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessageId, rebuildLimit, modelBudget = null) {
+async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessageId, rebuildLimit, modelBudget = null, allowPartialBatch = false, deferRebuild = false) {
   const cursor = state.last_processed_message_id ?? null;
   const batch = await env.DB.prepare(
     "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, m.edited_at::text AS edited_at, " +
@@ -171,7 +171,22 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
   ).bind(chatId, cursor, cursor, maxMessageId, maxMessageId, BATCH_SIZE).all();
 
   const rows = batch.results || [];
-  if (rows.length < MIN_BATCH_SIZE) return { indexed: 0, waiting: rows.length };
+  if (rows.length < MIN_BATCH_SIZE && !allowPartialBatch) return { indexed: 0, waiting: rows.length };
+  if (allowPartialBatch && rows.length === 0) {
+    const advanced = await env.DB.transaction(async tx => {
+      if (!await canCommitMemoryWork(tx, chatId)) return false;
+      await tx.prepare(
+        "UPDATE chat_memory_state SET last_processed_message_id = " +
+        "CASE WHEN ?::bigint IS NULL THEN last_processed_message_id " +
+        "ELSE GREATEST(COALESCE(last_processed_message_id, 0), ?::bigint) END, updated_at = NOW() " +
+        "WHERE chat_id = ? AND processing_token = ?"
+      ).bind(maxMessageId, maxMessageId, chatId, token).run();
+      return true;
+    });
+    return advanced
+      ? { indexed: 0, advanced: true, throughMessageId: maxMessageId }
+      : { indexed: 0, retry: true, deferred: true };
+  }
 
   await renewLease(env.DB, chatId, token);
   const existing = await env.DB.prepare(
@@ -317,7 +332,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
   });
 
   if (batchChanged) return { indexed: 0, retry: true, deferred: deferredByRequest };
-  if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, rebuildLimit, modelBudget);
+  if (needsRebuild && !deferRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, rebuildLimit, modelBudget);
   return { indexed: rows.length, topics: topics.length, needsRebuild };
 }
 
@@ -416,9 +431,11 @@ export async function processChatMemory(env, chatId, options = {}) {
       return null;
     }
 
-    const latest = await tx.prepare(
-      "SELECT MAX(message_id) AS max_message_id FROM messages WHERE chat_id = ?"
-    ).bind(chatId).first();
+    const latest = options.snapshotMessageId !== undefined
+      ? { max_message_id: options.snapshotMessageId }
+      : await tx.prepare(
+          "SELECT MAX(message_id) AS max_message_id FROM messages WHERE chat_id = ?"
+        ).bind(chatId).first();
     const claimed = await tx.prepare(
       "INSERT INTO chat_memory_state (chat_id, processing_token, processing_until, needs_processing, updated_at) " +
       "VALUES (?, ?, NOW() + INTERVAL '" + LEASE_MINUTES + " minutes', TRUE, NOW()) " +
@@ -455,7 +472,7 @@ export async function processChatMemory(env, chatId, options = {}) {
       }
     }
 
-    let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId, options.rebuildLimit, modelBudget);
+    let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId, options.rebuildLimit, modelBudget, options.allowPartialBatch === true, options.deferRebuild === true);
     if (result.deferred) {
       shouldRetry = true;
       return result;
@@ -464,7 +481,7 @@ export async function processChatMemory(env, chatId, options = {}) {
       state = await env.DB.prepare(
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
       ).bind(chatId).first();
-      if (state?.needs_rebuild) {
+      if (state?.needs_rebuild && !options.deferRebuild) {
         await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, options.rebuildLimit, modelBudget);
         state = await env.DB.prepare(
           "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
@@ -474,7 +491,7 @@ export async function processChatMemory(env, chatId, options = {}) {
           return { waiting_for_rebuild: true };
         }
       }
-      result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId, options.rebuildLimit, modelBudget);
+      result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId, options.rebuildLimit, modelBudget, options.allowPartialBatch === true, options.deferRebuild === true);
     }
     shouldRetry = Boolean(result.retry || result.waiting_for_rebuild || result.error || result.indexed >= BATCH_SIZE);
     return result;
