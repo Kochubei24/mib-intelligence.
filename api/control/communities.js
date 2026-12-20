@@ -143,7 +143,7 @@ export function normalizeManualMessage(value) {
   if (typeof value !== "string") return null;
   const text = value.replace(/\r\n?/g, "\n").trim();
   if (!text || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(text)) return null;
-  if (Array.from(text).length > MAX_MANUAL_MESSAGE_LENGTH) return null;
+  if (text.length > MAX_MANUAL_MESSAGE_LENGTH) return null;
   return text;
 }
 
@@ -376,7 +376,7 @@ async function handleManualMessage(db, env, session, body, res) {
       status: "sent",
       telegramMessageId: sent.message_id,
       auditAction: "manual_message_sent",
-      details: { characters: Array.from(text).length, telegramMessageId: String(sent.message_id) },
+      details: { characters: text.length, telegramMessageId: String(sent.message_id) },
     });
     sendJson(res, 200, {
       ok: true,
