@@ -118,6 +118,15 @@ export const COMMAND_REPLY_CATALOG = Object.freeze({
   summary_date_range: fixedReply("Неверный диапазон дат — /summary", "Сообщение при некорректном диапазоне дат обзора.", "Неверный диапазон дат. Пример: /summary 2026-12-01 2026-12-16"),
   ask_usage: fixedReply("Как задать вопрос — /ask", "Подсказка, если команда вызвана без текста вопроса.", "Напиши вопрос после команды. Например: /ask Что обсуждали за сутки?"),
   search_usage: fixedReply("Формат поиска — /search", "Подсказка, если команда вызвана без поискового запроса.", "Формат: /search запрос. Например: /search последние новости о космическом телескопе."),
+  stats_report_heading: fixedReply(
+    "Заголовок статистики — /stats",
+    "Шапка отчёта со статистикой и периодом.",
+    "<b>📊 Статистика MIB Intelligence</b>\\n{period_label}\\nСообщений: <b>{total_messages}</b>\\nАктивных участников: <b>{active_participants}</b>",
+    { "period_label": "за последние 24 часа", "total_messages": "120", "active_participants": "8" },
+  ),
+  stats_top_heading: fixedReply("Заголовок рейтинга — /stats", "Подпись списка самых активных участников.", "<b>Топ-5 по сообщениям:</b>"),
+  stats_empty: fixedReply("Пустая статистика — /stats", "Сообщение, если за выбранный период нет сообщений.", "Пока нет сообщений за этот период."),
+  technical_failure: fixedReply("Технический сбой — ответы MIB", "Универсальное сообщение, если MIB не смог завершить обработку запроса.", "Не удалось завершить ответ из-за технического сбоя. Попробуй отправить сообщение ещё раз. 🖤"),
   ai_unavailable: fixedReply("ИИ-модуль недоступен", "Ответ, если Gemini API key отсутствует.", "ИИ-модуль пока не подключён. Попробуйте позже."),
 });
 
@@ -142,7 +151,7 @@ export function normalizeCommandReplyTemplate(value, key) {
     if (!ALLOWED_TAGS.has(name.toLowerCase())) return tag;
     return "";
   });
-  if (/<[^>]*>/.test(withoutTags)) return null;
+  if (/[<>]/.test(withoutTags)) return null;
 
   const stack = [];
   for (const match of template.matchAll(/<\/?([a-z]+)>/gi)) {
