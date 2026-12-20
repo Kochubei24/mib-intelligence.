@@ -125,7 +125,7 @@ async function readQueueHealth(db) {
     const row = await db.prepare(
       "SELECT " +
       "(SELECT COUNT(*) FROM mib_telegram_update_tasks WHERE status IN ('processing','prepared','delivering','blocked'))::text AS incoming_pending, " +
-      "(SELECT COUNT(*) FROM history_analysis_jobs WHERE status IN ('queued','running','sending'))::text AS history_pending, " +
+      "(SELECT COUNT(*) FROM history_analysis_jobs WHERE status IN ('queued','running','completed','sending'))::text AS history_pending, " +
       "(SELECT COUNT(*) FROM history_analysis_job_notifications WHERE status IN ('pending','sending'))::text AS notifications_pending, " +
       "(SELECT COUNT(*) FROM chat_personality_memory_state WHERE needs_processing = TRUE)::text AS personality_pending"
     ).first();
