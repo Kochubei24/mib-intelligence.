@@ -743,7 +743,28 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       if (currentCursor !== cursor) return false;
       if (!await verifyMessageSnapshot(tx, chatId, rows)) return false;
 
+      const proposedOpinionAuthors = [...new Set([...writes.values()].flatMap(profile =>
+        (Array.isArray(profile.third_party_opinions) ? profile.third_party_opinions : [])
+          .map(opinion => String(opinion?.by_user_id || ""))
+          .filter(id => /^\\d{1,19}$/.test(id))
+      ))];
+      const blockedOpinionIds = new Set(proposedOpinionAuthors.length
+        ? ((await tx.prepare(
+            "SELECT user_id::text AS user_id FROM blocked_users WHERE user_id = ANY(?::bigint[])"
+          ).bind(proposedOpinionAuthors).all()).results || []).map(row => String(row.user_id))
+        : []);
+
       for (const [userId, profile] of writes.entries()) {
+        const blockedOwner = await tx.prepare(
+          "SELECT user_id FROM blocked_users WHERE user_id = ?"
+        ).bind(userId).first();
+        if (blockedOwner) continue;
+
+        const safeProfile = {
+          ...profile,
+          third_party_opinions: (Array.isArray(profile.third_party_opinions) ? profile.third_party_opinions : [])
+            .filter(opinion => !blockedOpinionIds.has(String(opinion?.by_user_id || ""))),
+        };
         const currentRow = await tx.prepare(
           "SELECT profile, revision FROM participant_profiles WHERE chat_id = ? AND user_id = ? FOR UPDATE"
         ).bind(chatId, userId).first();
@@ -757,12 +778,13 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
 
         const previous = currentRow ? asProfile(currentRow.profile) : emptyProfile();
         const nextRevision = actualRevision + 1;
-        const summary = summarizeProfileChanges(previous, profile);
+        if (JSON.stringify(safeProfile) === JSON.stringify(previous)) continue;
+        const summary = summarizeProfileChanges(previous, safeProfile);
         await appendProfileRevision(tx, {
           chatId,
           userId,
           revision: nextRevision,
-          profile,
+          profile: safeProfile,
           source: "memory_analysis",
           note: "MIB обновил профиль по новым сообщениям",
           summary,
@@ -776,7 +798,7 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
           "analyzed_through_message_id = GREATEST(" +
           "COALESCE(participant_profiles.analyzed_through_message_id, 0), " +
           "COALESCE(excluded.analyzed_through_message_id, 0)), updated_at = NOW()"
-        ).bind(chatId, userId, JSON.stringify(profile), nextRevision, lastMessageId).run();
+        ).bind(chatId, userId, JSON.stringify(safeProfile), nextRevision, lastMessageId).run();
       }
       await tx.prepare(
         "UPDATE chat_personality_memory_state SET last_processed_message_id = ?, " +
