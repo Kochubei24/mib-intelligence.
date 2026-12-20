@@ -124,3 +124,7 @@ jobs:
             console.log("Gemini model:", data?.model || "response received");
             console.log("Gemini reply:", answer.slice(0, 200));
           '
+      - name: Evaluate personality extraction with live Gemini on synthetic dialogue
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: npm run eval:personality-memory

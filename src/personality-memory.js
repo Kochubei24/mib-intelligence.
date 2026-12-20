@@ -106,6 +106,12 @@ function applyFactUpdates(previousValue, updates, removals, category, allowedIds
     const sourceIds = sanitizeMessageIds(item?.source_message_ids, allowedIds);
     if (!sourceIds.length) continue;
     const basis = sanitizeBasis(item?.basis, category);
+    // A stable personality trait needs at least three separate pieces of
+    // evidence from the participant. A self-description remains attributed
+    // to the speaker and is not treated as an objective trait.
+    if (category === "personality_traits" && basis !== "self_reported" && sourceIds.length < 3) {
+      continue;
+    }
     let confidence = sanitizeConfidence(item?.confidence);
     if (basis !== "self_reported") {
       if (sourceIds.length < 2) confidence = "low";

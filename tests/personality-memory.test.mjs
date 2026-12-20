@@ -58,6 +58,12 @@ test("personality memory builds durable profiles from group chat and separates t
                   basis: "repeated_pattern",
                   source_message_ids: ["1", "5"],
                 }],
+                personality_traits: [{
+                  text: "Последовательно организует совместную работу",
+                  confidence: "high",
+                  basis: "repeated_pattern",
+                  source_message_ids: ["1", "5", "9"],
+                }],
               },
               remove: [],
             }, {
@@ -65,6 +71,12 @@ test("personality memory builds durable profiles from group chat and separates t
               updates: {
                 observed_behaviors: [{
                   text: "Кратковременная особенность поведения",
+                  confidence: "high",
+                  basis: "observed_behavior",
+                  source_message_ids: ["2"],
+                }],
+                personality_traits: [{
+                  text: "Склонен к вспыльчивости",
                   confidence: "high",
                   basis: "observed_behavior",
                   source_message_ids: ["2"],
@@ -126,6 +138,8 @@ test("personality memory builds durable profiles from group chat and separates t
     assert.match(alice.profile, /стратегическими играми/);
     assert.match(bob.profile, /надёжным партнёром/);
     assert.equal(JSON.parse(bob.profile).observed_behaviors[0].confidence, "low");
+    assert.deepEqual(JSON.parse(bob.profile).personality_traits, []);
+    assert.equal(JSON.parse(alice.profile).personality_traits[0].source_message_ids.length, 3);
     assert.doesNotMatch(alice.profile, /Обычное сообщение участника/);
 
     const personalizedContext = await getParticipantProfileContext(db, chatId, aliceId);
