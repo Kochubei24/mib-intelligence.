@@ -74,27 +74,41 @@ jobs:
             echo "::error::GEMINI_API_KEY is not configured in GitHub Actions secrets."
             exit 1
           fi
-          status=$(curl --silent --show-error --output /tmp/gemini-response.json --write-out "%{http_code}" --max-time 25 \
-            --request POST "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" \
-            --header "Authorization: Bearer ${GEMINI_API_KEY}" \
-            --header "Content-Type: application/json" \
-            --data '{
-              "model": "gemini-3.5-flash-lite",
-              "messages": [{"role": "user", "content": "Reply with exactly: MIB-GEMINI-OK"}],
-              "max_tokens": 128,
-              "reasoning_effort": "low",
-              "stream": false
-            }')
-          echo "Gemini HTTP status: ${status}"
+          status="000"
+          for attempt in 1 2 3; do
+            status=$(curl --silent --show-error --output /tmp/gemini-response.json --write-out "%{http_code}" --max-time 25 \
+              --request POST "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions" \
+              --header "Authorization: Bearer ${GEMINI_API_KEY}" \
+              --header "Content-Type: application/json" \
+              --data '{
+                "model": "gemini-3.5-flash-lite",
+                "messages": [{"role": "user", "content": "Reply with exactly: MIB-GEMINI-OK"}],
+                "max_tokens": 128,
+                "reasoning_effort": "low",
+                "stream": false
+              }' || true)
+            status="${status:-000}"
+            echo "Gemini HTTP status (attempt ${attempt}/3): ${status}"
+            if [ "${status}" = "200" ]; then
+              break
+            fi
+            if { [[ "${status}" =~ ^5[0-9]{2}$ ]] || [ "${status}" = "000" ]; } && [ "${attempt}" -lt 3 ]; then
+              sleep $((attempt * 2))
+              continue
+            fi
+            break
+          done
           if [ "${status}" != "200" ]; then
             node --input-type=module -e '
               import fs from "node:fs";
-              const data = JSON.parse(fs.readFileSync("/tmp/gemini-response.json", "utf8"));
+              const raw = fs.readFileSync("/tmp/gemini-response.json", "utf8");
+              let data = {};
+              try { data = JSON.parse(raw); } catch { data = { raw }; }
               const error = data?.error || data;
               console.error("Gemini API error:", JSON.stringify({
                 code: error?.code ?? null,
                 status: error?.status ?? null,
-                message: String(error?.message || "Unknown API error").slice(0, 500)
+                message: String(error?.message || error?.raw || "Unknown API error").slice(0, 500)
               }));
             '
             exit 1
