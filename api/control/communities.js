@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
+import { TelegramApiError, sendTelegramMessage } from "../../src/telegram.js";
 import { getDatabase } from "../../src/vercel-runtime.js";
 
 const COMMUNITY_QUERY = `
@@ -7,6 +9,7 @@ const COMMUNITY_QUERY = `
     COALESCE(NULLIF(chat.title, ''), NULLIF(authorized.title, ''), 'Сообщество без названия') AS title,
     authorized.chat_type,
     authorized.authorized_at,
+    authorized.responses_paused,
     COALESCE(activity.message_count, 0)::text AS message_count,
     COALESCE(activity.participant_count, 0)::text AS participant_count,
     activity.last_message_at
@@ -24,6 +27,10 @@ const COMMUNITY_QUERY = `
   ORDER BY authorized.authorized_at DESC, authorized.chat_id DESC
 `;
 
+const MAX_REQUEST_BYTES = 24_000;
+const MAX_MANUAL_MESSAGE_LENGTH = 3_500;
+const MIN_CHAT_ID = -(2n ** 63n);
+
 function sendJson(res, statusCode, body) {
   res.statusCode = statusCode;
   res.setHeader("content-type", "application/json; charset=utf-8");
@@ -35,7 +42,7 @@ function setSecurityHeaders(res) {
   res.setHeader("Pragma", "no-cache");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader("Vary", "Cookie");
+  res.setHeader("Vary", "Cookie, Origin");
 }
 
 function getCookie(req, name) {
@@ -46,6 +53,38 @@ function getCookie(req, name) {
     if (part.slice(0, separator).trim() === name) return part.slice(separator + 1).trim();
   }
   return "";
+}
+
+function isSameOrigin(req) {
+  const origin = String(req.headers?.origin || "");
+  const hostHeader = req.headers?.["x-forwarded-host"] || req.headers?.host || "";
+  const protocolHeader = String(req.headers?.["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  const host = String(hostHeader).split(",")[0].trim().toLowerCase();
+  if (!origin || !host || protocolHeader !== "https") return false;
+
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === "https:" && parsed.host.toLowerCase() === host;
+  } catch {
+    return false;
+  }
+}
+
+function readBody(req) {
+  const contentLength = Number(req.headers?.["content-length"]);
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) return null;
+  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) {
+    const encoded = JSON.stringify(req.body);
+    return Buffer.byteLength(encoded, "utf8") <= MAX_REQUEST_BYTES ? req.body : null;
+  }
+
+  const raw = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : req.body;
+  if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") > MAX_REQUEST_BYTES) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 }
 
 function isEnvironmentConfigured(env) {
@@ -80,6 +119,7 @@ export function serializeAuthorizedCommunities(rows) {
       title: title.slice(0, 256) || "Сообщество без названия",
       chatType,
       authorizedAt: String(row?.authorized_at || ""),
+      responsesPaused: row?.responses_paused === true,
       messageCount: normalizeCount(row?.message_count),
       participantCount: normalizeCount(row?.participant_count),
       lastMessageAt: normalizeTimestamp(row?.last_message_at),
@@ -87,11 +127,238 @@ export function serializeAuthorizedCommunities(rows) {
   });
 }
 
+export function normalizeControlChatId(value) {
+  const text = String(value ?? "").trim();
+  if (!/^-\d{1,19}$/.test(text)) return null;
+  try {
+    const id = BigInt(text);
+    if (id >= 0n || id < MIN_CHAT_ID) return null;
+    return id.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeManualMessage(value) {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/\r\n?/g, "\n").trim();
+  if (!text || /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(text)) return null;
+  if (Array.from(text).length > MAX_MANUAL_MESSAGE_LENGTH) return null;
+  return text;
+}
+
+export function escapeTelegramHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character]);
+}
+
+export function isValidControlRequestId(value) {
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+async function writeAuditEvent(db, { actorId, chatId, action, details = {} }) {
+  await db.prepare(
+    "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) " +
+    "VALUES (?, ?, ?, ?::jsonb)"
+  ).bind(actorId, chatId, action, JSON.stringify(details)).run();
+}
+
+async function setCommunityResponsePause(db, actorId, chatId, paused) {
+  return db.transaction(async tx => {
+    const current = await tx.prepare(
+      "SELECT responses_paused FROM authorized_chats WHERE chat_id = ? FOR UPDATE"
+    ).bind(chatId).first();
+    if (!current) return null;
+
+    const previous = current.responses_paused === true;
+    if (previous !== paused) {
+      await tx.prepare(
+        "UPDATE authorized_chats SET responses_paused = ? WHERE chat_id = ?"
+      ).bind(paused, chatId).run();
+      await tx.prepare(
+        "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) " +
+        "VALUES (?, ?, ?, ?::jsonb)"
+      ).bind(
+        actorId,
+        chatId,
+        paused ? "community_responses_paused" : "community_responses_resumed",
+        JSON.stringify({ responsesPaused: paused }),
+      ).run();
+    }
+
+    return { responsesPaused: paused, changed: previous !== paused };
+  });
+}
+
+async function claimManualMessageRequest(db, { requestId, actorId, chatId, textHash }) {
+  return db.transaction(async tx => {
+    const community = await tx.prepare(
+      "SELECT chat_id FROM authorized_chats WHERE chat_id = ? FOR UPDATE"
+    ).bind(chatId).first();
+    if (!community) return { kind: "community_not_found" };
+
+    const inserted = await tx.prepare(
+      "INSERT INTO mib_control_message_requests " +
+      "(request_id, chat_id, actor_telegram_id, text_hash, status) " +
+      "VALUES (?::uuid, ?, ?, ?, 'sending') " +
+      "ON CONFLICT(request_id) DO NOTHING RETURNING request_id"
+    ).bind(requestId, chatId, actorId, textHash).first();
+    if (inserted) return { kind: "claimed" };
+
+    const existing = await tx.prepare(
+      "SELECT chat_id::text AS chat_id, actor_telegram_id::text AS actor_id, text_hash, status, telegram_message_id " +
+      "FROM mib_control_message_requests WHERE request_id = ?::uuid"
+    ).bind(requestId).first();
+    if (!existing ||
+        String(existing.chat_id) !== String(chatId) ||
+        String(existing.actor_id) !== String(actorId) ||
+        existing.text_hash !== textHash) {
+      return { kind: "idempotency_conflict" };
+    }
+
+    return {
+      kind: existing.status,
+      telegramMessageId: existing.telegram_message_id == null ? null : String(existing.telegram_message_id),
+    };
+  });
+}
+
+async function finishManualMessageRequest(db, {
+  requestId,
+  actorId,
+  chatId,
+  status,
+  telegramMessageId = null,
+  errorCode = null,
+  auditAction,
+  details = {},
+}) {
+  await db.transaction(async tx => {
+    const updated = await tx.prepare(
+      "UPDATE mib_control_message_requests SET status = ?, telegram_message_id = ?, " +
+      "last_error_code = ?, updated_at = NOW() " +
+      "WHERE request_id = ?::uuid AND status = 'sending' RETURNING request_id"
+    ).bind(status, telegramMessageId, errorCode, requestId).first();
+    if (!updated) throw new Error("Manual message request no longer owns its sending state");
+
+    await tx.prepare(
+      "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) " +
+      "VALUES (?, ?, ?, ?::jsonb)"
+    ).bind(actorId, chatId, auditAction, JSON.stringify(details)).run();
+  });
+}
+
+async function handleManualMessage(db, env, session, body, res) {
+  const chatId = normalizeControlChatId(body.chatId);
+  const requestId = body.requestId;
+  const text = normalizeManualMessage(body.text);
+  if (!chatId || !isValidControlRequestId(requestId) || !text) {
+    sendJson(res, 400, { ok: false, error: "invalid_manual_message" });
+    return;
+  }
+
+  const textHash = createHash("sha256").update(text, "utf8").digest("hex");
+  const claim = await claimManualMessageRequest(db, {
+    requestId,
+    actorId: session.userId,
+    chatId,
+    textHash,
+  });
+
+  if (claim.kind === "community_not_found") {
+    sendJson(res, 404, { ok: false, error: "community_not_found" });
+    return;
+  }
+  if (claim.kind === "idempotency_conflict") {
+    sendJson(res, 409, { ok: false, error: "request_id_conflict" });
+    return;
+  }
+  if (claim.kind === "sent") {
+    sendJson(res, 200, {
+      ok: true,
+      duplicate: true,
+      telegramMessageId: claim.telegramMessageId,
+    });
+    return;
+  }
+  if (claim.kind === "sending") {
+    sendJson(res, 409, { ok: false, error: "request_in_progress" });
+    return;
+  }
+  if (claim.kind === "uncertain") {
+    sendJson(res, 409, { ok: false, error: "delivery_uncertain" });
+    return;
+  }
+  if (claim.kind === "failed") {
+    sendJson(res, 409, { ok: false, error: "previous_attempt_failed" });
+    return;
+  }
+  if (claim.kind !== "claimed") {
+    sendJson(res, 409, { ok: false, error: "request_unavailable" });
+    return;
+  }
+
+  try {
+    // The manual action intentionally ignores responses_paused. Only automatic
+    // webhook replies are paused; this Creator action remains available.
+    const sent = await sendTelegramMessage(
+      env,
+      chatId,
+      escapeTelegramHtml(text),
+      null,
+      { persistHistory: true },
+    );
+    if (sent?.message_id == null) throw new Error("Telegram returned no message identifier");
+
+    await finishManualMessageRequest(db, {
+      requestId,
+      actorId: session.userId,
+      chatId,
+      status: "sent",
+      telegramMessageId: sent.message_id,
+      auditAction: "manual_message_sent",
+      details: { characters: Array.from(text).length, telegramMessageId: String(sent.message_id) },
+    });
+    sendJson(res, 200, {
+      ok: true,
+      duplicate: false,
+      telegramMessageId: String(sent.message_id),
+    });
+  } catch (error) {
+    const rejected = error instanceof TelegramApiError;
+    const status = rejected ? "failed" : "uncertain";
+    const errorCode = rejected
+      ? String(error.errorCode || error.httpStatus || "telegram_rejected").slice(0, 60)
+      : "delivery_outcome_unknown";
+
+    await finishManualMessageRequest(db, {
+      requestId,
+      actorId: session.userId,
+      chatId,
+      status,
+      errorCode,
+      auditAction: rejected ? "manual_message_failed" : "manual_message_uncertain",
+      details: { errorCode },
+    });
+
+    sendJson(res, rejected ? 502 : 503, {
+      ok: false,
+      error: rejected ? "telegram_rejected" : "delivery_uncertain",
+    });
+  }
+}
+
 export default async function handler(req, res) {
   setSecurityHeaders(res);
 
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
+  if (!["GET", "POST"].includes(req.method || "")) {
+    res.setHeader("Allow", "GET, POST");
     res.statusCode = 405;
     res.end("Method Not Allowed");
     return;
@@ -103,7 +370,15 @@ export default async function handler(req, res) {
     return;
   }
 
-  const session = verifyControlSession(getCookie(req, CONTROL_SESSION_COOKIE), env);
+  if (req.method === "POST" && !isSameOrigin(req)) {
+    sendJson(res, 403, { ok: false, error: "forbidden" });
+    return;
+  }
+
+  const session = verifyControlSession(getCookie(req, CONTROL_SESSION_COOKIE), {
+    botToken: env.TELEGRAM_BOT_TOKEN,
+    creatorId: env.CREATOR_TELEGRAM_ID,
+  });
   if (!session) {
     sendJson(res, 401, { ok: false, error: "unauthorized" });
     return;
@@ -111,11 +386,48 @@ export default async function handler(req, res) {
 
   try {
     const db = await getDatabase(env);
-    const result = await db.prepare(COMMUNITY_QUERY).all();
-    const communities = serializeAuthorizedCommunities(result?.results || []);
-    sendJson(res, 200, { ok: true, communities, total: communities.length });
+    if (req.method === "GET") {
+      const result = await db.prepare(COMMUNITY_QUERY).all();
+      const communities = serializeAuthorizedCommunities(result?.results || []);
+      sendJson(res, 200, { ok: true, communities, total: communities.length });
+      return;
+    }
+
+    const contentType = String(req.headers?.["content-type"] || "").toLowerCase();
+    if (!contentType.includes("application/json")) {
+      sendJson(res, 415, { ok: false, error: "unsupported_media_type" });
+      return;
+    }
+
+    const body = readBody(req);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      sendJson(res, 400, { ok: false, error: "invalid_request" });
+      return;
+    }
+
+    if (body.action === "set_response_pause") {
+      const chatId = normalizeControlChatId(body.chatId);
+      if (!chatId || typeof body.paused !== "boolean") {
+        sendJson(res, 400, { ok: false, error: "invalid_pause_request" });
+        return;
+      }
+      const result = await setCommunityResponsePause(db, session.userId, chatId, body.paused);
+      if (!result) {
+        sendJson(res, 404, { ok: false, error: "community_not_found" });
+        return;
+      }
+      sendJson(res, 200, { ok: true, ...result });
+      return;
+    }
+
+    if (body.action === "send_message") {
+      await handleManualMessage(db, env, session, body, res);
+      return;
+    }
+
+    sendJson(res, 400, { ok: false, error: "unknown_action" });
   } catch (error) {
-    console.error("[MIB] Control communities lookup failed:", error);
-    sendJson(res, 503, { ok: false, error: "communities_unavailable" });
+    console.error("[MIB] Control communities request failed:", error);
+    sendJson(res, 503, { ok: false, error: "control_action_unavailable" });
   }
 }
