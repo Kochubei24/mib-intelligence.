@@ -75,12 +75,32 @@ test("personality memory builds durable profiles from group chat and separates t
                   basis: "observed_behavior",
                   source_message_ids: ["2"],
                 }],
-                personality_traits: [{
-                  text: "Склонен к вспыльчивости",
-                  confidence: "high",
-                  basis: "observed_behavior",
-                  source_message_ids: ["2"],
-                }],
+                personality_traits: [
+                  {
+                    text: "Склонен к вспыльчивости",
+                    confidence: "high",
+                    basis: "observed_behavior",
+                    source_message_ids: ["2"],
+                  },
+                  {
+                    text: "Всегда действует импульсивно",
+                    confidence: "high",
+                    basis: "observed_behavior",
+                    source_message_ids: ["2", "4", "6"],
+                  },
+                  {
+                    text: "Сохраняет терпение в обсуждениях",
+                    confidence: "high",
+                    basis: "repeated_pattern",
+                    source_message_ids: ["2", "4"],
+                  },
+                  {
+                    text: "Сам описывает себя как нетерпеливого",
+                    confidence: "medium",
+                    basis: "self_reported",
+                    source_message_ids: ["2"],
+                  },
+                ],
               },
               remove: [],
             }],
@@ -138,7 +158,9 @@ test("personality memory builds durable profiles from group chat and separates t
     assert.match(alice.profile, /стратегическими играми/);
     assert.match(bob.profile, /надёжным партнёром/);
     assert.equal(JSON.parse(bob.profile).observed_behaviors[0].confidence, "low");
-    assert.deepEqual(JSON.parse(bob.profile).personality_traits, []);
+    const bobTraits = JSON.parse(bob.profile).personality_traits;
+    assert.deepEqual(bobTraits.map(item => item.text), ["Сам описывает себя как нетерпеливого"]);
+    assert.equal(bobTraits[0].basis, "self_reported");
     assert.equal(JSON.parse(alice.profile).personality_traits[0].source_message_ids.length, 3);
     assert.doesNotMatch(alice.profile, /Обычное сообщение участника/);
 
