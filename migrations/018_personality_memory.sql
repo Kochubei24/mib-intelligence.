@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS participant_profiles (
 CREATE TABLE IF NOT EXISTS chat_personality_memory_state (
   chat_id BIGINT PRIMARY KEY REFERENCES chats(chat_id) ON DELETE CASCADE,
   last_processed_message_id BIGINT,
+  next_attempt_at TIMESTAMPTZ,
   needs_processing BOOLEAN NOT NULL DEFAULT FALSE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

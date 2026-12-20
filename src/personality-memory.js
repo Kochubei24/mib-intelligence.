@@ -4,6 +4,7 @@ import { enforceMessageRetention } from "./message-memory.js";
 const PROFILE_BATCH_SIZE = 50;
 const PROFILE_MIN_BATCH_SIZE = 20;
 const PROFILE_MAX_BATCH_AGE_MS = 10 * 60 * 1000;
+const PROFILE_PROCESS_INTERVAL_MINUTES = 5;
 const PROFILE_LEASE_MINUTES = 10;
 const MODEL_TIMEOUT_MS = 20_000;
 const MAX_FACTS_PER_CATEGORY = 8;
@@ -396,6 +397,13 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
   const claim = await env.DB.transaction(async tx => {
     await lockChat(tx, chatId);
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const profileState = await tx.prepare(
+      "SELECT needs_processing, (next_attempt_at IS NULL OR next_attempt_at <= NOW()) AS attempt_due " +
+      "FROM chat_personality_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    if (!profileState?.needs_processing) return { skipped: "not_pending" };
+    if (!profileState.attempt_due) return { skipped: "throttled" };
+
     const activeRequest = await tx.prepare(
       "SELECT token FROM mib_processing_lock WHERE id = 1 AND lease_until > ?"
     ).bind(Date.now()).first();
@@ -414,6 +422,10 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       "RETURNING processing_token"
     ).bind(token, chatId).first();
     if (!acquired) return null;
+    await tx.prepare(
+      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() + INTERVAL '" +
+      PROFILE_PROCESS_INTERVAL_MINUTES + " minutes', updated_at = NOW() WHERE chat_id = ?"
+    ).bind(chatId).run();
     return { token: acquired.processing_token, maxMessageId: latest?.max_message_id ?? null };
   });
 
@@ -637,6 +649,7 @@ export async function processPendingParticipantProfiles(env, options = {}) {
     "JOIN chats AS chat ON chat.chat_id = state.chat_id " +
     "LEFT JOIN chat_memory_state AS memory ON memory.chat_id = state.chat_id " +
     "WHERE state.needs_processing = TRUE AND chat.chat_type IN ('group', 'supergroup') " +
+    "AND (state.next_attempt_at IS NULL OR state.next_attempt_at <= NOW()) " +
     "AND (memory.processing_until IS NULL OR memory.processing_until < NOW()) " +
     "AND (?::text IS NULL OR state.chat_id::text <> ?) " +
     "ORDER BY state.updated_at ASC LIMIT ?"

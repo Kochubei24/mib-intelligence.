@@ -144,6 +144,17 @@ test("personality memory builds durable profiles from group chat and separates t
       date: nowSeconds,
       text: "Новое сообщение, ожидающее пакетной обработки.",
     });
+    const throttled = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(throttled.skipped, "throttled");
+    assert.equal(modelCalls, 1);
+
+    await db.prepare(
+      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() - INTERVAL '1 minute' WHERE chat_id = ?"
+    ).bind(chatId).run();
     const deferred = await processChatPersonalityMemory(
       { DB: db, GEMINI_API_KEY: "test-key" },
       chatId,
