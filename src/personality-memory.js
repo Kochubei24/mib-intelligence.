@@ -1,5 +1,6 @@
 import { extractModelText, runChatModel } from "./ai-runtime.js";
 import { enforceMessageRetention } from "./message-memory.js";
+import { appendProfileRevision, summarizeProfileChanges } from "./profile-revisions.js";
 
 const PROFILE_BATCH_SIZE = 50;
 const PROFILE_MIN_BATCH_SIZE = 20;
@@ -102,7 +103,9 @@ function applyFactUpdates(previousValue, updates, removals, category, allowedIds
       .map(item => normalizeKey(item.text))
       .filter(Boolean),
   );
-  const retained = result.filter(item => !removeKeys.has(normalizeKey(item.text)));
+  const retained = result.filter(item =>
+    Boolean(item?.creator_edit) || !removeKeys.has(normalizeKey(item.text))
+  );
   const evidenceKey = (text, basis) => String(basis || "observed_behavior") + "\u0000" + normalizeKey(text);
   const byKey = new Map(retained.map((item, index) => [
     evidenceKey(item.text, sanitizeBasis(item?.basis, category) || item?.basis),
@@ -355,7 +358,7 @@ async function getParticipantDirectory(db, chatId) {
 async function getProfilesForUsers(db, chatId, userIds) {
   if (!userIds.length) return [];
   const result = await db.prepare(
-    "SELECT user_id::text AS user_id, profile FROM participant_profiles " +
+    "SELECT user_id::text AS user_id, profile, revision FROM participant_profiles " +
     "WHERE chat_id = ? AND user_id = ANY(?::bigint[])"
   ).bind(chatId, userIds).all();
   return result.results || [];
@@ -644,8 +647,17 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       const profile = asProfile(row.profile);
       return {
         participant_key: participantKeyById.get(String(row.user_id)),
-        // Third-party opinions are not evidence for the subject's own traits.
-        profile: Object.fromEntries(PROFILE_CATEGORIES.map(category => [category, profile[category]])),
+        // Third-party opinions and Creator-only correction metadata are not
+        // model evidence. Preserve Creator edits locally when updates merge.
+        profile: Object.fromEntries(PROFILE_CATEGORIES.map(category => [
+          category,
+          profile[category].map(fact => ({
+            text: fact.text,
+            confidence: fact.confidence,
+            basis: fact.basis,
+            source_message_ids: fact.source_message_ids,
+          })),
+        ])),
       };
     });
     const messages = rows.map(row => transcriptMessage(row, participantKeyById));
