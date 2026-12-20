@@ -75,6 +75,12 @@
       heading: "Очередь и доставка",
       text: "Текущие операции, ожидающие доставки, импорт истории, повторы и задачи, требующие внимания.",
     },
+    commandReplies: {
+      kicker: "CONTROL / COMMAND REPLIES",
+      breadcrumb: "РЕПЛИКИ КОМАНД",
+      title: "Голос MIB",
+      description: "Настраивай служебные ответы, проверяй результат и сохраняй изменения.",
+    },
     security: {
       kicker: "CONTROL / SECURITY",
       breadcrumb: "БЕЗОПАСНОСТЬ",
@@ -304,6 +310,56 @@
     return result.data.participants;
   }
 
+  async function loadCommandReplies() {
+    const response = await fetch("/api/control/command-replies", { method: "GET", credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    const result = await readResponse(response);
+    if (response.status === 401) { showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт."); return null; }
+    if (!response.ok || result.data.ok !== true || !Array.isArray(result.data.replies)) throw new Error("Не удалось загрузить настройки реплик команд.");
+    return result.data.replies;
+  }
+
+  async function submitCommandReply(key, template, action) {
+    const response = await fetch("/api/control/command-replies", { method: "POST", credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({ key, template, action }) });
+    const result = await readResponse(response);
+    if (response.status === 401) { showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт."); throw new Error("Сеанс завершён."); }
+    if (!response.ok || result.data.ok !== true) {
+      const errors = { invalid_template: "Проверь текст: неизвестная переменная или некорректное форматирование.", unknown_command_reply: "Неизвестная реплика.", command_reply_save_failed: "Не удалось сохранить изменение." };
+      throw new Error(errors[result.data.error] || "Не удалось выполнить действие.");
+    }
+    return result.data;
+  }
+
+  function renderCommandReplyCards(replies) {
+    return '<section class="reply-editor-intro"><div class="section-kicker">CREATOR / MESSAGE DESIGN</div><h2>Настрой служебные сообщения</h2><p>Изменения влияют только на текст ответа. Команды, права доступа и их поведение остаются неизменными.</p><div class="reply-editor-note">Разрешены Telegram-теги &lt;b&gt;, &lt;i&gt;, &lt;u&gt;, &lt;s&gt;, &lt;code&gt; и &lt;pre&gt;. Значения переменных автоматически экранируются.</div></section>' +
+      '<div class="reply-editor-list">' + replies.map(reply =>
+        '<article class="reply-editor-card" data-reply-card="' + escapeHtml(reply.key) + '">' +
+          '<div class="reply-editor-head"><div><div class="section-kicker">COMMAND / ' + escapeHtml(reply.key.toUpperCase()) + '</div><h3>' + escapeHtml(reply.label) + '</h3><p>' + escapeHtml(reply.description) + '</p></div><span class="reply-editor-state">' + (reply.isCustomized ? "ИЗМЕНЕНО" : "СТАНДАРТ") + '</span></div>' +
+          '<label class="reply-editor-label" for="reply-template-' + escapeHtml(reply.key) + '">Текст ответа</label>' +
+          '<textarea id="reply-template-' + escapeHtml(reply.key) + '" class="reply-editor-textarea" data-command-template="' + escapeHtml(reply.key) + '" rows="5" maxlength="3500" spellcheck="true">' + escapeHtml(reply.template) + '</textarea>' +
+          '<div class="reply-editor-vars"><b>Переменные:</b> ' + (reply.variables.length ? reply.variables.map(name => '<code>{' + escapeHtml(name) + '}</code>').join(" ") : "нет") + '</div>' +
+          '<div class="reply-preview-wrap"><span class="reply-editor-label">Предпросмотр</span><pre class="reply-preview" data-reply-preview="' + escapeHtml(reply.key) + '">' + escapeHtml(reply.preview) + '</pre></div>' +
+          '<div class="reply-editor-actions"><button class="community-action-button" type="button" data-action="preview-command-reply" data-key="' + escapeHtml(reply.key) + '">Проверить</button><button class="community-action-button is-primary" type="button" data-action="save-command-reply" data-key="' + escapeHtml(reply.key) + '">Сохранить</button></div>' +
+          '<p class="reply-editor-status" data-reply-status="' + escapeHtml(reply.key) + '" aria-live="polite"></p>' +
+        '</article>'
+      ).join("") + '</div>';
+  }
+
+  async function performCommandReplyAction(button, action) {
+    const key = button?.dataset.key || "";
+    const card = button?.closest("[data-reply-card]");
+    const textarea = card?.querySelector("[data-command-template]");
+    const preview = card?.querySelector("[data-reply-preview]");
+    const status = card?.querySelector("[data-reply-status]");
+    if (!key || !textarea || !preview || !status || button.disabled) return;
+    button.disabled = true; status.textContent = action === "save" ? "Сохраняем…" : "Проверяем…";
+    try {
+      const result = await submitCommandReply(key, textarea.value, action);
+      preview.textContent = result.preview || result.reply?.preview || "";
+      status.textContent = action === "save" ? "Изменение сохранено." : "Предпросмотр обновлён. Настройка ещё не сохранена.";
+      if (action === "save") { const state = card.querySelector(".reply-editor-state"); if (state) state.textContent = "ИЗМЕНЕНО"; }
+    } catch (error) { status.textContent = error.message || "Не удалось выполнить действие."; }
+    finally { button.disabled = false; }
+  }
   async function loadOperations(beforeEventId = "") {
     const url = beforeEventId
       ? "/api/control/operations?before=" + encodeURIComponent(beforeEventId)
@@ -1153,6 +1209,19 @@
       return;
     }
 
+    if (name === "commandReplies") {
+      pageContent.innerHTML = '<section class="community-loading"><span class="entry-loader"><span></span></span><p>Загружаем реплики MIB…</p></section>';
+      try {
+        const replies = await loadCommandReplies();
+        if (version !== renderVersion || replies === null) return;
+        pageContent.innerHTML = renderCommandReplyCards(replies);
+      } catch (error) {
+        if (version !== renderVersion) return;
+        pageContent.innerHTML = '<section class="community-empty"><div class="placeholder-mark">!</div><h2>Не удалось загрузить реплики</h2><p>' + escapeHtml(error.message) + '</p><button class="community-retry" type="button" data-action="retry-command-replies">Повторить</button></section>';
+      }
+      return;
+    }
+
     if (name === "delivery") {
       pageContent.innerHTML = '<section class="community-loading"><span class="entry-loader"><span></span></span><p>Сверяем очереди и состояние доставки…</p></section>';
       try {
@@ -1191,6 +1260,9 @@
 
       const actionButton = target.closest("[data-action]");
       const action = actionButton?.dataset.action;
+      if (action === "preview-command-reply") { void performCommandReplyAction(actionButton, "preview"); return; }
+      if (action === "save-command-reply") { void performCommandReplyAction(actionButton, "save"); return; }
+      if (action === "retry-command-replies") { void renderPage("commandReplies"); return; }
       if (action === "toggle-pause") {
         void toggleCommunityPause(actionButton);
         return;
