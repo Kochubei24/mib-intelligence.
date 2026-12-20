@@ -1,8 +1,46 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPostgresDatabase, initializePostgresDatabase, toPostgresSql } from "../src/postgres-db.js";
+import { createPostgresDatabase, initializePostgresDatabase, normalizePostgresConnectionString, toPostgresSql } from "../src/postgres-db.js";
 
 const databaseUrl = process.env.DATABASE_URL;
+
+test("normalizes legacy node-postgres SSL aliases to explicit full verification", () => {
+  for (const sslmode of ["prefer", "require", "verify-ca", "REQUIRE"]) {
+    const source = `postgresql://mib%40bot:p%3Ass%40word@ep.example.neon.tech:5432/mib?sslmode=${sslmode}&channel_binding=require`;
+    const normalized = new URL(normalizePostgresConnectionString(source));
+
+    assert.equal(normalized.searchParams.get("sslmode"), "verify-full");
+    assert.equal(normalized.searchParams.get("channel_binding"), "require");
+    assert.equal(normalized.username, "mib%40bot");
+    assert.equal(normalized.password, "p%3Ass%40word");
+    assert.equal(normalized.hostname, "ep.example.neon.tech");
+    assert.equal(normalized.pathname, "/mib");
+  }
+});
+
+test("leaves explicit verify-full, disabled TLS, and URLs without sslmode unchanged", () => {
+  for (const source of [
+    "postgresql://user:password@localhost:5432/mib?sslmode=verify-full",
+    "postgresql://user:password@localhost:5432/mib?sslmode=disable",
+    "postgresql://user:password@localhost:5432/mib?application_name=mib",
+  ]) {
+    assert.equal(normalizePostgresConnectionString(source), source);
+  }
+});
+
+test("respects an explicit opt-in to libpq SSL compatibility", () => {
+  const source = "postgresql://user:password@localhost:5432/mib?sslmode=require&uselibpqcompat=true";
+  assert.equal(normalizePostgresConnectionString(source), source);
+});
+
+test("does not rewrite non-PostgreSQL or invalid connection strings", () => {
+  for (const source of [
+    "https://example.com/?sslmode=require",
+    "not a connection string",
+  ]) {
+    assert.equal(normalizePostgresConnectionString(source), source);
+  }
+});
 
 test("PostgreSQL adapter initializes the MIB schema and preserves D1 query semantics", { skip: !databaseUrl }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
