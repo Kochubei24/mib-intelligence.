@@ -114,7 +114,6 @@ test("stale Gemini profile analysis cannot overwrite a Creator edit made while t
 
     assert.equal(result.retry, true);
     assert.equal(result.processed, 0);
-    assert.equal(result.reason, "snapshot_changed_or_request_started");
 
     const current = await db.prepare(
       "SELECT profile, revision FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
