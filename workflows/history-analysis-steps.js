@@ -328,6 +328,7 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
   const checkedAnswer = !correctedAnswer || correctedAnswer.length > 12000 ||
     shouldBlockOutgoingAnswer(correctedAnswer, {
       isCreator: Boolean(job.is_creator),
+      isPrivateChat: Boolean(job.is_creator),
       requestText: job.question,
     })
     ? "Кажется, в этом ответе есть информация, которую нельзя передавать. Попробую оставить эту часть за кадром. 🖤"
