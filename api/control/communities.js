@@ -203,29 +203,81 @@ async function claimManualMessageRequest(db, { requestId, actorId, chatId, textH
     ).bind(chatId).first();
     if (!community) return { kind: "community_not_found" };
 
+    const existing = await tx.prepare(
+      "SELECT request_id::text AS request_id, chat_id::text AS chat_id, " +
+      "actor_telegram_id::text AS actor_id, text_hash, status, telegram_message_id " +
+      "FROM mib_control_message_requests WHERE request_id = ?::uuid FOR UPDATE"
+    ).bind(requestId).first();
+
+    if (existing) {
+      if (
+        String(existing.chat_id) !== String(chatId) ||
+        String(existing.actor_id) !== String(actorId) ||
+        existing.text_hash !== textHash
+      ) {
+        return { kind: "idempotency_conflict" };
+      }
+
+      if (existing.status === "sending") {
+        const stale = await tx.prepare(
+          "UPDATE mib_control_message_requests SET status = 'uncertain', " +
+          "last_error_code = 'stale_send_claim', updated_at = NOW() " +
+          "WHERE request_id = ?::uuid AND status = 'sending' " +
+          "AND updated_at <= NOW() - INTERVAL '90 seconds' RETURNING request_id"
+        ).bind(requestId).first();
+        if (stale) {
+          await tx.prepare(
+            "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) " +
+            "VALUES (?, ?, 'manual_message_uncertain', ?::jsonb)"
+          ).bind(
+            existing.actor_id,
+            chatId,
+            JSON.stringify({ errorCode: "stale_send_claim", requestId }),
+          ).run();
+          return { kind: "uncertain" };
+        }
+      }
+
+      return {
+        kind: existing.status,
+        telegramMessageId: existing.telegram_message_id == null ? null : String(existing.telegram_message_id),
+      };
+    }
+
+    // Do not permit a second manual send to start while an earlier request for
+    // this community still has a live sending claim.
+    const pending = await tx.prepare(
+      "SELECT request_id::text AS request_id, actor_telegram_id::text AS actor_id " +
+      "FROM mib_control_message_requests WHERE chat_id = ? AND status = 'sending' " +
+      "ORDER BY created_at DESC LIMIT 1 FOR UPDATE"
+    ).bind(chatId).first();
+    if (pending) {
+      const stale = await tx.prepare(
+        "UPDATE mib_control_message_requests SET status = 'uncertain', " +
+        "last_error_code = 'stale_send_claim', updated_at = NOW() " +
+        "WHERE request_id = ?::uuid AND status = 'sending' " +
+        "AND updated_at <= NOW() - INTERVAL '90 seconds' RETURNING request_id"
+      ).bind(pending.request_id).first();
+      if (stale) {
+        await tx.prepare(
+          "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) " +
+          "VALUES (?, ?, 'manual_message_uncertain', ?::jsonb)"
+        ).bind(
+          pending.actor_id,
+          chatId,
+          JSON.stringify({ errorCode: "stale_send_claim", requestId: pending.request_id }),
+        ).run();
+      }
+      return { kind: "sending" };
+    }
+
     const inserted = await tx.prepare(
       "INSERT INTO mib_control_message_requests " +
       "(request_id, chat_id, actor_telegram_id, text_hash, status) " +
       "VALUES (?::uuid, ?, ?, ?, 'sending') " +
       "ON CONFLICT(request_id) DO NOTHING RETURNING request_id"
     ).bind(requestId, chatId, actorId, textHash).first();
-    if (inserted) return { kind: "claimed" };
-
-    const existing = await tx.prepare(
-      "SELECT chat_id::text AS chat_id, actor_telegram_id::text AS actor_id, text_hash, status, telegram_message_id " +
-      "FROM mib_control_message_requests WHERE request_id = ?::uuid"
-    ).bind(requestId).first();
-    if (!existing ||
-        String(existing.chat_id) !== String(chatId) ||
-        String(existing.actor_id) !== String(actorId) ||
-        existing.text_hash !== textHash) {
-      return { kind: "idempotency_conflict" };
-    }
-
-    return {
-      kind: existing.status,
-      telegramMessageId: existing.telegram_message_id == null ? null : String(existing.telegram_message_id),
-    };
+    return inserted ? { kind: "claimed" } : { kind: "request_in_progress" };
   });
 }
 
