@@ -58,6 +58,9 @@ jobs:
             }
           }
           NODE
+      - name: Enforce dependency audit threshold
+        run: npm audit --audit-level=moderate
+
       - name: Check application and Vercel adapters
         run: npm test
 

@@ -28,6 +28,10 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 - Telegram group migration: update the chat ID and all message, statistics, thematic-memory, personality-memory, and history-analysis references atomically. Independent destination data is never merged automatically.
 - Chat-history policy: ordinary conversation and `/search` requests/replies are stored in `messages`; other slash-command inputs and bot replies are excluded. Temporary Workflow state, update receipts, and delivery outbox fragments remain in service tables where required; completed response text is cleared immediately. Terminal task metadata and old receipts are pruned after seven days, while pending processing/delivery tasks and their receipts are retained for recovery.
 
+## Dependency security
+
+The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the old `filelist`-scoped 5.1.9 stays unchanged). CI enforces `npm audit --audit-level=moderate`.
+
 ## Repository structure
 
 - `nitro.config.ts` — Nitro routes, Vercel preset, and Workflow module registration.
