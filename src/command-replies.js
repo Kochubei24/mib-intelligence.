@@ -55,6 +55,9 @@ export const COMMAND_REPLY_CATALOG = Object.freeze({
     variables: ["user_id"],
     defaults: { template: "Привет! Мой Творец управляет доступом к личному общению. Твой Telegram ID: <code>{user_id}</code>. Передай его Творцу, чтобы он мог открыть тебе доступ. 🖤", variables: { user_id: "123456789" } },
   },
+  chat_title_missing: fixedReply("Название группы отсутствует", "Название, которое используется, если Telegram не вернул заголовок сообщества.", "Без названия"),
+  private_chat_title: fixedReply("Личный чат — название по умолчанию", "Значение для переменной названия чата, если Telegram не передал заголовок личного чата.", "Личный чат"),
+  whoami_id_unavailable: fixedReply("ID участника не определён — /whoami", "Значение для /whoami, если в обновлении Telegram нет user ID отправителя.", "не определён"),
   authorize_success: {
     label: "Группа подключена — /authorize",
     description: "Подтверждение добавления группы в разрешённый список.",
