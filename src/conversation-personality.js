@@ -55,7 +55,7 @@ export function shortenAtNaturalBoundary(value, limit = MAX_CONVERSATIONAL_REPLY
       break;
     }
     if (prefix) {
-      const marked = prefix.replace(/\\s+$/u, "") + " …";
+      const marked = prefix.trimEnd() + " …";
       return isWithinConversationalReplyLimit(marked, limit) ? marked : prefix;
     }
   }
