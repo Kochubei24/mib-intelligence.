@@ -1391,7 +1391,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
   const chatAuthorized = options.chatAuthorized === true;
 
   const permissionAvailable = {
-    "conversation.respond": Boolean(env.ZAI_API_KEY || env.GEMINI_API_KEY),
+    "conversation.respond": Boolean(env.GEMINI_API_KEY),
     "chat.read_activity": Boolean(env.DB && chatAuthorized),
     "chat.read_messages": Boolean(env.DB && chatAuthorized),
   };

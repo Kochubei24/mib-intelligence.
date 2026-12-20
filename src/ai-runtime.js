@@ -229,36 +229,19 @@ export async function runChatModel(env, input, options = {}) {
   }
 
   const normalizedInput = normalizeExternalToolHistory(input);
-  if (options.provider === "gemini") {
-    return runGeminiModel(env, normalizedInput, stage, options.timeoutMs ?? 20000);
+  // MIB v1 intentionally has one active inference provider. Z.ai remains
+  // dormant code for a deliberate future configuration change only.
+  if (!env?.GEMINI_API_KEY) {
+    throw new Error("Gemini API key is not configured");
   }
-  let zaiError = null;
-
-  if (env?.ZAI_API_KEY) {
-    try {
-      return await runZaiModel(env, normalizedInput, stage, options.timeoutMs ?? 20000);
-    } catch (error) {
-      zaiError = error;
-      console.error("[MIB AI] Z.ai inference failed", JSON.stringify({
-        stage, model: ZAI_MODEL, failure: classifyProviderFailure(error), ...safeErrorDetails(error),
-      }));
-    }
+  try {
+    return await runGeminiModel(env, normalizedInput, stage, options.timeoutMs ?? 20000);
+  } catch (error) {
+    console.error("[MIB AI] Gemini inference failed", JSON.stringify({
+      stage, model: GEMINI_MODEL, failure: classifyProviderFailure(error), ...safeErrorDetails(error),
+    }));
+    throw error;
   }
-
-  if (env?.GEMINI_API_KEY) {
-    try {
-      return await runGeminiModel(env, normalizedInput, stage, options.timeoutMs ?? 20000);
-    } catch (geminiError) {
-      if (zaiError) geminiError.zaiError = safeErrorDetails(zaiError);
-      console.error("[MIB AI] Gemini inference failed", JSON.stringify({
-        stage, model: GEMINI_MODEL, failure: classifyProviderFailure(geminiError), ...safeErrorDetails(geminiError),
-      }));
-      throw geminiError;
-    }
-  }
-
-  if (zaiError) throw zaiError;
-  throw new Error("No AI provider is configured: set ZAI_API_KEY or GEMINI_API_KEY");
 }
 
 export function extractModelText(result) {
