@@ -46,15 +46,23 @@ test("personality memory builds durable profiles from group chat and separates t
                   basis: "self_reported",
                   source_message_ids: ["1", "3", "5"],
                 }],
-                interests: [{
-                  text: "Регулярно обсуждает игровые стратегии",
-                  confidence: "high",
-                  basis: "repeated_pattern",
-                  source_message_ids: ["1", "3", "5"],
-                }],
+                interests: [
+                  {
+                    text: "Регулярно обсуждает игровые стратегии",
+                    confidence: "high",
+                    basis: "repeated_pattern",
+                    source_message_ids: ["1", "3", "5"],
+                  },
+                  {
+                    text: "регулярно  обсуждает игровые стратегии!",
+                    confidence: "medium",
+                    basis: "repeated_pattern",
+                    source_message_ids: ["7", "9"],
+                  },
+                ],
                 communication_style: [{
                   text: "Предпочитает обстоятельные обсуждения",
-                  confidence: "medium",
+                  confidence: "high",
                   basis: "repeated_pattern",
                   source_message_ids: ["1", "5"],
                 }],
@@ -162,6 +170,9 @@ test("personality memory builds durable profiles from group chat and separates t
     assert.deepEqual(bobTraits.map(item => item.text), ["Сам описывает себя как нетерпеливого"]);
     assert.equal(bobTraits[0].basis, "self_reported");
     assert.equal(JSON.parse(alice.profile).personality_traits[0].source_message_ids.length, 3);
+    const aliceInterests = JSON.parse(alice.profile).interests;
+    assert.equal(aliceInterests.length, 1, "case/spacing/punctuation variants must not create duplicate facts");
+    assert.equal(aliceInterests[0].source_message_ids.length, 5, "duplicate evidence must be merged");
     assert.doesNotMatch(alice.profile, /Обычное сообщение участника/);
 
     const personalizedContext = await getParticipantProfileContext(db, chatId, aliceId);
@@ -219,6 +230,14 @@ test("personality memory builds durable profiles from group chat and separates t
     ).bind(chatId).first();
     assert.equal(editState.needs_processing, true);
     assert.equal(Number(editState.last_processed_message_id), 0);
+
+    const aliceAfterEvidenceInvalidation = await db.prepare(
+      "SELECT profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, aliceId).first();
+    assert.deepEqual(aliceAfterEvidenceInvalidation.profile.personality_traits, [],
+      "an edited source must remove a non-self-reported stable trait once fewer than three sources remain");
+    assert.equal(aliceAfterEvidenceInvalidation.profile.communication_style[0].confidence, "low",
+      "confidence must be reduced when editing leaves only one supporting message");
 
     const corrected = await processChatPersonalityMemory(
       { DB: db, GEMINI_API_KEY: "test-key" },
