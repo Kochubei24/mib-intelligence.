@@ -65,7 +65,7 @@ test("community and participant identifiers are constrained to signed PostgreSQL
 });
 
 test("participant search removes control characters and enforces its maximum length", () => {
-  assert.equal(normalizePeopleSearch("  @user\nname  "), "@user name");
+  assert.equal(normalizePeopleSearch("  @user\nname  "), "user name");
   assert.equal(normalizePeopleSearch("x".repeat(100)), "x".repeat(80));
   assert.equal(normalizePeopleSearch(null), "");
 });
