@@ -149,6 +149,7 @@ try {
     "021_control_center_operations_journal.sql",
     "022_command_reply_templates.sql",
     "023_control_center_security_settings.sql",
+    "024_personality_profile_revisions.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
@@ -172,9 +173,10 @@ try {
     !(await smokePool.query("SELECT to_regclass('public.mib_operation_events') AS event_table")).rows[0]?.event_table ||
     !(await smokePool.query("SELECT to_regclass('public.command_reply_templates') AS reply_table")).rows[0]?.reply_table ||
     !(await smokePool.query("SELECT to_regclass('public.control_sessions') AS sessions_table")).rows[0]?.sessions_table ||
-    !(await smokePool.query("SELECT to_regclass('public.control_global_settings') AS settings_table")).rows[0]?.settings_table
+    !(await smokePool.query("SELECT to_regclass('public.control_global_settings') AS settings_table")).rows[0]?.settings_table ||
+    !(await smokePool.query("SELECT to_regclass('public.participant_profile_revisions') AS profile_revisions_table")).rows[0]?.profile_revisions_table
   ) {
-    throw new Error("Control Center community, journal, command reply, and security schema was not fully applied");
+    throw new Error("Control Center community, journal, command reply, security, and profile revision schema was not fully applied");
   }
 
   process.stdout.write("Nitro Vercel health, independent scheduled maintenance routes, and clean-database migration smoke tests passed.\n");
