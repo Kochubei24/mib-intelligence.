@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { parseTelegramUpdateId } from "../src/index.js";
 import {
   COMMAND_REPLY_CATALOG,
   getCommandReply,
@@ -16,6 +17,18 @@ test("command reply catalog covers the first Creator-managed command set", () =>
   }
   assert.ok(COMMAND_REPLY_CATALOG.authorize_success);
   assert.ok(COMMAND_REPLY_CATALOG.revoke_success);
+});
+
+test("catalog covers editable fixed replies for every command family", () => {
+  for (const key of ["help_text","whoami","private_start_allowed","private_start_unallowed","private_help_allowed","private_help_unallowed","private_whoami_allowed","private_whoami_unallowed","authorize_success","revoke_success","block_usage","block_creator_protected","block_success","unblock_usage","unblock_success","unblock_missing","blocked_empty","blocked_heading","blocked_footer","deliveries_empty","deliveries_heading","deliveries_retry_hint","deliveries_cancel_hint","deliveries_order_hint","delivery_retry_success","delivery_retry_usage","delivery_retry_missing","delivery_cancel_success","delivery_cancel_usage","delivery_cancel_missing","chat_migrations_empty","chat_migrations_heading","gemini_status_unconfigured","gemini_status_success","gemini_status_failure","allow_usage","allow_success","deny_usage","deny_success","deny_missing","users_empty","users_heading","users_footer","access_empty","access_heading","access_footer","id_success","id_unresolvable","id_usage","stats_period_format","stats_date_range","summary_period_format","summary_date_range","ask_usage","search_usage","ai_unavailable"]) assert.ok(COMMAND_REPLY_CATALOG[key], key);
+});
+
+test("Telegram update IDs accept only bounded decimal values", () => {
+  assert.equal(parseTelegramUpdateId("0"), 0);
+  assert.equal(parseTelegramUpdateId("1234567890123456"), 1234567890123456);
+  assert.equal(parseTelegramUpdateId("12345678901234567"), null);
+  assert.equal(parseTelegramUpdateId("abc"), null);
+  assert.equal(parseTelegramUpdateId("\\\\123"), null);
 });
 
 test("command reply templates accept only approved variables and balanced safe tags", () => {
