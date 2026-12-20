@@ -477,6 +477,10 @@ export async function processChatMemory(env, chatId, options = {}) {
       shouldRetry = true;
       return result;
     }
+    if (result.retry && options.deferRebuild) {
+      shouldRetry = true;
+      return result;
+    }
     if (result.retry) {
       state = await env.DB.prepare(
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
