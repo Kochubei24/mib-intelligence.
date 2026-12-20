@@ -424,7 +424,12 @@ export default async function handler(req, res) {
     sendJson(res, 503, { ok: false, error: "database_unavailable" });
     return;
   }
-  const session = await verifyStoredControlSession(db, sessionToken, sessionOptions);
+  let session;
+  try { session = await verifyStoredControlSession(db, sessionToken, sessionOptions); }
+  catch {
+    sendJson(res, 503, { ok: false, error: "session_store_unavailable" });
+    return;
+  }
   if (!session) {
     sendJson(res, 401, { ok: false, error: "unauthorized" });
     return;
