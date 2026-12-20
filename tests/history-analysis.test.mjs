@@ -275,5 +275,10 @@ test("durable chunk, reduction and final synthesis helpers validate message refe
   });
   assert.match(final, /message_id=11/);
   assert.doesNotMatch(final, /message_id=12/);
+  const finalSystemPrompt = calls.at(-1).input.messages[0].content;
+  assert.match(finalSystemPrompt, /наблюдательност/iu);
+  assert.match(finalSystemPrompt, /не поддакивай автоматически/iu);
+  assert.doesNotMatch(finalSystemPrompt, /444 видимых символ/iu,
+    "the distinctive voice applies to full-history reports without imposing the ordinary reply cap");
   assert.equal(calls.length, 3);
 });
