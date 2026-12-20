@@ -6,7 +6,7 @@ import { claimTelegramUpdateTask, failExpiredTelegramUpdateTasks } from "../src/
 import { recoverPendingHistoryAnalysisWorkflowStarts } from "../src/history-analysis-workflow.js";
 import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
-import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, releaseProcessingLock } from "../src/processing-lock.js";
+import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, getActiveHistoryJobProcessingIdentity, releaseProcessingLock } from "../src/processing-lock.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -16,6 +16,44 @@ test("history workflow hook tokens are deterministic and scoped to an execution 
   assert.equal(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken(jobId, 1));
   assert.notEqual(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken(jobId, 2));
   assert.notEqual(historyAnalysisWorkflowHookToken(jobId, 1), historyAnalysisWorkflowHookToken("another-job", 1));
+});
+
+test("an uncertain Workflow start can be retried with the same still-active execution identity", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000791;
+  const updateId = 900000000000791;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Workflow retry identity test')"
+    ).bind(chatId).run();
+    const token = await acquireProcessingLock(db, "workflow-start-retry-owner");
+    assert.equal(token, "workflow-start-retry-owner");
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 791,
+      question: "Analyze the full history",
+      processingLockToken: token,
+      telegramUpdateId: updateId,
+    });
+    jobId = created.id;
+
+    const active = await getActiveHistoryJobProcessingIdentity(db, jobId);
+    assert.deepEqual(active, { token, generation: 1 });
+
+    await db.prepare(
+      "UPDATE mib_processing_lock SET token = 'another-owner' WHERE id = 1 AND token = ?"
+    ).bind(token).run();
+    assert.equal(await getActiveHistoryJobProcessingIdentity(db, jobId), null);
+  } finally {
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token IN ('workflow-start-retry-owner', 'another-owner')").run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.close();
+  }
 });
 
 test("an abandoned webhook can recognize that its full-history request already has a durable Workflow job", {

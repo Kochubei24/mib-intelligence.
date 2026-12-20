@@ -13,7 +13,7 @@ import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories }
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim } from "./telegram-update-receipts.js";
-import { claimTelegramUpdateTask, completeTelegramUpdateTaskWithoutResponse, deferTelegramUpdateTaskDelivery, getTelegramUpdateTask, renewTelegramUpdateTaskLease } from "./telegram-update-tasks.js";
+import { claimTelegramUpdateTask, completeTelegramUpdateTaskForHistoryJob, completeTelegramUpdateTaskWithoutResponse, deferTelegramUpdateTaskDelivery, getTelegramUpdateTask, renewTelegramUpdateTaskLease } from "./telegram-update-tasks.js";
 
 async function runTaskBoundChatModel(env, input, updateId, stage = "chat") {
   const task = updateId == null ? null : await getTelegramUpdateTask(env.DB, updateId);
@@ -469,6 +469,60 @@ export default {
           } catch (error) {
             console.warn("[MIB] Inline recovery before a new request was incomplete:", error);
           }
+
+          // Telegram retries an update after an uncertain Workflow start. Do not
+          // acknowledge that retry as merely "busy": retry the same job generation
+          // until its absolute deadline, then let its durable failure lifecycle win.
+          const fullHistoryUpdate = command?.name === "ask" ||
+            Boolean(addressedQuestion && isFullHistoryRequest(addressedQuestion));
+          if (fullHistoryUpdate) {
+            const historyJob = await findHistoryAnalysisJobForRequest(
+              env.DB, message.chat.id, message.message_id,
+            );
+            if (historyJob) {
+              if (historyJob.workflow_run_id || ["sent", "failed"].includes(historyJob.status)) {
+                const existingTask = await getTelegramUpdateTask(env.DB, update.update_id);
+                if (["prepared", "delivering"].includes(existingTask?.status)) {
+                  await releaseTelegramUpdateClaim(env.DB, update.update_id);
+                  return json({ ok: false, error: "History acknowledgement delivery is pending" }, 503);
+                }
+                await completeTelegramUpdateTaskForHistoryJob(env.DB, update.update_id, historyJob.id);
+                return await acknowledgeUpdate(json({ ok: true, historyWorkflowOwnsRequest: true }));
+              }
+
+              if (["queued", "running", "completed", "sending"].includes(historyJob.status)) {
+                const nextAttemptAt = historyJob.workflow_start_next_attempt_at
+                  ? new Date(historyJob.workflow_start_next_attempt_at).getTime()
+                  : 0;
+                if (nextAttemptAt <= Date.now()) {
+                  try {
+                    await startHistoryAnalysisWorkflow(env.DB, historyJob.id);
+                  } catch (error) {
+                    console.warn("[MIB] Telegram redelivery could not yet confirm the history Workflow start:", {
+                      jobId: historyJob.id,
+                      message: String(error?.message || error).slice(0, 300),
+                    });
+                  }
+                }
+                const refreshedJob = await findHistoryAnalysisJobForRequest(
+                  env.DB, message.chat.id, message.message_id,
+                );
+                if (refreshedJob?.workflow_run_id || ["sent", "failed"].includes(refreshedJob?.status)) {
+                  const existingTask = await getTelegramUpdateTask(env.DB, update.update_id);
+                  if (["prepared", "delivering"].includes(existingTask?.status)) {
+                    await releaseTelegramUpdateClaim(env.DB, update.update_id);
+                    return json({ ok: false, error: "History acknowledgement delivery is pending" }, 503);
+                  }
+                  await completeTelegramUpdateTaskForHistoryJob(env.DB, update.update_id, historyJob.id);
+                  return await acknowledgeUpdate(json({ ok: true, historyWorkflowOwnsRequest: true }));
+                }
+                throw new HistoryWorkflowStartUncertainError(
+                  "History job is still waiting for its Workflow start to be confirmed",
+                );
+              }
+            }
+          }
+
           processingLockToken = await acquireProcessingLock(env.DB, undefined, undefined, { allowPendingUpdateId: update.update_id });
           ignoredWhileBusy = !processingLockToken;
           if (processingLockToken) startProcessingLockHeartbeat();

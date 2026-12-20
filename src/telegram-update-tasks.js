@@ -250,6 +250,29 @@ export async function completeTelegramUpdateTaskWithoutResponse(db, updateId, to
   return Boolean(result?.update_id);
 }
 
+// A webhook retry can confirm that a durable history Workflow now owns the
+// original request. Complete only its still-processing acknowledgement task;
+// never release the Workflow's global processing lock from this path.
+export async function completeTelegramUpdateTaskForHistoryJob(db, updateId, jobId) {
+  const id = validUpdateId(updateId);
+  if (id == null || !jobId) return false;
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const job = await tx.prepare(
+      "SELECT id FROM history_analysis_jobs WHERE id = ? AND telegram_update_id = ? " +
+      "AND (workflow_run_id IS NOT NULL OR status IN ('sent', 'failed'))"
+    ).bind(jobId, id).first();
+    if (!job?.id) return false;
+    const completed = await tx.prepare(
+      "UPDATE mib_telegram_update_tasks SET status = 'completed', response_parts = NULL, " +
+      "next_attempt_at = NULL, processing_lock_token = NULL, lease_token = NULL, lease_until = NULL, " +
+      "completed_at = NOW(), updated_at = NOW() " +
+      "WHERE update_id = ? AND status = 'processing' RETURNING update_id"
+    ).bind(id).first();
+    return Boolean(completed?.update_id);
+  });
+}
+
 export async function renewTelegramUpdateTaskLease(db, updateId, token) {
   const id = validUpdateId(updateId);
   if (id == null || !token) return false;

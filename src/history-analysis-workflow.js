@@ -1,6 +1,6 @@
 import { start } from "workflow/api";
 import { HookConflictError } from "workflow/errors";
-import { claimHistoryJobProcessingLock, renewHistoryJobProcessingLock } from "./processing-lock.js";
+import { claimHistoryJobProcessingLock, getActiveHistoryJobProcessingIdentity, renewHistoryJobProcessingLock } from "./processing-lock.js";
 import {
   historyAnalysisWorkflowHookToken,
   recordHistoryAnalysisWorkflowRun,
@@ -79,6 +79,18 @@ export async function startHistoryAnalysisWorkflow(db, jobId, identity = null, o
     }
   }
 
+  // Keep the same generation and hook token across uncertain starts. Telegram
+  // webhook redelivery and scheduled recovery can then discover a late-accepted run.
+  try {
+    await scheduleHistoryAnalysisWorkflowStartRetry(
+      db, jobId, executionToken, executionGeneration,
+    );
+  } catch (retryError) {
+    console.error("[MIB] Could not schedule history Workflow start retry:", {
+      jobId,
+      message: String(retryError?.message || retryError).slice(0, 300),
+    });
+  }
   throw lastError;
 }
 
@@ -126,7 +138,11 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, {
     if (deadlineAt != null && deadlineAt - Date.now() <= 1_000) break;
     let claimed;
     try {
-      claimed = await claimHistoryJobProcessingLock(db, row.id);
+      // An uncertain SDK start may still be running under this exact identity.
+      // Retry it with the same hook token while its lease is active; only rotate
+      // the generation after that lease has expired.
+      claimed = await getActiveHistoryJobProcessingIdentity(db, row.id);
+      if (!claimed) claimed = await claimHistoryJobProcessingLock(db, row.id);
       if (!claimed) {
         skippedBusy++;
         continue;
@@ -142,22 +158,10 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, {
       recovered++;
     } catch (error) {
       failed++;
-      try {
-        const retry = await scheduleHistoryAnalysisWorkflowStartRetry(
-          db, row.id, claimed.token, claimed.generation,
-        );
-        console.error("[MIB] Could not recover pending history Workflow start; retry scheduled:", {
-          jobId: row.id,
-          attempts: retry?.workflow_start_attempts ?? null,
-          nextAttemptAt: retry?.workflow_start_next_attempt_at ?? null,
-          message: String(error?.message || error).slice(0, 300),
-        });
-      } catch (retryError) {
-        console.error("[MIB] Could not schedule history Workflow start retry:", {
-          jobId: row.id,
-          message: String(retryError?.message || retryError).slice(0, 300),
-        });
-      }
+      console.error("[MIB] Could not recover pending history Workflow start:", {
+        jobId: row.id,
+        message: String(error?.message || error).slice(0, 300),
+      });
     }
   }
 

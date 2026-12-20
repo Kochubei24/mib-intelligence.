@@ -8,7 +8,7 @@ import {
   claimTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery,
   advanceTelegramUpdateDelivery, completeTelegramUpdateTask, getTelegramUpdateTask,
   listRecoverableTelegramUpdateTasks, pruneTelegramUpdateTasks,
-  completeTelegramUpdateTaskWithoutResponse, markTelegramUpdateTaskFailed,
+  completeTelegramUpdateTaskWithoutResponse, completeTelegramUpdateTaskForHistoryJob, markTelegramUpdateTaskFailed,
   failExpiredTelegramUpdateTasks, deferTelegramUpdateTaskDelivery,
   hasActiveTelegramUpdateTaskLease,
 } from "../src/telegram-update-tasks.js";
@@ -567,6 +567,52 @@ test("expired Telegram execution tasks do not release a still-active linked hist
     await db.prepare("DELETE FROM history_analysis_jobs WHERE telegram_update_id IN (?, ?)").bind(baseId, baseId + 1).run().catch(() => {});
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(baseId, baseId + 1).run().catch(() => {});
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.close();
+  }
+});
+
+
+test("a recovered history Workflow can complete its original webhook task without releasing its lock", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const chatId = -9000000000792;
+  const updateId = 900000000000792;
+  const requestMessageId = 792;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Recovered task completion test')"
+    ).bind(chatId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    const lockToken = "recovered-history-task-lock";
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind(lockToken, Date.now() + 5 * 60 * 1000).run();
+    const task = await claimTelegramUpdateTask(db, {
+      updateId, chatId, commandName: "ask", processingDeadlineMs: 5 * 60 * 1000,
+      processingLockToken: lockToken, token: "original-history-task-owner",
+    });
+    assert.equal(task.claimed, true);
+    const job = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId, question: "Analyze the full history",
+      processingLockToken: lockToken, telegramUpdateId: updateId,
+    });
+    assert.equal(await completeTelegramUpdateTaskForHistoryJob(db, updateId, job.id), false);
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET workflow_run_id = 'recovered-run' WHERE id = ?"
+    ).bind(job.id).run();
+
+    assert.equal(await completeTelegramUpdateTaskForHistoryJob(db, updateId, job.id), true);
+    assert.equal((await getTelegramUpdateTask(db, updateId)).status, "completed");
+    assert.equal((await db.prepare("SELECT token FROM mib_processing_lock WHERE id = 1").first()).token, lockToken);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'recovered-history-task-lock'").run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
   }
 });

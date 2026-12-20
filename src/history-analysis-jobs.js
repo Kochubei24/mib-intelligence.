@@ -127,7 +127,8 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
 export async function findHistoryAnalysisJobForRequest(db, chatId, requestMessageId) {
   if (chatId == null || requestMessageId == null) return null;
   return db.prepare(
-    "SELECT id, status FROM history_analysis_jobs WHERE chat_id = ? AND request_message_id = ? LIMIT 1"
+    "SELECT id, status, workflow_run_id, processing_lock_token, execution_generation, workflow_start_next_attempt_at " +
+    "FROM history_analysis_jobs WHERE chat_id = ? AND request_message_id = ? LIMIT 1"
   ).bind(chatId, requestMessageId).first();
 }
 
