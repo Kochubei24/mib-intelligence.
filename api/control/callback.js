@@ -5,6 +5,8 @@ import {
   createControlSessionForUser,
 } from "../../src/control-auth.js";
 import { verifyTelegramLoginTransaction, verifyTelegramIdToken } from "../../src/control-oidc.js";
+import { getDatabase } from "../../src/vercel-runtime.js";
+import { saveControlSession } from "../../src/control-session-store.js";
 
 const LOGIN_TRANSACTION_COOKIE = "mib_control_login";
 
@@ -112,6 +114,8 @@ export default async function handler(req, res) {
 
     const session = createControlSessionForUser(user.userId, { botToken, creatorId });
     if (!session) throw new Error("Could not issue creator session.");
+    const db = await getDatabase(process.env);
+    await saveControlSession(db, session, user.userId, req.headers?.["user-agent"]);
 
     res.setHeader("Set-Cookie", [
       clearLoginCookie(),
