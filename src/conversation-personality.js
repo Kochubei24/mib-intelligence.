@@ -55,18 +55,23 @@ export function shortenAtNaturalBoundary(value, limit = MAX_CONVERSATIONAL_REPLY
       break;
     }
     if (prefix) {
-      const marked = prefix.trimEnd() + " …";
+      const marked = prefix.trimEnd() + "…";
       return isWithinConversationalReplyLimit(marked, limit) ? marked : prefix;
     }
   }
 
   const units = graphemes(text);
   const budget = limit - 1;
-  let prefix = units.slice(0, budget).join("");
-  const boundary = prefix.lastIndexOf(" ");
-  if (boundary >= Math.floor(budget * 0.6)) prefix = prefix.slice(0, boundary);
-  prefix = prefix.trimEnd();
-  if (!prefix) prefix = units.slice(0, budget).join("").trimEnd();
+  const prefixUnits = units.slice(0, budget);
+  let boundary = -1;
+  for (let index = 0; index < prefixUnits.length; index++) {
+    if (/^\\s$/u.test(prefixUnits[index])) boundary = index;
+  }
+  const keptUnits = boundary >= Math.floor(budget * 0.6)
+    ? prefixUnits.slice(0, boundary)
+    : prefixUnits;
+  let prefix = keptUnits.join("").trimEnd();
+  if (!prefix) prefix = prefixUnits.join("").trimEnd();
   const result = prefix + "…";
   return countVisibleCharacters(result) <= limit ? result : graphemes(result).slice(0, limit).join("");
 }
