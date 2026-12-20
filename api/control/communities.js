@@ -241,6 +241,7 @@ async function claimManualMessageRequest(db, { requestId, actorId, chatId, textH
       return {
         kind: existing.status,
         requestId: existing.request_id,
+        matchesRequest: true,
         telegramMessageId: existing.telegram_message_id == null ? null : String(existing.telegram_message_id),
       };
     }
