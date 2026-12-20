@@ -122,6 +122,11 @@
 
   let communityCache = [];
   let renderVersion = 0;
+  let peopleActiveSection = "people";
+  let peopleChatId = "";
+  let peopleQuery = "";
+  let peopleDirectoryCache = [];
+
 
   function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, character => ({
@@ -263,6 +268,311 @@
       throw new Error("Не удалось загрузить список сообществ.");
     }
     return result.data.communities;
+  }
+
+  async function loadPeopleDirectory(chatId, query = "") {
+    const params = new URLSearchParams({ chatId, q: query });
+    const response = await fetch("/api/control/people?" + params.toString(), {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    const result = await readResponse(response);
+    if (response.status === 401) {
+      showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт.");
+      return null;
+    }
+    if (!response.ok || result.data.ok !== true || !Array.isArray(result.data.participants)) {
+      const messages = {
+        community_not_found: "Выбранное сообщество больше не разрешено.",
+        people_unavailable: "Не удалось загрузить участников сообщества.",
+      };
+      throw new Error(messages[result.data.error] || "Не удалось загрузить список участников.");
+    }
+    return result.data.participants;
+  }
+
+  async function loadPersonProfile(chatId, userId) {
+    const params = new URLSearchParams({ chatId, userId });
+    const response = await fetch("/api/control/people?" + params.toString(), {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    const result = await readResponse(response);
+    if (response.status === 401) {
+      showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт.");
+      return null;
+    }
+    if (!response.ok || result.data.ok !== true || !result.data.person || !result.data.profile) {
+      const messages = {
+        participant_not_found: "Участник больше не найден в истории этого сообщества.",
+        community_not_found: "Выбранное сообщество больше не разрешено.",
+      };
+      throw new Error(messages[result.data.error] || "Не удалось загрузить память об участнике.");
+    }
+    return result.data;
+  }
+
+  function confidenceLabel(value) {
+    if (value === "high") return "Высокая уверенность";
+    if (value === "medium") return "Средняя уверенность";
+    return "Предварительное наблюдение";
+  }
+
+  function renderEvidence(sources) {
+    if (!Array.isArray(sources) || !sources.length) return "";
+    return '<div class="profile-evidence"><div class="profile-evidence-title">ОСНОВАНИЕ</div>' +
+      sources.map(source => {
+        if (source.unavailable) {
+          return '<div class="profile-evidence-missing">Исходное сообщение ' +
+            '<code>#' + escapeHtml(source.messageId) + '</code> уже отсутствует в обычной истории. ' +
+            'Сводный факт сохранён независимо от срока хранения сообщений.</div>';
+        }
+        return '<article class="profile-evidence-item">' +
+          '<div class="profile-evidence-meta"><b>' + escapeHtml(source.authorName || "Участник") + '</b>' +
+          '<span>№ ' + escapeHtml(source.messageId) + '</span>' +
+          '<time>' + escapeHtml(formatCommunityDate(source.date)) + '</time></div>' +
+          '<p>' + escapeHtml(source.text || "Текст сообщения недоступен.") + '</p>' +
+          '</article>';
+      }).join("") + '</div>';
+  }
+
+  function renderProfileFact(fact, opinion = false) {
+    const basisLabels = {
+      self_reported: "Сказал о себе",
+      observed_behavior: "Наблюдение MIB",
+      repeated_pattern: "Повторяющийся рисунок поведения",
+    };
+    return '<article class="profile-fact' + (opinion ? " is-opinion" : "") + '">' +
+      '<p class="profile-fact-text">' + escapeHtml(fact.text) + '</p>' +
+      '<div class="profile-fact-meta">' +
+      '<span>' + escapeHtml(basisLabels[fact.basis] || confidenceLabel(fact.confidence)) + '</span>' +
+      (!opinion ? '<span>' + escapeHtml(confidenceLabel(fact.confidence)) + '</span>' : '') +
+      '</div>' + renderEvidence(fact.sources) + '</article>';
+  }
+
+  function renderProfileCategory(category, data) {
+    const facts = Array.isArray(data?.facts) ? data.facts : [];
+    const notes = {
+      self_reported: "Прямые слова участника о себе. Это самоописание, а не внешняя оценка.",
+      interests: "Темы и занятия, к которым участник проявлял интерес в переписке.",
+      communication_style: "Контекстные особенности общения. Разные ситуации могут требовать разной манеры.",
+      values: "Ценности, которые человек выражал собственными словами.",
+      observed_behaviors: "Конкретные действия, замеченные MIB в переписке.",
+      personality_traits: "Осторожные выводы, для которых нужны повторяющиеся подтверждения. Это не окончательные ярлыки.",
+    };
+    const body = facts.length
+      ? facts.map(fact => renderProfileFact(fact)).join("")
+      : '<p class="profile-empty-fact">Пока нет достаточных подтверждённых наблюдений.</p>';
+    return '<section class="profile-category">' +
+      '<div class="profile-category-heading"><h3>' + escapeHtml(data?.label || category) + '</h3>' +
+      '<span>' + facts.length + '</span></div>' +
+      '<p class="profile-category-note">' + escapeHtml(notes[category] || "") + '</p>' +
+      '<div class="profile-facts">' + body + '</div></section>';
+  }
+
+  function renderPeopleList(people, errorMessage = "") {
+    if (errorMessage) {
+      return '<section class="community-empty"><div class="placeholder-mark">!</div>' +
+        '<h2>Не удалось загрузить участников</h2><p>' + escapeHtml(errorMessage) + '</p>' +
+        '<button class="community-retry" type="button" data-action="retry-people">Повторить</button></section>';
+    }
+    if (!people.length) {
+      return '<section class="people-empty"><div class="placeholder-mark">◎</div>' +
+        '<h2>Участники не найдены</h2><p>Попробуй изменить поисковый запрос или выбери другое сообщество. ' +
+        'В список попадают только люди, чьи сообщения MIB сохранил после начала работы в группе.</p></section>';
+    }
+    return '<div class="people-list">' + people.map(person => {
+      const profileLabel = person.hasProfile
+        ? '<span class="person-profile-state is-ready">ПРОФИЛЬ СОЗДАН · РЕДАКЦИЯ ' + formatCount(person.profileRevision) + '</span>'
+        : '<span class="person-profile-state">ПОКА НЕТ СФОРМИРОВАННОГО ПРОФИЛЯ</span>';
+      const identity = person.username
+        ? '<span>@' + escapeHtml(person.username) + '</span>'
+        : '<span>ID ' + escapeHtml(person.userId) + '</span>';
+      return '<button class="person-card" type="button" data-person-id="' + escapeHtml(person.userId) + '">' +
+        '<span class="person-avatar" aria-hidden="true">' + escapeHtml((person.firstName || person.username || "У").slice(0,1).toUpperCase()) + '</span>' +
+        '<span class="person-card-main"><b>' + escapeHtml(person.displayName) + '</b>' +
+        '<span class="person-card-identity">' + identity + '</span>' +
+        profileLabel + '</span>' +
+        '<span class="person-card-stats"><b>' + formatCount(person.messageCount) + '</b><small>сообщений</small>' +
+        '<small>' + escapeHtml(formatCommunityDate(person.lastMessageAt)) + '</small></span>' +
+        '<span class="community-card-arrow" aria-hidden="true">↗</span>' +
+        '</button>';
+    }).join("") + '</div>';
+  }
+
+  async function renderPeopleWorkspace(section, version = ++renderVersion, chatId = peopleChatId, query = peopleQuery) {
+    peopleActiveSection = section === "memory" ? "memory" : "people";
+    peopleQuery = String(query || "").slice(0, 80);
+    document.querySelectorAll(".nav-item[data-section]").forEach(button => {
+      const active = button.dataset.section === peopleActiveSection;
+      button.classList.toggle("is-active", active);
+      if (active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
+
+    pageContent.innerHTML = '<section class="community-loading"><span class="entry-loader"><span></span></span>' +
+      '<p>Загружаем участников и их память…</p></section>';
+
+    try {
+      if (!communityCache.length) {
+        const communities = await loadCommunities();
+        if (version !== renderVersion || communities === null) return;
+        communityCache = communities;
+      }
+      if (!communityCache.length) {
+        pageContent.innerHTML = '<section class="people-empty"><div class="placeholder-mark">◎</div>' +
+          '<h2>Пока нет разрешённых сообществ</h2><p>Сначала подключи группу через /authorize. ' +
+          'После начала работы MIB участники появятся здесь автоматически.</p></section>';
+        return;
+      }
+
+      const selectedChatId = communityCache.some(group => group.chatId === chatId)
+        ? chatId
+        : communityCache[0].chatId;
+      peopleChatId = selectedChatId;
+      const options = communityCache.map(group =>
+        '<option value="' + escapeHtml(group.chatId) + '"' +
+        (group.chatId === selectedChatId ? " selected" : "") + '>' +
+        escapeHtml(group.title) + '</option>'
+      ).join("");
+
+      pageContent.innerHTML = '<section class="people-workspace">' +
+        '<div class="people-toolbar"><div class="section-kicker">COMMUNITY MEMBERS</div>' +
+        '<form id="people-filter-form" class="people-filter-form">' +
+          '<label for="people-community-select">Сообщество</label>' +
+          '<select id="people-community-select" name="chatId">' + options + '</select>' +
+          '<label for="people-search-input">Поиск участника</label>' +
+          '<div class="people-search-row"><input id="people-search-input" name="q" type="search" maxlength="80" value="' +
+            escapeHtml(peopleQuery) + '" placeholder="Имя, @username или Telegram ID">' +
+            '<button type="submit" class="community-action-button is-send">Найти</button></div>' +
+        '</form></div>' +
+        '<div class="section-header people-list-heading"><div><div class="section-kicker">' +
+        (peopleActiveSection === "memory" ? "PERSONALITY MEMORY" : "PEOPLE DIRECTORY") +
+        '</div><h2>' + (peopleActiveSection === "memory" ? "Профили и наблюдения" : "Участники сообщества") +
+        '</h2></div><span class="section-note">ТОЛЬКО СОХРАНЁННАЯ ПЕРЕПИСКА</span></div>' +
+        '<div id="people-list-content" class="people-list-content"><section class="community-loading">' +
+        '<span class="entry-loader"><span></span></span><p>Ищем участников…</p></section></div>' +
+        '<p class="people-footer-note">Профили формируются только по сообщениям, полученным MIB после начала работы в группе. ' +
+        'Чёрный список исключается из каталога и анализа.</p></section>';
+
+      const people = await loadPeopleDirectory(selectedChatId, peopleQuery);
+      if (version !== renderVersion || people === null) return;
+      peopleDirectoryCache = people;
+      const list = document.getElementById("people-list-content");
+      if (list) list.innerHTML = renderPeopleList(people);
+    } catch (error) {
+      if (version !== renderVersion) return;
+      pageContent.innerHTML = '<section class="community-empty"><div class="placeholder-mark">!</div>' +
+        '<h2>Не удалось открыть каталог</h2><p>' + escapeHtml(error.message) + '</p>' +
+        '<button class="community-retry" type="button" data-action="retry-people">Повторить</button></section>';
+    }
+  }
+
+  function renderPersonMemory(data, chatId, fromSection, version) {
+    if (!data || version !== renderVersion) return;
+    const person = data.person;
+    const profile = data.profile;
+    const learning = data.learning || {};
+    const categories = profile.categories || {};
+    const opinionFacts = Array.isArray(profile.thirdPartyOpinions) ? profile.thirdPartyOpinions : [];
+    const learningLabel = learning.needsProcessing
+      ? "Есть новые сообщения для анализа"
+      : learning.lastProcessedMessageId
+        ? "Обработка дошла до сообщения № " + learning.lastProcessedMessageId
+        : "Обработка профилей ещё не получила контрольную отметку";
+
+    document.getElementById("page-kicker").textContent = "CONTROL / PERSONALITY MEMORY";
+    document.getElementById("breadcrumb-current").textContent = "ПАМЯТЬ О ЛИЧНОСТЯХ";
+    document.getElementById("page-title").textContent = person.displayName;
+    document.getElementById("page-description").textContent = "Только сохранённые наблюдения, с указанием оснований и происхождения.";
+    document.querySelectorAll(".nav-item[data-section]").forEach(button => {
+      const active = button.dataset.section === "memory";
+      button.classList.toggle("is-active", active);
+      if (active) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
+
+    const categoryMarkup = PROFILE_CATEGORIES.map(category =>
+      renderProfileCategory(category, categories[category])
+    ).join("");
+    const opinionsMarkup = opinionFacts.length
+      ? opinionFacts.map(opinion =>
+          '<article class="profile-opinion">' +
+            '<div class="profile-opinion-heading"><span>МНЕНИЕ ДРУГОГО УЧАСТНИКА</span>' +
+            '<b>НЕ ПРОВЕРЕНО</b></div>' +
+            '<p>' + escapeHtml(opinion.text) + '</p>' +
+            '<div class="profile-opinion-author">Автор: ' + escapeHtml(opinion.author?.displayName || "Участник") +
+            (opinion.author?.username ? ' · @' + escapeHtml(opinion.author.username) : "") + '</div>' +
+            renderEvidence(opinion.sources) +
+          '</article>'
+        ).join("")
+      : '<p class="profile-empty-fact">Пока нет сохранённых мнений других участников.</p>';
+
+    pageContent.innerHTML =
+      '<div class="community-detail-toolbar">' +
+        '<button class="community-back" type="button" data-action="back-to-people">← К списку участников</button>' +
+        '<span class="community-access"><i></i>ПРОФИЛЬ ИЗ СОХРАНЁННОЙ ПЕРЕПИСКИ</span>' +
+      '</div>' +
+      '<section class="person-profile-panel">' +
+        '<div class="person-profile-header"><div class="person-avatar person-avatar-large">' +
+          escapeHtml((person.firstName || person.username || "У").slice(0,1).toUpperCase()) +
+        '</div><div><div class="section-kicker">PARTICIPANT / ' + escapeHtml(person.userId) + '</div>' +
+          '<h2>' + escapeHtml(person.displayName) + '</h2>' +
+          '<p>' + (person.username ? '@' + escapeHtml(person.username) + ' · ' : '') +
+          formatCount(person.messageCount) + ' сообщений · ' + escapeHtml(formatCommunityDate(person.lastMessageAt)) + '</p>' +
+        '</div></div>' +
+        '<div class="profile-summary-grid">' +
+          '<div class="profile-summary-stat"><span>РЕДАКЦИЯ ПРОФИЛЯ</span><b>' + (profile.revision ? formatCount(profile.revision) : "—") + '</b></div>' +
+          '<div class="profile-summary-stat"><span>ПОСЛЕДНЕЕ ОБНОВЛЕНИЕ</span><b>' + escapeHtml(formatCommunityDate(profile.updatedAt)) + '</b></div>' +
+          '<div class="profile-summary-stat"><span>ОБРАБОТКА ПАМЯТИ</span><b class="profile-learning-state">' + escapeHtml(learning.needsProcessing ? "ОЖИДАЕТ" : "АКТУАЛЬНО") + '</b></div>' +
+        '</div>' +
+        '<p class="profile-learning-note">' + escapeHtml(learningLabel) + '.</p>' +
+        '<div class="community-detail-divider"></div>' +
+        (profile.hasContent
+          ? '<div class="section-kicker">WHAT MIB HAS LEARNED</div><h3 class="profile-section-title">Наблюдения о человеке</h3>' +
+            '<div class="profile-categories">' + categoryMarkup + '</div>'
+          : '<section class="people-empty profile-no-data"><div class="placeholder-mark">⌁</div>' +
+            '<h3>Профиль пока не сформирован</h3><p>MIB ещё не накопил достаточно надёжных наблюдений об этом участнике. ' +
+            'Профиль появится по мере обычного общения — никаких предположений вместо данных.</p></section>') +
+        '<div class="community-detail-divider"></div>' +
+        '<section class="profile-opinions-section">' +
+          '<div class="section-kicker">THIRD-PARTY OPINIONS</div><h3 class="profile-section-title">Что сообщали другие</h3>' +
+          '<p class="profile-category-note">Это чужие мнения, а не подтверждённые факты о человеке. Автор каждого мнения указан отдельно.</p>' +
+          opinionsMarkup +
+        '</section>' +
+        '<div class="community-detail-divider"></div>' +
+        '<div class="profile-footnote">Профиль независим от обычного срока хранения сообщений. Исходные сообщения могут со временем исчезать по правилам хранения, но сохранённые обобщения остаются. ' +
+        'Это текущая редакция профиля, а не окончательная характеристика человека.</div>' +
+      '</section>';
+  }
+
+  async function openPersonMemory(chatId, userId) {
+    const version = ++renderVersion;
+    pageContent.innerHTML = '<section class="community-loading"><span class="entry-loader"><span></span></span>' +
+      '<p>Открываем профиль участника…</p></section>';
+    try {
+      const detail = await loadPersonProfile(chatId, userId);
+      if (detail === null || version !== renderVersion) return;
+      renderPersonMemory(detail, chatId, peopleActiveSection, version);
+    } catch (error) {
+      if (version !== renderVersion) return;
+      pageContent.innerHTML = '<section class="community-empty"><div class="placeholder-mark">!</div>' +
+        '<h2>Не удалось открыть профиль</h2><p>' + escapeHtml(error.message) + '</p>' +
+        '<button class="community-retry" type="button" data-action="back-to-people">Вернуться к участникам</button></section>';
+    }
+  }
+
+  async function submitPeopleFilter(form) {
+    const chatId = form.querySelector('[name="chatId"]')?.value || "";
+    const query = form.querySelector('[name="q"]')?.value || "";
+    peopleChatId = chatId;
+    peopleQuery = query.trim().slice(0, 80);
+    const version = ++renderVersion;
+    await renderPeopleWorkspace(peopleActiveSection, version, peopleChatId, peopleQuery);
   }
 
   function manualRequestStorageKey(chatId) {
@@ -477,6 +787,11 @@
       return;
     }
 
+    if (name === "people" || name === "memory") {
+      await renderPeopleWorkspace(name, version);
+      return;
+    }
+
     pageContent.innerHTML =
       '<section class="placeholder-panel">' +
         '<div class="placeholder-mark" aria-hidden="true">' + page.symbol + '</div>' +
@@ -507,6 +822,23 @@
         return;
       }
 
+      if (action === "retry-people") {
+        void renderPeopleWorkspace(peopleActiveSection, ++renderVersion, peopleChatId, peopleQuery);
+        return;
+      }
+      if (action === "back-to-people") {
+        void renderPeopleWorkspace(peopleActiveSection, ++renderVersion, peopleChatId, peopleQuery);
+        return;
+      }
+
+      const personCard = target.closest("[data-person-id]");
+      if (personCard) {
+        const userId = personCard.dataset.personId || "";
+        const chatId = peopleChatId;
+        void openPersonMemory(chatId, userId);
+        return;
+      }
+
       const groupCard = target.closest("[data-community-id]");
       if (groupCard) {
         renderCommunityDetails(groupCard.dataset.communityId || "");
@@ -525,9 +857,16 @@
 
     document.addEventListener("submit", event => {
       const form = event.target;
-      if (!(form instanceof HTMLFormElement) || form.id !== "manual-message-form") return;
-      event.preventDefault();
-      void sendManualMessage(form);
+      if (!(form instanceof HTMLFormElement)) return;
+      if (form.id === "manual-message-form") {
+        event.preventDefault();
+        void sendManualMessage(form);
+        return;
+      }
+      if (form.id === "people-filter-form") {
+        event.preventDefault();
+        void submitPeopleFilter(form);
+      }
     });
   }
 
