@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
+import { CONTROL_SESSION_COOKIE } from "../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../src/control-session-store.js";
 import { acquireProcessingLock, releaseProcessingLock } from "../../src/processing-lock.js";
 import {
   cancelBlockedTelegramUpdateTaskFromControl,
@@ -517,7 +518,14 @@ export default async function handler(req, res) {
     return;
   }
 
-  const session = verifyControlSession(getCookie(req, CONTROL_SESSION_COOKIE), {
+  let db;
+  try {
+    db = await getDatabase(env);
+  } catch {
+    sendJson(res, 503, { ok: false, error: "database_unavailable" });
+    return;
+  }
+  const session = await verifyStoredControlSession(db, getCookie(req, CONTROL_SESSION_COOKIE), {
     botToken: env.TELEGRAM_BOT_TOKEN,
     creatorId: env.CREATOR_TELEGRAM_ID,
   });
@@ -527,7 +535,6 @@ export default async function handler(req, res) {
   }
 
   try {
-    const db = await getDatabase(env);
     if (req.method === "POST") {
       const contentType = String(req.headers?.["content-type"] || "").toLowerCase();
       if (contentType.split(";")[0].trim() !== "application/json") {
