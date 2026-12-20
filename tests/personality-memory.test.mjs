@@ -154,8 +154,17 @@ test("personality memory builds durable profiles from group chat and separates t
 
   try {
     await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id IN (?, ?)").bind(chatId, temporalChatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run();
+    const unauthorized = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" }, chatId, { modelRunner: fakeModel },
+    );
+    assert.equal(unauthorized.skipped, "unauthorized_chat");
+    assert.equal(modelCalls, 0);
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?), (?, 'supergroup', ?, ?)"
+    ).bind(chatId, "Personality memory test", aliceId, temporalChatId, "Temporal profile reconciliation test", aliceId).run();
 
     for (let id = 1; id <= 12; id++) {
       const fromAlice = id % 2 === 1;
@@ -524,6 +533,7 @@ test("personality memory builds durable profiles from group chat and separates t
     assert.deepEqual(bobAfterBlock.profile.third_party_opinions, []);
     assert.equal(await getParticipantProfileContext(db, chatId, aliceId), "");
   } finally {
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id IN (?, ?)").bind(chatId, temporalChatId).run().catch(() => {});
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(temporalChatId).run().catch(() => {});
     await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
