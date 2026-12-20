@@ -31,6 +31,9 @@ export async function startHistoryAnalysisWorkflow(db, jobId, identity = null, o
       let runId;
       let duplicate = false;
       try {
+        // The hook token is deterministic for this job generation. If this
+        // local timeout wins but the SDK later accepts the start request,
+        // the next recovery receives HookConflictError and reuses that run ID.
         const startPromise = start(runHistoryAnalysisWorkflow, [jobId, executionToken, executionGeneration], {
           runtime: "quickjs",
           experimental_retention: 0,

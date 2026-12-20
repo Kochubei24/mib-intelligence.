@@ -296,3 +296,69 @@ test("memory workers defer database commits when a MIB request acquires the glob
     await db.close();
   }
 });
+
+
+test("thematic memory recovery enforces one shared model-call budget and preserves stale work", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000064;
+  const userId = 9000000000064;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  let modelCalls = 0;
+  const fakeModel = async () => {
+    modelCalls++;
+    return { choices: [{ message: { content: "Восстановленная заметка по источникам." } }] };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+
+    for (let id = 1; id <= 20; id++) {
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Memory budget test" },
+        from: { id: userId, username: "memory_budget_test", first_name: "Budget" },
+        message_id: id,
+        date: nowSeconds + id,
+        text: "Исходное сообщение для проверки ограничения модели номер " + id,
+      });
+    }
+
+    for (let index = 1; index <= 3; index++) {
+      const topic = await db.prepare(
+        "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status) " +
+        "VALUES (?, ?, ?, '', 'stale') RETURNING id"
+      ).bind(chatId, "stale_topic_" + index, "Устаревшая тема " + index).first();
+      await db.prepare(
+        "INSERT INTO memory_topic_messages (chat_id, topic_id, message_id, relevance) VALUES (?, ?, ?, 1)"
+      ).bind(chatId, topic.id, index).run();
+    }
+    await db.prepare(
+      "UPDATE chat_memory_state SET needs_rebuild = TRUE, needs_processing = TRUE WHERE chat_id = ?"
+    ).bind(chatId).run();
+
+    const result = await processChatMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel, rebuildLimit: 3, maxModelCalls: 1 },
+    );
+
+    assert.equal(result.error, true);
+    assert.equal(modelCalls, 1);
+    const state = await db.prepare(
+      "SELECT needs_rebuild, needs_processing FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(state.needs_rebuild, true);
+    assert.equal(state.needs_processing, true);
+    const stale = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM memory_topics WHERE chat_id = ? AND status = 'stale'"
+    ).bind(chatId).first();
+    assert.equal(Number(stale.count), 2);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
