@@ -284,23 +284,38 @@ function creatorProfileResponse(profileRow, user, evidenceRows, loadedEvidenceId
 }
 
 const PEOPLE_QUERY = `
+  WITH directory AS (
+    SELECT message.user_id
+    FROM messages AS message
+    WHERE message.chat_id = ? AND message.sender_type = 'user'
+    UNION
+    SELECT profile.user_id
+    FROM participant_profiles AS profile
+    WHERE profile.chat_id = ?
+  )
   SELECT
     participant.user_id::text AS user_id,
     participant.username,
     participant.first_name,
     participant.last_name,
-    COUNT(message.message_id)::text AS message_count,
-    MAX(message.message_date)::text AS last_message_at,
+    COALESCE(activity.message_count, 0)::text AS message_count,
+    activity.last_message_at::text AS last_message_at,
     COALESCE(profile.revision, 0)::integer AS profile_revision,
     profile.updated_at AS profile_updated_at,
     (profile.user_id IS NOT NULL) AS has_profile
-  FROM messages AS message
-  JOIN users AS participant ON participant.user_id = message.user_id
+  FROM directory
+  JOIN users AS participant ON participant.user_id = directory.user_id
+  LEFT JOIN LATERAL (
+    SELECT
+      COUNT(message.message_id) AS message_count,
+      MAX(message.message_date) AS last_message_at
+    FROM messages AS message
+    WHERE message.chat_id = ? AND message.user_id = participant.user_id
+      AND message.sender_type = 'user'
+  ) AS activity ON TRUE
   LEFT JOIN participant_profiles AS profile
-    ON profile.chat_id = message.chat_id AND profile.user_id = participant.user_id
-  WHERE message.chat_id = ?
-    AND message.sender_type = 'user'
-    AND NOT EXISTS (
+    ON profile.chat_id = ? AND profile.user_id = participant.user_id
+  WHERE NOT EXISTS (
       SELECT 1 FROM blocked_users AS blocked
       WHERE blocked.user_id = participant.user_id
     )
@@ -312,9 +327,8 @@ const PEOPLE_QUERY = `
       COALESCE(participant.last_name, '') ILIKE '%' || ? || '%' OR
       (COALESCE(participant.first_name, '') || ' ' || COALESCE(participant.last_name, '')) ILIKE '%' || ? || '%'
     )
-  GROUP BY participant.user_id, participant.username, participant.first_name,
-    participant.last_name, profile.user_id, profile.revision, profile.updated_at
-  ORDER BY MAX(message.message_date) DESC, participant.user_id ASC
+  ORDER BY activity.last_message_at DESC NULLS LAST, profile.updated_at DESC NULLS LAST,
+    participant.user_id ASC
   LIMIT 100
 `;
 
@@ -326,13 +340,19 @@ function parseRequestUrl(req) {
 async function getPersonDetail(db, chatId, userId) {
   const user = await db.prepare(
     "SELECT participant.user_id::text AS user_id, participant.username, " +
-    "participant.first_name, participant.last_name, COUNT(message.message_id)::text AS message_count, " +
-    "MAX(message.message_date)::text AS last_message_at " +
-    "FROM messages AS message JOIN users AS participant ON participant.user_id = message.user_id " +
-    "WHERE message.chat_id = ? AND message.user_id = ? AND message.sender_type = 'user' " +
-    "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = participant.user_id) " +
-    "GROUP BY participant.user_id, participant.username, participant.first_name, participant.last_name"
-  ).bind(chatId, userId).first();
+    "participant.first_name, participant.last_name, " +
+    "COALESCE(activity.message_count, 0)::text AS message_count, " +
+    "activity.last_message_at::text AS last_message_at " +
+    "FROM users AS participant " +
+    "LEFT JOIN LATERAL (" +
+    "SELECT COUNT(message.message_id) AS message_count, MAX(message.message_date) AS last_message_at " +
+    "FROM messages AS message WHERE message.chat_id = ? AND message.user_id = participant.user_id " +
+    "AND message.sender_type = 'user') AS activity ON TRUE " +
+    "WHERE participant.user_id = ? " +
+    "AND (EXISTS (SELECT 1 FROM messages WHERE chat_id = ? AND user_id = participant.user_id AND sender_type = 'user') " +
+    "OR EXISTS (SELECT 1 FROM participant_profiles WHERE chat_id = ? AND user_id = participant.user_id)) " +
+    "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = participant.user_id)"
+  ).bind(chatId, userId, chatId, chatId).first();
 
   if (!user) return null;
 
@@ -436,7 +456,7 @@ export default async function handler(req, res) {
 
     const query = normalizePeopleSearch(url.searchParams.get("q") || "");
     const result = await db.prepare(PEOPLE_QUERY)
-      .bind(chatId, query, query, query, query, query, query).all();
+      .bind(chatId, chatId, chatId, chatId, query, query, query, query, query, query).all();
     const participants = serializeParticipantDirectory(result?.results || []);
     sendJson(res, 200, {
       ok: true,
