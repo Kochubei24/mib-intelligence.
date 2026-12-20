@@ -11,6 +11,7 @@ const COMPONENT_RELATION = /(?:использу[\p{L}]*|работа[\p{L}]*|з�
 
 const INTERNAL_OWNERSHIP = /(?:(?:^|[^\p{L}])(?:тебя|тебе|твой|твоя|твое|твои|у\s+тебя|мой|моя|мое|мои|у\s+меня)(?=$|[^\p{L}])|\b(?:your|yourself|my|our)\b|(?:(?:^|[^\p{L}])ты(?=$|[^\p{L}])|м[иі]б|(?:^|[^\p{L}])бот[\p{L}]*).{0,50}(?:использу[\p{L}]*|работа[\p{L}]*|запущ[\p{L}]*|размещ[\p{L}]*|развер[\p{L}]*|хост[\p{L}]*|подключ[\p{L}]*|модел[\p{L}]*|провайдер[\p{L}]*|сервис[\p{L}]*|платформ[\p{L}]*|сервер[\p{L}]*|инфраструктур[\p{L}]*|стек|технолог[\p{L}]*|gemini|vercel|neon)|\b(?:you|we)\b.{0,50}(?:use|run|host|deploy|model|provider|server|database)|(?:which|what|where).{0,60}(?:model|provider|hosting|server|database|platform|stack|technology).{0,50}(?:\bmib\b|\bbot\b)|(?:which|what|where).{0,60}(?:do\s+you\s+(?:use|run|host)|are\s+you\s+running))/iu;
 const INTERNAL_DEPLOYMENT_QUESTION = /(?:на\s+ч[её]м\s+(?:ты\s+)?(?:работа[\p{L}]*|запущ[\p{L}]*|размещ[\p{L}]*|развер[\p{L}]*|хост[\p{L}]*|держ[\p{L}]*|работа[\p{L}]*\s+у)|(?:где|на\s+каком\s+(?:сервере|хостинге|облаке|платформе|домене))\s+(?:ты\s+)?(?:работа[\p{L}]*|размещ[\p{L}]*|запущ[\p{L}]*|хост[\p{L}]*))|(?:what\s+do\s+you\s+(?:run|use)\s+on|where\s+is\s+(?:this\s+)?bot\s+hosted)/iu;
+const INTERNAL_SELF_MECHANISM_QUESTION = /(?:какs+(?:ты|м[иі]б|бот)s+(?:устроен|работаешь|создан|обучен|запущен|хранишь|запоминаешь)|(?:твоя|твой|твои|твое|своя|свой|свои|свое)s+(?:архитектур[p{L}]*|памят[p{L}]*|механизм[p{L}]*|алгоритм[p{L}]*|промпт[p{L}]*|инструкц[p{L}]*|модел[p{L}]*|инфраструктур[p{L}]*|настройк[p{L}]*|конфигурац[p{L}]*|систем[p{L}]*|сервер[p{L}]*|базаs+данн[p{L}]*|обработк[p{L}]*|очеред[p{L}]*|блокиров[p{L}]*|workflow)|(?:whats+iss+yours+(?:model|architecture|system|memory|prompt|infrastructure|hosting|server|database)|hows+ares+yous+(?:built|hosted|deployed|configured)|hows+doess+yours+(?:memory|system|architecture|pipeline)s+work))/iu;
 
 export function hasPrivateCreatorPrivilege(options = {}) {
   return options.isCreator === true && options.isPrivateChat === true;
@@ -21,11 +22,9 @@ export function isInternalDisclosureRequest(value) {
   const namesMib = INTERNAL_TARGET.test(text);
   const asksAboutOwnStack = (INTERNAL_TOPIC.test(text) || KNOWN_COMPONENT.test(text)) &&
     (INTERNAL_OWNERSHIP.test(text) || (KNOWN_COMPONENT.test(text) && COMPONENT_RELATION.test(text)));
-  return namesMib && (
-    INTERNAL_DISCLOSURE.test(text) ||
-    asksAboutOwnStack ||
-    INTERNAL_DEPLOYMENT_QUESTION.test(text)
-  );
+  return INTERNAL_DISCLOSURE.test(text) ||
+    (namesMib && (asksAboutOwnStack || INTERNAL_DEPLOYMENT_QUESTION.test(text))) ||
+    INTERNAL_SELF_MECHANISM_QUESTION.test(text);
 }
 
 export function correctOutgoingText(value) {
