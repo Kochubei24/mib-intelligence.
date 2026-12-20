@@ -57,7 +57,7 @@ const scenarios = [
   {
     id: "explanation",
     name: "detailed explanation within the ceiling",
-    question: "Почему после дождя появляется радуга? Коротко объясни, как из солнечного света возникают разные цвета в каплях воды.",
+    question: "Почему после дождя мы видим отдельные цвета радуги, а не просто белый свет? Коротко объясни роль капель воды и то, как они разделяют солнечный свет на разные цвета.",
     maximum: MAX_CONVERSATIONAL_REPLY_CHARS,
     validate(answer) {
       assert.match(answer, /солн|свет/iu, "the answer should identify sunlight as the source");
