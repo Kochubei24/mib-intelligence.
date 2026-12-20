@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import handler from "../api/control/security.js";
+import handler, { readQueueHealth } from "../api/control/security.js";
 import { createControlSessionForUser } from "../src/control-auth.js";
 import { saveControlSession, verifyStoredControlSession } from "../src/control-session-store.js";
 import { getDatabase } from "../src/vercel-runtime.js";
@@ -39,6 +39,37 @@ async function invoke(method, { token = "", origin = `https://${HOST}`, body = n
   try { data = JSON.parse(res.body); } catch {}
   return { status: res.statusCode, headers: res.headers, body: res.body, data };
 }
+
+test("security queue health only counts tasks belonging to authorized communities", async () => {
+  let sql = "";
+  const db = {
+    prepare(statement) {
+      sql = statement;
+      return {
+        async first() {
+          return {
+            incoming_pending: "2",
+            history_pending: "3",
+            notifications_pending: "4",
+            personality_pending: "5",
+          };
+        },
+      };
+    },
+  };
+
+  assert.deepEqual(await readQueueHealth(db), {
+    status: "ok",
+    incomingPending: 2,
+    historyPending: 3,
+    notificationsPending: 4,
+    personalityPending: 5,
+  });
+  assert.match(sql, /EXISTS \\(SELECT 1 FROM authorized_chats AS allowed WHERE allowed\.chat_id = task\.chat_id\\)/);
+  assert.match(sql, /JOIN authorized_chats AS allowed ON allowed\.chat_id = job\.chat_id/);
+  assert.match(sql, /JOIN authorized_chats AS allowed ON allowed\.chat_id = state\.chat_id/);
+  assert.equal((sql.match(/JOIN authorized_chats AS allowed/g) || []).length, 3);
+});
 
 test("Security API enforces Creator sessions, same-origin mutations, safe health output and revocation", {
   skip: !DATABASE_URL,
