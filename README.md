@@ -48,6 +48,8 @@ The standalone, Creator-only browser dashboard is served at `/control`. It is de
 - History-analysis Workflow starts and failure notifications continue to use their existing automatic recovery paths; the Control Center does not bypass their deadlines or manually rerun them.
 - Profile sections distinguish self-reports, interests, communication style, expressed values, observed behavior, cautious repeated-pattern assessments, and unverified third-party opinions with their authors.
 - Available source messages are shown beside profile summaries; evidence removed by normal retention is identified as unavailable rather than fabricated.
+- The Creator can correct or remove individual profile facts and unverified opinions with a required reason. Each change creates an immutable profile revision with before/after details; MIB cannot automatically remove a Creator-corrected fact, and stale model work cannot overwrite a newer edit. The latest 50 revisions are retained per participant.
+- Blocking a participant removes their own profile and revision history and purges their authored opinions from other participants' current profiles and retained revision snapshots/summaries.
 - Automatic replies can be paused per group while incoming messages continue to be stored and personality memory continues to learn from newly received messages.
 - The Creator can send a manual message as MIB to a selected group even while automatic replies are paused. Manual message attempts are idempotency-protected and the resulting MIB message is saved in conversation history.
 - Control actions are checked on the server, tied to the verified Creator Telegram ID, and recorded in an audit table. Raw manual message text is not copied into the audit log.
