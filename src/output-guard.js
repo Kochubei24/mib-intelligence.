@@ -15,7 +15,7 @@ const INTERNAL_DEPLOYMENT_QUESTION = /(?:на\s+ч[её]м\s+(?:ты\s+)?(?:ра
 export function isInternalDisclosureRequest(value) {
   const text = String(value || "").replace(/ё/gi, "е");
   const namesMib = INTERNAL_TARGET.test(text);
-  const asksAboutOwnStack = INTERNAL_TOPIC.test(text) &&
+  const asksAboutOwnStack = (INTERNAL_TOPIC.test(text) || KNOWN_COMPONENT.test(text)) &&
     (INTERNAL_OWNERSHIP.test(text) || (KNOWN_COMPONENT.test(text) && COMPONENT_RELATION.test(text)));
   return namesMib && (
     INTERNAL_DISCLOSURE.test(text) ||
