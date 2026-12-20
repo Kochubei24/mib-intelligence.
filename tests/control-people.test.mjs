@@ -183,6 +183,7 @@ test("Creator can correct and remove profile facts with revision history and opt
     await initializePostgresDatabase(db);
 
     await db.prepare("DELETE FROM blocked_users WHERE user_id = ?").bind(userId).run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.prepare("INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Profile revision test')")
@@ -319,6 +320,7 @@ test("Creator can correct and remove profile facts with revision history and opt
     assert.equal(Number(audit.count), 2);
   } finally {
     await db.prepare("DELETE FROM control_sessions WHERE user_id = ?").bind(TEST_CREATOR_ID).run().catch(() => {});
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
     await db.prepare("DELETE FROM control_audit_events WHERE chat_id = ? AND action = 'participant_profile_edited'").bind(chatId).run().catch(() => {});
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
