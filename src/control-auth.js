@@ -38,11 +38,11 @@ export function verifyTelegramInitData(rawInitData, options = {}) {
   const dataCheckString = entries
     .filter(([key]) => key !== "hash")
     .map(([key, value]) => [key, value])
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     .map(([key, value]) => key + "=" + value)
     .join("\n");
 
-  const secretKey = createHmac("sha256", "WebAppData").update(botToken).digest();
+  const secretKey = createHmac("sha256", botToken).update("WebAppData").digest();
   const expectedHash = createHmac("sha256", secretKey).update(dataCheckString).digest();
   const receivedHash = Buffer.from(suppliedHash, "hex");
   if (!isTimingSafeMatch(expectedHash, receivedHash)) return null;
