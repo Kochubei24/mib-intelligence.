@@ -1923,7 +1923,10 @@ async function buildSummary(env, chatId, period, updateId = null) {
       return await getCommandReply(env.DB, "summary_answer_invalid");
     }
     const checkedSummary = await approveOutgoingAnswer(env, text.trim(), { isCreator: false });
-    return `🖤 <b>Обзор обсуждений</b>\n${escapeHtml(period.label)}\n\n${escapeHtml(checkedSummary)}`;
+    return await getCommandReply(env.DB, "summary_report", {
+      period_label: period.label,
+      summary_text: checkedSummary,
+    });
   } catch (error) {
     console.error("AI summary failed:", error);
     return escapeHtml(formatAIProviderFailure(error, { isCreator: false }));
