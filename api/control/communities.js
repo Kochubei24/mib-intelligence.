@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { CONTROL_SESSION_COOKIE } from "../../src/control-auth.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
 import { verifyStoredControlSession } from "../../src/control-session-store.js";
 import { TelegramApiError, sendTelegramMessage } from "../../src/telegram.js";
 import { getDatabase } from "../../src/vercel-runtime.js";
@@ -443,6 +443,12 @@ export default async function handler(req, res) {
     return;
   }
 
+  const sessionToken = getCookie(req, CONTROL_SESSION_COOKIE);
+  const sessionOptions = { botToken: env.TELEGRAM_BOT_TOKEN, creatorId: env.CREATOR_TELEGRAM_ID };
+  if (!verifyControlSession(sessionToken, sessionOptions)) {
+    sendJson(res, 401, { ok: false, error: "unauthorized" });
+    return;
+  }
   let db;
   try {
     db = await getDatabase(env);
@@ -450,10 +456,7 @@ export default async function handler(req, res) {
     sendJson(res, 503, { ok: false, error: "database_unavailable" });
     return;
   }
-  const session = await verifyStoredControlSession(db, getCookie(req, CONTROL_SESSION_COOKIE), {
-    botToken: env.TELEGRAM_BOT_TOKEN,
-    creatorId: env.CREATOR_TELEGRAM_ID,
-  });
+  const session = await verifyStoredControlSession(db, sessionToken, sessionOptions);
   if (!session) {
     sendJson(res, 401, { ok: false, error: "unauthorized" });
     return;
