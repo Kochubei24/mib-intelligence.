@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { extractModelText, runChatModel } from "../src/ai-runtime.js";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { storeIncomingMessage } from "../src/message-memory.js";
 import {
@@ -277,7 +278,20 @@ try {
   const edgeResult = await processChatPersonalityMemory(
     { DB: db, GEMINI_API_KEY: apiKey },
     edgeChatId,
-    { maxModelCalls: 1 },
+    {
+      maxModelCalls: 1,
+      modelRunner: async (modelEnv, input, options) => {
+        const payload = JSON.parse(input.messages.at(-1).content);
+        console.log("EDGE P3 INPUT MESSAGES", JSON.stringify(
+          payload.messages.filter(message => message.author === "P3"),
+          null,
+          2,
+        ));
+        const response = await runChatModel(modelEnv, input, options);
+        console.log("EDGE GEMINI RAW RESPONSE", extractModelText(response));
+        return response;
+      },
+    },
   );
   assert.equal(edgeResult.processed, edgeTranscript.length,
     "Gemini must process the complete edge-case batch in one model call");
