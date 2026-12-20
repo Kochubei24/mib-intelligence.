@@ -54,7 +54,7 @@ export default defineConfig({
       "/api/control/session": { maxDuration: 10 },
       "/api/control/login": { maxDuration: 10 },
       "/api/control/callback": { maxDuration: 30 },
-      "/api/control/communities": { maxDuration: 20 },
+      "/api/control/communities": { maxDuration: 45 },
     },
   },
 });
