@@ -316,6 +316,7 @@ async function persistMessage(db, input, {
         "UPDATE messages SET edited_at = ?, text = ?, content_kind = ?, " +
         "reply_to_message_id = ?, is_edited = TRUE WHERE chat_id = ? AND message_id = ?"
       ).bind(editedAt || now, text, contentKind, replyToMessageId, chat.id, messageId).run();
+      await invalidateParticipantProfileEvidence(tx, chat.id, messageId);
       await adjustContentKindStats(tx, {
         chatId: chat.id,
         userId: existing.user_id,

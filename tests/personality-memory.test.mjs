@@ -178,6 +178,11 @@ test("personality memory builds durable profiles from group chat and separates t
           const aliceProfile = payload.current_profiles.find(item => item.participant_key === "P1");
           assert.ok(aliceProfile);
           assert.equal(Object.hasOwn(aliceProfile.profile, "third_party_opinions"), false);
+          const priorInterest = aliceProfile.profile.interests.find(item =>
+            item.text === "Регулярно обсуждает игровые стратегии"
+          );
+          assert.ok(priorInterest);
+          assert.equal(priorInterest.source_message_ids.includes("1"), false);
           return {
             choices: [{
               message: {

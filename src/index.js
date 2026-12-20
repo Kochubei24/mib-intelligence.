@@ -263,13 +263,31 @@ export default {
               } else if (userId === Number(env.CREATOR_TELEGRAM_ID)) {
                 await sendUpdateMessage(env, message.chat.id, "Творца нельзя добавить в чёрный список.", message.message_id);
               } else {
-                await env.DB.prepare(
-                  `INSERT INTO blocked_users (user_id, blocked_by)
-                   VALUES (?, ?)
-                   ON CONFLICT(user_id) DO UPDATE SET
-                     blocked_by = excluded.blocked_by,
-                     blocked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
-                ).bind(userId, message.from.id).run();
+                await env.DB.transaction(async tx => {
+                  await tx.prepare(
+                    `INSERT INTO blocked_users (user_id, blocked_by)
+                     VALUES (?, ?)
+                     ON CONFLICT(user_id) DO UPDATE SET
+                       blocked_by = excluded.blocked_by,
+                       blocked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
+                  ).bind(userId, message.from.id).run();
+                  // A globally blocked member must not retain a long-term
+                  // profile or remain the author of stored third-party opinions.
+                  await tx.prepare(
+                    "DELETE FROM participant_profiles WHERE user_id = ?"
+                  ).bind(userId).run();
+                  await tx.prepare(
+                    "UPDATE participant_profiles AS owner SET profile = jsonb_set(" +
+                    "owner.profile, '{third_party_opinions}', COALESCE((" +
+                    "SELECT jsonb_agg(opinion) FROM jsonb_array_elements(" +
+                    "COALESCE(owner.profile->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+                    "WHERE opinion.value->>'by_user_id' <> ?::text), '[]'::jsonb)), " +
+                    "revision = revision + 1, updated_at = NOW() " +
+                    "WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(" +
+                    "COALESCE(owner.profile->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+                    "WHERE opinion.value->>'by_user_id' = ?::text)"
+                  ).bind(userId, userId).run();
+                });
                 await sendUpdateMessage(env, message.chat.id, `Пользователь <code>${userId}</code> добавлен в чёрный список. 🖤`, message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
