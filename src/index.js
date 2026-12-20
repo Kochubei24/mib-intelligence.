@@ -7,7 +7,7 @@ export { parseTelegramUpdateId } from "./telegram-identifiers.js";
 import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import {
   MAX_CONVERSATIONAL_REPLY_CHARS, MIB_CONVERSATION_LENGTH_RULE, MIB_CONVERSATION_PERSONALITY_PROMPT,
-  countVisibleCharacters, fitReplyWithinLimit, isWithinConversationalReplyLimit, shortenAtNaturalBoundary,
+  countVisibleCharacters, fitReplyWithinLimit,
 } from "./conversation-personality.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
