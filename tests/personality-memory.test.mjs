@@ -430,9 +430,21 @@ test("personality memory builds durable profiles from group chat and separates t
                         source_message_ids: ["4", "5"],
                       }],
                     },
-                    // Deliberately omit remove and repeat the stale trait in
-                    // updates: reconciliation must prevent both retention and re-addition.
-                    remove: [],
+                    // Repeat the stale trait and provide an invalid removal
+                    // using only old evidence IDs. The fallback must create a
+                    // valid removal from the current explicit self-report.
+                    remove: [
+                      {
+                        category: "self_reported",
+                        text: "Предпочитает заранее подробно планировать задачи и составлять чек-листы",
+                        source_message_ids: ["1", "2", "3"],
+                      },
+                      {
+                        category: "personality_traits",
+                        text: "Заранее планирует задачи и предпочитает подробные чек-листы",
+                        source_message_ids: ["1", "2", "3"],
+                      },
+                    ],
                   }],
                   third_party_opinions: [],
                 }),
