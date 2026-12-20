@@ -985,6 +985,7 @@
     manual_message_sent: "Творец отправил сообщение от имени MIB",
     manual_message_failed: "Ручная отправка завершилась ошибкой",
     manual_message_uncertain: "Результат ручной отправки не подтверждён",
+    command_reply_updated: "Творец изменил реплику команды",
   };
 
   function operationEventSourceLabel(source) {
