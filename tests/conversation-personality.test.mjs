@@ -45,7 +45,7 @@ test("fallback prefers an early complete word boundary over cutting a later word
   assert.ok(countVisibleCharacters(shortened) <= MAX_CONVERSATIONAL_REPLY_CHARS);
   assert.ok(shortened.startsWith("Короткое начало"));
   assert.ok(shortened.endsWith("…"));
-  assert.equal(/[А-Яа-яЁё]…$/u.test(shortened), false);
+  assert.equal(shortened, "Короткое начало…");
 });
 
 test("fallback never splits a joined emoji grapheme at a word boundary", () => {
