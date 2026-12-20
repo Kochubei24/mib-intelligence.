@@ -106,9 +106,7 @@ function normalizeChatId(value) {
 
 function normalizeUpdateId(value) {
   const text = String(value ?? "").trim();
-  if (!/^\d{1,20}$/.test(text)) return null;
-  const number = Number(text);
-  return Number.isSafeInteger(number) && number >= 0 ? String(number) : null;
+  return /^\d{1,20}$/.test(text) ? text : null;
 }
 
 function normalizeEventId(value) {
