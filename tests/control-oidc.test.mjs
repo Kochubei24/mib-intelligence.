@@ -70,6 +70,14 @@ test("Telegram OIDC rejects a different Telegram account", async () => {
   }), null);
 });
 
+test("Telegram OIDC rejects missing or malformed subject claims", async () => {
+  for (const sub of [undefined, "", 123]) {
+    assert.equal(await verifyTelegramIdToken(makeToken({ sub }), {
+      clientId: CLIENT_ID, creatorId: CREATOR_ID, nonce: NONCE, now: NOW, jwks,
+    }), null);
+  }
+});
+
 test("Telegram OIDC rejects invalid issuer, audience, nonce, and time claims", async () => {
   for (const claims of [
     { iss: "https://attacker.invalid" },

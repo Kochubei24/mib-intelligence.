@@ -31,15 +31,15 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 
 ## MIB Control Center
 
-The Creator-only Telegram Mini App is served at `/control`. Its first foundation includes a responsive dark interface, section navigation, and a server-verified session.
+The standalone, Creator-only browser dashboard is served at `/control`. It is designed for desktop and mobile browsers and does not depend on Telegram Mini Apps.
 
-- The browser sends Telegram's raw `initData`; the server verifies its HMAC signature, freshness, and user ID against `CREATOR_TELEGRAM_ID`.
-- A successful check creates an eight-hour `HttpOnly`, `Secure`, `SameSite=Strict` session cookie. The bot token is never returned to the browser.
+- Browser sign-in uses Telegram OpenID Connect Authorization Code Flow with PKCE.
+- The server validates the signed ID token, issuer, audience, subject, nonce, expiry, and Telegram user ID against `CREATOR_TELEGRAM_ID`.
+- The bot token and Telegram Login Client Secret stay server-side. The browser receives only a short-lived HttpOnly session cookie.
 - The initial panel is intentionally read-only. Navigation placeholders are visual structure only; no group, user, memory, or delivery data is changed.
-- Future control APIs must verify the same signed session on the server before returning private data or performing an action.
+- Future control APIs must verify the Creator session on the server before returning private data or performing an action.
 
-After the foundation is deployed to Production, the bot's Telegram Menu Button can be configured to open `https://mib-intelligence.vercel.app/control`. Do not point BotFather at a Preview deployment.
-
+The current roadmap is documented in [docs/CONTROL-CENTER-ROADMAP.md](docs/CONTROL-CENTER-ROADMAP.md). Before enabling browser login, register the Production origin and exact callback URL in the Telegram Login settings through `@BotFather`, then configure `TELEGRAM_LOGIN_CLIENT_ID`, `TELEGRAM_LOGIN_CLIENT_SECRET`, and `TELEGRAM_LOGIN_REDIRECT_URI` as server-only Vercel environment variables. Do not configure these credentials in Git or browser code.
 
 ## Dependency security
 

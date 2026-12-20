@@ -130,6 +130,7 @@ export async function verifyTelegramIdToken(token, options = {}) {
 
   if (!header || header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) return null;
   if (!claims || claims.iss !== TELEGRAM_LOGIN_ISSUER || claims.nonce !== expectedNonce) return null;
+  if (typeof claims.sub !== "string" || claims.sub.length === 0 || claims.sub.length > 255) return null;
 
   const audiences = Array.isArray(claims.aud) ? claims.aud.map(String) : [String(claims.aud || "")];
   if (!audiences.includes(clientId) || (audiences.length > 1 && claims.azp !== clientId)) return null;
