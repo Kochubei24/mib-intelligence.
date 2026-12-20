@@ -23,27 +23,6 @@
   logoutButton.textContent = "Выйти";
   document.querySelector(".topbar-right").insertBefore(logoutButton, refreshButton);
 
-  const style = document.createElement("style");
-  style.textContent = `
-    .control-login-button {
-      min-height: 46px; margin-top: 25px; padding: 0 22px; display: inline-flex;
-      align-items: center; justify-content: center; border: 1px solid rgba(112,226,220,.38);
-      border-radius: 12px; color: #071b1c; background: linear-gradient(135deg,#9af0dc,#58c7c2);
-      box-shadow: 0 10px 30px rgba(55,190,183,.14); font-size: 13px; font-weight: 750;
-      text-decoration: none; transition: transform .18s ease, box-shadow .18s ease;
-    }
-    .control-login-button:hover { transform: translateY(-1px); box-shadow: 0 13px 34px rgba(55,190,183,.22); }
-    .control-logout-button {
-      min-height: 34px; padding: 0 12px; border: 1px solid rgba(172,199,218,.17);
-      border-radius: 10px; color: #9eafb9; background: rgba(255,255,255,.025);
-      font: inherit; font-size: 10px; cursor: pointer;
-    }
-    .control-logout-button:hover { border-color: rgba(228,189,121,.34); color: #e9c995; }
-    .control-logout-button:disabled { opacity: .55; cursor: wait; }
-    @media(max-width:760px) { .control-logout-button { min-height:31px; padding:0 9px; font-size:9px; } }
-  `;
-  document.head.appendChild(style);
-
   const pages = {
     overview: {
       kicker: "CONTROL / OVERVIEW",
