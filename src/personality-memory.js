@@ -105,10 +105,16 @@ function applyFactUpdates(previousValue, updates, removals, category, allowedIds
     if (!key || !isAllowedProfileText(text)) continue;
     const sourceIds = sanitizeMessageIds(item?.source_message_ids, allowedIds);
     if (!sourceIds.length) continue;
+    const basis = sanitizeBasis(item?.basis, category);
+    let confidence = sanitizeConfidence(item?.confidence);
+    if (basis !== "self_reported") {
+      if (sourceIds.length < 2) confidence = "low";
+      else if (sourceIds.length < 3 && confidence === "high") confidence = "medium";
+    }
     const fact = {
       text,
-      confidence: sanitizeConfidence(item?.confidence),
-      basis: sanitizeBasis(item?.basis, category),
+      confidence,
+      basis,
       source_message_ids: sourceIds,
     };
     const existingIndex = byKey.get(key);

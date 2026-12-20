@@ -65,7 +65,7 @@ test("personality memory builds durable profiles from group chat and separates t
               updates: {
                 observed_behaviors: [{
                   text: "Кратковременная особенность поведения",
-                  confidence: "low",
+                  confidence: "high",
                   basis: "observed_behavior",
                   source_message_ids: ["2"],
                 }],
@@ -125,6 +125,7 @@ test("personality memory builds durable profiles from group chat and separates t
     ).bind(chatId, bobId).first();
     assert.match(alice.profile, /стратегическими играми/);
     assert.match(bob.profile, /надёжным партнёром/);
+    assert.equal(JSON.parse(bob.profile).observed_behaviors[0].confidence, "low");
     assert.doesNotMatch(alice.profile, /Обычное сообщение участника/);
 
     const personalizedContext = await getParticipantProfileContext(db, chatId, aliceId);
