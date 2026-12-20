@@ -60,7 +60,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.prepare(
-      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?) ON CONFLICT(chat_id) DO UPDATE SET chat_type = excluded.chat_type, title = excluded.title, authorized_by = excluded.authorized_by"
     ).bind(chatId, "Thematic memory test", userId).run();
     for (let id = 1; id <= 20; id++) {
       await storeIncomingMessage(db, {
@@ -175,7 +175,7 @@ test("persisted messages durably enqueue memory work across multiple chats", {
       await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM users WHERE user_id = ?").bind(fixture.userId).run();
       await db.prepare(
-        "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+        "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?) ON CONFLICT(chat_id) DO UPDATE SET chat_type = excluded.chat_type, title = excluded.title, authorized_by = excluded.authorized_by"
       ).bind(fixture.chatId, "Memory recovery test", fixture.userId).run();
       for (let id = 1; id <= 20; id++) {
         await storeIncomingMessage(db, {
@@ -259,7 +259,7 @@ test("memory workers defer database commits when a MIB request acquires the glob
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.prepare(
-      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?) ON CONFLICT(chat_id) DO UPDATE SET chat_type = excluded.chat_type, title = excluded.title, authorized_by = excluded.authorized_by"
     ).bind(chatId, "Memory write race test", userId).run();
     for (let id = 1; id <= 20; id++) {
       await storeIncomingMessage(db, {
@@ -328,7 +328,7 @@ test("thematic memory recovery enforces one shared model-call budget and preserv
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.prepare(
-      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?) ON CONFLICT(chat_id) DO UPDATE SET chat_type = excluded.chat_type, title = excluded.title, authorized_by = excluded.authorized_by"
     ).bind(chatId, "Memory rebuild budget test", userId).run();
     for (let id = 1; id <= 20; id++) {
       await storeIncomingMessage(db, {
