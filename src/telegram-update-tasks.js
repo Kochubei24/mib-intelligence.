@@ -596,6 +596,14 @@ export async function cancelBlockedTelegramUpdateTaskFromControl(db, updateId, {
     ).bind(id).first();
     if (!task) return { cancelled: false, reason: "not_blocked_or_not_authorized" };
 
+    const oldestBlocked = await tx.prepare(
+      "SELECT update_id::text AS update_id FROM mib_telegram_update_tasks " +
+      "WHERE status = 'blocked' ORDER BY created_at ASC, update_id ASC LIMIT 1"
+    ).first();
+    if (String(oldestBlocked?.update_id || "") !== String(task.update_id)) {
+      return { cancelled: false, reason: "not_oldest_blocked_task" };
+    }
+
     const cancelled = await tx.prepare(
       "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
       "processing_lock_token = NULL, lease_token = NULL, lease_until = NULL, " +
