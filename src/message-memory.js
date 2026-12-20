@@ -216,7 +216,22 @@ async function invalidateParticipantProfileEvidence(tx, chatId, messageId) {
         if (!sourceIds.includes(targetId)) return [fact];
         changed = true;
         const remaining = sourceIds.filter(id => id !== targetId);
-        return remaining.length ? [{ ...fact, source_message_ids: remaining }] : [];
+        if (!remaining.length) return [];
+
+        const basis = String(fact.basis || "observed_behavior");
+        if (field === "personality_traits" && basis !== "self_reported" &&
+            (basis !== "repeated_pattern" || remaining.length < 3)) {
+          return [];
+        }
+
+        const nextFact = { ...fact, source_message_ids: remaining };
+        if (basis !== "self_reported") {
+          if (remaining.length < 2) nextFact.confidence = "low";
+          else if (remaining.length < 3 && nextFact.confidence === "high") {
+            nextFact.confidence = "medium";
+          }
+        }
+        return [nextFact];
       });
     }
 
