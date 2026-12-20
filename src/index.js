@@ -442,12 +442,12 @@ export default {
                 return `${name}: ОШИБКА (${stage?.failure || "unknown"}; ${detail}).`;
               };
               const report = !status.configured
-                ? "Gemini не настроен: GEMINI_API_KEY отсутствует в окружении приложения."
+                ? await getCommandReply(env.DB, "gemini_status_unconfigured")
                 : [
                     `Проверка Gemini (${status.model}):`,
                     describeStage("Доступ к API и ключ", status.apiAccess),
                     describeStage("Генерация ответа", status.generation),
-                    status.ok ? "Обе проверки пройдены. Gemini доступен. 🖤" : "Проверка не пройдена.",
+                    status.ok ? await getCommandReply(env.DB, "gemini_status_success") : await getCommandReply(env.DB, "gemini_status_failure"),
                   ].join("\n");
               await sendUpdateMessage(env, message.chat.id, report, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
@@ -456,7 +456,7 @@ export default {
             if (command?.name === "allow") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendUpdateMessage(env, message.chat.id, "Формат: /allow TELEGRAM_ID\nУчастник может узнать свой ID командой /whoami в личке со мной.", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "allow_usage"), message.message_id);
               } else {
                 await env.DB.prepare(
                   `INSERT INTO authorized_users (user_id, authorized_by)
@@ -473,12 +473,12 @@ export default {
             if (command?.name === "deny") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendUpdateMessage(env, message.chat.id, "Формат: /deny TELEGRAM_ID", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "deny_usage"), message.message_id);
               } else {
                 const result = await env.DB.prepare("DELETE FROM authorized_users WHERE user_id = ?").bind(userId).run();
                 await sendUpdateMessage(env, message.chat.id, result.meta?.changes
-                  ? `Доступ для пользователя <code>${userId}</code> отозван.`
-                  : `Пользователь <code>${userId}</code> не найден в списке доступа.`, message.message_id);
+                  ? await getCommandReply(env.DB, "deny_success", { user_id: userId })
+                  : await getCommandReply(env.DB, "deny_missing"), message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -553,19 +553,19 @@ export default {
               ? forwardedUser?.is_bot
               : targetMessage?.from?.is_bot;
             if (targetId != null && !targetIsBot) {
-              await sendUpdateMessage(env, message.chat.id, `Telegram ID: <code>${escapeHtml(targetId)}</code>`, message.message_id);
+              await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "id_success", { user_id: targetId }), message.message_id);
             } else if (command.args) {
               await sendUpdateMessage(
                 env,
                 message.chat.id,
-                "Я не могу получить ID личного аккаунта только по @username или ссылке на профиль — Telegram не передаёт мне эти сведения. Ответь командой /id на сообщение этого пользователя.",
+                await getCommandReply(env.DB, "id_unresolvable"),
                 message.message_id,
               );
             } else {
               await sendUpdateMessage(
                 env,
                 message.chat.id,
-                "Ответь командой /id на сообщение нужного пользователя — я покажу его Telegram ID.",
+                await getCommandReply(env.DB, "id_usage"),
                 message.message_id,
               );
             }
@@ -717,7 +717,7 @@ export default {
           if (period.error) {
             await sendUpdateMessage(env, message.chat.id, period.error, message.message_id);
           } else if (!env.GEMINI_API_KEY) {
-            await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ai_unavailable"), message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { updateId: update.update_id, skillId: "community_summary", period, chatAuthorized: true });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
@@ -725,9 +725,9 @@ export default {
         } else if (command && command.name === "ask") {
           const question = command.args;
           if (!question) {
-            await sendUpdateMessage(env, message.chat.id, "Напиши вопрос после команды. Например: /ask Что обсуждали за сутки?", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ask_usage"), message.message_id);
           } else if (!env.GEMINI_API_KEY) {
-            await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ai_unavailable"), message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, { updateId: update.update_id, skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id, processingLockToken, onProcessingLockHandoff: () => { processingLockTransferred = true; } });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
@@ -735,9 +735,9 @@ export default {
         } else if (command && command.name === "search") {
           const question = command.args;
           if (!question) {
-            await sendUpdateMessage(env, message.chat.id, "Формат: /search запрос. Например: /search последние новости о космическом телескопе.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "search_usage"), message.message_id);
           } else if (!env.GEMINI_API_KEY) {
-            await sendUpdateMessage(env, message.chat.id, "ИИ-модуль пока не подключён. Попробуйте позже.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ai_unavailable"), message.message_id);
           } else {
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
               updateId: update.update_id,
