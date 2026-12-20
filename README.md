@@ -37,6 +37,9 @@ The standalone, Creator-only browser dashboard is served at `/control`. It is de
 - The server validates the signed ID token, issuer, audience, subject, nonce, expiry, and Telegram user ID against `CREATOR_TELEGRAM_ID`.
 - The bot token and Telegram Login Client Secret stay server-side. The browser receives only a short-lived HttpOnly session cookie.
 - The Communities module reads the live authorized-group list and exposes Creator-only per-group controls.
+- The Users and Personality Memory modules provide a Creator-only participant directory per authorized community and profiles built only from messages received after MIB starts operating there.
+- Profile sections distinguish self-reports, interests, communication style, expressed values, observed behavior, cautious repeated-pattern assessments, and unverified third-party opinions with their authors.
+- Available source messages are shown beside profile summaries; evidence removed by normal retention is identified as unavailable rather than fabricated.
 - Automatic replies can be paused per group while incoming messages continue to be stored and personality memory continues to learn from newly received messages.
 - The Creator can send a manual message as MIB to a selected group even while automatic replies are paused. Manual message attempts are idempotency-protected and the resulting MIB message is saved in conversation history.
 - Control actions are checked on the server, tied to the verified Creator Telegram ID, and recorded in an audit table. Raw manual message text is not copied into the audit log.
