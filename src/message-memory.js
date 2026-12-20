@@ -38,6 +38,32 @@ async function withChatLock(tx, chatId) {
     .bind(String(chatId)).run();
 }
 
+async function markChatPersonalityMemoryPending(tx, chatId, beforeMessageId = null) {
+  const chat = await tx.prepare(
+    "SELECT chat_type FROM chats WHERE chat_id = ?"
+  ).bind(chatId).first();
+  if (!["group", "supergroup"].includes(chat?.chat_type)) return;
+
+  if (beforeMessageId == null) {
+    await tx.prepare(
+      "INSERT INTO chat_personality_memory_state (chat_id, needs_processing, updated_at) " +
+      "VALUES (?, TRUE, NOW()) ON CONFLICT(chat_id) DO UPDATE SET " +
+      "needs_processing = TRUE, updated_at = NOW()"
+    ).bind(chatId).run();
+    return;
+  }
+
+  await tx.prepare(
+    "INSERT INTO chat_personality_memory_state " +
+    "(chat_id, last_processed_message_id, needs_processing, updated_at) " +
+    "VALUES (?, NULL, TRUE, NOW()) ON CONFLICT(chat_id) DO UPDATE SET " +
+    "last_processed_message_id = CASE " +
+    "WHEN chat_personality_memory_state.last_processed_message_id IS NULL THEN NULL " +
+    "ELSE LEAST(chat_personality_memory_state.last_processed_message_id, ?::bigint - 1) END, " +
+    "needs_processing = TRUE, updated_at = NOW()"
+  ).bind(chatId, beforeMessageId).run();
+}
+
 async function markChatMemoryPending(tx, chatId, { needsRebuild = false } = {}) {
   await tx.prepare(
     "INSERT INTO chat_memory_state (chat_id, needs_processing, needs_rebuild, updated_at) " +
@@ -105,6 +131,9 @@ async function enforceRetention(tx, chatId, { force = false } = {}) {
   const deleted = await tx.prepare(
     "WITH oldest AS MATERIALIZED (" +
     " SELECT stored.chat_id, stored.message_id FROM messages AS stored WHERE stored.chat_id = ? " +
+    " AND NOT EXISTS (SELECT 1 FROM chat_personality_memory_state AS profile_state " +
+    " WHERE profile_state.chat_id = stored.chat_id AND " +
+    " (profile_state.last_processed_message_id IS NULL OR stored.message_id > profile_state.last_processed_message_id)) " +
     " AND NOT EXISTS (SELECT 1 FROM history_analysis_job_messages AS jm " +
     " JOIN history_analysis_jobs AS job ON job.id = jm.job_id " +
     " WHERE jm.chat_id = stored.chat_id AND jm.message_id = stored.message_id AND job.status = 'sending' " +
@@ -154,6 +183,59 @@ async function markEditedSourcesStale(tx, chatId, messageId) {
   }
 }
 
+async function invalidateParticipantProfileEvidence(tx, chatId, messageId) {
+  const rows = await tx.prepare(
+    "SELECT user_id::text AS user_id, profile FROM participant_profiles WHERE chat_id = ?"
+  ).bind(chatId).all();
+  const fields = [
+    "self_reported", "interests", "communication_style", "values",
+    "observed_behaviors", "personality_traits", "third_party_opinions",
+  ];
+  const targetId = String(messageId);
+
+  for (const row of rows.results || []) {
+    let profile = row.profile;
+    if (typeof profile === "string") {
+      try {
+        profile = JSON.parse(profile);
+      } catch {
+        continue;
+      }
+    }
+    if (!profile || typeof profile !== "object" || Array.isArray(profile)) continue;
+    const next = { ...profile };
+    let changed = false;
+
+    for (const field of fields) {
+      if (!Array.isArray(profile[field])) continue;
+      next[field] = profile[field].flatMap(fact => {
+        if (!fact || typeof fact !== "object" || !Array.isArray(fact.source_message_ids)) {
+          return [fact];
+        }
+        const sourceIds = fact.source_message_ids.map(String);
+        if (!sourceIds.includes(targetId)) return [fact];
+        changed = true;
+        const remaining = sourceIds.filter(id => id !== targetId);
+        return remaining.length ? [{ ...fact, source_message_ids: remaining }] : [];
+      });
+    }
+
+    if (!changed) continue;
+    const hasFacts = fields.some(field => Array.isArray(next[field]) && next[field].length > 0);
+    if (!hasFacts) {
+      await tx.prepare(
+        "DELETE FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+      ).bind(chatId, row.user_id).run();
+    } else {
+      await tx.prepare(
+        "UPDATE participant_profiles SET profile = ?::jsonb, " +
+        "revision = revision + 1, updated_at = NOW() " +
+        "WHERE chat_id = ? AND user_id = ?"
+      ).bind(JSON.stringify(next), chatId, row.user_id).run();
+    }
+  }
+}
+
 async function removeEditedMessage(db, message) {
   if (!message?.chat?.id || message.message_id == null) {
     return { stored: false, reason: "invalid_message" };
@@ -166,6 +248,8 @@ async function removeEditedMessage(db, message) {
     if (!existing) return { stored: false, reason: "not_found" };
 
     await markEditedSourcesStale(tx, message.chat.id, message.message_id);
+    await invalidateParticipantProfileEvidence(tx, message.chat.id, message.message_id);
+    await markChatPersonalityMemoryPending(tx, message.chat.id, String(message.message_id));
     await tx.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = ?")
       .bind(message.chat.id, message.message_id).run();
     await markChatMemoryPending(tx, message.chat.id);
@@ -240,6 +324,7 @@ async function persistMessage(db, input, {
         newKind: contentKind,
       });
       await markEditedSourcesStale(tx, chat.id, messageId);
+      await markChatPersonalityMemoryPending(tx, chat.id, String(messageId));
       await markChatMemoryPending(tx, chat.id);
       return { stored: true, edited: true };
     }
@@ -254,9 +339,12 @@ async function persistMessage(db, input, {
     // RETURNING makes first-insert detection explicit and keeps duplicate updates idempotent.
     const wasInserted = Boolean(inserted);
     if (wasInserted && senderType === "user") {
-      // Persist the memory-work signal atomically with the message. If the
-      // webhook is interrupted before waitUntil starts, recovery still sees it.
+      // Persist thematic-memory work atomically with the message.
       await markChatMemoryPending(tx, chat.id);
+    }
+    if (wasInserted) {
+      // Personality memory also sees MIB replies as conversation context.
+      await markChatPersonalityMemoryPending(tx, chat.id);
     }
     if (wasInserted && senderType === "user" && user?.id != null) {
       await updateParticipantStats(tx, {

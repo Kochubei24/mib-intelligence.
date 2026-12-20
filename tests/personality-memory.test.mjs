@@ -1,0 +1,177 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
+import { storeIncomingMessage } from "../src/message-memory.js";
+import {
+  getParticipantProfileContext,
+  processChatPersonalityMemory,
+} from "../src/personality-memory.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+
+test("personality memory builds durable profiles from group chat and separates third-party opinions", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const chatId = -9000000000711;
+  const aliceId = 9000000000711;
+  const bobId = 9000000000712;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  let modelCalls = 0;
+
+  const fakeModel = async (_env, input, options) => {
+    modelCalls++;
+    assert.equal(options.provider, "gemini");
+    assert.equal(options.stage, "personality_memory");
+    const payload = JSON.parse(input.messages.at(-1).content);
+    assert.equal(payload.messages.length, 12);
+    assert.ok(payload.messages.some(item => item.author === "P1"));
+    assert.ok(payload.messages.some(item => item.author === "P2"));
+    assert.ok(payload.messages.every(item => !("telegram_id" in item)));
+
+    const alice = payload.participants.find(item => item.participant_key === "P1");
+    const bob = payload.participants.find(item => item.participant_key === "P2");
+    assert.ok(alice && bob);
+
+    return {
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            profiles: [{
+              participant_key: alice.participant_key,
+              updates: {
+                self_reported: [{
+                  text: "Интересуется стратегическими играми",
+                  confidence: "high",
+                  basis: "self_reported",
+                  source_message_ids: ["1", "3", "5"],
+                }],
+                interests: [{
+                  text: "Регулярно обсуждает игровые стратегии",
+                  confidence: "high",
+                  basis: "repeated_pattern",
+                  source_message_ids: ["1", "3", "5"],
+                }],
+                communication_style: [{
+                  text: "Предпочитает обстоятельные обсуждения",
+                  confidence: "medium",
+                  basis: "repeated_pattern",
+                  source_message_ids: ["1", "5"],
+                }],
+              },
+              remove: [],
+            }, {
+              participant_key: bob.participant_key,
+              updates: {
+                observed_behaviors: [{
+                  text: "Кратковременная особенность поведения",
+                  confidence: "low",
+                  basis: "observed_behavior",
+                  source_message_ids: ["2"],
+                }],
+              },
+              remove: [],
+            }],
+            third_party_opinions: [{
+              about_participant_key: bob.participant_key,
+              by_participant_key: alice.participant_key,
+              text: "Считает его надёжным партнёром по игре",
+              source_message_ids: ["11"],
+            }],
+          }),
+        },
+      }],
+    };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run();
+
+    for (let id = 1; id <= 12; id++) {
+      const fromAlice = id % 2 === 1;
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Personality memory test" },
+        from: fromAlice
+          ? { id: aliceId, username: "profile_alice", first_name: "Alice" }
+          : { id: bobId, username: "profile_bob", first_name: "Bob" },
+        message_id: id,
+        date: nowSeconds + id,
+        text: "Обычное сообщение участника номер " + id,
+      });
+    }
+
+    const before = await db.prepare(
+      "SELECT needs_processing, last_processed_message_id FROM chat_personality_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(before.needs_processing, true);
+    assert.equal(before.last_processed_message_id, null);
+
+    const result = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(result.processed, 12);
+    assert.equal(result.profilesUpdated, 2);
+    assert.equal(modelCalls, 1);
+
+    const alice = await db.prepare(
+      "SELECT profile::text AS profile, revision FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, aliceId).first();
+    const bob = await db.prepare(
+      "SELECT profile::text AS profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, bobId).first();
+    assert.match(alice.profile, /стратегическими играми/);
+    assert.match(bob.profile, /надёжным партнёром/);
+    assert.doesNotMatch(alice.profile, /Обычное сообщение участника/);
+
+    const personalizedContext = await getParticipantProfileContext(db, chatId, aliceId);
+    assert.match(personalizedContext, /обстоятельные обсуждения/);
+    assert.doesNotMatch(personalizedContext, /надёжным партнёром/);
+
+    const completed = await db.prepare(
+      "SELECT needs_processing, last_processed_message_id FROM chat_personality_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(completed.needs_processing, false);
+    assert.equal(Number(completed.last_processed_message_id), 12);
+
+    await storeIncomingMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Personality memory test" },
+      from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
+      message_id: 1,
+      date: nowSeconds + 1,
+      edit_date: nowSeconds + 20,
+      text: "Исправленная реплика участника.",
+    }, true);
+    const editState = await db.prepare(
+      "SELECT needs_processing, last_processed_message_id FROM chat_personality_memory_state WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(editState.needs_processing, true);
+    assert.equal(Number(editState.last_processed_message_id), 0);
+
+    const deletedEdit = await storeIncomingMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Personality memory test" },
+      from: { id: bobId, username: "profile_bob", first_name: "Bob" },
+      message_id: 2,
+      date: nowSeconds + 2,
+    }, true);
+    assert.equal(deletedEdit.removed, true);
+    const bobAfterRemoval = await db.prepare(
+      "SELECT profile::text AS profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, bobId).first();
+    assert.doesNotMatch(bobAfterRemoval.profile, /Кратковременная особенность поведения/);
+    assert.match(bobAfterRemoval.profile, /надёжным партнёром/);
+
+    await db.prepare("DELETE FROM messages WHERE chat_id = ?").bind(chatId).run();
+    const persistent = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_profiles WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(Number(persistent.count), 2);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
+    await db.close();
+  }
+});
