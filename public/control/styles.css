@@ -990,6 +990,92 @@ a { color: inherit; text-decoration: none; }
   letter-spacing: .08em;
 }
 .profile-opinion-author { margin-top: 8px; color: #b89e7d; font-size: 9px; }
+.profile-fact-actions {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.profile-fact-actions button {
+  min-height: 28px;
+  padding: 5px 9px;
+  border: 1px solid rgba(126,158,173,.18);
+  border-radius: 7px;
+  color: #a9c0c3;
+  background: rgba(126,158,173,.055);
+  font: inherit;
+  font-size: 8px;
+  cursor: pointer;
+}
+.profile-fact-actions button:hover { border-color: rgba(112,226,220,.35); color: #d5e7e8; }
+.profile-fact-actions button.is-danger { color: #c49b8f; border-color: rgba(196,125,112,.18); }
+.profile-curator-note {
+  margin-top: 8px;
+  color: #80b9a3;
+  font-size: 8px;
+  line-height: 1.6;
+}
+.profile-edit-form {
+  margin-top: 9px;
+  padding: 13px;
+  display: grid;
+  gap: 10px;
+  border: 1px solid rgba(112,226,220,.24);
+  border-radius: 10px;
+  background: rgba(10,23,28,.72);
+}
+.profile-edit-title { color: #c9e2e1; font-size: 10px; font-weight: 700; }
+.profile-edit-form label { display: grid; gap: 6px; color: #93aeb4; font-size: 8px; }
+.profile-edit-form textarea,
+.profile-edit-form input {
+  width: 100%;
+  min-height: 38px;
+  padding: 9px 10px;
+  border: 1px solid rgba(126,158,173,.2);
+  border-radius: 8px;
+  color: #d7e5e7;
+  background: rgba(5,12,17,.72);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.6;
+  resize: vertical;
+}
+.profile-edit-form textarea:focus,
+.profile-edit-form input:focus { outline: 1px solid rgba(112,226,220,.52); border-color: rgba(112,226,220,.42); }
+.profile-edit-warning { margin: 0; color: #c6a988; font-size: 9px; line-height: 1.65; }
+.profile-edit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.profile-edit-actions button {
+  min-height: 34px;
+  padding: 7px 11px;
+  border: 1px solid rgba(126,158,173,.2);
+  border-radius: 8px;
+  color: #a9bdc1;
+  background: rgba(126,158,173,.06);
+  font: inherit;
+  font-size: 8px;
+  cursor: pointer;
+}
+.profile-edit-actions button:disabled { opacity: .55; cursor: wait; }
+.profile-edit-actions .community-action-button { min-height: 34px; }
+.profile-edit-status { min-height: 13px; margin: 0; color: #d4b58b; font-size: 8px; line-height: 1.6; }
+.profile-revisions-section { display: grid; gap: 10px; }
+.profile-revision-list { display: grid; gap: 9px; }
+.profile-revision-item {
+  padding: 12px;
+  border: 1px solid rgba(126,158,173,.13);
+  border-radius: 10px;
+  background: rgba(9,17,23,.4);
+}
+.profile-revision-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.profile-revision-heading b { color: #c7dadd; font-size: 9px; }
+.profile-revision-heading time { color: #718893; font-size: 8px; }
+.profile-revision-source { margin-top: 6px; color: #82b9a5; font-size: 8px; font-weight: 650; }
+.profile-revision-note { margin: 6px 0 0; color: #a4b4b7; font-size: 9px; line-height: 1.6; }
+.profile-revision-changes { margin-top: 8px; display: grid; gap: 7px; }
+.profile-revision-change { padding-top: 7px; border-top: 1px solid rgba(126,158,173,.09); }
+.profile-revision-change b { color: #95adb2; font-size: 8px; }
+.profile-revision-change p { margin: 5px 0 0; color: #a9b8bb; font-size: 8px; line-height: 1.6; overflow-wrap: anywhere; }
+.profile-revision-change p span { color: #738b93; }
 .profile-footnote {
   color: #728894;
   font-size: 9px;
