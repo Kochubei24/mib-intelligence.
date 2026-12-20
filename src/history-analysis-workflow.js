@@ -8,7 +8,7 @@ import {
 } from "./history-analysis-jobs.js";
 import { runHistoryAnalysisWorkflow } from "../workflows/history-analysis.js";
 
-export async function startHistoryAnalysisWorkflow(db, jobId, identity = null) {
+export async function startHistoryAnalysisWorkflow(db, jobId, identity = null, options = {}) {
   const owner = identity || await db.prepare(
     "SELECT processing_lock_token AS token, execution_generation AS generation " +
     "FROM history_analysis_jobs WHERE id = ?"
@@ -24,18 +24,38 @@ export async function startHistoryAnalysisWorkflow(db, jobId, identity = null) {
   // deadline before attempting to start the Workflow.
   await renewHistoryJobProcessingLock(db, jobId, executionToken, executionGeneration);
   let lastError;
+  const maxAttempts = Math.max(1, Math.min(3, Math.trunc(Number(options.maxAttempts)) || 3));
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       let runId;
       let duplicate = false;
       try {
-        const run = await start(runHistoryAnalysisWorkflow, [jobId, executionToken, executionGeneration], {
+        const startPromise = start(runHistoryAnalysisWorkflow, [jobId, executionToken, executionGeneration], {
           runtime: "quickjs",
           experimental_retention: 0,
           experimental_hook: { token },
           experimental_minRetention: "2 days",
         });
+        const remainingMs = options.deadlineAt == null
+          ? Number.POSITIVE_INFINITY
+          : Number(options.deadlineAt) - Date.now();
+        const timeoutMs = Math.max(1, Math.min(
+          Number(options.startTimeoutMs) > 0 ? Number(options.startTimeoutMs) : 20_000,
+          remainingMs,
+        ));
+        let timeoutHandle;
+        let run;
+        try {
+          run = await Promise.race([
+            startPromise,
+            new Promise((_, reject) => {
+              timeoutHandle = setTimeout(() => reject(new Error("Workflow start request timed out")), timeoutMs);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timeoutHandle);
+        }
         runId = run.runId;
       } catch (error) {
         if (!HookConflictError.is(error)) throw error;
@@ -51,7 +71,7 @@ export async function startHistoryAnalysisWorkflow(db, jobId, identity = null) {
       return { runId, started: !duplicate, duplicate, executionToken, executionGeneration };
     } catch (error) {
       lastError = error;
-      if (attempt === 2) break;
+      if (attempt + 1 >= maxAttempts) break;
       await new Promise(resolve => setTimeout(resolve, 250 * (2 ** attempt)));
     }
   }
@@ -59,7 +79,9 @@ export async function startHistoryAnalysisWorkflow(db, jobId, identity = null) {
   throw lastError;
 }
 
-export async function recoverPendingHistoryAnalysisWorkflowStarts(db, { limit = 20 } = {}) {
+export async function recoverPendingHistoryAnalysisWorkflowStarts(db, {
+  limit = 20, deadlineAt = null, maxStartAttempts = 3, startTimeoutMs = 20_000,
+} = {}) {
   const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 20));
 
   // Recovery must never resurrect work whose immutable processing or delivery
@@ -98,6 +120,7 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, { limit = 
   let failed = 0;
   let skippedBusy = 0;
   for (const row of candidates.results || []) {
+    if (deadlineAt != null && deadlineAt - Date.now() <= 1_000) break;
     let claimed;
     try {
       claimed = await claimHistoryJobProcessingLock(db, row.id);
@@ -110,7 +133,9 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, { limit = 
       continue;
     }
     try {
-      await startHistoryAnalysisWorkflow(db, row.id, claimed);
+      await startHistoryAnalysisWorkflow(db, row.id, claimed, {
+        maxAttempts: maxStartAttempts, startTimeoutMs, deadlineAt,
+      });
       recovered++;
     } catch (error) {
       failed++;

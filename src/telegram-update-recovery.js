@@ -7,7 +7,9 @@ import {
   deferTelegramUpdateTaskDelivery, hasActiveTelegramUpdateTaskLease,
 } from "./telegram-update-tasks.js";
 
-export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, heartbeatIntervalMs = 60_000 } = {}) {
+export async function recoverPendingTelegramDeliveries(db, env, {
+  limit = 20, heartbeatIntervalMs = 60_000, deadlineAt = null,
+} = {}) {
   // Expired execution-only tasks are never replayed: their side effects may be uncertain.
   // Terminalize them here as well as on request traffic so idle chats do not retain
   // abandoned processing rows forever.
@@ -16,6 +18,7 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
   const result = { found: updateIds.length, abandonedExecutions, claimed: 0, completed: 0, skippedBusy: 0, failed: 0 };
 
   for (const updateId of updateIds) {
+    if (deadlineAt != null && deadlineAt - Date.now() <= 1_000) break;
     const lockToken = await acquireProcessingLock(db, undefined, undefined, {
       allowPendingTelegramTasks: true,
     });
@@ -72,7 +75,9 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
         if (!await hasActiveTelegramUpdateTaskLease(db, updateId, claimToken)) {
           throw new Error("Telegram recovery no longer owns the update task lease");
         }
-        const remainingDeliveryMs = new Date(task.delivery_deadline_at).getTime() - Date.now();
+        const taskDeliveryMs = new Date(task.delivery_deadline_at).getTime() - Date.now();
+        const routeRemainingMs = deadlineAt == null ? Number.POSITIVE_INFINITY : deadlineAt - Date.now();
+        const remainingDeliveryMs = Math.min(taskDeliveryMs, routeRemainingMs, 30_000);
         if (!Number.isFinite(remainingDeliveryMs) || remainingDeliveryMs <= 0) {
           throw new Error("Telegram response delivery deadline expired");
         }

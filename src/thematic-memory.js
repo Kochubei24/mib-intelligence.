@@ -34,12 +34,24 @@ function normalizeTopicKey(value) {
     .slice(0, 64);
 }
 
-async function callMemoryModel(env, messages, modelRunner) {
+async function callMemoryModel(env, messages, modelRunner, modelBudget = null) {
+  let timeoutMs = 20_000;
+  if (modelBudget) {
+    if (modelBudget.calls >= modelBudget.maxCalls) {
+      throw new Error("Thematic memory invocation model-call budget exhausted");
+    }
+    if (modelBudget.deadlineAt != null) {
+      const remainingMs = modelBudget.deadlineAt - Date.now();
+      if (remainingMs <= 0) throw new Error("Thematic memory invocation deadline expired");
+      timeoutMs = Math.max(1, Math.min(timeoutMs, remainingMs));
+    }
+    modelBudget.calls++;
+  }
   const result = await modelRunner(env, {
     messages,
     max_tokens: 1600,
     temperature: 0.1,
-  }, { stage: "memory" });
+  }, { stage: "memory", timeoutMs });
   const text = extractModelText(result);
   if (!text || typeof text !== "string") throw new Error("Thematic memory model returned no text");
   return text.trim();
@@ -74,7 +86,7 @@ async function canCommitMemoryWork(tx, chatId) {
   return true;
 }
 
-async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, limit = 50) {
+async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, limit = 50, modelBudget = null) {
   const safeLimit = Math.max(1, Math.min(50, Math.trunc(limit) || 50));
   const stale = await env.DB.prepare(
     "SELECT id, topic_key, title, updated_at::text AS updated_at FROM memory_topics " +
@@ -118,7 +130,7 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId,
         content: "Тема: " + topic.title + "\n\nОставшиеся исходные сообщения:\n" +
           transcriptFromRows(sources.results),
       },
-    ], modelRunner);
+    ], modelRunner, modelBudget);
     await renewLease(env.DB, chatId, token);
 
     const committed = await env.DB.transaction(async tx => {
@@ -145,7 +157,7 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId,
 }
 
 
-async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessageId, rebuildLimit) {
+async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessageId, rebuildLimit, modelBudget = null) {
   const cursor = state.last_processed_message_id ?? null;
   const batch = await env.DB.prepare(
     "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, m.edited_at::text AS edited_at, " +
@@ -196,7 +208,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
       content: "Существующие темы:\n" + JSON.stringify(existing.results || []) +
         "\n\nНовые сообщения:\n" + JSON.stringify(inputMessages),
     },
-  ], modelRunner);
+  ], modelRunner, modelBudget);
   await renewLease(env.DB, chatId, token);
 
   const parsed = parseJsonObject(raw);
@@ -305,7 +317,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
   });
 
   if (batchChanged) return { indexed: 0, retry: true, deferred: deferredByRequest };
-  if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, rebuildLimit);
+  if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, rebuildLimit, modelBudget);
   return { indexed: rows.length, topics: topics.length, needsRebuild };
 }
 
@@ -314,6 +326,19 @@ async function markChatMemoryPendingInTransaction(tx, chatId) {
     "INSERT INTO chat_memory_state (chat_id, needs_processing, updated_at) VALUES (?, TRUE, NOW()) " +
     "ON CONFLICT(chat_id) DO UPDATE SET needs_processing = TRUE, updated_at = NOW()"
   ).bind(chatId).run();
+}
+
+function createMemoryModelBudget(options = {}) {
+  const configuredMaxCalls = Math.trunc(Number(options.maxModelCalls));
+  return {
+    calls: 0,
+    maxCalls: Number.isFinite(configuredMaxCalls) && configuredMaxCalls > 0
+      ? Math.max(1, Math.min(20, configuredMaxCalls))
+      : Number.POSITIVE_INFINITY,
+    deadlineAt: Number.isFinite(Number(options.deadlineAt)) && Number(options.deadlineAt) > 0
+      ? Number(options.deadlineAt)
+      : null,
+  };
 }
 
 export async function processPendingChatMemories(env, options = {}) {
@@ -335,6 +360,7 @@ export async function processPendingChatMemories(env, options = {}) {
     let batchCount = 0;
     let totalIndexed = 0;
     let totalTopics = 0;
+    const modelBudget = createMemoryModelBudget(options);
     // Recheck the durable marker after each pass. This also catches messages
     // that arrived while the previous pass still held the per-chat lease.
     const maxBatches = Math.max(1, Math.min(3, Math.trunc(Number(options.maxBatches) || 3)));
@@ -342,6 +368,7 @@ export async function processPendingChatMemories(env, options = {}) {
       result = await processChatMemory(env, row.chat_id, {
         modelRunner: options.modelRunner,
         rebuildLimit: options.rebuildLimit,
+        modelBudget,
       });
       batchCount++;
       totalIndexed += Number(result?.indexed || 0);
@@ -359,6 +386,7 @@ export async function processPendingChatMemories(env, options = {}) {
 
 export async function processChatMemory(env, chatId, options = {}) {
   const modelRunner = options.modelRunner || runChatModel;
+  const modelBudget = options.modelBudget || createMemoryModelBudget(options);
   if (!env?.DB || (!env.GEMINI_API_KEY && !env.ZAI_API_KEY)) {
     return { skipped: "not_configured" };
   }
@@ -407,7 +435,7 @@ export async function processChatMemory(env, chatId, options = {}) {
     ).bind(chatId).first();
 
     if (state?.needs_rebuild) {
-      await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, options.rebuildLimit);
+      await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, options.rebuildLimit, modelBudget);
       state = await env.DB.prepare(
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
       ).bind(chatId).first();
@@ -417,7 +445,7 @@ export async function processChatMemory(env, chatId, options = {}) {
       }
     }
 
-    let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId, options.rebuildLimit);
+    let result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId, options.rebuildLimit, modelBudget);
     if (result.deferred) {
       shouldRetry = true;
       return result;
@@ -427,7 +455,7 @@ export async function processChatMemory(env, chatId, options = {}) {
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
       ).bind(chatId).first();
       if (state?.needs_rebuild) {
-        await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, options.rebuildLimit);
+        await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, options.rebuildLimit, modelBudget);
         state = await env.DB.prepare(
           "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
         ).bind(chatId).first();
@@ -436,7 +464,7 @@ export async function processChatMemory(env, chatId, options = {}) {
           return { waiting_for_rebuild: true };
         }
       }
-      result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId, options.rebuildLimit);
+      result = await indexNewMessages(env, chatId, token, state || {}, modelRunner, maxMessageId, options.rebuildLimit, modelBudget);
     }
     shouldRetry = Boolean(result.retry || result.waiting_for_rebuild || result.error || result.indexed >= BATCH_SIZE);
     return result;

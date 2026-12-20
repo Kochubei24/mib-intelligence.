@@ -9,8 +9,12 @@ function failureMessage(errorCode) {
 export async function processPendingHistoryJobFailureNotifications(db, env = process.env, {
   limit = 20,
   jobId = null,
+  deadlineAt = null,
 } = {}) {
   const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 20));
+  if (deadlineAt != null && deadlineAt - Date.now() <= 1_000) {
+    return { claimed: 0, sent: 0, failed: 0, skipped: "deadline" };
+  }
   const claimed = await db.transaction(async tx => {
     const filter = jobId ? "AND n.job_id = ?" : "";
     return tx.prepare(
@@ -35,6 +39,7 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
   let sent = 0;
   let failed = 0;
   for (const notification of claimed.results || []) {
+    if (deadlineAt != null && deadlineAt - Date.now() <= 1_000) break;
     try {
       if (notification.telegram_message_id == null) {
         const message = failureMessage(notification.error_code);
@@ -43,7 +48,10 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
           notification.chat_id,
           message,
           notification.request_message_id,
-          { persistHistory: false },
+          {
+            persistHistory: false,
+            timeoutMs: deadlineAt == null ? 30_000 : Math.max(1, Math.min(30_000, deadlineAt - Date.now())),
+          },
         );
         if (delivered?.message_id == null) {
           throw new Error("Telegram did not return the delivered notification message ID");
