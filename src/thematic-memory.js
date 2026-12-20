@@ -51,7 +51,7 @@ async function callMemoryModel(env, messages, modelRunner, modelBudget = null) {
     messages,
     max_tokens: 1600,
     temperature: 0.1,
-  }, { stage: "memory", timeoutMs });
+  }, { stage: "memory", provider: "gemini", timeoutMs });
   const text = extractModelText(result);
   if (!text || typeof text !== "string") throw new Error("Thematic memory model returned no text");
   return text.trim();
@@ -342,7 +342,7 @@ function createMemoryModelBudget(options = {}) {
 }
 
 export async function processPendingChatMemories(env, options = {}) {
-  if (!env?.DB || (!env.GEMINI_API_KEY && !env.ZAI_API_KEY)) {
+  if (!env?.DB || !env.GEMINI_API_KEY) {
     return { processed: 0, skipped: "not_configured" };
   }
   const limit = Math.max(1, Math.min(10, Number(options.limit) || 3));
@@ -387,7 +387,7 @@ export async function processPendingChatMemories(env, options = {}) {
 export async function processChatMemory(env, chatId, options = {}) {
   const modelRunner = options.modelRunner || runChatModel;
   const modelBudget = options.modelBudget || createMemoryModelBudget(options);
-  if (!env?.DB || (!env.GEMINI_API_KEY && !env.ZAI_API_KEY)) {
+  if (!env?.DB || !env.GEMINI_API_KEY) {
     return { skipped: "not_configured" };
   }
 

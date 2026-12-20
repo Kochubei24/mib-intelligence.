@@ -306,8 +306,9 @@ test("thematic memory recovery enforces one shared model-call budget and preserv
   const userId = 9000000000064;
   const nowSeconds = Math.floor(Date.now() / 1000);
   let modelCalls = 0;
-  const fakeModel = async () => {
+  const fakeModel = async (_env, _input, options) => {
     modelCalls++;
+    assert.equal(options.provider, "gemini");
     return { choices: [{ message: { content: "Восстановленная заметка по источникам." } }] };
   };
 
