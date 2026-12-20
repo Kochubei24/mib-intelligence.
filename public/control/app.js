@@ -23,6 +23,15 @@
   logoutButton.textContent = "Выйти";
   document.querySelector(".topbar-right").insertBefore(logoutButton, refreshButton);
 
+  const PROFILE_CATEGORIES = [
+    "self_reported",
+    "interests",
+    "communication_style",
+    "values",
+    "observed_behaviors",
+    "personality_traits",
+  ];
+
   const pages = {
     overview: {
       kicker: "CONTROL / OVERVIEW",
@@ -43,19 +52,19 @@
       kicker: "CONTROL / PEOPLE",
       breadcrumb: "ПОЛЬЗОВАТЕЛИ",
       title: "Пользователи",
-      description: "Участники сообществ и управление их доступом.",
+      description: "Участники разрешённых сообществ и их сообщения, полученные MIB.",
       symbol: "◎",
       heading: "Пользователи и доступ",
-      text: "Поиск участников, сведения об их доступе, исключения и управление ограничениями.",
+      text: "Каталог участников с возможностью открыть их профиль и подтверждающие наблюдения.",
     },
     memory: {
       kicker: "CONTROL / PERSONALITY MEMORY",
       breadcrumb: "ПАМЯТЬ О ЛИЧНОСТЯХ",
       title: "Память о личностях",
-      description: "Профили людей, основанные на сообщениях и наблюдаемом поведении.",
+      description: "Постепенно формирующиеся профили с указанием источников и степени уверенности.",
       symbol: "⌁",
       heading: "Профили и контекст",
-      text: "Поиск по людям, просмотр профилей, источники наблюдений и история изменений оценок.",
+      text: "Самоописания, интересы, наблюдаемое поведение и отдельно обозначенные мнения других участников.",
     },
     delivery: {
       kicker: "CONTROL / OPERATIONS",
