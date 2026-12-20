@@ -1,4 +1,4 @@
-import { CONTROL_SESSION_COOKIE } from "../../src/control-auth.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
 import { checkGeminiConnection } from "../../src/ai-runtime.js";
 import { getGlobalSetting, GLOBAL_SETTING_CATALOG, validateGlobalSetting } from "../../src/global-settings.js";
 import { isControlSessionId, listActiveControlSessions, verifyStoredControlSession } from "../../src/control-session-store.js";
@@ -228,16 +228,16 @@ export default async function handler(req, res) {
     return sendJson(res, 403, { ok: false, error: "origin_rejected" });
   }
 
+  const sessionToken = cookie(req);
+  const sessionOptions = { botToken: process.env.TELEGRAM_BOT_TOKEN, creatorId: process.env.CREATOR_TELEGRAM_ID };
+  if (!verifyControlSession(sessionToken, sessionOptions)) return sendJson(res, 401, { ok: false, error: "unauthorized" });
   let db;
   try {
     db = await getDatabase(env);
   } catch {
     return sendJson(res, 503, { ok: false, error: "database_unavailable" });
   }
-  const session = await verifyStoredControlSession(db, cookie(req), {
-    botToken: env.TELEGRAM_BOT_TOKEN,
-    creatorId: env.CREATOR_TELEGRAM_ID,
-  });
+  const session = await verifyStoredControlSession(db, sessionToken, sessionOptions);
   if (!session) return sendJson(res, 401, { ok: false, error: "unauthorized" });
 
   if (req.method === "GET") {
