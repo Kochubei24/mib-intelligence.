@@ -643,6 +643,10 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       .filter(userId => participantKeyById.has(userId)))];
     const currentProfiles = await getProfilesForUsers(env.DB, chatId, authorIds);
     const currentProfileByUser = new Map(currentProfiles.map(row => [String(row.user_id), asProfile(row.profile)]));
+    const profileRevisionByUser = new Map(currentProfiles.map(row => [
+      String(row.user_id),
+      Number.isSafeInteger(Number(row.revision)) ? Number(row.revision) : 0,
+    ]));
     const currentProfilesForModel = currentProfiles.map(row => {
       const profile = asProfile(row.profile);
       return {
@@ -705,9 +709,16 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       if (!subjectId || !authorId || subjectId === authorId || !authorIds.includes(authorId) || !isAllowedProfileText(text)) continue;
       const ids = sanitizeMessageIds(opinion.source_message_ids, sourceIdsByUser.get(authorId) || new Set());
       if (!ids.length) continue;
-      const current = writes.get(subjectId) ||
-        currentProfileByUser.get(subjectId) ||
-        asProfile((await getProfilesForUsers(env.DB, chatId, [subjectId]))[0]?.profile);
+      let current = writes.get(subjectId) || currentProfileByUser.get(subjectId);
+      if (!current) {
+        const [subjectProfile] = await getProfilesForUsers(env.DB, chatId, [subjectId]);
+        current = asProfile(subjectProfile?.profile);
+        profileRevisionByUser.set(
+          subjectId,
+          Number.isSafeInteger(Number(subjectProfile?.revision)) ? Number(subjectProfile.revision) : 0,
+        );
+        currentProfileByUser.set(subjectId, current);
+      }
       const next = { ...current };
       next.third_party_opinions = mergeThirdPartyOpinions(
         current.third_party_opinions,
@@ -733,22 +744,39 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       if (!await verifyMessageSnapshot(tx, chatId, rows)) return false;
 
       for (const [userId, profile] of writes.entries()) {
-        if (!profileHasContent(profile)) {
-          await tx.prepare(
-            "DELETE FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
-          ).bind(chatId, userId).run();
-          continue;
-        }
+        const currentRow = await tx.prepare(
+          "SELECT profile, revision FROM participant_profiles WHERE chat_id = ? AND user_id = ? FOR UPDATE"
+        ).bind(chatId, userId).first();
+        const actualRevision = Number.isSafeInteger(Number(currentRow?.revision))
+          ? Number(currentRow.revision)
+          : 0;
+        const expectedRevision = profileRevisionByUser.get(userId) ?? 0;
+        // A Creator edit or another profile write may happen while Gemini is
+        // analyzing. Never let a stale model result overwrite that newer edit.
+        if (actualRevision !== expectedRevision) return false;
+
+        const previous = currentRow ? asProfile(currentRow.profile) : emptyProfile();
+        const nextRevision = actualRevision + 1;
+        const summary = summarizeProfileChanges(previous, profile);
+        await appendProfileRevision(tx, {
+          chatId,
+          userId,
+          revision: nextRevision,
+          profile,
+          source: "memory_analysis",
+          note: "MIB обновил профиль по новым сообщениям",
+          summary,
+        });
         await tx.prepare(
           "INSERT INTO participant_profiles " +
-          "(chat_id, user_id, profile, analyzed_through_message_id, created_at, updated_at) " +
-          "VALUES (?, ?, ?::jsonb, ?, NOW(), NOW()) " +
+          "(chat_id, user_id, profile, revision, analyzed_through_message_id, created_at, updated_at) " +
+          "VALUES (?, ?, ?::jsonb, ?, ?, NOW(), NOW()) " +
           "ON CONFLICT(chat_id, user_id) DO UPDATE SET " +
-          "profile = excluded.profile, revision = participant_profiles.revision + 1, " +
+          "profile = excluded.profile, revision = excluded.revision, " +
           "analyzed_through_message_id = GREATEST(" +
           "COALESCE(participant_profiles.analyzed_through_message_id, 0), " +
           "COALESCE(excluded.analyzed_through_message_id, 0)), updated_at = NOW()"
-        ).bind(chatId, userId, JSON.stringify(profile), lastMessageId).run();
+        ).bind(chatId, userId, JSON.stringify(profile), nextRevision, lastMessageId).run();
       }
       await tx.prepare(
         "UPDATE chat_personality_memory_state SET last_processed_message_id = ?, " +
