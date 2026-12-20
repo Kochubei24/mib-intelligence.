@@ -8,6 +8,14 @@
   },
   "rewrites": [
     {
+      "source": "/control",
+      "destination": "/control/index.html"
+    },
+    {
+      "source": "/control/",
+      "destination": "/control/index.html"
+    },
+    {
       "source": "/",
       "destination": "/api/health"
     }
