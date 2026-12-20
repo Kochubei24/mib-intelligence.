@@ -177,7 +177,7 @@ async function saveSetting(db, session, key, value) {
 }
 
 async function revokeSession(db, session, targetSessionId) {
-  if (!isControlSessionId(targetSessionId) || targetSessionId === session.sessionId) {
+  if (!isControlSessionId(targetSessionId) || targetSessionId.toLowerCase() === session.sessionId.toLowerCase()) {
     return { ok: false, status: 400, error: "invalid_session_id" };
   }
   const revoked = await db.transaction(async tx => {
