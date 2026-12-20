@@ -1,6 +1,9 @@
 import { checkGeminiConnection, extractModelText, formatAIProviderFailure, runChatModel } from "./ai-runtime.js";
 import { isCreator } from "./identity.js";
 import { getCommandReply } from "./command-replies.js";
+import { getGlobalSetting } from "./global-settings.js";
+import { parseTelegramUpdateId } from "./telegram-identifiers.js";
+export { parseTelegramUpdateId } from "./telegram-identifiers.js";
 import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
@@ -974,13 +977,6 @@ async function isUserBlocked(db, userId) {
   return Boolean(row);
 }
 
-export function parseTelegramUpdateId(value) {
-  const text = String(value || "").trim();
-  if (!/^\d{1,16}$/.test(text)) return null;
-  const id = Number(text);
-  return Number.isSafeInteger(id) && id >= 0 ? id : null;
-}
-
 function parseTelegramUserId(value) {
   const normalized = String(value || "").trim();
   if (!/^\d{5,20}$/.test(normalized)) return null;
@@ -1501,7 +1497,8 @@ export async function buildAnswer(env, chatId, currentMessageId, question, perio
 
   if (!options.historyMode) {
     const speakerName = options.isCreator ? "Творец" : (options.speakerName || "Участник");
-    const recentDialogue = await getRecentDialogueContext(env.DB, chatId, currentMessageId, 50);
+    const contextLimit = await getGlobalSetting(env.DB, "context_message_limit");
+    const recentDialogue = await getRecentDialogueContext(env.DB, chatId, currentMessageId, contextLimit);
     const participantProfile = await getParticipantProfileContext(
       env.DB, chatId, options.requesterUserId,
     ).catch(error => {
@@ -1930,10 +1927,9 @@ function escapeHtml(value) {
 }
 
 
-const HUMAN_RESPONSE_DELAY_MS = 7000;
-
 async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt, options = {}) {
-  const remaining = HUMAN_RESPONSE_DELAY_MS - (Date.now() - receivedAt);
+  const delaySeconds = await getGlobalSetting(env.DB, "response_delay_seconds");
+  const remaining = delaySeconds * 1000 - (Date.now() - receivedAt);
   if (remaining > 0) {
     await new Promise(resolve => setTimeout(resolve, remaining));
   }
