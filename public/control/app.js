@@ -354,7 +354,7 @@
     button.disabled = true; status.textContent = action === "save" ? "Сохраняем…" : "Проверяем…";
     try {
       const result = await submitCommandReply(key, textarea.value, action);
-      preview.textContent = result.preview || result.reply?.preview || "";
+      preview.innerHTML = result.preview || result.reply?.preview || "";
       status.textContent = action === "save" ? "Изменение сохранено." : "Предпросмотр обновлён. Настройка ещё не сохранена.";
       if (action === "save") { const state = card.querySelector(".reply-editor-state"); if (state) state.textContent = "ИЗМЕНЕНО"; }
     } catch (error) { status.textContent = error.message || "Не удалось выполнить действие."; }
