@@ -137,6 +137,7 @@ try {
     "018_personality_memory.sql",
     "019_telegram_delivery_and_chat_migration.sql",
     "020_control_center_community_controls.sql",
+    "021_control_center_operations_journal.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
@@ -156,7 +157,8 @@ try {
     pauseColumn.is_nullable !== "NO" ||
     !String(pauseColumn.column_default || "").includes("false") ||
     !controlTables.rows[0]?.audit_table ||
-    !controlTables.rows[0]?.request_table
+    !controlTables.rows[0]?.request_table ||
+    !(await smokePool.query("SELECT to_regclass('public.mib_operation_events') AS event_table")).rows[0]?.event_table
   ) {
     throw new Error("Control Center community control schema was not fully applied");
   }
