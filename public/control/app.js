@@ -159,10 +159,14 @@
 
     const cards = communities.map(group => {
       const type = group.chatType === "supergroup" ? "СУПЕРГРУППА" : "ГРУППА";
+      const pauseLabel = group.responsesPaused
+        ? '<span class="community-paused-label">ОТВЕТЫ НА ПАУЗЕ</span>'
+        : "";
       return '<button class="community-card" type="button" data-community-id="' + escapeHtml(group.chatId) + '">' +
         '<div class="community-card-top"><span class="community-type">' + type + '</span>' +
         '<span class="community-access"><i></i>ДОСТУП РАЗРЕШЁН</span></div>' +
         '<h2>' + escapeHtml(group.title) + '</h2>' +
+        pauseLabel +
         '<div class="community-card-stats"><span><b>' + formatCount(group.messageCount) + '</b> сообщений</span>' +
         '<span><b>' + formatCount(group.participantCount) + '</b> участников</span></div>' +
         '<div class="community-card-foot"><span>Последняя активность</span><b>' +
@@ -189,7 +193,10 @@
     document.getElementById("page-kicker").textContent = "CONTROL / COMMUNITY";
     document.getElementById("breadcrumb-current").textContent = "СООБЩЕСТВО";
     document.getElementById("page-title").textContent = group.title;
-    document.getElementById("page-description").textContent = "Обзор выбранной группы и состояние накопленной MIB истории.";
+    document.getElementById("page-description").textContent = "Состояние сообщества, ответы MIB и прямое управление сообщениями.";
+    const paused = group.responsesPaused === true;
+    const savedRequestId = readManualRequestId(group.chatId) || "";
+
     pageContent.innerHTML =
       '<div class="community-detail-toolbar"><button class="community-back" type="button" data-action="back-to-communities">← Все сообщества</button>' +
       '<span class="community-access"><i></i>ДОСТУП РАЗРЕШЁН</span></div>' +
@@ -203,9 +210,32 @@
           '<div class="community-stat"><span>ПОСЛЕДНЯЯ АКТИВНОСТЬ</span><b class="community-stat-date">' + escapeHtml(formatCommunityDate(group.lastMessageAt)) + '</b></div>' +
         '</div>' +
         '<div class="community-detail-divider"></div>' +
-        '<div class="section-kicker">NEXT OPERATIONS</div>' +
-        '<h3>Инструменты управления сообществом</h3>' +
-        '<p>Следующими подключим импорт исторических сообщений и начальный анализ участников, режим паузы ответов и ручную отправку сообщения от лица MIB.</p>' +
+        '<section class="community-control-section">' +
+          '<div class="section-kicker">AUTOMATIC RESPONSES</div>' +
+          '<div class="community-control-heading"><div><h3>Ответы MIB</h3>' +
+          '<p>Управление автоматическими ответами в этом сообществе.</p></div>' +
+          '<span class="response-state ' + (paused ? "is-paused" : "is-active") + '">' +
+          (paused ? "НА ПАУЗЕ" : "ВКЛЮЧЕНЫ") + '</span></div>' +
+          '<button class="community-action-button ' + (paused ? "is-resume" : "is-pause") +
+          '" type="button" data-action="toggle-pause" data-chat-id="' + escapeHtml(group.chatId) + '" data-paused="' + (paused ? "true" : "false") + '">' +
+          (paused ? "Возобновить ответы" : "Приостановить ответы") + '</button>' +
+          '<p class="community-control-note">Даже на паузе MIB продолжает сохранять новые сообщения и обновлять «Память о личностях». Автоматические ответы на новые сообщения не создаются. Уже начатый запрос может завершиться.</p>' +
+        '</section>' +
+        '<div class="community-detail-divider"></div>' +
+        '<section class="community-control-section">' +
+          '<div class="section-kicker">MANUAL MESSAGE</div>' +
+          '<h3>Написать от имени MIB</h3>' +
+          '<p>Сообщение будет отправлено в выбранную группу и сохранено в истории. Эта функция доступна даже во время паузы ответов.</p>' +
+          '<form id="manual-message-form" class="manual-message-form" data-chat-id="' + escapeHtml(group.chatId) +
+          '" data-request-id="' + escapeHtml(savedRequestId) + '">' +
+            '<label for="manual-message-text">Текст сообщения</label>' +
+            '<textarea id="manual-message-text" name="text" rows="5" maxlength="3500" placeholder="Напиши сообщение, которое MIB должен отправить в эту группу…" required></textarea>' +
+            '<div class="manual-message-footer"><span>До 3 500 символов</span><button class="community-action-button is-send" type="submit">Отправить как MIB <span aria-hidden="true">↗</span></button></div>' +
+          '</form>' +
+          '<div id="manual-message-feedback" class="control-feedback" role="status" aria-live="polite"></div>' +
+          '<button id="manual-message-reset" class="manual-reset-button is-hidden" type="button" data-action="reset-message-attempt">Создать новую попытку</button>' +
+        '</section>' +
+        '<div class="community-detail-divider"></div>' +
         '<span class="community-meta">ДОСТУП РАЗРЕШЁН С ' + escapeHtml(formatCommunityDate(group.authorizedAt)) + '</span>' +
       '</section>';
 
@@ -233,6 +263,153 @@
       throw new Error("Не удалось загрузить список сообществ.");
     }
     return result.data.communities;
+  }
+
+  function manualRequestStorageKey(chatId) {
+    return "mib-control-manual-request:" + String(chatId);
+  }
+
+  function readManualRequestId(chatId) {
+    try { return window.sessionStorage.getItem(manualRequestStorageKey(chatId)) || ""; }
+    catch { return ""; }
+  }
+
+  function writeManualRequestId(chatId, requestId) {
+    try { window.sessionStorage.setItem(manualRequestStorageKey(chatId), requestId); } catch {}
+  }
+
+  function clearManualRequestId(chatId) {
+    try { window.sessionStorage.removeItem(manualRequestStorageKey(chatId)); } catch {}
+  }
+
+  async function postCommunityAction(payload) {
+    const response = await fetch("/api/control/communities", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    const result = await readResponse(response);
+    if (response.status === 401) {
+      showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт.");
+      const error = new Error("Сеанс завершён. Войди снова.");
+      error.code = "unauthorized";
+      throw error;
+    }
+    if (!response.ok || result.data.ok !== true) {
+      const messages = {
+        community_not_found: "Это сообщество больше не находится в списке разрешённых.",
+        request_in_progress: "Эта попытка ещё обрабатывается. Нажми «Отправить» ещё раз, чтобы проверить её состояние — повторная отправка не начнётся.",
+        delivery_uncertain: "Не удалось подтвердить результат. Telegram мог принять сообщение. Сначала проверь группу, прежде чем создавать новую попытку.",
+        telegram_rejected: "Telegram явно отклонил сообщение. Оно не было подтверждено как отправленное; можно создать новую попытку.",
+        previous_attempt_failed: "Предыдущая попытка была отклонена Telegram. Создай новую попытку, чтобы отправить сообщение ещё раз.",
+        request_id_conflict: "Текст изменился после начала попытки. Создай новую попытку для нового текста.",
+        control_action_unavailable: "Сервер не подтвердил действие. Для отправки сообщения сначала проверь группу: результат мог остаться неопределённым.",
+      };
+      const error = new Error(messages[result.data.error] || "Не удалось выполнить действие. Попробуй ещё раз.");
+      error.code = result.data.error || "request_failed";
+      error.status = response.status;
+      throw error;
+    }
+    return result.data;
+  }
+
+  async function toggleCommunityPause(button) {
+    const chatId = button.dataset.chatId || "";
+    const group = communityCache.find(item => item.chatId === chatId);
+    if (!group) return;
+    const nextPaused = group.responsesPaused !== true;
+    button.disabled = true;
+    const feedback = document.getElementById("manual-message-feedback");
+    if (feedback) feedback.textContent = nextPaused ? "Приостанавливаем автоматические ответы…" : "Возобновляем автоматические ответы…";
+    try {
+      const result = await postCommunityAction({
+        action: "set_response_pause",
+        chatId,
+        paused: nextPaused,
+      });
+      group.responsesPaused = result.responsesPaused === true;
+      renderCommunityDetails(chatId);
+    } catch (error) {
+      if (feedback) feedback.textContent = error.message;
+      button.disabled = false;
+    }
+  }
+
+  async function sendManualMessage(form) {
+    const chatId = form.dataset.chatId || "";
+    const textarea = form.querySelector("textarea[name=text]");
+    const submitButton = form.querySelector('button[type="submit"]');
+    const feedback = document.getElementById("manual-message-feedback");
+    const resetButton = document.getElementById("manual-message-reset");
+    const text = textarea?.value || "";
+    if (!text.trim()) {
+      if (feedback) feedback.textContent = "Сначала напиши текст сообщения.";
+      return;
+    }
+
+    let requestId = form.dataset.requestId || readManualRequestId(chatId);
+    if (!requestId) {
+      if (!window.crypto?.randomUUID) {
+        if (feedback) feedback.textContent = "Браузер не смог создать безопасный идентификатор отправки. Обнови страницу.";
+        return;
+      }
+      requestId = window.crypto.randomUUID();
+      form.dataset.requestId = requestId;
+      writeManualRequestId(chatId, requestId);
+    }
+
+    submitButton.disabled = true;
+    resetButton?.classList.add("is-hidden");
+    if (feedback) feedback.textContent = "Передаём сообщение в Telegram…";
+    try {
+      const result = await postCommunityAction({
+        action: "send_message",
+        chatId,
+        requestId,
+        text,
+      });
+      textarea.value = "";
+      textarea.readOnly = false;
+      form.dataset.requestId = "";
+      clearManualRequestId(chatId);
+      if (feedback) {
+        feedback.textContent = result.duplicate
+          ? "Эта попытка уже была отправлена. Повторное сообщение не создавалось. 🖤"
+          : "Сообщение отправлено от имени MIB и сохранено в истории. 🖤";
+      }
+    } catch (error) {
+      if (feedback) feedback.textContent = error.message;
+      if (error.code === "request_in_progress" || error.code === "delivery_uncertain") {
+        textarea.readOnly = true;
+      }
+      if (["delivery_uncertain", "telegram_rejected", "previous_attempt_failed", "request_id_conflict", "control_action_unavailable"].includes(error.code) ||
+          (error.status >= 500 && error.code !== "unauthorized")) {
+        resetButton?.classList.remove("is-hidden");
+      }
+    } finally {
+      submitButton.disabled = false;
+    }
+  }
+
+  function resetManualMessageAttempt(form) {
+    if (!form) return;
+    const chatId = form.dataset.chatId || "";
+    const confirmed = window.confirm(
+      "Создать новую попытку отправки? Сначала проверь группу: предыдущая попытка могла быть принята Telegram.",
+    );
+    if (!confirmed) return;
+    form.dataset.requestId = "";
+    clearManualRequestId(chatId);
+    const textarea = form.querySelector("textarea[name=text]");
+    if (textarea) textarea.readOnly = false;
+    document.getElementById("manual-message-reset")?.classList.add("is-hidden");
+    const feedback = document.getElementById("manual-message-feedback");
+    if (feedback) feedback.textContent = "Создана новая попытка. Проверь текст перед отправкой.";
   }
 
   async function renderPage(name) {
@@ -287,15 +464,24 @@
       const target = event.target;
       if (!(target instanceof Element)) return;
 
-      const groupCard = target.closest("[data-community-id]");
-      if (groupCard) {
-        renderCommunityDetails(groupCard.dataset.communityId || "");
+      const actionButton = target.closest("[data-action]");
+      const action = actionButton?.dataset.action;
+      if (action === "toggle-pause") {
+        void toggleCommunityPause(actionButton);
+        return;
+      }
+      if (action === "reset-message-attempt") {
+        resetManualMessageAttempt(document.getElementById("manual-message-form"));
+        return;
+      }
+      if (action === "back-to-communities" || action === "retry-communities") {
+        void renderPage("communities");
         return;
       }
 
-      const action = target.closest("[data-action]")?.dataset.action;
-      if (action === "back-to-communities" || action === "retry-communities") {
-        void renderPage("communities");
+      const groupCard = target.closest("[data-community-id]");
+      if (groupCard) {
+        renderCommunityDetails(groupCard.dataset.communityId || "");
         return;
       }
 
@@ -307,6 +493,13 @@
       if (window.matchMedia("(max-width:760px)").matches) {
         document.querySelector(".main-content").scrollIntoView({ behavior: "smooth", block: "start" });
       }
+    });
+
+    document.addEventListener("submit", event => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement) || form.id !== "manual-message-form") return;
+      event.preventDefault();
+      void sendManualMessage(form);
     });
   }
 
