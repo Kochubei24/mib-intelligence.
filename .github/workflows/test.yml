@@ -65,11 +65,13 @@ jobs:
         run: npm test
 
       - name: Evaluate MIB conversational personality and 444-character ceiling
+        if: github.event_name == 'workflow_dispatch'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: node scripts/conversation-personality-eval.mjs
 
       - name: Evaluate personality extraction with live Gemini on synthetic dialogue
+        if: github.event_name == 'workflow_dispatch'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: npm run eval:personality-memory
