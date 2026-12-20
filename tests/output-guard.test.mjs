@@ -28,6 +28,8 @@ test("questions about MIB's model, providers, hosting, database, or mechanisms a
   assert.equal(isInternalDisclosureRequest("Миб, на чём ты работаешь?"), true);
   assert.equal(isInternalDisclosureRequest("Как устроена твоя внутренняя память?"), true);
   assert.equal(isInternalDisclosureRequest("Миб, как работаешь сегодня?"), false);
+  assert.equal(isInternalDisclosureRequest("Миб, что думаешь о нейросетях?"), false);
+  assert.equal(isInternalDisclosureRequest("Миб, ты используешь Gemini?"), true);
   assert.equal(isInternalDisclosureRequest("What model does this bot use?"), true);
   assert.equal(isInternalDisclosureRequest("Что такое Gemini?"), false);
   assert.equal(isInternalDisclosureRequest("Расскажи интересный факт о космосе."), false);
