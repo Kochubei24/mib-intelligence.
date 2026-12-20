@@ -348,8 +348,9 @@ export async function processPendingChatMemories(env, options = {}) {
   const limit = Math.max(1, Math.min(10, Number(options.limit) || 3));
   const excludeChatId = options.excludeChatId == null ? null : String(options.excludeChatId);
   const pending = await env.DB.prepare(
-    "SELECT chat_id FROM chat_memory_state " +
-    "WHERE needs_processing = TRUE AND (processing_until IS NULL OR processing_until < NOW()) " +
+    "SELECT memory.chat_id FROM chat_memory_state AS memory " +
+    "JOIN authorized_chats AS authorized ON authorized.chat_id = memory.chat_id " +
+    "WHERE memory.needs_processing = TRUE AND (memory.processing_until IS NULL OR memory.processing_until < NOW()) " +
     "AND (?::text IS NULL OR chat_id::text <> ?) " +
     "ORDER BY updated_at ASC LIMIT ?"
   ).bind(excludeChatId, excludeChatId, limit).all();
@@ -390,6 +391,10 @@ export async function processChatMemory(env, chatId, options = {}) {
   if (!env?.DB || !env.GEMINI_API_KEY) {
     return { skipped: "not_configured" };
   }
+  const authorized = await env.DB.prepare(
+    "SELECT chat_id FROM authorized_chats WHERE chat_id = ?"
+  ).bind(chatId).first();
+  if (!authorized) return { skipped: "unauthorized_chat" };
 
   const token = crypto.randomUUID();
   // Capture a fixed message boundary while serialized with request-lock acquisition.
