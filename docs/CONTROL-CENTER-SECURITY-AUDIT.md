@@ -19,6 +19,7 @@ Audit scope: PR #33, branch `feat/mib-control-center-foundation`, with particula
 
 1. Scoped all four security-dashboard queue counters (incoming updates, history jobs, notification jobs and personality-memory backlog) to currently authorized communities. Added a unit test for that query boundary.
 2. Hardened Telegram OIDC validation to check `azp` whenever supplied, reject invalid/future `nbf`, and reject an expiry that is not later than issue time. Added positive and negative claim tests.
+3. Removed the unused Telegram Mini App `initData` POST login path from `/api/control/session`. The standalone site continues to use OIDC; the session endpoint now supports only status (`GET`) and logout (`DELETE`). Added method-guard tests.
 
 ## Remaining verification
 
