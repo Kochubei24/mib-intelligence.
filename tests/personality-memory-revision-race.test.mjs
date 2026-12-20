@@ -57,7 +57,7 @@ test("stale Gemini profile analysis cannot overwrite a Creator edit made while t
     ).bind(userId).run();
     await db.prepare(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
-      "VALUES (?, ?, ?, 'user', NOW(), 'Я часто играю в шахматы.', 'text')"
+      "VALUES (?, ?, ?, 'user', NOW() - INTERVAL '15 minutes', 'Я часто играю в шахматы.', 'text')"
     ).bind(chatId, messageId, userId).run();
     await db.prepare(
       "INSERT INTO participant_profiles (chat_id, user_id, profile, revision, analyzed_through_message_id) " +
