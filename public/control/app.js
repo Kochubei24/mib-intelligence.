@@ -302,6 +302,24 @@
     return result.data.participants;
   }
 
+  async function loadOperations() {
+    const response = await fetch("/api/control/operations", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    const result = await readResponse(response);
+    if (response.status === 401) {
+      showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт.");
+      return null;
+    }
+    if (!response.ok || result.data.ok !== true || !result.data.summary) {
+      throw new Error("Не удалось получить состояние операций и доставки.");
+    }
+    return result.data;
+  }
+
   async function loadPersonProfile(chatId, userId) {
     const params = new URLSearchParams({ chatId, userId });
     const response = await fetch("/api/control/people?" + params.toString(), {
@@ -759,6 +777,150 @@
     if (feedback) feedback.textContent = "Создана новая попытка. Проверь текст перед отправкой.";
   }
 
+  const OPERATIONS_STATUS_LABELS = {
+    processing: "В обработке",
+    prepared: "Подготовлено",
+    delivering: "Доставляется",
+    blocked: "Заблокировано",
+    queued: "В очереди",
+    running: "Выполняется",
+    completed: "Завершено",
+    sending: "Отправляется",
+    sent: "Отправлено",
+    failed: "Ошибка",
+    ignored: "Пропущено",
+  };
+
+  function operationsCount(value) {
+    const number = Number(value || 0);
+    return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(
+      Number.isFinite(number) && number >= 0 ? number : 0
+    );
+  }
+
+  function operationsDate(value) {
+    return value ? formatCommunityDate(value) : "—";
+  }
+
+  function operationsStatusBadge(status) {
+    const label = OPERATIONS_STATUS_LABELS[status] || "Неизвестно";
+    const tone = status === "failed" || status === "blocked"
+      ? "is-danger"
+      : status === "completed" || status === "sent" || status === "ignored"
+        ? "is-complete"
+        : "is-active";
+    return '<span class="ops-status-badge ' + tone + '">' + escapeHtml(label) + '</span>';
+  }
+
+  function renderOperationsStatusStrip(queue) {
+    const statuses = queue?.byStatus || {};
+    const visible = Object.entries(statuses).filter(([, count]) => Number(count) > 0);
+    if (!visible.length) return '<p class="ops-no-states">Активных записей пока нет.</p>';
+    return '<div class="ops-status-strip">' + visible.map(([status, count]) =>
+      '<span class="ops-state-chip">' + operationsStatusBadge(status) +
+      '<b>' + operationsCount(count) + '</b></span>'
+    ).join("") + '</div>';
+  }
+
+  function renderIncomingTaskRows(items) {
+    if (!items.length) return '<div class="ops-empty">Нет недавних входящих задач.</div>';
+    return '<div class="ops-row-list">' + items.map(item => {
+      const deadline = item.deliveryDeadlineAt || item.processingDeadlineAt || item.nextAttemptAt;
+      const details = [
+        "Попыток: " + item.attemptCount,
+        "Изменено: " + operationsDate(item.updatedAt),
+        deadline ? "Дедлайн: " + operationsDate(deadline) : "",
+        item.hasError ? "Есть сохранённая ошибка" : "",
+      ].filter(Boolean).join(" · ");
+      return '<article class="ops-row">' +
+        '<div class="ops-row-main"><div class="ops-row-title"><b>Update #' + escapeHtml(item.updateId) + '</b>' +
+        operationsStatusBadge(item.status) + '</div><span>' + escapeHtml(item.communityTitle) + '</span>' +
+        '<small>' + escapeHtml(details) + '</small></div>' +
+        '<span class="ops-row-id">ID ' + escapeHtml(item.chatId) + '</span></article>';
+    }).join("") + '</div>';
+  }
+
+  function renderHistoryJobRows(items) {
+    if (!items.length) return '<div class="ops-empty">Задач анализа истории пока нет.</div>';
+    return '<div class="ops-row-list">' + items.map(item => {
+      const delivery = Number(item.expectedParts) > 0
+        ? "Доставлено частей: " + operationsCount(item.deliveredParts) + " из " + operationsCount(item.expectedParts)
+        : "Доставка ещё не началась";
+      const details = [
+        "Сообщений в анализе: " + operationsCount(item.messageCount),
+        "Попыток запуска: " + operationsCount(item.workflowStartAttempts),
+        delivery,
+        "Изменено: " + operationsDate(item.updatedAt),
+      ].join(" · ");
+      return '<article class="ops-row">' +
+        '<div class="ops-row-main"><div class="ops-row-title"><b>Анализ · ' +
+        escapeHtml(item.jobId.slice(0, 8)) + '</b>' + operationsStatusBadge(item.status) + '</div>' +
+        '<span>' + escapeHtml(item.communityTitle) + '</span><small>' + escapeHtml(details) + '</small>' +
+        (item.errorCode ? '<span class="ops-error-code">Код: ' + escapeHtml(item.errorCode) + '</span>' : '') +
+        '</div><span class="ops-row-id">ID ' + escapeHtml(item.chatId) + '</span></article>';
+    }).join("") + '</div>';
+  }
+
+  function renderFailureNotificationRows(items) {
+    if (!items.length) return '<div class="ops-empty">Уведомлений об ошибках нет.</div>';
+    return '<div class="ops-row-list">' + items.map(item => {
+      const when = item.sentAt || item.nextAttemptAt || item.claimedAt;
+      const details = [
+        "Попыток: " + operationsCount(item.attempts),
+        "Обновлено: " + operationsDate(item.updatedAt),
+        item.sentAt ? "Отправлено: " + operationsDate(item.sentAt) : "Следующая попытка: " + operationsDate(when),
+        item.hasError ? "Последняя отправка завершилась ошибкой" : "",
+      ].filter(Boolean).join(" · ");
+      return '<article class="ops-row">' +
+        '<div class="ops-row-main"><div class="ops-row-title"><b>Уведомление · ' +
+        escapeHtml(item.jobId.slice(0, 8)) + '</b>' + operationsStatusBadge(item.status) + '</div>' +
+        '<span>' + escapeHtml(item.communityTitle) + '</span><small>' + escapeHtml(details) + '</small></div>' +
+        '<span class="ops-row-id">ID ' + escapeHtml(item.chatId) + '</span></article>';
+    }).join("") + '</div>';
+  }
+
+  function renderOperations(snapshot) {
+    const summary = snapshot.summary || {};
+    const incoming = summary.incoming || { total: "0", byStatus: {} };
+    const history = summary.history || { total: "0", byStatus: {} };
+    const notifications = summary.notifications || { total: "0", byStatus: {} };
+    const memory = summary.personalityMemory || {};
+    const lock = summary.processingLock || {};
+    const activeIncoming = ["processing", "prepared", "delivering"]
+      .reduce((sum, status) => sum + Number(incoming.byStatus?.[status] || 0), 0);
+    const activeHistory = ["queued", "running", "completed", "sending"]
+      .reduce((sum, status) => sum + Number(history.byStatus?.[status] || 0), 0);
+    const activeNotifications = Number(notifications.byStatus?.pending || 0) +
+      Number(notifications.byStatus?.sending || 0);
+
+    return '<section class="operations-workspace">' +
+      '<div class="operations-toolbar"><div><div class="section-kicker">LIVE OPERATIONS</div>' +
+      '<h2>Состояние системы</h2><p>Снимок очередей из Neon. Обновлено: ' +
+      escapeHtml(operationsDate(snapshot.generatedAt)) + '</p></div>' +
+      '<button class="community-action-button is-send" type="button" data-action="refresh-operations">Обновить ↻</button></div>' +
+      '<div class="ops-metrics-grid">' +
+        '<article class="ops-metric"><span>ВХОДЯЩИЕ ЗАДАЧИ</span><b>' + operationsCount(incoming.total) + '</b><small>Активны: ' + operationsCount(activeIncoming) + '</small></article>' +
+        '<article class="ops-metric"><span>АНАЛИЗ ИСТОРИИ</span><b>' + operationsCount(history.total) + '</b><small>В работе: ' + operationsCount(activeHistory) + '</small></article>' +
+        '<article class="ops-metric"><span>УВЕДОМЛЕНИЯ ОБ ОШИБКАХ</span><b>' + operationsCount(notifications.total) + '</b><small>Ожидают: ' + operationsCount(activeNotifications) + '</small></article>' +
+        '<article class="ops-metric"><span>ПАМЯТЬ О ЛИЧНОСТЯХ</span><b>' + operationsCount(memory.pendingCommunities) + '</b><small>Групп ожидают обработки · готовы к запуску: ' + operationsCount(memory.dueCommunities) + '</small></article>' +
+      '</div>' +
+      '<div class="ops-system-state"><span class="live-dot"></span>' +
+        (lock.active ? "Глобальный слот обработки занят" : "Глобальный слот обработки свободен") +
+        (lock.active && lock.expiresAt ? '<small>Срок аренды до ' + escapeHtml(operationsDate(lock.expiresAt)) + '</small>' : '') +
+      '</div>' +
+      '<section class="ops-section"><div class="section-header"><div><div class="section-kicker">INCOMING / TELEGRAM</div><h2>Входящие обновления</h2></div><span class="section-note">СОСТОЯНИЯ И ДЕДЛАЙНЫ</span></div>' +
+        renderOperationsStatusStrip(incoming) + renderIncomingTaskRows(snapshot.incomingTasks || []) +
+      '</section>' +
+      '<section class="ops-section"><div class="section-header"><div><div class="section-kicker">HISTORY / WORKFLOWS</div><h2>Анализ истории</h2></div><span class="section-note">ПРОГРЕСС ДОСТАВКИ</span></div>' +
+        renderOperationsStatusStrip(history) + renderHistoryJobRows(snapshot.historyJobs || []) +
+      '</section>' +
+      '<section class="ops-section"><div class="section-header"><div><div class="section-kicker">DELIVERY / NOTIFICATIONS</div><h2>Уведомления о сбоях</h2></div><span class="section-note">ПОВТОРНЫЕ ПОПЫТКИ</span></div>' +
+        renderOperationsStatusStrip(notifications) + renderFailureNotificationRows(snapshot.failureNotifications || []) +
+      '</section>' +
+      '<p class="ops-footer-note">Панель пока работает в режиме наблюдения: здесь отображаются реальные состояния и дедлайны, но не запускаются ручные повторы. Это исключает риск повторно отправить сообщение, когда подтверждение Telegram ещё не получено.</p>' +
+    '</section>';
+  }
+
   async function renderPage(name) {
     const page = pages[name] || pages.overview;
     const version = ++renderVersion;
@@ -796,6 +958,22 @@
       return;
     }
 
+    if (name === "delivery") {
+      pageContent.innerHTML = '<section class="community-loading"><span class="entry-loader"><span></span></span><p>Сверяем очереди и состояние доставки…</p></section>';
+      try {
+        const snapshot = await loadOperations();
+        if (version !== renderVersion || snapshot === null) return;
+        pageContent.innerHTML = renderOperations(snapshot);
+      } catch (error) {
+        if (version !== renderVersion) return;
+        pageContent.innerHTML =
+          '<section class="community-empty"><div class="placeholder-mark">!</div>' +
+          '<h2>Не удалось получить состояние операций</h2><p>' + escapeHtml(error.message) + '</p>' +
+          '<button class="community-retry" type="button" data-action="refresh-operations">Повторить</button></section>';
+      }
+      return;
+    }
+
     if (name === "people" || name === "memory") {
       await renderPeopleWorkspace(name, version);
       return;
@@ -828,6 +1006,11 @@
       }
       if (action === "back-to-communities" || action === "retry-communities") {
         void renderPage("communities");
+        return;
+      }
+
+      if (action === "refresh-operations") {
+        void renderPage("delivery");
         return;
       }
 
