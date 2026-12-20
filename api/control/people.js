@@ -89,7 +89,7 @@ export function normalizePeopleUserId(value) {
 
 export function normalizePeopleSearch(value) {
   if (typeof value !== "string") return "";
-  return value.replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, MAX_SEARCH_LENGTH);
+  return value.replace(/[\u0000-\u001F\u007F]/g, " ").trim().replace(/^@/, "").slice(0, MAX_SEARCH_LENGTH);
 }
 
 export function serializeParticipantDirectory(rows) {
@@ -433,7 +433,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const query = normalizePeopleSearch(url.searchParams.get("q") || "").replace(/[\\%_]/g, "\\\\const query = normalizePeopleSearch(url.searchParams.get("q") || "");");
+    const query = normalizePeopleSearch(url.searchParams.get("q") || "").replace(/[\\%_]/g, "\\    const query = normalizePeopleSearch(url.searchParams.get("q") || "").replace(/[\\%_]/g, "\\\\const query = normalizePeopleSearch(url.searchParams.get("q") || "");");");
     const result = await db.prepare(PEOPLE_QUERY)
       .bind(chatId, query, query, query, query, query, query).all();
     const participants = serializeParticipantDirectory(result?.results || []);
