@@ -888,7 +888,7 @@ export default {
           await sendUpdateMessage(
             env,
             activeMessage.chat.id,
-            "Не удалось завершить ответ из-за технического сбоя. Попробуй отправить сообщение ещё раз. 🖤",
+            await getCommandReply(env.DB, "technical_failure"),
             activeMessage.message_id,
           );
           return await acknowledgeUpdate(json({ ok: true, recovered: true }));
@@ -1165,16 +1165,17 @@ export async function buildStats(db, chatId, period) {
 
   const totalMessages = Number(fullTotals?.messages || 0) + Number(edgeTotals?.messages || 0);
   const lines = [
-    "<b>📊 Статистика MIB Intelligence</b>",
-    escapeHtml(period.label),
-    "Сообщений: <b>" + totalMessages + "</b>",
-    "Активных участников: <b>" + (authors.results || []).length + "</b>",
+    await getCommandReply(db, "stats_report_heading", {
+      period_label: period.label,
+      total_messages: totalMessages,
+      active_participants: (authors.results || []).length,
+    }),
     "",
-    "<b>Топ-5 по сообщениям:</b>",
+    await getCommandReply(db, "stats_top_heading"),
   ];
 
   if (!top.results?.length) {
-    lines.push("Пока нет сообщений за этот период.");
+    lines.push(await getCommandReply(db, "stats_empty"));
   } else {
     top.results.forEach((row, index) => {
       const name = row.username
