@@ -99,13 +99,20 @@ test("stale Gemini profile analysis cannot overwrite a Creator edit made while t
         return JSON.stringify({
           profiles: [{
             participant_key: participantKey,
-            interests: [{
-              text: "Любит шахматы и настольные стратегии",
-              confidence: "high",
-              basis: "observed_behavior",
-              source_message_ids: [sourceId],
-            }],
-            remove: { interests: [] },
+            updates: {
+              self_reported: [],
+              interests: [{
+                text: "Любит шахматы и настольные стратегии",
+                confidence: "high",
+                basis: "observed_behavior",
+                source_message_ids: [sourceId],
+              }],
+              communication_style: [],
+              values: [],
+              observed_behaviors: [],
+              personality_traits: [],
+            },
+            remove: [],
           }],
           third_party_opinions: [],
         });
