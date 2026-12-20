@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { serializeAuthorizedCommunities } from "../api/control/communities.js";
+import {\n  escapeTelegramHtml,\n  isValidControlRequestId,\n  normalizeControlChatId,\n  normalizeManualMessage,\n  serializeAuthorizedCommunities,\n} from "../api/control/communities.js";
 
 test("community serialization preserves Telegram chat IDs as strings and returns safe counters", () => {
   const result = serializeAuthorizedCommunities([{
@@ -39,4 +39,44 @@ test("community serialization uses safe empty defaults and ignores malformed ide
     participantCount: "0",
     lastMessageAt: null,
   }]);
+});
+
+
+test("community pause defaults to false and only accepts explicit true", () => {
+  const [paused, active] = serializeAuthorizedCommunities([
+    { chat_id: "-1001", chat_type: "supergroup", responses_paused: true },
+    { chat_id: "-1002", chat_type: "group", responses_paused: "true" },
+  ]);
+  assert.equal(paused.responsesPaused, true);
+  assert.equal(active.responsesPaused, false);
+});
+
+test("manual message chat IDs are negative signed 64-bit integers", () => {
+  assert.equal(normalizeControlChatId("-1001234567890"), "-1001234567890");
+  assert.equal(normalizeControlChatId("-000123"), "-123");
+  assert.equal(normalizeControlChatId("123"), null);
+  assert.equal(normalizeControlChatId("-0"), null);
+  assert.equal(normalizeControlChatId("abc"), null);
+  assert.equal(normalizeControlChatId("-9223372036854775809"), null);
+});
+
+test("manual message normalization trims whitespace and rejects empty, oversized or control text", () => {
+  assert.equal(normalizeManualMessage("  hello\\r\\nworld  "), "hello\\nworld");
+  assert.equal(normalizeManualMessage("   "), null);
+  assert.equal(normalizeManualMessage("bad\\u0000text"), null);
+  assert.equal(normalizeManualMessage("x".repeat(3501)), null);
+  assert.equal(normalizeManualMessage("😀".repeat(3500)), "😀".repeat(3500));
+});
+
+test("manual message text is escaped before Telegram HTML delivery", () => {
+  assert.equal(
+    escapeTelegramHtml("MIB & <friends> \"hello\" 'world'"),
+    "MIB &amp; &lt;friends&gt; &quot;hello&quot; &#39;world&#39;",
+  );
+});
+
+test("manual message request IDs must be valid UUIDs", () => {
+  assert.equal(isValidControlRequestId("550e8400-e29b-41d4-a716-446655440000"), true);
+  assert.equal(isValidControlRequestId("550e8400-e29b-01d4-a716-446655440000"), false);
+  assert.equal(isValidControlRequestId("not-a-uuid"), false);
 });
