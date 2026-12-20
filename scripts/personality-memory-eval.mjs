@@ -102,7 +102,11 @@ async function runLiveProfileBatch(chatId, expectedMessages, label, maxAttempts 
 
 try {
   await initializePostgresDatabase(db);
+  await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
   await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+  await db.prepare(
+    "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+  ).bind(chatId, "Synthetic personality evaluation", userIds[0]).run();
 
   for (let index = 0; index < transcript.length; index++) {
     const [participantIndex, text] = transcript[index];
@@ -264,7 +268,11 @@ try {
     [3, "Я обычно говорю, что не занимаюсь организацией, но сегодня опять собрал статусы и напомнил каждому о его части."],
     [3, "Это уже третий раз за последние недели: распределил задачи, проверил статусы и собрал общий результат."],
   ];
+  await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(edgeChatId).run();
   await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(edgeChatId).run();
+  await db.prepare(
+    "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+  ).bind(edgeChatId, "Synthetic personality edge-case evaluation", edgeUserIds[0]).run();
 
   for (let index = 0; index < priorTranscript.length; index++) {
     const [participantIndex, messageText] = priorTranscript[index];
@@ -591,6 +599,7 @@ try {
     ],
   }, null, 2));
 } finally {
+  await db.prepare("DELETE FROM authorized_chats WHERE chat_id IN (?, ?)").bind(chatId, edgeChatId).run().catch(() => {});
   await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(chatId, edgeChatId).run().catch(() => {});
   await db.prepare("DELETE FROM users WHERE user_id = ANY(?::bigint[])")
     .bind([...userIds, ...edgeUserIds]).run().catch(() => {});
