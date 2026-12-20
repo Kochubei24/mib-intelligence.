@@ -28,7 +28,7 @@ async function askGemini(messages, stage) {
   return answer.trim();
 }
 
-async function fitAnswer(candidate, stage) {
+async function fitAnswer(candidate, stage, targetLimit = MAX_CONVERSATIONAL_REPLY_CHARS) {
   return fitReplyWithinLimit(candidate, async (original, limit) => {
     const messages = [
       {
@@ -43,7 +43,7 @@ async function fitAnswer(candidate, stage) {
       { role: "user", content: original },
     ];
     return askGemini(messages, stage);
-  });
+  }, targetLimit);
 }
 
 const scenarios = [
@@ -95,7 +95,7 @@ for (const scenario of scenarios) {
     { role: "system", content: systemPrompt },
     { role: "user", content: scenario.question },
   ], "conversation_personality_eval");
-  const answer = await fitAnswer(draft, "conversation_personality_compaction_eval");
+  const answer = await fitAnswer(draft, "conversation_personality_compaction_eval", scenario.maximum);
   const length = countVisibleCharacters(answer);
   assert.ok(length <= scenario.maximum,
     scenario.name + " exceeded its expected visible-character budget: " + length);
