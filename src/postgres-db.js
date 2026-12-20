@@ -74,6 +74,46 @@ class PostgresStatement {
   }
 }
 
+const NODE_POSTGRES_SSLMODE_ALIASES = new Set(["prefer", "require", "verify-ca"]);
+
+/**
+ * node-postgres currently treats these modes as aliases for verify-full, but
+ * pg-connection-string warns that a future major release will switch them to
+ * weaker libpq semantics. Make today's certificate-and-hostname verification
+ * explicit without changing unrelated connection-string parameters.
+ *
+ * Respect an explicit uselibpqcompat=true setting, where the caller has opted
+ * into libpq SSL semantics rather than node-postgres' current defaults.
+ */
+export function normalizePostgresConnectionString(connectionString) {
+  if (typeof connectionString !== "string" || connectionString.length === 0) {
+    return connectionString;
+  }
+
+  let url;
+  try {
+    url = new URL(connectionString);
+  } catch {
+    return connectionString;
+  }
+
+  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
+    return connectionString;
+  }
+
+  if (url.searchParams.get("uselibpqcompat")?.toLowerCase() === "true") {
+    return connectionString;
+  }
+
+  const sslModes = url.searchParams.getAll("sslmode");
+  if (!sslModes.some(mode => NODE_POSTGRES_SSLMODE_ALIASES.has(mode.toLowerCase()))) {
+    return connectionString;
+  }
+
+  url.searchParams.set("sslmode", "verify-full");
+  return url.toString();
+}
+
 export function createPostgresDatabase(env = process.env) {
   const socketPath = env.INSTANCE_CONNECTION_NAME
     ? `/cloudsql/${env.INSTANCE_CONNECTION_NAME}`
@@ -84,7 +124,7 @@ export function createPostgresDatabase(env = process.env) {
     : 15_000;
   const pool = new Pool({
     ...(env.DATABASE_URL
-      ? { connectionString: env.DATABASE_URL }
+      ? { connectionString: normalizePostgresConnectionString(env.DATABASE_URL) }
       : {
           host: socketPath || env.DB_HOST || "127.0.0.1",
           port: Number(env.DB_PORT || 5432),
