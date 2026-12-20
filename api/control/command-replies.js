@@ -74,7 +74,9 @@ export default async function handler(req, res) {
   let db;
   try { db = await getDatabase(); }
   catch { return sendJson(res, 503, { ok: false, error: "database_unavailable" }); }
-  const session = await verifyStoredControlSession(db, sessionToken, sessionOptions);
+  let session;
+  try { session = await verifyStoredControlSession(db, sessionToken, sessionOptions); }
+  catch { return sendJson(res, 503, { ok: false, error: "session_store_unavailable" }); }
   if (!session) return sendJson(res, 401, { ok: false, error: "unauthorized" });
 
   if (req.method === "GET") {
