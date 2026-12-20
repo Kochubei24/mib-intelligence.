@@ -423,9 +423,15 @@ test("personality memory builds durable profiles from group chat and separates t
                         basis: "self_reported",
                         source_message_ids: ["5"],
                       }],
+                      personality_traits: [{
+                        text: "Заранее планирует задачи и предпочитает подробные чек-листы",
+                        confidence: "high",
+                        basis: "repeated_pattern",
+                        source_message_ids: ["4", "5"],
+                      }],
                     },
-                    // Deliberately omit remove: deterministic reconciliation
-                    // must not rely exclusively on Gemini remembering it.
+                    // Deliberately omit remove and repeat the stale trait in
+                    // updates: reconciliation must prevent both retention and re-addition.
                     remove: [],
                   }],
                   third_party_opinions: [],
