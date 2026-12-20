@@ -1021,6 +1021,10 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
       "(?, 702, ?, 'user', NOW(), 'Analysis request', 'text')"
     ).bind(chatId, userId, chatId, userId).run();
 
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_technical'").run();
+    await db.prepare(
+      "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('history_failure_technical', ?, 1)"
+    ).bind("Настраиваемое уведомление о сбое анализа.").run();
     const created = await createHistoryAnalysisJob(db, {
       chatId, requestMessageId: 702, requesterUserId: userId, question: "Analyze history",
     });
@@ -1037,7 +1041,9 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     assert.equal(Number(queued.attempts), 0);
 
     let fetchCount = 0;
-    globalThis.fetch = async () => {
+    const outboundMessages = [];
+    globalThis.fetch = async (_url, init = {}) => {
+      try { outboundMessages.push(JSON.parse(init.body || "{}").text || ""); } catch {}
       const thisCall = ++fetchCount;
       if (thisCall === 1) {
         // Simulate a notification send that outlives its ten-minute lease.
@@ -1073,6 +1079,8 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
       { jobId, limit: 1 },
     );
     assert.deepEqual(outcome, { claimed: 1, sent: 0, failed: 1 });
+    assert.ok(outboundMessages.length >= 2);
+    assert.ok(outboundMessages.every(message => message === "Настраиваемое уведомление о сбое анализа."));
 
     const delivered = await db.prepare(
       "SELECT status, attempts, sent_at, telegram_message_id FROM history_analysis_job_notifications WHERE job_id = ?"
@@ -1097,6 +1105,7 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     assert.equal(Number(sourceCount.count), 0);
   } finally {
     globalThis.fetch = originalFetch;
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_technical'").run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.close();
