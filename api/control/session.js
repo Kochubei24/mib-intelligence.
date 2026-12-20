@@ -136,12 +136,18 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "GET") {
-    const session = await verifyStoredControlSession(db, getCookie(req, CONTROL_SESSION_COOKIE), {
-      botToken: env.TELEGRAM_BOT_TOKEN,
-      creatorId: env.CREATOR_TELEGRAM_ID,
-    });
+    let session;
+    try {
+      session = await verifyStoredControlSession(db, getCookie(req, CONTROL_SESSION_COOKIE), {
+        botToken: env.TELEGRAM_BOT_TOKEN,
+        creatorId: env.CREATOR_TELEGRAM_ID,
+      });
+    } catch {
+      sendJson(res, 503, { ok: false, error: "session_store_unavailable" });
+      return;
+    }
     if (!session) {
-      sendJson(res, 401, { ok: false, error: "unauthorized" });
+            sendJson(res, 401, { ok: false, error: "unauthorized" });
       return;
     }
     sendJson(res, 200, {
@@ -154,10 +160,16 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "DELETE") {
-    const session = await verifyStoredControlSession(db, getCookie(req, CONTROL_SESSION_COOKIE), {
-      botToken: env.TELEGRAM_BOT_TOKEN,
-      creatorId: env.CREATOR_TELEGRAM_ID,
-    });
+    let session;
+    try {
+      session = await verifyStoredControlSession(db, getCookie(req, CONTROL_SESSION_COOKIE), {
+        botToken: env.TELEGRAM_BOT_TOKEN,
+        creatorId: env.CREATOR_TELEGRAM_ID,
+      });
+    } catch {
+      sendJson(res, 503, { ok: false, error: "session_store_unavailable" });
+      return;
+    }
     if (!session) {
       clearSessionCookie(res);
       sendJson(res, 401, { ok: false, error: "unauthorized" });
