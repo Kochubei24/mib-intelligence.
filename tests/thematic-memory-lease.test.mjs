@@ -21,8 +21,13 @@ test("thematic memory worker cannot renew its lease after expiry", {
 
   try {
     await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'supergroup', ?, ?)"
+    ).bind(chatId, "Memory lease test", userId).run();
 
     for (let id = 1; id <= 20; id++) {
       await storeIncomingMessage(db, {
