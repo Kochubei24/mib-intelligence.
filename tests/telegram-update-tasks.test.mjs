@@ -10,7 +10,7 @@ import {
   listRecoverableTelegramUpdateTasks, pruneTelegramUpdateTasks,
   completeTelegramUpdateTaskWithoutResponse, completeTelegramUpdateTaskForHistoryJob, markTelegramUpdateTaskFailed,
   failExpiredTelegramUpdateTasks, deferTelegramUpdateTaskDelivery,
-  hasActiveTelegramUpdateTaskLease,
+  hasActiveTelegramUpdateTaskLease, prepareTelegramUpdateDeadlineFailureResponse,
   retryBlockedTelegramUpdateTaskFromControl,
   cancelBlockedTelegramUpdateTaskFromControl,
 } from "../src/telegram-update-tasks.js";
@@ -402,6 +402,41 @@ test("processing deadline creates a bounded error response instead of abandoning
     await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'processing_deadline'").run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'processing-lock-for-timeout'").run();
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.close();
+  }
+});
+
+test("late model responses use the Creator-configured processing deadline message", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
+  const updateId = 900000000000251;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'processing_deadline'").run();
+    await db.prepare(
+      "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('processing_deadline', ?, 1)"
+    ).bind("Пользовательская реплика для слишком долгого ответа.").run();
+    await db.prepare("DELETE FROM mib_telegram_update_tasks WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId, chatId: 12345, token: "late-model-response-owner",
+    })).claimed, true);
+    await db.prepare(
+      "UPDATE mib_telegram_update_tasks SET processing_deadline_at = NOW() - INTERVAL '1 second' WHERE update_id = ?"
+    ).bind(updateId).run();
+
+    assert.equal(await prepareTelegramUpdateDeadlineFailureResponse(
+      db, updateId, "late-model-response-owner",
+    ), true);
+    const task = await getTelegramUpdateTask(db, updateId);
+    assert.equal(task.status, "prepared");
+    assert.deepEqual(task.response_parts, ["Пользовательская реплика для слишком долгого ответа."]);
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_update_tasks WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'processing_deadline'").run();
     await db.close();
   }
 });
