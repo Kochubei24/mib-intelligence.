@@ -17,8 +17,9 @@ import { recoverPendingHistoryAnalysisWorkflowStarts, startHistoryAnalysisWorkfl
 import { processPendingHistoryJobFailureNotifications } from "./history-analysis-notifications.js";
 import { recoverPendingTelegramDeliveries } from "./telegram-update-recovery.js";
 import { sendTelegramMessage } from "./telegram.js";
-import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "./thematic-memory.js";
-import { getParticipantProfileContext, processChatPersonalityMemory, processPendingParticipantProfiles } from "./personality-memory.js";
+import { getRelevantTopicMemory } from "./thematic-memory.js";
+import { getParticipantProfileContext } from "./personality-memory.js";
+import { isDailyLearningQuietWindow } from "./daily-learning-time.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim, releaseTelegramUpdateClaimForRetry } from "./telegram-update-receipts.js";
@@ -109,8 +110,6 @@ export default {
     };
 
     const messageReceivedAt = Date.now();
-    let memoryChatId = null;
-    let memoryNeedsProcessing = false;
     let processingLockToken = null;
     let processingLockTransferred = false;
     let processingLockHeartbeat = null;
@@ -280,10 +279,6 @@ export default {
               message,
               Boolean(update.edited_message),
             );
-            if (storedMessage.stored || storedMessage.removed) {
-              memoryChatId = message.chat.id;
-              memoryNeedsProcessing = true;
-            }
 
             if (!isNewMessageUpdate) {
               return await acknowledgeUpdate(json({ ok: true, edited: true, responsesPaused: true }));
@@ -292,6 +287,33 @@ export default {
             await ignoreTelegramUpdate(env.DB, update.update_id);
             return json({ ok: true, ignored: "community_responses_paused" });
           }
+        }
+
+        // During the daily learning window, ingest authorised messages but do not
+        // create request tasks, resume deliveries, execute commands, or call Gemini.
+        if (isDailyLearningQuietWindow()) {
+          let mayPersist = false;
+          if (isPrivate) {
+            mayPersist = creator || (
+              !(await isUserBlocked(env.DB, message.from.id)) &&
+              await isUserAuthorized(env.DB, message.from.id)
+            );
+          } else if (isGroup) {
+            const authorized = await isChatAuthorized(env.DB, message.chat.id);
+            mayPersist = authorized && (
+              creator || !(await isUserBlocked(env.DB, message.from.id))
+            );
+          }
+          if (!mayPersist) return await acknowledgeUpdate(json({ ok: true, dailyLearningPaused: true }));
+
+          await storeIncomingMessage(env.DB, message, Boolean(update.edited_message), {
+            ignoreSlashCommand: true,
+          });
+          if (!isNewMessageUpdate) {
+            return await acknowledgeUpdate(json({ ok: true, edited: true, dailyLearningPaused: true }));
+          }
+          await ignoreTelegramUpdate(env.DB, update.update_id);
+          return json({ ok: true, ignored: "daily_learning" });
         }
 
         const earlyAdminCommand = isPrivate
@@ -769,10 +791,6 @@ export default {
         const storedMessage = await storeIncomingMessage(env.DB, message, Boolean(update.edited_message), {
           ignoreSlashCommand: ignoredWhileBusy,
         });
-        if (storedMessage.stored || storedMessage.removed) {
-          memoryChatId = message.chat.id;
-          memoryNeedsProcessing = true;
-        }
 
         // Telegram edits are history-maintenance events, not fresh user requests.
         if (!isNewMessageUpdate) return await acknowledgeUpdate(json({ ok: true, edited: true }));
@@ -987,43 +1005,6 @@ export default {
         } catch (error) {
           console.error("Could not release MIB processing lock:", error);
         }
-      }
-      if (typeof ctx?.waitUntil === "function" && (memoryNeedsProcessing || processingLockToken)) {
-        ctx.waitUntil((async () => {
-          // Webhook background maintenance shares one bounded Gemini budget
-          // across the just-updated chat and one other pending chat.
-          const modelBudget = {
-            calls: 0,
-            maxCalls: 3,
-            deadlineAt: Date.now() + 60_000,
-          };
-          if (memoryNeedsProcessing && memoryChatId != null) {
-            await processChatPersonalityMemory(env, memoryChatId, { modelBudget });
-            if (modelBudget.calls < modelBudget.maxCalls) {
-              await processChatMemory(env, memoryChatId, {
-                rebuildLimit: 2,
-                maxBatches: 1,
-                modelBudget,
-              });
-            }
-          }
-          if (modelBudget.calls < modelBudget.maxCalls) {
-            await processPendingParticipantProfiles(env, {
-              limit: 1,
-              excludeChatId: memoryChatId == null ? null : String(memoryChatId),
-              modelBudget,
-            });
-          }
-          if (modelBudget.calls < modelBudget.maxCalls) {
-            await processPendingChatMemories(env, {
-              limit: 1,
-              maxBatches: 1,
-              rebuildLimit: 2,
-              excludeChatId: memoryChatId == null ? null : String(memoryChatId),
-              modelBudget,
-            });
-          }
-        })());
       }
     }
   },
