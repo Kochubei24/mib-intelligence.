@@ -217,7 +217,7 @@
           '<span class="response-state ' + (paused ? "is-paused" : "is-active") + '">' +
           (paused ? "НА ПАУЗЕ" : "ВКЛЮЧЕНЫ") + '</span></div>' +
           '<button class="community-action-button ' + (paused ? "is-resume" : "is-pause") +
-          '" type="button" data-action="toggle-pause" data-chat-id="' + escapeHtml(group.chatId) + '" data-paused="' + (paused ? "true" : "false") + '">' +
+          '" type="button" data-action="toggle-pause" data-chat-id="' + escapeHtml(group.chatId) + '" data-paused="' + (paused ? "true" : "false") + '" aria-pressed="' + (paused ? "true" : "false") + '">' +
           (paused ? "Возобновить ответы" : "Приостановить ответы") + '</button>' +
           '<p class="community-control-note">Даже на паузе MIB продолжает сохранять новые сообщения и обновлять «Память о личностях». Автоматические ответы на новые сообщения не создаются. Уже начатый запрос может завершиться.</p>' +
         '</section>' +
