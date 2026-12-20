@@ -3,7 +3,7 @@ import { completeTelegramUpdate } from "./telegram-update-receipts.js";
 import { acquireProcessingLock, releaseProcessingLock, renewProcessingLock } from "./processing-lock.js";
 import {
   listRecoverableTelegramUpdateTasks, getTelegramUpdateTask, claimTelegramUpdateTask,
-  advanceTelegramUpdateDelivery, completeTelegramUpdateTask, failExpiredTelegramUpdateTasks,
+  completeTelegramUpdateTask, failExpiredTelegramUpdateTasks,
   deferTelegramUpdateTaskDelivery, hasActiveTelegramUpdateTaskLease,
 } from "./telegram-update-tasks.js";
 
@@ -76,19 +76,18 @@ export async function recoverPendingTelegramDeliveries(db, env, { limit = 20, he
         if (!Number.isFinite(remainingDeliveryMs) || remainingDeliveryMs <= 0) {
           throw new Error("Telegram response delivery deadline expired");
         }
-        const sent = await sendTelegramMessagePart(
+        await sendTelegramMessagePart(
           env,
           task.chat_id,
           parts[index],
           index === 0 ? task.reply_to_message_id : null,
-          { persistHistory: Boolean(task.persist_history), updateId, timeoutMs: remainingDeliveryMs },
+          {
+            persistHistory: Boolean(task.persist_history),
+            updateId,
+            telegramTaskDelivery: { updateId, token: claimToken, expectedPartIndex: index },
+            timeoutMs: remainingDeliveryMs,
+          },
         );
-        const advanced = await advanceTelegramUpdateDelivery(
-          db, updateId, claimToken, index, sent.message_id,
-        );
-        if (!advanced) {
-          throw new Error("Telegram accepted a recovered response part but its checkpoint was not saved");
-        }
         if (lockLost && index + 1 < parts.length) {
           throw new Error("Telegram recovery lost the global processing lock after checkpointing a response part");
         }

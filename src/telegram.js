@@ -2,7 +2,7 @@ import { storeBotMessage } from "./message-memory.js";
 import { markTelegramUpdateResponseDelivered } from "./telegram-update-receipts.js";
 import {
   getTelegramUpdateTask, prepareTelegramUpdateResponse, prepareTelegramUpdateDeadlineFailureResponse, claimTelegramUpdateTaskDelivery,
-  advanceTelegramUpdateDelivery, completeTelegramUpdateTask,
+  completeTelegramUpdateTask,
   hasActiveTelegramUpdateTaskLease,
 } from "./telegram-update-tasks.js";
 
@@ -271,15 +271,10 @@ async function sendDurableTelegramMessage(env, chatId, text, replyToMessageId, o
     const sent = await sendTelegramMessagePart(env, chatId, parts[index], replyId, {
       persistHistory: Boolean(task.persist_history),
       updateId,
+      telegramTaskDelivery: { updateId, token, expectedPartIndex: index },
       timeoutMs: remainingDeliveryMs,
     });
     if (index === 0) firstSent = sent;
-    const advanced = await advanceTelegramUpdateDelivery(
-      env.DB, updateId, token, index, sent.message_id,
-    );
-    if (!advanced) {
-      throw new Error("Telegram accepted a response part but its durable checkpoint was not saved");
-    }
   }
 
   const completed = await completeTelegramUpdateTask(env.DB, updateId, token);

@@ -178,12 +178,12 @@ export async function claimTelegramUpdateTaskDelivery(db, updateId, token) {
   ).bind(TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
 }
 
-export async function advanceTelegramUpdateDelivery(db, updateId, token, expectedPartIndex, telegramMessageId) {
+export async function advanceTelegramUpdateDeliveryInTransaction(tx, updateId, token, expectedPartIndex, telegramMessageId) {
   const id = validUpdateId(updateId);
   const messageId = Number(telegramMessageId);
   if (id == null || !token || !Number.isSafeInteger(expectedPartIndex) || expectedPartIndex < 0 ||
       !Number.isSafeInteger(messageId) || messageId <= 0) return false;
-  const result = await db.prepare(
+  const result = await tx.prepare(
     "UPDATE mib_telegram_update_tasks SET next_part_index = next_part_index + 1, " +
     "telegram_message_ids = telegram_message_ids || jsonb_build_array(?::bigint), " +
     "next_attempt_at = NULL, last_error = NULL, lease_until = NOW() + (? * INTERVAL '1 millisecond'), updated_at = NOW() " +
@@ -191,6 +191,10 @@ export async function advanceTelegramUpdateDelivery(db, updateId, token, expecte
     "RETURNING next_part_index"
   ).bind(messageId, TELEGRAM_UPDATE_TASK_LEASE_MS, id, token, expectedPartIndex).first();
   return Number(result?.next_part_index) === expectedPartIndex + 1;
+}
+
+export async function advanceTelegramUpdateDelivery(db, updateId, token, expectedPartIndex, telegramMessageId) {
+  return advanceTelegramUpdateDeliveryInTransaction(db, updateId, token, expectedPartIndex, telegramMessageId);
 }
 
 export async function completeTelegramUpdateTask(db, updateId, token) {

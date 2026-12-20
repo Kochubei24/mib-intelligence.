@@ -1,3 +1,5 @@
+import { advanceTelegramUpdateDeliveryInTransaction } from "./telegram-update-tasks.js";
+
 const RETENTION_HIGH_WATER = 27000;
 const RETENTION_TARGET = 25000;
 const RETENTION_BATCH = RETENTION_HIGH_WATER - RETENTION_TARGET;
@@ -179,6 +181,7 @@ async function removeEditedMessage(db, message) {
 async function persistMessage(db, input, {
   skipHistoryJobInvalidationForJobId = null,
   historyDelivery = null,
+  telegramTaskDelivery = null,
   deferRetention = false,
 } = {}) {
   const { chat, messageId, user, text, contentKind, messageDate, editedAt,
@@ -205,7 +208,14 @@ async function persistMessage(db, input, {
           "ON CONFLICT(job_id, part_index) DO NOTHING"
         ).bind(historyDelivery.jobId, historyDelivery.partIndex, historyDelivery.partCount, messageId).run();
       }
-      return { stored: false, duplicate: true };
+      if (telegramTaskDelivery) {
+        const checkpointed = await advanceTelegramUpdateDeliveryInTransaction(
+          tx, telegramTaskDelivery.updateId, telegramTaskDelivery.token,
+          telegramTaskDelivery.expectedPartIndex, messageId,
+        );
+        if (!checkpointed) throw new Error("Telegram task delivery checkpoint could not be committed with its message");
+      }
+      return { stored: false, duplicate: true, deliveryCheckpointed: Boolean(telegramTaskDelivery) };
     }
 
     if (existing && isEdited) {
@@ -260,6 +270,13 @@ async function persistMessage(db, input, {
         "ON CONFLICT(job_id, part_index) DO NOTHING"
       ).bind(historyDelivery.jobId, historyDelivery.partIndex, historyDelivery.partCount, messageId).run();
     }
+    if (telegramTaskDelivery) {
+      const checkpointed = await advanceTelegramUpdateDeliveryInTransaction(
+        tx, telegramTaskDelivery.updateId, telegramTaskDelivery.token,
+        telegramTaskDelivery.expectedPartIndex, messageId,
+      );
+      if (!checkpointed) throw new Error("Telegram task delivery checkpoint could not be committed with its message");
+    }
     if (wasInserted && skipHistoryJobInvalidationForJobId) {
       await tx.prepare(
         "SELECT set_config('mib.skip_history_job_invalidation', ?, true)"
@@ -293,27 +310,36 @@ export async function storeIncomingMessage(db, message, isEdited = false, { igno
 
 export async function storeBotMessage(db, sentMessage, options = {}) {
   if (options.persistHistory === false) {
-    if (options.historyDelivery) {
-      const { jobId, partIndex, partCount, processingLockToken } = options.historyDelivery;
-      if (!processingLockToken) throw new Error("History delivery checkpoint requires its Workflow lock token");
+    if (options.historyDelivery || options.telegramTaskDelivery) {
       await db.transaction(async tx => {
-        await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
-        const job = await tx.prepare(
-          "SELECT status, processing_lock_token FROM history_analysis_jobs WHERE id = ?"
-        ).bind(jobId).first();
-        if (job?.status !== "sending" || job.processing_lock_token !== processingLockToken) {
-          throw new Error("History delivery checkpoint no longer belongs to this Workflow");
+        if (options.historyDelivery) {
+          const { jobId, partIndex, partCount, processingLockToken } = options.historyDelivery;
+          if (!processingLockToken) throw new Error("History delivery checkpoint requires its Workflow lock token");
+          await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+          const job = await tx.prepare(
+            "SELECT status, processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+          ).bind(jobId).first();
+          if (job?.status !== "sending" || job.processing_lock_token !== processingLockToken) {
+            throw new Error("History delivery checkpoint no longer belongs to this Workflow");
+          }
+          const active = await tx.prepare(
+            "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? " +
+            "AND lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
+          ).bind(processingLockToken).first();
+          if (!active?.token) throw new Error("History delivery checkpoint lost its global processing lease");
+          await tx.prepare(
+            "INSERT INTO history_analysis_job_deliveries " +
+            "(job_id, part_index, part_count, telegram_message_id) VALUES (?, ?, ?, ?) " +
+            "ON CONFLICT(job_id, part_index) DO NOTHING"
+          ).bind(jobId, partIndex, partCount, sentMessage?.message_id).run();
         }
-        const active = await tx.prepare(
-          "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? " +
-          "AND lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
-        ).bind(processingLockToken).first();
-        if (!active?.token) throw new Error("History delivery checkpoint lost its global processing lease");
-        await tx.prepare(
-          "INSERT INTO history_analysis_job_deliveries " +
-          "(job_id, part_index, part_count, telegram_message_id) VALUES (?, ?, ?, ?) " +
-          "ON CONFLICT(job_id, part_index) DO NOTHING"
-        ).bind(jobId, partIndex, partCount, sentMessage?.message_id).run();
+        if (options.telegramTaskDelivery) {
+          const checkpointed = await advanceTelegramUpdateDeliveryInTransaction(
+            tx, options.telegramTaskDelivery.updateId, options.telegramTaskDelivery.token,
+            options.telegramTaskDelivery.expectedPartIndex, sentMessage?.message_id,
+          );
+          if (!checkpointed) throw new Error("Telegram task delivery checkpoint could not be committed with its message");
+        }
       });
       return { stored: false, reason: "history_persistence_disabled", deliveryCheckpointed: true };
     }

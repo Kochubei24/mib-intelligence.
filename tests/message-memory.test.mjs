@@ -3,8 +3,91 @@ import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { enforceMessageRetention, getRecentDialogueContext, hasStoredBotReply, storeBotMessage, storeIncomingMessage } from "../src/message-memory.js";
 import { createHistoryAnalysisJob } from "../src/history-analysis-jobs.js";
+import { claimTelegramUpdate } from "../src/telegram-update-receipts.js";
+import { claimTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery, getTelegramUpdateTask } from "../src/telegram-update-tasks.js";
 
 const databaseUrl = process.env.DATABASE_URL;
+
+test("ordinary Telegram message persistence and fragment checkpoint commit atomically", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000199;
+  const updateId = 900000000000199;
+  const token = "atomic-telegram-delivery";
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId, chatId, commandName: "search", persistHistory: true, token,
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(db, updateId, token, ["Part one", "Part two"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, updateId, token));
+
+    const first = await storeBotMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Atomic delivery checkpoint test" },
+      message_id: 8801, date: nowSeconds, text: "Part one",
+    }, {
+      persistHistory: true,
+      telegramTaskDelivery: { updateId, token, expectedPartIndex: 0 },
+    });
+    assert.equal(first.stored, true);
+    assert.equal(first.deliveryCheckpointed, true);
+
+    const task = await getTelegramUpdateTask(db, updateId);
+    assert.equal(task.next_part_index, 1);
+    assert.deepEqual(task.telegram_message_ids, [8801]);
+    const stored = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 8801"
+    ).bind(chatId).first();
+    assert.equal(Number(stored.count), 1);
+
+    await assert.rejects(
+      storeBotMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Atomic delivery checkpoint test" },
+        message_id: 8802, date: nowSeconds, text: "Must roll back",
+      }, {
+        persistHistory: true,
+        telegramTaskDelivery: { updateId, token: "stale-owner", expectedPartIndex: 1 },
+      }),
+      /checkpoint could not be committed with its message/,
+    );
+    const rolledBack = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 8802"
+    ).bind(chatId).first();
+    assert.equal(Number(rolledBack.count), 0);
+
+    const noHistoryUpdateId = updateId + 1;
+    assert.equal((await claimTelegramUpdate(db, noHistoryUpdateId)).claimed, true);
+    assert.equal((await claimTelegramUpdateTask(db, {
+      updateId: noHistoryUpdateId, chatId, commandName: "stats", persistHistory: false, token: "no-history-atomic",
+    })).claimed, true);
+    assert.equal(await prepareTelegramUpdateResponse(db, noHistoryUpdateId, "no-history-atomic", ["Private reply"]), true);
+    assert.ok(await claimTelegramUpdateTaskDelivery(db, noHistoryUpdateId, "no-history-atomic"));
+    const privateResult = await storeBotMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Atomic delivery checkpoint test" },
+      message_id: 8803, date: nowSeconds, text: "Private reply",
+    }, {
+      persistHistory: false,
+      telegramTaskDelivery: { updateId: noHistoryUpdateId, token: "no-history-atomic", expectedPartIndex: 0 },
+    });
+    assert.equal(privateResult.deliveryCheckpointed, true);
+    const noHistoryTask = await getTelegramUpdateTask(db, noHistoryUpdateId);
+    assert.equal(noHistoryTask.next_part_index, 1);
+    assert.deepEqual(noHistoryTask.telegram_message_ids, [8803]);
+    const privateStored = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 8803"
+    ).bind(chatId).first();
+    assert.equal(Number(privateStored.count), 0);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id IN (?, ?)").bind(updateId, updateId + 1).run().catch(() => {});
+    await db.close();
+  }
+});
 
 test("unified memory stores only conversational text and captions, with idempotent participant stats", {
   skip: !databaseUrl,
