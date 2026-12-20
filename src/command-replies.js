@@ -103,7 +103,9 @@ export function normalizeCommandReplyTemplate(value, key) {
 }
 
 export function renderCommandReplyTemplate(template, variables = {}) {
-  return String(template).replace(/\{([a-z_]+)\}/g, (_match, name) =>
+  // Escape bare ampersands in authored text while preserving Telegram's basic entities.
+  const safeTemplate = String(template).replace(/&(?!(?:amp|lt|gt|quot|#39);)/g, "&amp;");
+  return safeTemplate.replace(/\{([a-z_]+)\}/g, (_match, name) =>
     escapeTelegramTemplateValue(variables[name] ?? ""),
   );
 }
