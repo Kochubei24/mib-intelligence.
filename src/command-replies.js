@@ -121,7 +121,7 @@ export const COMMAND_REPLY_CATALOG = Object.freeze({
   stats_report_heading: fixedReply(
     "Заголовок статистики — /stats",
     "Шапка отчёта со статистикой и периодом.",
-    "<b>📊 Статистика MIB Intelligence</b>\\n{period_label}\\nСообщений: <b>{total_messages}</b>\\nАктивных участников: <b>{active_participants}</b>",
+    "<b>📊 Статистика MIB Intelligence</b>\n{period_label}\nСообщений: <b>{total_messages}</b>\nАктивных участников: <b>{active_participants}</b>",
     { "period_label": "за последние 24 часа", "total_messages": "120", "active_participants": "8" },
   ),
   stats_top_heading: fixedReply("Заголовок рейтинга — /stats", "Подпись списка самых активных участников.", "<b>Топ-5 по сообщениям:</b>"),
