@@ -28,6 +28,19 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 - Telegram group migration: update the chat ID and all message, statistics, thematic-memory, personality-memory, and history-analysis references atomically. Independent destination data is never merged automatically.
 - Chat-history policy: ordinary conversation and `/search` requests/replies are stored in `messages`; other slash-command inputs and bot replies are excluded. Temporary Workflow state, update receipts, and delivery outbox fragments remain in service tables where required; completed response text is cleared immediately. Terminal task metadata and old receipts are pruned after seven days, while pending processing/delivery tasks and their receipts are retained for recovery.
 
+
+## MIB Control Center
+
+The Creator-only Telegram Mini App is served at `/control`. Its first foundation includes a responsive dark interface, section navigation, and a server-verified session.
+
+- The browser sends Telegram's raw `initData`; the server verifies its HMAC signature, freshness, and user ID against `CREATOR_TELEGRAM_ID`.
+- A successful check creates an eight-hour `HttpOnly`, `Secure`, `SameSite=Strict` session cookie. The bot token is never returned to the browser.
+- The initial panel is intentionally read-only. Navigation placeholders are visual structure only; no group, user, memory, or delivery data is changed.
+- Future control APIs must verify the same signed session on the server before returning private data or performing an action.
+
+After the foundation is deployed to Production, the bot's Telegram Menu Button can be configured to open `https://mib-intelligence.vercel.app/control`. Do not point BotFather at a Preview deployment.
+
+
 ## Dependency security
 
 The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the old `filelist`-scoped 5.1.9 stays unchanged). CI enforces `npm audit --audit-level=moderate`.
