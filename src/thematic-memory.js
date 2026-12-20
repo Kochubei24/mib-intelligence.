@@ -351,7 +351,7 @@ export async function processPendingChatMemories(env, options = {}) {
     "SELECT memory.chat_id FROM chat_memory_state AS memory " +
     "JOIN authorized_chats AS authorized ON authorized.chat_id = memory.chat_id " +
     "WHERE memory.needs_processing = TRUE AND (memory.processing_until IS NULL OR memory.processing_until < NOW()) " +
-    "AND (?::text IS NULL OR chat_id::text <> ?) " +
+    "AND (?::text IS NULL OR memory.chat_id::text <> ?) " +
     "ORDER BY updated_at ASC LIMIT ?"
   ).bind(excludeChatId, excludeChatId, limit).all();
 
