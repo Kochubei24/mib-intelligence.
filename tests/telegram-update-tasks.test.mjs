@@ -39,10 +39,6 @@ test("Telegram update task resumes prepared response at the first uncheckpointed
   const pendingUpdateId = updateId + 2;
   try {
     await initializePostgresDatabase(db);
-    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'processing_deadline'").run();
-    await db.prepare(
-      "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('processing_deadline', ?, 1)"
-    ).bind("Настраиваемый ответ о превышении времени обработки.").run();
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     assert.equal((await claimTelegramUpdate(db, updateId)).claimed, true);
 
@@ -356,6 +352,10 @@ test("processing deadline creates a bounded error response instead of abandoning
   const updateId = 900000000000250;
   try {
     await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'processing_deadline'").run();
+    await db.prepare(
+      "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('processing_deadline', ?, 1)"
+    ).bind("Настраиваемый ответ о превышении времени обработки.").run();
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
     const processingLockToken = "processing-lock-for-timeout";
