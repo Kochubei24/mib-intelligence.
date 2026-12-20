@@ -746,7 +746,7 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       const proposedOpinionAuthors = [...new Set([...writes.values()].flatMap(profile =>
         (Array.isArray(profile.third_party_opinions) ? profile.third_party_opinions : [])
           .map(opinion => String(opinion?.by_user_id || ""))
-          .filter(id => /^\\d{1,19}$/.test(id))
+          .filter(id => /^\d{1,19}$/.test(id))
       ))];
       const blockedOpinionIds = new Set(proposedOpinionAuthors.length
         ? ((await tx.prepare(
