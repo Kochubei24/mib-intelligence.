@@ -283,16 +283,26 @@
   }
 
   async function postCommunityAction(payload) {
-    const response = await fetch("/api/control/communities", {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
+    let response;
+    try {
+      response = await fetch("/api/control/communities", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      const isMessage = payload.action === "send_message";
+      const error = new Error(isMessage
+        ? "Связь оборвалась до подтверждения. Telegram мог уже принять сообщение. Проверь группу, прежде чем создавать новую попытку."
+        : "Не удалось подтвердить изменение. Обновляю список, чтобы проверить актуальное состояние.");
+      error.code = isMessage ? "delivery_uncertain" : "network_error";
+      throw error;
+    }
     const result = await readResponse(response);
     if (response.status === 401) {
       showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт.");
@@ -335,6 +345,18 @@
       group.responsesPaused = result.responsesPaused === true;
       renderCommunityDetails(chatId);
     } catch (error) {
+      if (error.code === "network_error") {
+        try {
+          const latest = await loadCommunities();
+          if (latest !== null) {
+            communityCache = latest;
+            renderCommunityDetails(chatId);
+            const refreshedFeedback = document.getElementById("manual-message-feedback");
+            if (refreshedFeedback) refreshedFeedback.textContent = "Связь оборвалась во время изменения. Показано фактическое состояние из базы.";
+            return;
+          }
+        } catch {}
+      }
       if (feedback) feedback.textContent = error.message;
       button.disabled = false;
     }
