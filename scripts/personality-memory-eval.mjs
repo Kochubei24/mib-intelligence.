@@ -69,6 +69,37 @@ function allFacts(profile) {
   ].flatMap(field => (profile?.[field] || []).map(item => ({ category: field, ...item })));
 }
 
+async function runLiveProfileBatch(chatId, expectedMessages, label, maxAttempts = 3) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const result = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: apiKey },
+      chatId,
+      { maxModelCalls: 1 },
+    );
+    if (result.processed === expectedMessages) return result;
+    if (!result.error || attempt === maxAttempts) {
+      throw new Error(
+        label + " did not complete: " + JSON.stringify({
+          attempt,
+          expectedMessages,
+          result,
+        }),
+      );
+    }
+
+    console.warn(
+      "[personality-eval] Transient processing failure; retrying synthetic batch",
+      JSON.stringify({ label, attempt }),
+    );
+    await db.prepare(
+      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() - INTERVAL '1 second', " +
+      "needs_processing = TRUE, updated_at = NOW() WHERE chat_id = ?"
+    ).bind(chatId).run();
+    await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+  }
+  throw new Error(label + " exhausted its bounded retry loop");
+}
+
 try {
   await initializePostgresDatabase(db);
   await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
@@ -88,10 +119,10 @@ try {
     });
   }
 
-  const result = await processChatPersonalityMemory(
-    { DB: db, GEMINI_API_KEY: apiKey },
+  const result = await runLiveProfileBatch(
     chatId,
-    { maxModelCalls: 1 },
+    transcript.length,
+    "initial synthetic profile batch",
   );
 
   assert.equal(result.processed, transcript.length, "Gemini must process the complete synthetic transcript in one batch");
@@ -274,10 +305,10 @@ try {
     });
   }
 
-  const edgeResult = await processChatPersonalityMemory(
-    { DB: db, GEMINI_API_KEY: apiKey },
+  const edgeResult = await runLiveProfileBatch(
     edgeChatId,
-    { maxModelCalls: 1 },
+    edgeTranscript.length,
+    "sarcasm and changed-habit profile batch",
   );
   assert.equal(edgeResult.processed, edgeTranscript.length,
     "Gemini must process the complete edge-case batch in one model call");
@@ -357,10 +388,10 @@ try {
     "WHERE chat_id = ?"
   ).bind(edgeChatId).run();
 
-  const followupResult = await processChatPersonalityMemory(
-    { DB: db, GEMINI_API_KEY: apiKey },
+  const followupResult = await runLiveProfileBatch(
     edgeChatId,
-    { maxModelCalls: 1 },
+    followupTranscript.length,
+    "longitudinal profile follow-up batch",
   );
   assert.equal(followupResult.processed, followupTranscript.length,
     "the second chronological batch must be processed as a separate Gemini pass");
@@ -427,6 +458,16 @@ try {
       assert.ok(fact.source_message_ids.every(id =>
         edgeSourceIdsByUser.get(userId)?.has(String(id))
       ), "edge-case facts must cite only messages written by their profile owner");
+    }
+  }
+
+  for (const [userId, profile] of followupProfiles.entries()) {
+    for (const fact of allFacts(profile)) {
+      assert.ok(Array.isArray(fact.source_message_ids) && fact.source_message_ids.length > 0,
+        "every longitudinal profile fact must carry evidence");
+      assert.ok(fact.source_message_ids.every(id =>
+        edgeSourceIdsByUser.get(userId)?.has(String(id))
+      ), "longitudinal facts must cite only messages written by their profile owner");
     }
   }
 
