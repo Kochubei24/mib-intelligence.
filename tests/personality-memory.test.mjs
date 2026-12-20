@@ -174,6 +174,9 @@ test("personality memory builds durable profiles from group chat and separates t
       edit_date: nowSeconds + 20,
       text: "Исправленная реплика участника.",
     }, true);
+    await db.prepare(
+      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() - INTERVAL '1 minute' WHERE chat_id = ?"
+    ).bind(chatId).run();
     const editState = await db.prepare(
       "SELECT needs_processing, last_processed_message_id FROM chat_personality_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
