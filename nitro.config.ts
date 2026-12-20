@@ -17,6 +17,10 @@ export default defineConfig({
       handler: "./api/health.js",
       format: "node",
     },
+    "/api/control/session": {
+      handler: "./api/control/session.js",
+      format: "node",
+    },
     "/api/cron/cleanup-history-jobs": {
       handler: "./server/cleanup-history-jobs.js",
       method: "GET",
@@ -36,6 +40,9 @@ export default defineConfig({
     functionRules: {
       "/api/health": {
         maxDuration: 30,
+      },
+      "/api/control/session": {
+        maxDuration: 10,
       },
     },
   },
