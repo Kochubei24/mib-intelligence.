@@ -614,6 +614,98 @@
     }).join("") + '</div>';
   }
 
+  function openProfileFactEditor(button, mode) {
+    const card = button.closest(".profile-fact, .profile-opinion");
+    if (!card) return;
+    const existing = card.nextElementSibling;
+    if (existing?.classList.contains("profile-edit-form")) existing.remove();
+
+    const category = button.dataset.factCategory || "";
+    const factId = button.dataset.factId || "";
+    if (!category || !factId) return;
+    const currentText = card.querySelector(".profile-fact-text")?.textContent ||
+      card.querySelector("p")?.textContent || "";
+
+    const form = document.createElement("form");
+    form.className = "profile-edit-form";
+    form.dataset.profileEditForm = "true";
+    form.dataset.actionType = mode;
+    form.dataset.factCategory = category;
+    form.dataset.factId = factId;
+    form.dataset.chatId = peopleChatId;
+    form.dataset.userId = currentProfileUserId;
+    form.dataset.expectedRevision = String(currentProfileRevision);
+
+    form.innerHTML = (mode === "edit_fact"
+      ? '<div class="profile-edit-title">Исправление формулировки</div>' +
+        '<label>Новая формулировка<textarea name="replacementText" rows="3" maxlength="240" required>' +
+        escapeHtml(currentText) + '</textarea></label>'
+      : '<div class="profile-edit-title">Удаление наблюдения</div>' +
+        '<p class="profile-edit-warning">Этот пункт исчезнет из текущего профиля, но останется виден в истории редакций.</p>') +
+      '<label>Почему нужно изменить профиль<input name="note" type="text" maxlength="180" required ' +
+      'placeholder="Кратко укажи причину"></label>' +
+      '<div class="profile-edit-actions">' +
+      '<button type="submit" class="community-action-button is-send">' +
+      (mode === "edit_fact" ? "Сохранить исправление" : "Подтвердить удаление") + '</button>' +
+      '<button type="button" data-action="cancel-profile-edit">Отмена</button></div>' +
+      '<p class="profile-edit-status" role="status" aria-live="polite"></p>';
+
+    card.insertAdjacentElement("afterend", form);
+    form.querySelector("textarea, input[name=note]")?.focus();
+  }
+
+  async function submitProfileEdit(form) {
+    const status = form.querySelector(".profile-edit-status");
+    const submit = form.querySelector('button[type="submit"]');
+    const mode = form.dataset.actionType;
+    const note = form.querySelector('input[name="note"]')?.value || "";
+    const replacementText = form.querySelector('textarea[name="replacementText"]')?.value || "";
+    const payload = {
+      action: mode,
+      chatId: form.dataset.chatId,
+      userId: form.dataset.userId,
+      category: form.dataset.factCategory,
+      factId: form.dataset.factId,
+      expectedRevision: Number(form.dataset.expectedRevision),
+      note,
+      ...(mode === "edit_fact" ? { replacementText } : {}),
+    };
+
+    if (submit) submit.disabled = true;
+    if (status) status.textContent = "Сохраняю новую редакцию…";
+    try {
+      const response = await fetch("/api/control/people", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await readResponse(response);
+      if (response.status === 409) {
+        await openPersonMemory(payload.chatId, payload.userId);
+        return;
+      }
+      if (!response.ok || result.data?.ok !== true) {
+        const errors = {
+          invalid_profile_edit: "Проверь текст и причину изменения. Некоторые личные категории не сохраняются в профиле.",
+          profile_fact_not_found: "Этот пункт уже изменился. Обновляю профиль.",
+          profile_revision_conflict: "Профиль уже обновлён в другом действии. Обновляю его.",
+          participant_not_found: "Участник больше недоступен в каталоге.",
+          community_not_found: "Сообщество больше не разрешено.",
+        };
+        if (response.status === 409 || response.status === 404) {
+          await openPersonMemory(payload.chatId, payload.userId);
+          return;
+        }
+        throw new Error(errors[result.data?.error] || "Не удалось сохранить изменение профиля.");
+      }
+      await openPersonMemory(payload.chatId, payload.userId);
+    } catch (error) {
+      if (status) status.textContent = error.message || "Не удалось сохранить изменение.";
+      if (submit) submit.disabled = false;
+    }
+  }
+
   function renderPersonMemory(data, chatId, fromSection, version) {
     if (!data || version !== renderVersion) return;
     const person = data.person;
