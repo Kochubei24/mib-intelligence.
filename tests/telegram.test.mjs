@@ -2,6 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { sendTelegramMessage, splitTelegramHtmlMessage, splitTelegramMessage } from "../src/telegram.js";
+import { buildAnswer } from "../src/index.js";
+
+
+test("forced public search fails closed instead of returning model-only information", async () => {
+  const result = await buildAnswer(
+    { LANGSEARCH_API_KEY: "must-not-be-used", GEMINI_API_KEY: "test-key" },
+    -100123,
+    456,
+    "latest news",
+    {},
+    { forceWebSearch: true, allowWebSearch: true },
+  );
+  assert.equal(
+    result,
+    "Публичный поиск сейчас отключён. Не буду выдавать ответ из памяти модели как результат свежего поиска. 🖤",
+  );
+});
 
 test("history report Workflow retries respect Telegram retry_after", async () => {
   const source = await readFile(
