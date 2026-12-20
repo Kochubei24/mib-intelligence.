@@ -404,6 +404,10 @@ export async function processChatMemory(env, chatId, options = {}) {
     // race with a newly persisted message between MAX(message_id) and claim.
     await lockChat(tx, chatId);
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const stillAuthorized = await tx.prepare(
+      "SELECT chat_id FROM authorized_chats WHERE chat_id = ?"
+    ).bind(chatId).first();
+    if (!stillAuthorized) return null;
     const activeRequest = await tx.prepare(
       "SELECT token FROM mib_processing_lock WHERE id = 1 AND lease_until > ?"
     ).bind(Date.now()).first();
