@@ -135,6 +135,8 @@
   let peopleChatId = "";
   let peopleQuery = "";
   let peopleDirectoryCache = [];
+  let operationsJournalCursor = null;
+  let operationsNotice = "";
 
 
   function escapeHtml(value) {
@@ -302,8 +304,11 @@
     return result.data.participants;
   }
 
-  async function loadOperations() {
-    const response = await fetch("/api/control/operations", {
+  async function loadOperations(beforeEventId = "") {
+    const url = beforeEventId
+      ? "/api/control/operations?before=" + encodeURIComponent(beforeEventId)
+      : "/api/control/operations";
+    const response = await fetch(url, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
@@ -879,6 +884,174 @@
     }).join("") + '</div>';
   }
 
+  function renderBlockedDeliveryRows(items) {
+    if (!items.length) {
+      return '<div class="ops-empty">Заблокированных ответов нет.</div>';
+    }
+    return '<div class="ops-blocked-list">' + items.map(item => {
+      const remaining = Math.max(0, item.totalParts - item.completedParts);
+      const details = [
+        "Подтверждено частей: " + item.completedParts + " из " + item.totalParts,
+        "Принято Telegram: " + item.acceptedParts,
+        "Попыток: " + item.attemptCount,
+        "Обновлено: " + operationsDate(item.updatedAt),
+      ].join(" · ");
+      return '<article class="ops-blocked-card">' +
+        '<div class="ops-blocked-main"><div class="ops-row-title"><b>Update #' +
+        escapeHtml(item.updateId) + '</b><span class="ops-status-badge is-danger">Требует решения</span></div>' +
+        '<span>' + escapeHtml(item.communityTitle) +
+        (item.commandName ? ' · /' + escapeHtml(item.commandName) : '') + '</span>' +
+        '<small>' + escapeHtml(details) + '</small>' +
+        '<p>Осталось фрагментов: ' + operationsCount(remaining) +
+        '. У самого первого неподтверждённого фрагмента возможен дубль, если Telegram уже принял его до потери подтверждения.</p></div>' +
+        '<div class="ops-blocked-actions">' +
+        '<button class="ops-action-button is-retry" type="button" data-action="retry-blocked-delivery" data-update-id="' +
+        escapeHtml(item.updateId) + '">Повторить</button>' +
+        '<button class="ops-action-button is-cancel" type="button" data-action="cancel-blocked-delivery" data-update-id="' +
+        escapeHtml(item.updateId) + '">Отменить остаток</button></div></article>';
+    }).join("") + '</div>';
+  }
+
+  const OPERATIONS_EVENT_LABELS = {
+    task_created: "Входящая задача создана",
+    status_changed: "Статус изменён",
+    delivery_progress: "Фрагмент ответа подтверждён",
+    retry_scheduled: "Запланирован повтор",
+    attempt_incremented: "Началась новая попытка",
+    job_created: "Анализ поставлен в очередь",
+    workflow_start_attempted: "Попытка запуска анализа",
+    result_part_delivered: "Часть отчёта доставлена",
+    notification_created: "Создано уведомление о сбое",
+    telegram_delivery_retried: "Творец вернул ответ в очередь",
+    telegram_delivery_cancelled: "Творец отменил остаток ответа",
+    community_responses_paused: "Ответы сообщества приостановлены",
+    community_responses_resumed: "Ответы сообщества возобновлены",
+    manual_message_sent: "Творец отправил сообщение от имени MIB",
+    manual_message_failed: "Ручная отправка завершилась ошибкой",
+    manual_message_uncertain: "Результат ручной отправки не подтверждён",
+  };
+
+  function operationEventSourceLabel(source) {
+    const labels = {
+      telegram_update: "ВХОДЯЩИЙ TELEGRAM",
+      history_job: "АНАЛИЗ ИСТОРИИ",
+      history_notification: "УВЕДОМЛЕНИЕ",
+      control: "ДЕЙСТВИЕ ТВОРЦА",
+    };
+    return labels[source] || "СИСТЕМА";
+  }
+
+  function renderOperationEventRows(events) {
+    if (!events.length) return "";
+    return events.map(event => {
+      const details = [];
+      if (event.fromStatus || event.toStatus) {
+        details.push((event.fromStatus ? (OPERATIONS_STATUS_LABELS[event.fromStatus] || event.fromStatus) : "—") +
+          " → " + (OPERATIONS_STATUS_LABELS[event.toStatus] || event.toStatus || "—"));
+      }
+      if (event.progressTotal !== null && event.progressTotal !== undefined) {
+        details.push("Фрагменты: " + event.progressCompleted + " / " + event.progressTotal);
+      }
+      if (event.attemptCount !== null && event.attemptCount !== undefined) {
+        details.push("Попытка: " + event.attemptCount);
+      }
+      if (event.scheduledAt) details.push("Следующий запуск: " + operationsDate(event.scheduledAt));
+      if (event.hasError) details.push("Есть ошибка");
+      const entity = event.entityId
+        ? '<span class="ops-event-entity">#' + escapeHtml(event.entityId) + '</span>'
+        : "";
+      return '<article class="ops-event-row">' +
+        '<div class="ops-event-marker" aria-hidden="true"></div>' +
+        '<div class="ops-event-main"><div class="ops-event-topline"><span>' +
+        escapeHtml(operationEventSourceLabel(event.source)) + '</span><time>' +
+        escapeHtml(operationsDate(event.createdAt)) + '</time></div>' +
+        '<b>' + escapeHtml(OPERATIONS_EVENT_LABELS[event.eventType] || "Операция MIB") + '</b>' +
+        '<span class="ops-event-community">' + escapeHtml(event.communityTitle || "Служебное событие") +
+        (event.actorIsCreator ? " · Творец" : "") + '</span>' +
+        (details.length ? '<small>' + escapeHtml(details.join(" · ")) + '</small>' : '') +
+        '</div><div class="ops-event-side">' + entity +
+        '<span>СОБЫТИЕ ' + escapeHtml(event.id) + '</span></div></article>';
+    }).join("");
+  }
+
+  async function loadMoreOperationEvents(button) {
+    const cursor = button?.dataset.cursor || "";
+    if (!cursor || button.disabled) return;
+    button.disabled = true;
+    button.textContent = "Загружаем…";
+    try {
+      const page = await loadOperations(cursor);
+      if (page === null) return;
+      const list = document.getElementById("operations-journal-list");
+      if (list) list.insertAdjacentHTML("beforeend", renderOperationEventRows(page.events || []));
+      operationsJournalCursor = page.nextEventCursor || null;
+      const moreButton = document.getElementById("operations-load-more");
+      if (moreButton) {
+        if (!page.hasMoreEvents || !operationsJournalCursor) {
+          moreButton.remove();
+        } else {
+          moreButton.dataset.cursor = operationsJournalCursor;
+          moreButton.disabled = false;
+          moreButton.textContent = "Показать более ранние события";
+        }
+      }
+    } catch {
+      button.disabled = false;
+      button.textContent = "Не удалось загрузить · повторить";
+    }
+  }
+
+  async function performBlockedDeliveryAction(button, action) {
+    const updateId = button?.dataset.updateId || "";
+    if (!/^\d{1,20}$/.test(updateId)) return;
+    const confirmed = action === "retry_blocked_delivery"
+      ? window.confirm(
+          "Продолжить доставку с первого неподтверждённого фрагмента? Уже подтверждённые части не повторятся. Но Telegram мог принять последний фрагмент до потери подтверждения, поэтому именно он может прийти повторно. Продолжить?",
+        )
+      : window.confirm(
+          "Отменить все оставшиеся фрагменты этого ответа? Уже доставленные сообщения останутся в чате. Очередь сможет перейти к следующей задаче.",
+        );
+    if (!confirmed) return;
+
+    button.disabled = true;
+    button.textContent = action === "retry_blocked_delivery" ? "Возвращаем…" : "Отменяем…";
+    try {
+      const response = await fetch("/api/control/operations", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ action, updateId }),
+      });
+      const result = await readResponse(response);
+      if (response.status === 401) {
+        showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт.");
+        return;
+      }
+      const messages = {
+        processing_busy: "MIB сейчас выполняет другую операцию. Действие не применено — попробуй ещё раз после освобождения очереди.",
+        not_oldest_blocked_task: "Сначала нужно решить самую раннюю заблокированную доставку.",
+        not_blocked_or_not_authorized: "Задача больше не доступна или уже изменила состояние.",
+        state_changed: "Состояние задачи изменилось. Обнови журнал.",
+      };
+      if (!response.ok || result.data.ok !== true) {
+        throw new Error(messages[result.data.error] || "Не удалось выполнить действие доставки.");
+      }
+      operationsNotice = action === "retry_blocked_delivery"
+        ? (result.data.recovery?.completed
+            ? "Ответ продолжил доставку и был завершён."
+            : "Ответ возвращён в очередь. Доставка продолжится, когда освободится слот MIB.")
+        : "Оставшиеся фрагменты отменены. Очередь может продолжить работу.";
+      await renderPage("delivery");
+    } catch (error) {
+      operationsNotice = error.message || "Не удалось выполнить действие.";
+      await renderPage("delivery");
+    }
+  }
+
   function renderOperations(snapshot) {
     const summary = snapshot.summary || {};
     const incoming = summary.incoming || { total: "0", byStatus: {} };
@@ -893,7 +1066,16 @@
     const activeNotifications = Number(notifications.byStatus?.pending || 0) +
       Number(notifications.byStatus?.sending || 0);
 
+    operationsJournalCursor = snapshot.nextEventCursor || null;
+    const notice = operationsNotice
+      ? '<div class="ops-action-notice" role="status">' + escapeHtml(operationsNotice) + '</div>'
+      : "";
+    operationsNotice = "";
+    const blocked = Array.isArray(snapshot.blockedDeliveries) ? snapshot.blockedDeliveries : [];
+    const events = Array.isArray(snapshot.events) ? snapshot.events : [];
+
     return '<section class="operations-workspace">' +
+      notice +
       '<div class="operations-toolbar"><div><div class="section-kicker">LIVE OPERATIONS</div>' +
       '<h2>Состояние системы</h2><p>Снимок очередей из Neon. Обновлено: ' +
       escapeHtml(operationsDate(snapshot.generatedAt)) + '</p></div>' +
@@ -904,6 +1086,10 @@
         '<article class="ops-metric"><span>УВЕДОМЛЕНИЯ ОБ ОШИБКАХ</span><b>' + operationsCount(notifications.total) + '</b><small>Ожидают: ' + operationsCount(activeNotifications) + '</small></article>' +
         '<article class="ops-metric"><span>ПАМЯТЬ О ЛИЧНОСТЯХ</span><b>' + operationsCount(memory.pendingCommunities) + '</b><small>Групп ожидают обработки · готовы к запуску: ' + operationsCount(memory.dueCommunities) + '</small></article>' +
       '</div>' +
+      '<section class="ops-section ops-blocked-section"><div class="section-header"><div><div class="section-kicker">CREATOR ACTION REQUIRED</div><h2>Заблокированные доставки</h2></div><span class="section-note">ПОВТОР ИЛИ ОТМЕНА</span></div>' +
+        renderBlockedDeliveryRows(blocked) +
+        '<p class="ops-blocked-note">Повтор продолжает ответ с первого неподтверждённого фрагмента. При неопределённом подтверждении Telegram возможен дубль одного фрагмента; решение остаётся за Творцом.</p>' +
+      '</section>' +
       '<div class="ops-system-state"><span class="live-dot"></span>' +
         (lock.active ? "Глобальный слот обработки занят" : "Глобальный слот обработки свободен") +
         (lock.active && lock.expiresAt ? '<small>Срок аренды до ' + escapeHtml(operationsDate(lock.expiresAt)) + '</small>' : '') +
@@ -917,6 +1103,15 @@
       '<section class="ops-section"><div class="section-header"><div><div class="section-kicker">DELIVERY / NOTIFICATIONS</div><h2>Уведомления о сбоях</h2></div><span class="section-note">ПОВТОРНЫЕ ПОПЫТКИ</span></div>' +
         renderOperationsStatusStrip(notifications) + renderFailureNotificationRows(snapshot.failureNotifications || []) +
       '</section>' +
+      '<section class="ops-section ops-journal-section"><div class="section-header"><div><div class="section-kicker">DURABLE EVENT LOG</div><h2>Журнал операций</h2></div><span class="section-note">СОБЫТИЯ ИЗ POSTGRES</span></div>' +
+        '<div id="operations-journal-list" class="ops-event-list">' +
+          (events.length ? renderOperationEventRows(events) : '<div class="ops-empty">Событий пока нет. Новые действия и переходы состояний будут фиксироваться автоматически.</div>') +
+        '</div>' +
+        (snapshot.hasMoreEvents && operationsJournalCursor
+          ? '<button id="operations-load-more" class="ops-load-more-button" type="button" data-action="load-more-operations" data-cursor="' + escapeHtml(operationsJournalCursor) + '">Показать более ранние события</button>'
+          : '') +
+      '</section>' +
+      '<p class="ops-footer-note">Панель показывает служебные переходы состояния и действия Творца. Тексты запросов, результаты Gemini и сырые ошибки не записываются в журнал.</p>' +
       '<p class="ops-footer-note">Панель пока работает в режиме наблюдения: здесь отображаются реальные состояния и дедлайны, но не запускаются ручные повторы. Это исключает риск повторно отправить сообщение, когда подтверждение Telegram ещё не получено.</p>' +
     '</section>';
   }
@@ -1011,6 +1206,18 @@
 
       if (action === "refresh-operations") {
         void renderPage("delivery");
+        return;
+      }
+      if (action === "load-more-operations") {
+        void loadMoreOperationEvents(actionButton);
+        return;
+      }
+      if (action === "retry-blocked-delivery") {
+        void performBlockedDeliveryAction(actionButton, "retry_blocked_delivery");
+        return;
+      }
+      if (action === "cancel-blocked-delivery") {
+        void performBlockedDeliveryAction(actionButton, "cancel_blocked_delivery");
         return;
       }
 
