@@ -21,6 +21,14 @@ export default defineConfig({
       handler: "./api/control/session.js",
       format: "node",
     },
+    "/api/control/login": {
+      handler: "./api/control/login.js",
+      format: "node",
+    },
+    "/api/control/callback": {
+      handler: "./api/control/callback.js",
+      format: "node",
+    },
     "/api/cron/cleanup-history-jobs": {
       handler: "./server/cleanup-history-jobs.js",
       method: "GET",
@@ -38,12 +46,10 @@ export default defineConfig({
       regions: ["fra1"],
     },
     functionRules: {
-      "/api/health": {
-        maxDuration: 30,
-      },
-      "/api/control/session": {
-        maxDuration: 10,
-      },
+      "/api/health": { maxDuration: 30 },
+      "/api/control/session": { maxDuration: 10 },
+      "/api/control/login": { maxDuration: 10 },
+      "/api/control/callback": { maxDuration: 30 },
     },
   },
 });

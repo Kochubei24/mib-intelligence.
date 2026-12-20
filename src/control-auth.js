@@ -37,7 +37,6 @@ export function verifyTelegramInitData(rawInitData, options = {}) {
 
   const dataCheckString = entries
     .filter(([key]) => key !== "hash")
-    .map(([key, value]) => [key, value])
     .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     .map(([key, value]) => key + "=" + value)
     .join("\n");
@@ -76,14 +75,15 @@ export function verifyTelegramInitData(rawInitData, options = {}) {
   };
 }
 
-export function createControlSession(rawInitData, options = {}) {
-  const verified = verifyTelegramInitData(rawInitData, options);
+export function createControlSessionForUser(userId, options = {}) {
   const botToken = String(options.botToken || "");
-  if (!verified || !botToken) return null;
+  const creatorId = String(options.creatorId || "").trim();
+  const normalizedUserId = String(userId || "");
+  if (!botToken || !/^\d+$/.test(creatorId) || normalizedUserId !== creatorId) return null;
 
   const issuedAt = Math.floor((options.now ?? Date.now()) / 1000);
   const payload = {
-    sub: verified.userId,
+    sub: normalizedUserId,
     iat: issuedAt,
     exp: issuedAt + CONTROL_SESSION_TTL_SECONDS,
     nonce: randomBytes(16).toString("base64url"),
@@ -97,6 +97,12 @@ export function createControlSession(rawInitData, options = {}) {
     token: encodedPayload + "." + signature,
     expiresAt: payload.exp,
   };
+}
+
+export function createControlSession(rawInitData, options = {}) {
+  const verified = verifyTelegramInitData(rawInitData, options);
+  if (!verified) return null;
+  return createControlSessionForUser(verified.userId, options);
 }
 
 export function verifyControlSession(token, options = {}) {
