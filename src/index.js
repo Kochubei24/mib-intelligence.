@@ -324,9 +324,9 @@ export default {
             if (command?.name === "block") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendUpdateMessage(env, message.chat.id, "Формат: /block TELEGRAM_ID", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "block_usage"), message.message_id);
               } else if (userId === Number(env.CREATOR_TELEGRAM_ID)) {
-                await sendUpdateMessage(env, message.chat.id, "Творца нельзя добавить в чёрный список.", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "block_creator_protected"), message.message_id);
               } else {
                 await env.DB.transaction(async tx => {
                   await tx.prepare(
@@ -353,7 +353,7 @@ export default {
                     "WHERE opinion.value->>'by_user_id' = ?::text)"
                   ).bind(userId, userId).run();
                 });
-                await sendUpdateMessage(env, message.chat.id, `Пользователь <code>${userId}</code> добавлен в чёрный список. 🖤`, message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "block_success", { user_id: userId }), message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -361,12 +361,12 @@ export default {
             if (command?.name === "unblock") {
               const userId = parseTelegramUserId(command.args);
               if (!userId) {
-                await sendUpdateMessage(env, message.chat.id, "Формат: /unblock TELEGRAM_ID", message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "unblock_usage"), message.message_id);
               } else {
                 const result = await env.DB.prepare("DELETE FROM blocked_users WHERE user_id = ?").bind(userId).run();
                 await sendUpdateMessage(env, message.chat.id, result.meta?.changes
-                  ? `Пользователь <code>${userId}</code> удалён из чёрного списка. 🖤`
-                  : `Пользователь <code>${userId}</code> не найден в чёрном списке.`, message.message_id);
+                  ? await getCommandReply(env.DB, "unblock_success", { user_id: userId })
+                  : await getCommandReply(env.DB, "unblock_missing"), message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -465,7 +465,7 @@ export default {
                      authorized_by = excluded.authorized_by,
                      authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
                 ).bind(userId, message.from.id).run();
-                await sendUpdateMessage(env, message.chat.id, `🖤 Доступ к личному общению открыт для пользователя <code>${userId}</code>.`, message.message_id);
+                await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "allow_success", { user_id: userId }), message.message_id);
               }
               return await acknowledgeUpdate(json({ ok: true }))
             }
