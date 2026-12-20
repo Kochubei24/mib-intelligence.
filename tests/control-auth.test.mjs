@@ -9,7 +9,7 @@ import {
 } from "../src/control-auth.js";
 
 const BOT_TOKEN = "123456789:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLM";
-const CREATOR_ID = "286155463";
+const CREATOR_ID = "7000000000000001";
 const NOW = 1_800_000_000_000;
 
 function makeInitData(options = {}) {
