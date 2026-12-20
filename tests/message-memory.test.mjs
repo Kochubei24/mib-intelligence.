@@ -487,6 +487,12 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "INSERT INTO history_analysis_job_messages (job_id, ordinal, chat_id, message_id) " +
       "VALUES (?, 1, ?, 1), (?, 1, ?, 2)"
     ).bind(deliveredJobId, chatId, activeJobId, chatId).run();
+    // Model a group whose retained history has already been incorporated into
+    // its long-term profile. Only the newly inserted row should remain pending.
+    await db.prepare(
+      "INSERT INTO chat_personality_memory_state " +
+      "(chat_id, last_processed_message_id, needs_processing) VALUES (?, 26999, FALSE)"
+    ).bind(chatId).run();
 
     const stored = await storeBotMessage(db, {
       chat: { id: chatId, type: "supergroup", title: "Retention integration test" },

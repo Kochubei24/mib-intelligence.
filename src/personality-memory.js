@@ -2,6 +2,8 @@ import { extractModelText, runChatModel } from "./ai-runtime.js";
 import { enforceMessageRetention } from "./message-memory.js";
 
 const PROFILE_BATCH_SIZE = 50;
+const PROFILE_MIN_BATCH_SIZE = 20;
+const PROFILE_MAX_BATCH_AGE_MS = 10 * 60 * 1000;
 const PROFILE_LEASE_MINUTES = 10;
 const MODEL_TIMEOUT_MS = 20_000;
 const MAX_FACTS_PER_CATEGORY = 8;
@@ -308,7 +310,7 @@ async function readNextProfileBatch(db, chatId, cursor, maxMessageId) {
 
 async function getParticipantDirectory(db, chatId) {
   const result = await db.prepare(
-    "SELECT DISTINCT participant.user_id::text AS user_id " +
+    "SELECT DISTINCT participant.user_id AS user_id " +
     "FROM messages AS message JOIN users AS participant ON participant.user_id = message.user_id " +
     "WHERE message.chat_id = ? AND message.sender_type = 'user' " +
     "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = participant.user_id) " +
@@ -429,6 +431,13 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
 
     const batch = await readNextProfileBatch(env.DB, chatId, cursor, claim.maxMessageId);
     const rows = batch.results || [];
+    if (rows.length > 0 && rows.length < PROFILE_MIN_BATCH_SIZE) {
+      const newestMessageAt = new Date(rows[rows.length - 1].message_date).getTime();
+      if (Date.now() - newestMessageAt < PROFILE_MAX_BATCH_AGE_MS) {
+        shouldRetry = true;
+        return { deferred: true, queuedMessages: rows.length, reason: "waiting_for_batch_or_age" };
+      }
+    }
     if (!rows.length) {
       const advanced = await env.DB.transaction(async tx => {
         if (!await canCommitProfileWork(tx, chatId)) return false;
@@ -609,14 +618,16 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
 export async function processPendingParticipantProfiles(env, options = {}) {
   if (!env?.DB || !env.GEMINI_API_KEY) return { processed: 0, skipped: "not_configured" };
   const limit = Math.max(1, Math.min(5, Math.trunc(Number(options.limit)) || 1));
+  const excludeChatId = options.excludeChatId == null ? null : String(options.excludeChatId);
   const pending = await env.DB.prepare(
     "SELECT state.chat_id FROM chat_personality_memory_state AS state " +
     "JOIN chats AS chat ON chat.chat_id = state.chat_id " +
     "LEFT JOIN chat_memory_state AS memory ON memory.chat_id = state.chat_id " +
     "WHERE state.needs_processing = TRUE AND chat.chat_type IN ('group', 'supergroup') " +
     "AND (memory.processing_until IS NULL OR memory.processing_until < NOW()) " +
+    "AND (?::text IS NULL OR state.chat_id::text <> ?) " +
     "ORDER BY state.updated_at ASC LIMIT ?"
-  ).bind(limit).all();
+  ).bind(excludeChatId, excludeChatId, limit).all();
 
   const outcomes = [];
   const modelBudget = options.modelBudget || createModelBudget(options);

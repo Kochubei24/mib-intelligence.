@@ -97,7 +97,7 @@ test("personality memory builds durable profiles from group chat and separates t
           ? { id: aliceId, username: "profile_alice", first_name: "Alice" }
           : { id: bobId, username: "profile_bob", first_name: "Bob" },
         message_id: id,
-        date: nowSeconds + id,
+        date: nowSeconds - 1800 + id,
         text: "Обычное сообщение участника номер " + id,
       });
     }
@@ -136,6 +136,21 @@ test("personality memory builds durable profiles from group chat and separates t
     ).bind(chatId).first();
     assert.equal(completed.needs_processing, false);
     assert.equal(Number(completed.last_processed_message_id), 12);
+
+    await storeIncomingMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Personality memory test" },
+      from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
+      message_id: 13,
+      date: nowSeconds,
+      text: "Новое сообщение, ожидающее пакетной обработки.",
+    });
+    const deferred = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(deferred.deferred, true);
+    assert.equal(modelCalls, 1);
 
     await storeIncomingMessage(db, {
       chat: { id: chatId, type: "supergroup", title: "Personality memory test" },

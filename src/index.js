@@ -786,6 +786,7 @@ export default {
           if (modelBudget.calls < modelBudget.maxCalls) {
             await processPendingParticipantProfiles(env, {
               limit: 1,
+              excludeChatId: memoryChatId == null ? null : String(memoryChatId),
               modelBudget,
             });
           }
