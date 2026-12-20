@@ -30,7 +30,7 @@ test("text-only memory migration consolidates human and MIB messages", async () 
 test("migration assets enumerate every versioned SQL file for Nitro bundling", () => {
   assert.deepEqual(
     MIGRATION_ASSETS.map(asset => asset.version),
-    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql"],
+    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql", "023_control_center_security_settings.sql"],
   );
 });
 
@@ -49,7 +49,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
         applied.add(params[0]);
         return { rowCount: 1, rows: [] };
       }
-      if (statement.startsWith("-- PostgreSQL schema") || statement.startsWith("-- Unify human") || statement.startsWith("-- Per-chat lease") || statement.startsWith("CREATE TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE history_analysis_job_deliveries") || statement.startsWith("CREATE TABLE history_analysis_job_notifications") || statement.startsWith("ALTER TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE IF NOT EXISTS mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE chat_memory_state") || statement.startsWith("ALTER TABLE mib_telegram_update_receipts") || statement.startsWith("ALTER TABLE history_analysis_job_notifications") || statement.startsWith("CREATE TABLE mib_telegram_update_tasks") || statement.startsWith("ALTER TABLE mib_telegram_update_tasks") || statement.startsWith("-- Absolute processing and delivery deadlines") || statement.startsWith("-- Long-lived participant profiles") || statement.startsWith("-- Preserve delivery payloads") || statement.startsWith("ALTER TABLE authorized_chats") || statement.startsWith("CREATE TABLE IF NOT EXISTS control_audit_events") || statement.startsWith("-- Durable operational journal") || statement.startsWith("-- Creator-editable command response templates")) {
+      if (statement.startsWith("-- PostgreSQL schema") || statement.startsWith("-- Unify human") || statement.startsWith("-- Per-chat lease") || statement.startsWith("CREATE TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE history_analysis_job_deliveries") || statement.startsWith("CREATE TABLE history_analysis_job_notifications") || statement.startsWith("ALTER TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE IF NOT EXISTS mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE chat_memory_state") || statement.startsWith("ALTER TABLE mib_telegram_update_receipts") || statement.startsWith("ALTER TABLE history_analysis_job_notifications") || statement.startsWith("CREATE TABLE mib_telegram_update_tasks") || statement.startsWith("ALTER TABLE mib_telegram_update_tasks") || statement.startsWith("-- Absolute processing and delivery deadlines") || statement.startsWith("-- Long-lived participant profiles") || statement.startsWith("-- Preserve delivery payloads") || statement.startsWith("ALTER TABLE authorized_chats") || statement.startsWith("CREATE TABLE IF NOT EXISTS control_audit_events") || statement.startsWith("-- Durable operational journal") || statement.startsWith("-- Creator-editable command response templates") || statement.startsWith("CREATE TABLE IF NOT EXISTS control_sessions") || statement.startsWith("CREATE TABLE IF NOT EXISTS control_global_settings")) {
         migrationScripts.push(statement);
       }
       return { rowCount: 0, rows: [] };
@@ -60,7 +60,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
 
   await initializePostgresDatabase(db);
   assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql"]);
-  assert.equal(migrationScripts.length, 22);
+  assert.equal(migrationScripts.length, 23);
   const journalMigration = await readFile(new URL("../migrations/021_control_center_operations_journal.sql", import.meta.url), "utf8");
   assert.match(journalMigration, /CREATE TABLE mib_operation_events/);
   assert.match(journalMigration, /CREATE TRIGGER trg_log_mib_telegram_update_event/);
@@ -72,6 +72,11 @@ test("migration runner applies ordered migrations once under a transaction", asy
   assert.match(commandReplyMigration, /CREATE TABLE command_reply_templates/);
   assert.match(commandReplyMigration, /command_reply_updated/);
   assert.match(commandReplyMigration, /CHECK \(action IN/);
+  const securityMigration = await readFile(new URL("../migrations/023_control_center_security_settings.sql", import.meta.url), "utf8");
+  assert.match(securityMigration, /CREATE TABLE IF NOT EXISTS control_sessions/);
+  assert.match(securityMigration, /CREATE TABLE IF NOT EXISTS control_global_settings/);
+  assert.match(securityMigration, /control_session_revoked/);
+  assert.match(securityMigration, /global_setting_updated/);
   assert.ok(statements.includes("BEGIN"));
   assert.ok(statements.includes("COMMIT"));
   assert.ok(statements.some(statement => statement.includes("pg_advisory_xact_lock")));
