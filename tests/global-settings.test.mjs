@@ -34,9 +34,9 @@ test("global settings fall back to safe defaults on absent or invalid rows", asy
   assert.equal(await getGlobalSetting(invalidDb, "response_delay_seconds"), 7);
   assert.equal(await getGlobalSetting(invalidDb, "context_message_limit"), 50);
 
-  const validDb = { prepare() { return { bind() { return this; }, async first() { return { setting_value: 12 }; } }; } };
+  const validDb = { prepare() { return { bind(key) { return { async first() { return { setting_value: key === "response_delay_seconds" ? 12 : 75 }; } }; } }; } };
   assert.equal(await getGlobalSetting(validDb, "response_delay_seconds"), 12);
-  assert.equal(await getGlobalSetting(validDb, "context_message_limit"), 12);
+  assert.equal(await getGlobalSetting(validDb, "context_message_limit"), 75);
 
   const unavailableDb = { prepare() { throw new Error("database unavailable"); } };
   assert.equal(await getGlobalSetting(unavailableDb, "response_delay_seconds"), 7);
