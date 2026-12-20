@@ -1,3 +1,5 @@
+import { getCommandReply } from "./command-replies.js";
+
 export const TELEGRAM_UPDATE_TASK_LEASE_MS = 6 * 60 * 1000;
 export const TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS = 30 * 1000;
 export const TELEGRAM_UPDATE_DELIVERY_DEADLINE_MS = 30 * 1000;
@@ -77,6 +79,7 @@ export async function claimTelegramUpdateTask(db, {
       ).bind(id, id).first();
       if (terminal) return { claimed: false, terminal: true, failed: true, task: terminal };
     }
+    const deadlineResponse = await getCommandReply(db, "processing_deadline");
     const preparedFailure = await db.prepare(
       "UPDATE mib_telegram_update_tasks SET status = 'delivering', response_parts = jsonb_build_array(?::text), " +
       "next_part_index = 0, next_attempt_at = NULL, delivery_deadline_at = processing_deadline_at + INTERVAL '30 seconds', " +
@@ -84,7 +87,7 @@ export async function claimTelegramUpdateTask(db, {
       "last_error = 'Processing deadline expired', updated_at = NOW() " +
       "WHERE update_id = ? AND status = 'processing' AND processing_deadline_at <= NOW() " +
       "AND processing_deadline_at + INTERVAL '30 seconds' > NOW() RETURNING *"
-    ).bind(TELEGRAM_PROCESSING_DEADLINE_RESPONSE,
+    ).bind(deadlineResponse,
       token, TELEGRAM_UPDATE_TASK_LEASE_MS, processingLockToken, id).first();
     if (preparedFailure) return { claimed: true, resumeDelivery: true, token, task: preparedFailure };
   } else if (expiredDeadline) {
@@ -148,13 +151,14 @@ export async function hasActiveTelegramUpdateTaskLease(db, updateId, token) {
 export async function prepareTelegramUpdateDeadlineFailureResponse(db, updateId, token) {
   const id = validUpdateId(updateId);
   if (id == null || !token) return false;
+  const deadlineResponse = await getCommandReply(db, "processing_deadline");
   const result = await db.prepare(
     "UPDATE mib_telegram_update_tasks SET status = 'prepared', response_parts = jsonb_build_array(?::text), " +
     "next_part_index = 0, next_attempt_at = NULL, delivery_deadline_at = processing_deadline_at + INTERVAL '30 seconds', " +
     "lease_until = NOW() + (? * INTERVAL '1 millisecond'), last_error = 'Processing deadline expired', updated_at = NOW() " +
     "WHERE update_id = ? AND status = 'processing' AND lease_token = ? AND lease_until > NOW() " +
     "AND processing_deadline_at <= NOW() AND processing_deadline_at + INTERVAL '30 seconds' > NOW() RETURNING update_id"
-  ).bind(TELEGRAM_PROCESSING_DEADLINE_RESPONSE, TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
+  ).bind(deadlineResponse, TELEGRAM_UPDATE_TASK_LEASE_MS, id, token).first();
   return Boolean(result?.update_id);
 }
 
@@ -309,6 +313,7 @@ export async function listRecoverableTelegramUpdateTasks(db, limit = 20) {
 
 export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
   const safeLimit = Math.max(1, Math.min(5000, Math.trunc(limit) || 500));
+  const deadlineResponse = await getCommandReply(db, "processing_deadline");
   const result = await db.prepare(
     "WITH expired AS MATERIALIZED (" +
     "SELECT update_id, processing_lock_token FROM mib_telegram_update_tasks " +
@@ -329,7 +334,7 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
     "response_parts = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
     "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
     "AND task.processing_deadline_at + INTERVAL '30 seconds' > NOW() " +
-    "THEN jsonb_build_array('Извините, не удалось завершить обработку запроса в отведённое время. Попробуйте отправить его ещё раз. 🖤') " +
+    "THEN jsonb_build_array(?::text) " +
     "WHEN task.status IN ('prepared', 'delivering') THEN task.response_parts ELSE NULL END, " +
     "next_part_index = CASE WHEN task.status IN ('prepared', 'delivering') THEN task.next_part_index ELSE 0 END, " +
     "next_attempt_at = NULL, " +
@@ -352,7 +357,7 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
     "FROM expired WHERE task.update_id = expired.update_id AND task.status IN ('processing', 'prepared', 'delivering') " +
     "AND ((task.status = 'processing' AND (task.lease_until <= NOW() OR task.processing_deadline_at <= NOW())) " +
     "OR (task.status IN ('prepared', 'delivering') AND task.delivery_deadline_at <= NOW())) RETURNING task.update_id"
-  ).bind(safeLimit).all();
+  ).bind(safeLimit, deadlineResponse).all();
   return result.results?.length || 0;
 }
 
