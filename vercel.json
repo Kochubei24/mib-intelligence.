@@ -25,5 +25,8 @@
       "timezone": "Europe/Kyiv",
       "requestMethod": "GET"
     }
-  }
+  },
+  "regions": [
+    "fra1"
+  ]
 }
