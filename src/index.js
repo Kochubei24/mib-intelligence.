@@ -191,7 +191,7 @@ export default {
           return await acknowledgeUpdate(json({ ok: true, historyWorkflowOwnsRequest: true }));
         }
         await sendMessage(env, activeMessage.chat.id,
-          "Предыдущая попытка обработки завершилась с неопределённым результатом. Я не стал запускать команду повторно. Отправь её ещё раз новым сообщением. 🖤",
+          await getCommandReply(env.DB, "execution_failed_uncertain"),
           activeMessage.message_id,
           { persistHistory: Boolean(claimed.task?.persist_history), updateId: update.update_id });
         return await acknowledgeUpdate(json({ ok: true, executionFailed: true }));
@@ -384,12 +384,18 @@ export default {
               const response = tasks.length
                 ? [
                     await getCommandReply(env.DB, "deliveries_heading"),
-                    ...tasks.map(task => {
+                    ...(await Promise.all(tasks.map(async task => {
                       const total = Number(task.part_count || 0);
                       const done = Number(task.next_part_index || 0);
-                      const detail = String(task.last_error || "Причина не сохранена").slice(0, 220);
-                      return `• Update <code>${escapeHtml(task.update_id)}</code> · chat <code>${escapeHtml(task.chat_id)}</code> · фрагмент ${Math.min(done + 1, total)}/${total}\n  ${escapeHtml(detail)}`;
-                    }),
+                      const detail = String(task.last_error || await getCommandReply(env.DB, "deliveries_reason_missing")).slice(0, 220);
+                      return getCommandReply(env.DB, "deliveries_row", {
+                        update_id: task.update_id,
+                        chat_id: task.chat_id,
+                        part_index: Math.min(done + 1, total),
+                        part_count: total,
+                        reason: detail,
+                      });
+                    }))),
                     "",
                     await getCommandReply(env.DB, "deliveries_retry_hint"),
                     await getCommandReply(env.DB, "deliveries_cancel_hint"),
@@ -428,7 +434,11 @@ export default {
               const rows = await listPendingTelegramChatMigrations(env.DB, 20);
               const response = rows.length
                 ? [await getCommandReply(env.DB, "chat_migrations_heading"),
-                    ...rows.map(row => `• <code>${escapeHtml(row.old_chat_id)}</code> → <code>${escapeHtml(row.new_chat_id)}</code>\n  ${escapeHtml(row.last_error || "Ожидает переноса")}`)]
+                    ...(await Promise.all(rows.map(async row => getCommandReply(env.DB, "chat_migrations_row", {
+                      old_chat_id: row.old_chat_id,
+                      new_chat_id: row.new_chat_id,
+                      last_error: row.last_error || await getCommandReply(env.DB, "chat_migrations_pending_reason"),
+                    }))))]
                     .join("\n")
                 : await getCommandReply(env.DB, "chat_migrations_empty");
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
@@ -441,7 +451,7 @@ export default {
                 if (stage?.skipped) {
                   return await getCommandReply(env.DB, "gemini_status_stage_skipped", {
                     stage_label: stageLabel,
-                    reason: stage.reason || "нет причины",
+                    reason: stage.reason || await getCommandReply(env.DB, "gemini_status_reason_missing"),
                   });
                 }
                 if (stage?.ok) {
@@ -452,11 +462,20 @@ export default {
                   });
                 }
                 const detail = stage?.networkDetails
-                  ? `${stage.networkDetails.causeName}, ${stage.networkDetails.durationMs} мс, причина: ${stage.networkDetails.causeMessage}`
-                  : `${stage?.name || "Error"}, HTTP ${stage?.status || "нет"}, ${stage?.durationMs ?? stage?.requestDurationMs ?? 0} мс, ${stage?.message || "нет подробностей"}`;
+                  ? await getCommandReply(env.DB, "gemini_status_network_failure_detail", {
+                      cause_name: stage.networkDetails.causeName || await getCommandReply(env.DB, "gemini_status_stage_name_unknown"),
+                      duration_ms: stage.networkDetails.durationMs ?? 0,
+                      cause_message: stage.networkDetails.causeMessage || await getCommandReply(env.DB, "gemini_status_stage_detail_missing"),
+                    })
+                  : await getCommandReply(env.DB, "gemini_status_stage_error_detail", {
+                      stage_name: stage?.name || await getCommandReply(env.DB, "gemini_status_stage_name_unknown"),
+                      http_status: stage?.status || await getCommandReply(env.DB, "gemini_status_http_status_missing"),
+                      duration_ms: stage?.durationMs ?? stage?.requestDurationMs ?? 0,
+                      message: stage?.message || await getCommandReply(env.DB, "gemini_status_stage_detail_missing"),
+                    });
                 return await getCommandReply(env.DB, "gemini_status_stage_error", {
                   stage_label: stageLabel,
-                  failure: stage?.failure || "unknown",
+                  failure: stage?.failure || await getCommandReply(env.DB, "gemini_status_failure_unknown"),
                   detail,
                 });
               };
@@ -1009,7 +1028,10 @@ async function listAuthorizedUsers(db) {
   }
   const lines = [await getCommandReply(db, "users_heading")];
   for (const row of result.results) {
-    lines.push(`• <code>${escapeHtml(row.user_id)}</code> — с ${escapeHtml(row.authorized_at)}`);
+    lines.push(await getCommandReply(db, "users_row", {
+      user_id: row.user_id,
+      authorized_at: row.authorized_at,
+    }));
   }
   lines.push("", await getCommandReply(db, "users_footer"));
   return lines.join("\n");
@@ -1022,7 +1044,10 @@ async function listBlockedUsers(db) {
   if (!result.results?.length) return await getCommandReply(db, "blocked_empty");
   const lines = [await getCommandReply(db, "blocked_heading")];
   for (const row of result.results) {
-    lines.push(`• <code>${escapeHtml(row.user_id)}</code> — с ${escapeHtml(row.blocked_at)}`);
+    lines.push(await getCommandReply(db, "blocked_row", {
+      user_id: row.user_id,
+      blocked_at: row.blocked_at,
+    }));
   }
   lines.push("", await getCommandReply(db, "blocked_footer"));
   return lines.join("\n");
@@ -1035,7 +1060,10 @@ async function listAuthorizedChats(db) {
   if (!result.results?.length) return await getCommandReply(db, "access_empty");
   const lines = [await getCommandReply(db, "access_heading")];
   for (const row of result.results) {
-    lines.push(`• ${escapeHtml(row.title || "Без названия")} — <code>${escapeHtml(row.chat_id)}</code>`);
+    lines.push(await getCommandReply(db, "access_row", {
+      chat_title: row.title || await getCommandReply(db, "access_missing_title"),
+      chat_id: row.chat_id,
+    }));
   }
   lines.push("", await getCommandReply(db, "access_footer"));
   return lines.join("\n");
@@ -1177,12 +1205,19 @@ export async function buildStats(db, chatId, period) {
   if (!top.results?.length) {
     lines.push(await getCommandReply(db, "stats_empty"));
   } else {
-    top.results.forEach((row, index) => {
-      const name = row.username
+    for (const [index, row] of top.results.entries()) {
+      const profileName = row.username
         ? "@" + row.username
-        : [row.first_name, row.last_name].filter(Boolean).join(" ") || "ID " + row.user_id;
-      lines.push((index + 1) + ". " + escapeHtml(name) + " — <b>" + Number(row.messages) + "</b>");
-    });
+        : [row.first_name, row.last_name].filter(Boolean).join(" ");
+      const name = profileName || await getCommandReply(db, "stats_participant_missing_name", {
+        user_id: row.user_id,
+      });
+      lines.push(await getCommandReply(db, "stats_participant_row", {
+        rank: index + 1,
+        participant_name: name,
+        message_count: Number(row.messages),
+      }));
+    }
   }
   return lines.join("\n");
 }
