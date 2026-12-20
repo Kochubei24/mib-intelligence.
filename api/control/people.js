@@ -28,7 +28,7 @@ const MAX_EVIDENCE_PER_FACT = 6;
 const MAX_PROFILE_EDIT_BODY_BYTES = 8_000;
 const MAX_PROFILE_EDIT_NOTE_LENGTH = 180;
 const PROFILE_EDITABLE_CATEGORIES = new Set([...PROFILE_CATEGORIES, "third_party_opinions"]);
-const PROFILE_SENSITIVE_PATTERN = /(?:диагноз|депресс|тревожн(?:ое|ый|ость)|психическ\\w* расстрой|болезн|заболеван|лечени|религи|вероисповед|политическ\\w* взгляд|партейн\\w* принадлеж|национальност|этническ|раса|сексуальн\\w* ориентац|сексуальн\\w* жизнь|судимост|преступлен|доход|зарплат|долг\\w*|кредит|точн\\w* адрес|место жительств)/iu;
+const PROFILE_SENSITIVE_PATTERN = /(?:диагноз|депресс|тревожн(?:ое|ый|ость)|психическ\w* расстрой|болезн|заболеван|лечени|религи|вероисповед|политическ\w* взгляд|партейн\w* принадлеж|национальност|этническ|раса|сексуальн\w* ориентац|сексуальн\w* жизнь|судимост|преступлен|доход|зарплат|долг\w*|кредит|точн\w* адрес|место жительств)/iu;
 const MIN_SIGNED_BIGINT = -(2n ** 63n);
 const MAX_SIGNED_BIGINT = (2n ** 63n) - 1n;
 
@@ -92,20 +92,20 @@ function readBody(req) {
 
 function normalizeProfileEditText(value, maxLength) {
   if (typeof value !== "string") return null;
-  const text = value.replace(/\\s+/g, " ").trim();
-  if (!text || text.length > maxLength || /[\\u0000-\\u001F\\u007F]/u.test(text) || PROFILE_SENSITIVE_PATTERN.test(text)) return null;
+  const text = value.replace(/\s+/g, " ").trim();
+  if (!text || text.length > maxLength || /[\u0000-\u001F\u007F]/u.test(text) || PROFILE_SENSITIVE_PATTERN.test(text)) return null;
   return text;
 }
 
 function createProfileFactId(category, value) {
-  const text = String(value?.text || "").replace(/\\s+/g, " ").trim();
+  const text = String(value?.text || "").replace(/\s+/g, " ").trim();
   const sourceIds = [...new Set(
     (Array.isArray(value?.source_message_ids) ? value.source_message_ids : [])
-      .map(String).filter(id => /^\\d{1,19}$/.test(id)),
+      .map(String).filter(id => /^\d{1,19}$/.test(id)),
   )].sort();
   const authorId = category === "third_party_opinions" ? String(value?.by_user_id || "") : "";
   return createHash("sha256")
-    .update([category, text, authorId, sourceIds.join(",")].join("\\u0000"))
+    .update([category, text, authorId, sourceIds.join(",")].join("\u0000"))
     .digest("hex")
     .slice(0, 24);
 }
@@ -190,14 +190,14 @@ function parseProfile(value) {
 
 function normalizeFact(value, category) {
   if (!value || typeof value !== "object") return null;
-  const text = String(value.text || "").replace(/\\s+/g, " ").trim().slice(0, 240);
+  const text = String(value.text || "").replace(/\s+/g, " ").trim().slice(0, 240);
   if (!text) return null;
   const confidence = ["low", "medium", "high"].includes(value.confidence)
     ? value.confidence
     : "low";
   const basis = String(value.basis || "").slice(0, 40);
   const sourceMessageIds = Array.isArray(value.source_message_ids)
-    ? [...new Set(value.source_message_ids.map(String).filter(id => /^\\d{1,19}$/.test(id)))].slice(-20)
+    ? [...new Set(value.source_message_ids.map(String).filter(id => /^\d{1,19}$/.test(id)))].slice(-20)
     : [];
   const creatorEdit = value.creator_edit && typeof value.creator_edit === "object"
     ? {
