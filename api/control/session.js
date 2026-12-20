@@ -91,7 +91,10 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "GET") {
-    const session = verifyControlSession(getCookie(req, CONTROL_SESSION_COOKIE), {\n      botToken: env.TELEGRAM_BOT_TOKEN,\n      creatorId: env.CREATOR_TELEGRAM_ID,\n    });
+    const session = verifyControlSession(getCookie(req, CONTROL_SESSION_COOKIE), {
+      botToken: env.TELEGRAM_BOT_TOKEN,
+      creatorId: env.CREATOR_TELEGRAM_ID,
+    });
     if (!session) {
       sendJson(res, 401, { ok: false, error: "unauthorized" });
       return;
@@ -123,7 +126,10 @@ export default async function handler(req, res) {
     return;
   }
 
-  const session = createControlSession(body.initData, {\n    botToken: env.TELEGRAM_BOT_TOKEN,\n    creatorId: env.CREATOR_TELEGRAM_ID,\n  });
+  const session = createControlSession(body.initData, {
+    botToken: env.TELEGRAM_BOT_TOKEN,
+    creatorId: env.CREATOR_TELEGRAM_ID,
+  });
   if (!session) {
     sendJson(res, 401, { ok: false, error: "unauthorized" });
     return;
