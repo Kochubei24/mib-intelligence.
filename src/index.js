@@ -347,18 +347,28 @@ export default {
                   await tx.prepare(
                     "DELETE FROM participant_profile_revisions WHERE user_id = ?"
                   ).bind(userId).run();
-                  // Remove the blocked author's opinions from every retained
-                  // revision snapshot belonging to other participants.
+                  // Remove the blocked author's opinions from both retained
+                  // profile snapshots and edit summaries in other participants' histories.
                   await tx.prepare(
-                    "UPDATE participant_profile_revisions AS history SET profile_snapshot = jsonb_set(" +
-                    "history.profile_snapshot, '{third_party_opinions}', COALESCE((" +
+                    "UPDATE participant_profile_revisions AS history SET " +
+                    "profile_snapshot = jsonb_set(history.profile_snapshot, '{third_party_opinions}', COALESCE((" +
                     "SELECT jsonb_agg(opinion.value) FROM jsonb_array_elements(" +
                     "COALESCE(history.profile_snapshot->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
-                    "WHERE opinion.value->>'by_user_id' <> ?::text), '[]'::jsonb)) " +
-                    "WHERE history.user_id <> ? AND EXISTS (SELECT 1 FROM jsonb_array_elements(" +
+                    "WHERE opinion.value->>'by_user_id' <> ?::text), '[]'::jsonb)), " +
+                    "change_summary = COALESCE((" +
+                    "SELECT jsonb_agg(change.value) FROM jsonb_array_elements(" +
+                    "COALESCE(history.change_summary, '[]'::jsonb)) AS change(value) " +
+                    "WHERE NOT (change.value->>'category' = 'third_party_opinions' " +
+                    "AND change.value->>'by_user_id' = ?::text)), '[]'::jsonb) " +
+                    "WHERE history.user_id <> ? AND (" +
+                    "EXISTS (SELECT 1 FROM jsonb_array_elements(" +
                     "COALESCE(history.profile_snapshot->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
-                    "WHERE opinion.value->>'by_user_id' = ?::text)"
-                  ).bind(userId, userId, userId).run();
+                    "WHERE opinion.value->>'by_user_id' = ?::text) OR " +
+                    "EXISTS (SELECT 1 FROM jsonb_array_elements(" +
+                    "COALESCE(history.change_summary, '[]'::jsonb)) AS change(value) " +
+                    "WHERE change.value->>'category' = 'third_party_opinions' " +
+                    "AND change.value->>'by_user_id' = ?::text))"
+                  ).bind(userId, userId, userId, userId, userId).run();
                   // Record the cleaned current profile as a new revision.
                   await tx.prepare(
                     "WITH updated_profiles AS (" +
