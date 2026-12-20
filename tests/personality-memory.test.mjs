@@ -152,11 +152,14 @@ test("personality memory builds durable profiles from group chat and separates t
     assert.equal(deferred.deferred, true);
     assert.equal(modelCalls, 1);
 
+    await db.prepare(
+      "UPDATE messages SET message_date = NOW() - INTERVAL '30 minutes' WHERE chat_id = ? AND message_id = 13"
+    ).bind(chatId).run();
     await storeIncomingMessage(db, {
       chat: { id: chatId, type: "supergroup", title: "Personality memory test" },
       from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
       message_id: 1,
-      date: nowSeconds + 1,
+      date: nowSeconds - 1799,
       edit_date: nowSeconds + 20,
       text: "Исправленная реплика участника.",
     }, true);
@@ -165,6 +168,50 @@ test("personality memory builds durable profiles from group chat and separates t
     ).bind(chatId).first();
     assert.equal(editState.needs_processing, true);
     assert.equal(Number(editState.last_processed_message_id), 0);
+
+    const corrected = await processChatPersonalityMemory(
+      { DB: db, GEMINI_API_KEY: "test-key" },
+      chatId,
+      {
+        modelRunner: async (_env, input) => {
+          const payload = JSON.parse(input.messages.at(-1).content);
+          const aliceProfile = payload.current_profiles.find(item => item.participant_key === "P1");
+          assert.ok(aliceProfile);
+          assert.equal(Object.hasOwn(aliceProfile.profile, "third_party_opinions"), false);
+          return {
+            choices: [{
+              message: {
+                content: JSON.stringify({
+                  profiles: [{
+                    participant_key: "P1",
+                    updates: {
+                      interests: [{
+                        text: "Прежний интерес к игровым стратегиям больше не подтверждается",
+                        confidence: "medium",
+                        basis: "self_reported",
+                        source_message_ids: ["1"],
+                      }],
+                    },
+                    remove: [{
+                      category: "interests",
+                      text: "Регулярно обсуждает игровые стратегии",
+                      source_message_ids: ["1"],
+                    }],
+                  }],
+                  third_party_opinions: [],
+                }),
+              },
+            }],
+          };
+        },
+      },
+    );
+    assert.equal(corrected.processed, 13);
+    const aliceAfterCorrection = await db.prepare(
+      "SELECT profile::text AS profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, aliceId).first();
+    assert.doesNotMatch(aliceAfterCorrection.profile, /Регулярно обсуждает игровые стратегии/);
+    assert.match(aliceAfterCorrection.profile, /больше не подтверждается/);
 
     const deletedEdit = await storeIncomingMessage(db, {
       chat: { id: chatId, type: "supergroup", title: "Personality memory test" },

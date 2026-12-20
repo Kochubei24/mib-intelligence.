@@ -90,7 +90,8 @@ function applyFactUpdates(previousValue, updates, removals, category, allowedIds
   const result = previous.map(item => ({ ...item }));
   const removeKeys = new Set(
     (Array.isArray(removals) ? removals : [])
-      .filter(item => item?.category === category)
+      .filter(item => item?.category === category &&
+        sanitizeMessageIds(item.source_message_ids, allowedIds).length > 0)
       .map(item => normalizeKey(item.text))
       .filter(Boolean),
   );
@@ -275,11 +276,11 @@ function buildPersonalityPrompt(payload) {
     "Для устойчивых выводов нужны повторяющиеся признаки. Единичная шутка, спор, эмоциональная реплика или сообщение в необычной ситуации не подтверждают устойчивую черту.",
     "Сохраняй только нейтральные сведения, полезные для уважительного общения. Не выводи и не сохраняй медицинские, психологические, религиозные, политические, этнические, сексуальные, криминальные, финансовые сведения или точное местоположение. Не ставь диагнозов и не используй уничижительных ярлыков.",
     "Не копируй сообщения, не возвращай цитаты и не сохраняй длинные пересказы. Каждый пункт — краткое обобщение не более 240 символов.",
-    "Обновляй старое представление, а не наращивай его бесконечно. Если новые сведения опровергают или уточняют прежний факт, добавь его текст в remove с категорией и создай корректный новый пункт в updates. Не удаляй факты, которые пакет не затрагивает.",
+    "Обновляй старое представление, а не наращивай его бесконечно. Если новые сведения опровергают или уточняют прежний факт, добавь его текст в remove с категорией и укажи source_message_ids текущего автора, подтверждающие изменение. Создай корректный новый пункт в updates. Не удаляй факты, которые пакет не затрагивает.",
     "Не возвращай прежние факты в updates просто для заполнения ответа. Для неизменившихся фактов не делай ничего.",
     "Все source_message_ids должны существовать в переданном пакете. Не придумывай идентификаторы и не ссылайся на сообщения вне пакета.",
     "Верни только корректный JSON без Markdown по схеме: " +
-      '{"profiles":[{"participant_key":"P1","updates":{"self_reported":[{"text":"...","confidence":"high|medium|low","basis":"self_reported","source_message_ids":["123"]}],"interests":[],"communication_style":[],"values":[],"observed_behaviors":[],"personality_traits":[]},"remove":[{"category":"interests","text":"точная прежняя формулировка"}]}],"third_party_opinions":[{"about_participant_key":"P1","by_participant_key":"P2","text":"...","source_message_ids":["123"]}]}',
+      '{"profiles":[{"participant_key":"P1","updates":{"self_reported":[{"text":"...","confidence":"high|medium|low","basis":"self_reported","source_message_ids":["123"]}],"interests":[],"communication_style":[],"values":[],"observed_behaviors":[],"personality_traits":[]},"remove":[{"category":"interests","text":"точная прежняя формулировка","source_message_ids":["123"]}]}],"third_party_opinions":[{"about_participant_key":"P1","by_participant_key":"P2","text":"...","source_message_ids":["123"]}]}',
     "В profiles включай только участников, писавших в текущем пакете. Мнения о любом участнике из каталога можно возвращать через third_party_opinions, если автор мнения писал в текущем пакете.",
     "Если новых наблюдений нет, верни пустые массивы. Не создавай гипотезы без основания.",
   ].join(" ");
@@ -482,10 +483,14 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       .filter(userId => participantKeyById.has(userId)))];
     const currentProfiles = await getProfilesForUsers(env.DB, chatId, authorIds);
     const currentProfileByUser = new Map(currentProfiles.map(row => [String(row.user_id), asProfile(row.profile)]));
-    const currentProfilesForModel = currentProfiles.map(row => ({
-      participant_key: participantKeyById.get(String(row.user_id)),
-      profile: asProfile(row.profile),
-    }));
+    const currentProfilesForModel = currentProfiles.map(row => {
+      const profile = asProfile(row.profile);
+      return {
+        participant_key: participantKeyById.get(String(row.user_id)),
+        // Third-party opinions are not evidence for the subject's own traits.
+        profile: Object.fromEntries(PROFILE_CATEGORIES.map(category => [category, profile[category]])),
+      };
+    });
     const messages = rows.map(row => transcriptMessage(row, participantKeyById));
     const parsed = authorIds.length
       ? await callPersonalityModel(env, {
@@ -496,7 +501,13 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       : { profiles: [], third_party_opinions: [] };
 
     await renewSharedMemoryLease(env.DB, chatId, token);
-    const sourceIds = new Set(rows.map(row => String(row.message_id)));
+    const sourceIdsByUser = new Map();
+    for (const row of rows) {
+      if (row.sender_type !== "user" || row.user_id == null) continue;
+      const userId = String(row.user_id);
+      if (!sourceIdsByUser.has(userId)) sourceIdsByUser.set(userId, new Set());
+      sourceIdsByUser.get(userId).add(String(row.message_id));
+    }
     const knownUserIds = new Set(directoryRows.map(row => String(row.user_id)));
     const writes = new Map();
 
@@ -505,7 +516,9 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       if (!userId || !authorIds.includes(userId)) continue;
       const previous = currentProfileByUser.get(userId) || emptyProfile();
       const updates = entry.updates && typeof entry.updates === "object" ? entry.updates : {};
-      const next = mergeProfileUpdates(previous, updates, entry.remove, sourceIds, knownUserIds);
+      const next = mergeProfileUpdates(
+        previous, updates, entry.remove, sourceIdsByUser.get(userId) || new Set(), knownUserIds,
+      );
       if (JSON.stringify(next) !== JSON.stringify(previous)) {
         writes.set(userId, next);
       }
@@ -516,8 +529,8 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       const subjectId = participantIdByKey.get(String(opinion?.about_participant_key || ""));
       const authorId = participantIdByKey.get(String(opinion?.by_participant_key || ""));
       const text = normalizeText(opinion?.text);
-      if (!subjectId || !authorId || !authorIds.includes(authorId) || !isAllowedProfileText(text)) continue;
-      const ids = sanitizeMessageIds(opinion.source_message_ids, sourceIds);
+      if (!subjectId || !authorId || subjectId === authorId || !authorIds.includes(authorId) || !isAllowedProfileText(text)) continue;
+      const ids = sanitizeMessageIds(opinion.source_message_ids, sourceIdsByUser.get(authorId) || new Set());
       if (!ids.length) continue;
       const current = writes.get(subjectId) ||
         currentProfileByUser.get(subjectId) ||
