@@ -1320,7 +1320,7 @@
     const key = button?.dataset.settingKey || "";
     if (!card || !input || !status || !key || button.disabled) return;
     const value = Number(input.value);
-    if (!Number.isSafeInteger(value) || value < Number(input.min) || value > Number(input.max)) {
+    if (input.value.trim() === "" || !Number.isSafeInteger(value) || value < Number(input.min) || value > Number(input.max)) {
       status.textContent = "Укажи целое число в допустимом диапазоне.";
       return;
     }
