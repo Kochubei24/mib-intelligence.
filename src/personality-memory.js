@@ -754,6 +754,15 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
           ).bind(proposedOpinionAuthors).all()).results || []).map(row => String(row.user_id))
         : []);
 
+      // Share per-user transaction locks with the /block path so a newly
+      // blocked author cannot race the final profile snapshot write.
+      const profileLockIds = [...new Set([...writes.keys(), ...proposedOpinionAuthors])].sort();
+      for (const profileUserId of profileLockIds) {
+        await tx.prepare(
+          "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))"
+        ).bind(`mib-profile:${profileUserId}`).run();
+      }
+
       for (const [userId, profile] of writes.entries()) {
         const blockedOwner = await tx.prepare(
           "SELECT user_id FROM blocked_users WHERE user_id = ?"
