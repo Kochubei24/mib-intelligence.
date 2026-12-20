@@ -447,7 +447,7 @@ export default async function handler(req, res) {
     }
 
     const contentType = String(req.headers?.["content-type"] || "").toLowerCase();
-    if (!contentType.includes("application/json")) {
+    if (contentType.split(";")[0].trim() !== "application/json") {
       sendJson(res, 415, { ok: false, error: "unsupported_media_type" });
       return;
     }
