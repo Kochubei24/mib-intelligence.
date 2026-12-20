@@ -1415,7 +1415,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
     return buildAnswer(env, chatId, currentMessageId, question, period, {
       historyMode: skill.answerMode === "history",
       forceWebSearch: options.forceWebSearch === true,
-      allowWebSearch: Boolean(env.LANGSEARCH_API_KEY && chatAuthorized),
+      allowWebSearch: false,
       skillId: skill.id,
       speakerName: options.speakerName,
       isCreator: options.isCreator,
@@ -1430,7 +1430,12 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
   return escapeHtml("Этот навык пока не подключён.");
 }
 
-async function buildAnswer(env, chatId, currentMessageId, question, period, options = {}) {
+export async function buildAnswer(env, chatId, currentMessageId, question, period, options = {}) {
+  // v1 does not include a public search provider. Never present model-only output as live search.
+  if (options.forceWebSearch === true) {
+    return escapeHtml("Публичный поиск сейчас отключён. Не буду выдавать ответ из памяти модели как результат свежего поиска. 🖤");
+  }
+
   // Use deterministic handling only for live clock facts; let the model handle conversation.
   const normalizedQuestion = String(question).trim().toLowerCase().replace(/[!?.…,]+$/g, "").trim();
   const asksTime = /(?:который(?: сейчас)? час|сколько(?: сейчас)? времени|текущее время|what time is it)/i.test(normalizedQuestion);
