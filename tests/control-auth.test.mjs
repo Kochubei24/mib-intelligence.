@@ -92,6 +92,7 @@ test("creator session is signed, time-limited, and bound to the creator identity
   });
   assert.ok(created);
   assert.equal(created.expiresAt, Math.floor(NOW / 1000) + CONTROL_SESSION_TTL_SECONDS);
+  assert.match(created.sessionId, /^[0-9a-f-]{36}$/i);
 
   const verified = verifyControlSession(created.token, {
     botToken: BOT_TOKEN,
@@ -99,6 +100,7 @@ test("creator session is signed, time-limited, and bound to the creator identity
     now: NOW,
   });
   assert.equal(verified.userId, CREATOR_ID);
+  assert.equal(verified.sessionId, created.sessionId);
 
   assert.equal(verifyControlSession(created.token + "x", {
     botToken: BOT_TOKEN,
