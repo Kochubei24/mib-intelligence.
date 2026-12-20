@@ -383,14 +383,101 @@ async function verifyMessageSnapshot(tx, chatId, rows) {
   return Number(changed?.count || 0) === 0;
 }
 
-function mergeProfileUpdates(previousValue, updates, removals, allowedIds, knownUserIds) {
+
+const TEMPORAL_CHANGE_PATTERN = /(?:\b(?:больше|уже)\s+не\b|\bперестал\p{L}*\b|\bпрежн\p{L}*\b|\bотказал\p{L}*\s+от\b|\bраньше\b[\s\S]{0,120}\b(?:но|однако)\b[\s\S]{0,120}\b(?:теперь|сейчас|не\s+делаю|не\s+использую|не\s+подход)\b)/iu;
+const PROFILE_TOPIC_STOP_WORDS = new Set([
+  "предпочита", "обычно", "регулярно", "сейчас", "теперь", "раньше", "прежн",
+  "больше", "уже", "только", "всегда", "часто", "иногда", "человек",
+  "мне", "меня", "мной", "мой", "моя", "мои", "свой", "своя", "свои",
+  "этот", "эта", "эти", "такой", "такая", "такие", "который", "которая",
+  "которые", "когда", "если", "чтобы", "потому", "также", "может", "могу",
+  "быть", "есть", "было", "будет", "надо", "нужно", "сам", "сама", "сами",
+]);
+
+const PROFILE_TOPIC_SUFFIXES = [
+  "ирования", "ирование", "ировала", "ировали", "ировало", "ировал",
+  "ировать", "ирует", "ируют", "ирую", "ируешь", "ируем",
+  "иями", "ями", "ами", "его", "ого", "ему", "ому", "ыми", "ими",
+  "иях", "ах", "ях", "ов", "ев", "ей", "ам", "ям", "ую", "юю",
+  "ая", "яя", "ое", "ее", "ые", "ых", "их", "ий", "ый", "ой",
+  "ым", "им", "ом", "ем", "а", "я", "ы", "и", "е", "у", "ю", "о", "ь",
+];
+
+function profileTopicStem(word) {
+  for (const suffix of PROFILE_TOPIC_SUFFIXES) {
+    if (word.endsWith(suffix) && word.length - suffix.length >= 3) {
+      return word.slice(0, -suffix.length);
+    }
+  }
+  return word;
+}
+
+function profileTopicTerms(value) {
+  const words = String(value || "").toLocaleLowerCase("ru-RU").match(/\p{L}+/gu) || [];
+  return new Set(words
+    .map(profileTopicStem)
+    .filter(word => word.length >= 3 && !PROFILE_TOPIC_STOP_WORDS.has(word)));
+}
+
+function profileFactsShareTopic(left, right) {
+  const leftTerms = profileTopicTerms(left);
+  const rightTerms = profileTopicTerms(right);
+  let overlap = 0;
+  for (const term of leftTerms) {
+    if (rightTerms.has(term) && ++overlap >= 2) return true;
+  }
+  return false;
+}
+
+function inferTemporalProfileRemovals(previous, updates, removals, sourceMessages, allowedIds) {
+  const changedSourceIds = (Array.isArray(sourceMessages) ? sourceMessages : [])
+    .filter(message => TEMPORAL_CHANGE_PATTERN.test(String(message?.text || "")))
+    .map(message => String(message.message_id))
+    .filter(id => allowedIds.has(id));
+  const incomingSelfReports = Array.isArray(updates?.self_reported) ? updates.self_reported : [];
+  if (!changedSourceIds.length || !incomingSelfReports.length) {
+    return Array.isArray(removals) ? removals : [];
+  }
+
+  const result = Array.isArray(removals) ? removals.slice() : [];
+  const removalKeys = new Set(result.map(item =>
+    String(item?.category || "") + "\u0000" + normalizeKey(item?.text)));
+  for (const update of incomingSelfReports) {
+    const text = normalizeText(typeof update === "string" ? update : update?.text);
+    if (!text || !sanitizeMessageIds(update?.source_message_ids, allowedIds).length) continue;
+
+    // A direct, explicit change in a participant's own words supersedes only
+    // older self-reports and derived traits about the same lexical topic.
+    // Observed historical actions and unrelated profile facts are untouched.
+    for (const category of ["self_reported", "personality_traits"]) {
+      for (const fact of previous[category] || []) {
+        const oldText = normalizeText(fact?.text);
+        if (!oldText || !profileFactsShareTopic(oldText, text)) continue;
+        const key = category + "\u0000" + normalizeKey(oldText);
+        if (removalKeys.has(key)) continue;
+        removalKeys.add(key);
+        result.push({
+          category,
+          text: oldText,
+          source_message_ids: changedSourceIds,
+        });
+      }
+    }
+  }
+  return result;
+}
+
+function mergeProfileUpdates(previousValue, updates, removals, allowedIds, knownUserIds, sourceMessages = []) {
   const previous = asProfile(previousValue);
+  const effectiveRemovals = inferTemporalProfileRemovals(
+    previous, updates, removals, sourceMessages, allowedIds,
+  );
   const result = {};
   for (const category of PROFILE_CATEGORIES) {
     result[category] = applyFactUpdates(
       previous[category],
       updates?.[category],
-      removals,
+      effectiveRemovals,
       category,
       allowedIds,
     );
@@ -562,6 +649,10 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       const updates = entry.updates && typeof entry.updates === "object" ? entry.updates : {};
       const next = mergeProfileUpdates(
         previous, updates, entry.remove, sourceIdsByUser.get(userId) || new Set(), knownUserIds,
+        rows.filter(row => String(row.user_id) === userId).map(row => ({
+          message_id: String(row.message_id),
+          text: String(row.text || ""),
+        })),
       );
       if (JSON.stringify(next) !== JSON.stringify(previous)) {
         writes.set(userId, next);
