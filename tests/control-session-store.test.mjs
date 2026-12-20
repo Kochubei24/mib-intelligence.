@@ -72,3 +72,14 @@ test("active session list identifies only the current browser session", async ()
   assert.equal(rows[0].isCurrent, true);
   assert.equal(rows[1].isCurrent, false);
 });
+
+test("old revoked and expired sessions are pruned in a bounded batch", async () => {
+  let query = "";
+  let limit = 0;
+  const db = { prepare(sql) { query = sql; return { bind(value) { limit = value; return this; }, async all() { return { results: [{ session_id: "x" }, { session_id: "y" }] }; } }; } };
+  const { pruneControlSessions } = await import("../src/control-session-store.js");
+  assert.equal(await pruneControlSessions(db, { limit: 999999 }), 2);
+  assert.match(query, /INTERVAL '30 days'/);
+  assert.match(query, /DELETE FROM control_sessions/);
+  assert.equal(limit, 5000);
+});
