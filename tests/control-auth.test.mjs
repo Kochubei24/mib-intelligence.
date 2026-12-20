@@ -20,10 +20,10 @@ function makeInitData(options = {}) {
     query_id: "query-example",
   };
   const checkString = Object.entries(values)
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     .map(([key, value]) => key + "=" + value)
     .join("\n");
-  const secretKey = createHmac("sha256", "WebAppData").update(BOT_TOKEN).digest();
+  const secretKey = createHmac("sha256", BOT_TOKEN).update("WebAppData").digest();
   const hash = createHmac("sha256", secretKey).update(checkString).digest("hex");
   const params = new URLSearchParams({ ...values, hash });
   return options.tamper ? params.toString().replace("Creator", "Attacker") : params.toString();
