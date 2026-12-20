@@ -2,8 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { sendTelegramMessage, splitTelegramHtmlMessage, splitTelegramMessage } from "../src/telegram.js";
-import { buildAnswer } from "../src/index.js";
+import { buildAnswer, buildConversationSystemPrompt } from "../src/index.js";
 
+
+
+test("ordinary conversation is instructed not to claim live web-search access", () => {
+  const prompt = buildConversationSystemPrompt(false);
+  assert.match(prompt, /Публичный поиск в интернете в MIB v1 отключён/);
+  assert.match(prompt, /Не выдавай знания модели за свежую проверку/);
+});
 
 test("forced public search fails closed instead of returning model-only information", async () => {
   const result = await buildAnswer(
