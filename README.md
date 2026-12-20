@@ -38,6 +38,8 @@ The standalone, Creator-only browser dashboard is served at `/control`. It is de
 - The bot token and Telegram Login Client Secret stay server-side. The browser receives only a short-lived HttpOnly session cookie.
 - The Communities module reads the live authorized-group list and exposes Creator-only per-group controls.
 - The Users and Personality Memory modules provide a Creator-only participant directory per authorized community and profiles built only from messages received after MIB starts operating there.
+- The Operations and Delivery module reads live incoming-update, history-analysis, and failure-notification queues; it shows state counts, attempts, deadlines, delivery-part progress, personality-memory backlog, and the global processing lock.
+- The Operations API is read-only, restricts queue rows to authorized communities, returns no request or analysis text, and never exposes raw error payloads. Manual retries are intentionally not enabled until each delivery path has a safe, explicit recovery action.
 - Profile sections distinguish self-reports, interests, communication style, expressed values, observed behavior, cautious repeated-pattern assessments, and unverified third-party opinions with their authors.
 - Available source messages are shown beside profile summaries; evidence removed by normal retention is identified as unavailable rather than fabricated.
 - Automatic replies can be paused per group while incoming messages continue to be stored and personality memory continues to learn from newly received messages.
@@ -59,6 +61,7 @@ The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the 
 - `server/recover-history-jobs.js` — authenticated 15-minute recovery of Workflow starts, failure notifications, pending thematic memory, and abandoned Telegram response deliveries.
 - `api/webhook.js` — legacy Node adapter retained as a fallback for `/api/webhook`.
 - `api/health.js` — health endpoint, including a database connectivity check.
+- `api/control/operations.js` — Creator-only, read-only operational queue snapshot for the Control Center.
 - `src/index.js` — Telegram command handling and bot logic.
 - `src/vercel-runtime.js` — reusable Neon connection and schema initialization.
 - `src/postgres-db.js` — PostgreSQL adapter and ordered migration runner.
