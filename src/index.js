@@ -1,5 +1,6 @@
 import { checkGeminiConnection, extractModelText, formatAIProviderFailure, runChatModel } from "./ai-runtime.js";
 import { isCreator } from "./identity.js";
+import { getCommandReply } from "./command-replies.js";
 import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
@@ -494,9 +495,9 @@ export default {
           } else {
             if (command?.name === "whoami" || command?.name === "start" || command?.name === "help") {
               const allowed = await isUserAuthorized(env.DB, message.from.id);
-              const response = allowed
-                ? `Твой Telegram ID: <code>${escapeHtml(message.from.id)}</code>. Доступ к личному общению открыт. 🖤`
-                : `Привет! Мой Творец управляет доступом к личному общению. Твой Telegram ID: <code>${escapeHtml(message.from.id)}</code>. Передай его Творцу, чтобы он мог открыть тебе доступ. 🖤`;
+              const suffix = allowed ? "allowed" : "unallowed";
+              const responseKey = `private_${command.name}_${suffix}`;
+              const response = await getCommandReply(env.DB, responseKey, { user_id: message.from.id });
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }))
             }
@@ -522,7 +523,7 @@ export default {
                  authorized_by = excluded.authorized_by,
                  authorized_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
             ).bind(message.chat.id, chatType, message.chat.title || "Без названия", message.from.id).run();
-            await sendUpdateMessage(env, message.chat.id, "🖤 Эта группа добавлена в список разрешённых. Теперь я могу здесь работать и сохранять историю.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "authorize_success", { chat_title: message.chat.title || "Без названия", chat_id: message.chat.id }), message.message_id);
             return await acknowledgeUpdate(json({ ok: true }))
           }
 
@@ -574,7 +575,7 @@ export default {
           if (command?.name === "revoke") {
             if (!creator) return await acknowledgeUpdate(json({ ok: true }))
             await env.DB.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(message.chat.id).run();
-            await sendUpdateMessage(env, message.chat.id, "Доступ для этой группы отключён. Новые сообщения больше не будут обрабатываться или сохраняться.", message.message_id);
+            await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "revoke_success", { chat_title: message.chat.title || "Без названия", chat_id: message.chat.id }), message.message_id);
             return await acknowledgeUpdate(json({ ok: true }))
           }
         }
@@ -700,9 +701,9 @@ export default {
         }
 
         if (command && command.name === "whoami") {
-          await sendUpdateMessage(env, message.chat.id, `Твой Telegram ID: <code>${escapeHtml(message.from?.id ?? "не определён")}</code>`, message.message_id);
+          await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "whoami", { user_id: message.from?.id ?? "не определён" }), message.message_id);
         } else if (command && (command.name === "start" || command.name === "help")) {
-          await sendUpdateMessage(env, message.chat.id, helpText(), message.message_id);
+          await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "help_text", { chat_title: message.chat.title || "Личный чат" }), message.message_id);
         } else if (command && command.name === "stats") {
           const period = parsePeriod(command.args, 24);
           if (period.error) {
