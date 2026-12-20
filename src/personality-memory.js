@@ -496,6 +496,14 @@ function mergeProfileUpdates(previousValue, updates, removals, allowedIds, known
       currentSelfReportCount: currentSelfReports.length,
       priorSelfReportCount: previous.self_reported.length,
       priorPersonalityTraitCount: previous.personality_traits.length,
+      currentSelfReportSourceCount: (Array.isArray(effectiveUpdates.self_reported) ? effectiveUpdates.self_reported : [])
+        .filter(item => sanitizeMessageIds(item?.source_message_ids, allowedIds).length > 0).length,
+      matchedPriorSelfReports: previous.self_reported.filter(fact =>
+        currentSelfReports.some(current => profileFactsShareTopic(fact.text, current))).length,
+      matchedPriorPersonalityTraits: previous.personality_traits.filter(fact =>
+        currentSelfReports.some(current => profileFactsShareTopic(fact.text, current))).length,
+      inferredSelfReportRemovals: effectiveRemovals.filter(item => item.category === "self_reported").length,
+      inferredTraitRemovals: effectiveRemovals.filter(item => item.category === "personality_traits").length,
       resultingSelfReportCount: applyFactUpdates(
         previous.self_reported, effectiveUpdates.self_reported, effectiveRemovals, "self_reported", allowedIds,
       ).length,
