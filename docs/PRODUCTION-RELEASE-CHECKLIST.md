@@ -10,34 +10,32 @@ This checklist prepares the standalone Creator Control Center for release. It do
 - Vercel Node.js runtime: **24.x**, matching `package.json` (`node 24.x`).
 - Project deployment region: Frankfurt (`fra1`), matching the Neon region.
 - Existing Production environment variable names confirmed without decrypting or displaying their values: `DATABASE_URL`, `DB_POOL_MAX`, `TELEGRAM_BOT_TOKEN`, `WEBHOOK_SECRET`, `CREATOR_TELEGRAM_ID`, `GEMINI_API_KEY`, and `CRON_SECRET`.
-- Added the known Production-only `TELEGRAM_LOGIN_REDIRECT_URI=https://mib-intelligence.vercel.app/api/control/callback`.
+- Production-only `TELEGRAM_LOGIN_REDIRECT_URI=https://mib-intelligence.vercel.app/api/control/callback` is present.
+- `TELEGRAM_LOGIN_CLIENT_ID` and `TELEGRAM_LOGIN_CLIENT_SECRET` are present in Production with Vercel type **Sensitive**; their values were not decrypted or displayed.
+- The user confirmed that the matching Origin and Redirect URI were registered in `@BotFather`.
 - No Production deployment was created by this preparation.
 
-## Telegram Login — one-time BotFather setup
+## Telegram Login — setup completed
 
-In `@BotFather`, open the bot's Telegram Login / Login Widget configuration and register:
+The user confirmed registering the following values in `@BotFather`:
 
 - Allowed origin: `https://mib-intelligence.vercel.app`
 - Exact redirect URI: `https://mib-intelligence.vercel.app/api/control/callback`
-- Signing algorithm: RS256 (Telegram's default).
+- Signing algorithm: RS256.
 
-After Telegram issues the website client credentials, add these as **Production-only, server-side, sensitive** Vercel environment variables:
-
-- `TELEGRAM_LOGIN_CLIENT_ID`
-- `TELEGRAM_LOGIN_CLIENT_SECRET`
-
-The redirect URI is already configured separately. Never put the Client Secret in Git, browser code, Telegram messages, or chat with ChatGPT. Do not reuse the bot token as the Login Client Secret.
+All three corresponding `TELEGRAM_LOGIN_*` variables are present in Vercel Production. The Client ID and Client Secret are marked **Sensitive**; their values are never read or displayed. Never put the Client Secret in Git, browser code, Telegram messages, or chat with ChatGPT. Do not reuse the bot token as the Login Client Secret.
 
 ## Pre-merge checks
 
-- [ ] Telegram Login origin and redirect URI registered in BotFather.
-- [ ] Client ID and Client Secret added to Vercel Production as sensitive variables.
-- [ ] Verify all three `TELEGRAM_LOGIN_*` Production variables exist; never reveal secret values.
-- [ ] Confirm `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `CREATOR_TELEGRAM_ID`, `GEMINI_API_KEY`, `WEBHOOK_SECRET`, `CRON_SECRET`, and `DB_POOL_MAX=1` are present in Production.
-- [ ] Confirm Production database is the intended clean Neon database and no historical D1 archive is imported.
-- [ ] Re-run GitHub Actions against the final PR head after any code changes.
-- [ ] Review the final PR diff and migration order; confirm no Preview deployment was created.
-- [ ] Confirm Production SSO remains Preview-only and Preview protection remains enabled.
+- [x] Telegram Login origin and redirect URI registration confirmed by the user.
+- [x] Client ID and Client Secret added to Vercel Production as sensitive variables.
+- [x] All three `TELEGRAM_LOGIN_*` variables verified in Production metadata without reading their values.
+- [x] Required Production variable names (`DATABASE_URL`, `DB_POOL_MAX`, `TELEGRAM_BOT_TOKEN`, `CREATOR_TELEGRAM_ID`, `GEMINI_API_KEY`, `WEBHOOK_SECRET`, and `CRON_SECRET`) verified. The sensitive `DB_POOL_MAX` value was not decrypted; confirm its effective value is `1` during the post-deployment configuration smoke test.
+- [ ] Confirm the Production database is the intended clean Neon database and no historical D1 archive is imported; this requires runtime/deployment validation.
+- [x] GitHub Actions passed for the code snapshot at `ba1ac28adc3a4380b3f6e67261d308a03d40680b` (217 passed, 0 failed, 0 skipped). The current PR head `4744d6d85a6442bac4022cfc61c1658454b9219` differs from that tested snapshot only in README and documentation files; no code changes followed the tested snapshot.
+- [x] Reviewed the PR file/migration set; migrations 020–024 are included in the clean-database migration smoke test.
+- [x] Production SSO remains Preview-only; the Preview protection setting remains enabled.
+- [ ] Complete the post-deployment health, schema, and Telegram Login smoke tests after an explicitly approved merge/deployment.
 
 ## Separately approved release sequence
 
@@ -48,8 +46,9 @@ The redirect URI is already configured separately. Never put the Client Secret i
 5. User explicitly approves any Telegram webhook cutover. Keep the existing Cloudflare Worker and D1 intact as rollback until Vercel bot behavior is verified.
 6. Only after explicit approval, perform the documented webhook cutover and verify the intended private chat and group.
 
-## Current blockers
+## Remaining release gates
 
-- Telegram BotFather registration has not yet been performed.
-- The Telegram Login Client ID and Client Secret have not yet been issued or configured.
-- No merge, Production deployment, or Telegram webhook cutover is authorized by this checklist.
+- Explicit user approval to merge PR #33. The PR remains open and in Draft state.
+- After merge, inspect the automatically created Production deployment, run schema/health/Telegram Login smoke tests, and verify `DB_POOL_MAX=1` and the intended clean Neon database.
+- Explicit user approval for any Telegram webhook cutover. Keep the legacy Cloudflare Worker and D1 intact until Vercel behavior is verified.
+- No merge, Production deployment, or Telegram webhook cutover has been performed or is authorized by this checklist.
