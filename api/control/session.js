@@ -57,7 +57,7 @@ function environmentIsConfigured(env) {
   return Boolean(
     env?.DATABASE_URL &&
     env?.TELEGRAM_BOT_TOKEN &&
-    /^\\d+$/.test(String(env?.CREATOR_TELEGRAM_ID || "").trim()),
+    /^\d+$/.test(String(env?.CREATOR_TELEGRAM_ID || "").trim()),
   );
 }
 
