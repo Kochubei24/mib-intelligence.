@@ -8,7 +8,7 @@ import {
   renderCommandReplyTemplate,
 } from "../src/command-replies.js";
 
-test("command reply catalog covers the first Creator-managed command set", () => {
+test("command reply catalog includes the core Creator-managed responses", () => {
   assert.ok(COMMAND_REPLY_CATALOG.help_text);
   assert.ok(COMMAND_REPLY_CATALOG.whoami);
   for (const command of ["start", "help", "whoami"]) {
@@ -21,6 +21,21 @@ test("command reply catalog covers the first Creator-managed command set", () =>
 
 test("catalog covers editable fixed replies for every command family", () => {
   for (const key of ["help_text","whoami","private_start_allowed","private_start_unallowed","private_help_allowed","private_help_unallowed","private_whoami_allowed","private_whoami_unallowed","authorize_success","revoke_success","block_usage","block_creator_protected","block_success","unblock_usage","unblock_success","unblock_missing","blocked_empty","blocked_heading","blocked_footer","deliveries_empty","deliveries_heading","deliveries_retry_hint","deliveries_cancel_hint","deliveries_order_hint","delivery_retry_success","delivery_retry_usage","delivery_retry_missing","delivery_cancel_success","delivery_cancel_usage","delivery_cancel_missing","chat_migrations_empty","chat_migrations_heading","gemini_status_heading","gemini_status_api_label","gemini_status_generation_label","gemini_status_stage_skipped","gemini_status_stage_ok","gemini_status_stage_error","gemini_status_unconfigured","gemini_status_success","gemini_status_failure","allow_usage","allow_success","deny_usage","deny_success","deny_missing","users_empty","users_heading","users_footer","access_empty","access_heading","access_footer","id_success","id_unresolvable","id_usage","stats_period_format","stats_date_range","summary_period_format","summary_date_range","ask_usage","search_usage","ai_unavailable"]) assert.ok(COMMAND_REPLY_CATALOG[key], key);
+});
+
+test("every catalog default is valid under the same rules as saved templates", () => {
+  const entries = Object.entries(COMMAND_REPLY_CATALOG);
+  assert.equal(entries.length, 66);
+  for (const [key, definition] of entries) {
+    assert.ok(definition.label, key);
+    assert.ok(definition.description, key);
+    assert.equal(
+      normalizeCommandReplyTemplate(definition.defaults.template, key),
+      definition.defaults.template,
+      key,
+    );
+    assert.equal(typeof renderCommandReplyTemplate(definition.defaults.template, definition.defaults.variables), "string", key);
+  }
 });
 
 test("Telegram update IDs accept only bounded decimal values", () => {
@@ -40,6 +55,8 @@ test("command reply templates accept only approved variables and balanced safe t
   assert.equal(normalizeCommandReplyTemplate("Hello {unknown}", "whoami"), null);
   assert.equal(normalizeCommandReplyTemplate("   ", "whoami"), null);
   assert.equal(normalizeCommandReplyTemplate("x".repeat(3501), "whoami"), null);
+  assert.equal(normalizeCommandReplyTemplate("5 < 6", "whoami"), null);
+  assert.equal(normalizeCommandReplyTemplate("Unclosed <", "whoami"), null);
 });
 
 test("dynamic Telegram values are escaped before insertion into configured HTML", () => {
