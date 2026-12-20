@@ -12,6 +12,10 @@ const COMPONENT_RELATION = /(?:использу[\p{L}]*|работа[\p{L}]*|з�
 const INTERNAL_OWNERSHIP = /(?:(?:^|[^\p{L}])(?:тебя|тебе|твой|твоя|твое|твои|у\s+тебя|мой|моя|мое|мои|у\s+меня)(?=$|[^\p{L}])|\b(?:your|yourself|my|our)\b|(?:(?:^|[^\p{L}])ты(?=$|[^\p{L}])|м[иі]б|(?:^|[^\p{L}])бот[\p{L}]*).{0,50}(?:использу[\p{L}]*|работа[\p{L}]*|запущ[\p{L}]*|размещ[\p{L}]*|развер[\p{L}]*|хост[\p{L}]*|подключ[\p{L}]*|модел[\p{L}]*|провайдер[\p{L}]*|сервис[\p{L}]*|платформ[\p{L}]*|сервер[\p{L}]*|инфраструктур[\p{L}]*|стек|технолог[\p{L}]*|gemini|vercel|neon)|\b(?:you|we)\b.{0,50}(?:use|run|host|deploy|model|provider|server|database)|(?:which|what|where).{0,60}(?:model|provider|hosting|server|database|platform|stack|technology).{0,50}(?:\bmib\b|\bbot\b)|(?:which|what|where).{0,60}(?:do\s+you\s+(?:use|run|host)|are\s+you\s+running))/iu;
 const INTERNAL_DEPLOYMENT_QUESTION = /(?:на\s+ч[её]м\s+(?:ты\s+)?(?:работа[\p{L}]*|запущ[\p{L}]*|размещ[\p{L}]*|развер[\p{L}]*|хост[\p{L}]*|держ[\p{L}]*|работа[\p{L}]*\s+у)|(?:где|на\s+каком\s+(?:сервере|хостинге|облаке|платформе|домене))\s+(?:ты\s+)?(?:работа[\p{L}]*|размещ[\p{L}]*|запущ[\p{L}]*|хост[\p{L}]*))|(?:what\s+do\s+you\s+(?:run|use)\s+on|where\s+is\s+(?:this\s+)?bot\s+hosted)/iu;
 
+export function hasPrivateCreatorPrivilege(options = {}) {
+  return options.isCreator === true && options.isPrivateChat === true;
+}
+
 export function isInternalDisclosureRequest(value) {
   const text = String(value || "").replace(/ё/gi, "е");
   const namesMib = INTERNAL_TARGET.test(text);
