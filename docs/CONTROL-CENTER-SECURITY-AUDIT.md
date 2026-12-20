@@ -20,6 +20,9 @@ Audit scope: PR #33, branch `feat/mib-control-center-foundation`, with particula
 1. Scoped all four security-dashboard queue counters (incoming updates, history jobs, notification jobs and personality-memory backlog) to currently authorized communities. Added a unit test for that query boundary.
 2. Hardened Telegram OIDC validation to check `azp` whenever supplied, reject invalid/future `nbf`, and reject an expiry that is not later than issue time. Added positive and negative claim tests.
 3. Removed the unused Telegram Mini App `initData` POST login path from `/api/control/session`. The standalone site continues to use OIDC; the session endpoint now supports only status (`GET`) and logout (`DELETE`). Added method-guard tests.
+4. Added append-only participant profile revision snapshots with a per-participant limit of 50. Manual edits are Creator-only, HTTPS same-origin, bounded, allowlisted by category, sensitive-category filtered, require a reason and use optimistic revision checks.
+5. Profile corrections remain visibly attributed to the Creator and are protected from automatic model removal. A profile revision conflict during Gemini processing causes a retry instead of a stale overwrite.
+6. Blocking a participant deletes their own revision history and removes their opinions from the current profiles, historical snapshots and revision summaries of other participants. The memory worker also rechecks blocked owners/opinion authors before committing a model result.
 
 ## Remaining verification
 
