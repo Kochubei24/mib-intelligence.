@@ -283,7 +283,58 @@ function attachSources(fact, evidence, loadedEvidenceIds) {
   };
 }
 
-function creatorProfileResponse(profileRow, user, evidenceRows, loadedEvidenceIds, opinionAuthors, memoryState) {
+function parseJsonArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  }
+  return [];
+}
+
+function serializeProfileRevisionHistory(rows) {
+  if (!Array.isArray(rows)) return [];
+  const labels = {
+    baseline: "Исходная редакция",
+    memory_analysis: "Обновление MIB",
+    creator_edit: "Исправление Творца",
+    blocked_cleanup: "Очистка после блокировки",
+  };
+  return rows.slice(0, 20).flatMap(row => {
+    const revision = Number(row?.revision);
+    if (!Number.isSafeInteger(revision) || revision < 1) return [];
+    const source = String(row?.change_source || "memory_analysis");
+    return [{
+      revision,
+      source,
+      label: labels[source] || "Изменение профиля",
+      changedByCreator: source === "creator_edit",
+      note: String(row?.change_note || "").slice(0, MAX_PROFILE_EDIT_NOTE_LENGTH),
+      createdAt: normalizeTimestamp(row?.created_at),
+      changes: parseJsonArray(row?.change_summary).slice(0, 20).flatMap(change => {
+        if (!change || typeof change !== "object") return [];
+        const category = PROFILE_EDITABLE_CATEGORIES.has(change.category)
+          ? change.category
+          : null;
+        if (!category) return [];
+        return [{
+          category,
+          action: ["edited", "removed", "added", "updated"].includes(change.action)
+            ? change.action
+            : "updated",
+          before: typeof change.before === "string" ? change.before.slice(0, 240) : "",
+          after: typeof change.after === "string" ? change.after.slice(0, 240) : "",
+          added: Number.isSafeInteger(Number(change.added)) ? Number(change.added) : 0,
+          removed: Number.isSafeInteger(Number(change.removed)) ? Number(change.removed) : 0,
+        }];
+      }),
+    }];
+  });
+}
+
+function creatorProfileResponse(profileRow, user, evidenceRows, loadedEvidenceIds, opinionAuthors, memoryState, revisionRows) {
   const profile = parseProfile(profileRow?.profile);
   const collected = collectProfileFacts(profile);
   const evidence = serializeProfileEvidence(evidenceRows);
@@ -339,6 +390,7 @@ function creatorProfileResponse(profileRow, user, evidenceRows, loadedEvidenceId
       thirdPartyOpinions,
       hasContent: PROFILE_CATEGORIES.some(category => categories[category].facts.length > 0) ||
         thirdPartyOpinions.length > 0,
+      revisionHistory: serializeProfileRevisionHistory(revisionRows),
     },
     learning: {
       lastProcessedMessageId: memoryState?.last_processed_message_id == null
@@ -459,8 +511,16 @@ async function getPersonDetail(db, chatId, userId) {
     "needs_processing, updated_at, next_attempt_at " +
     "FROM chat_personality_memory_state WHERE chat_id = ?"
   ).bind(chatId).first();
+  const revisionRows = await db.prepare(
+    "SELECT revision, change_source, change_note, change_summary, created_at " +
+    "FROM participant_profile_revisions WHERE chat_id = ? AND user_id = ? " +
+    "ORDER BY revision DESC LIMIT 20"
+  ).bind(chatId, userId).all();
 
-  return creatorProfileResponse(profileRow, user, evidenceRows, evidenceIds, opinionAuthors, memoryState);
+  return creatorProfileResponse(
+    profileRow, user, evidenceRows, evidenceIds, opinionAuthors, memoryState,
+    revisionRows?.results || [],
+  );
 }
 
 export default async function handler(req, res) {
