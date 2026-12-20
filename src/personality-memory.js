@@ -469,14 +469,30 @@ function inferTemporalProfileRemovals(previous, updates, removals, sourceMessage
 
 function mergeProfileUpdates(previousValue, updates, removals, allowedIds, knownUserIds, sourceMessages = []) {
   const previous = asProfile(previousValue);
+  const hasExplicitTemporalChange = (Array.isArray(sourceMessages) ? sourceMessages : [])
+    .some(message => TEMPORAL_CHANGE_PATTERN.test(String(message?.text || "")));
+  const currentSelfReports = hasExplicitTemporalChange && Array.isArray(updates?.self_reported)
+    ? updates.self_reported.map(item => normalizeText(typeof item === "string" ? item : item?.text)).filter(Boolean)
+    : [];
+  const effectiveUpdates = { ...(updates || {}) };
+  if (currentSelfReports.length && Array.isArray(updates?.personality_traits)) {
+    // The model may repeat a stale inferred trait while correctly extracting
+    // the new self-report. Do not let that same response re-add the superseded
+    // trait immediately after its previous profile entry was removed.
+    effectiveUpdates.personality_traits = updates.personality_traits.filter(item => {
+      const text = normalizeText(typeof item === "string" ? item : item?.text);
+      return !text || !currentSelfReports.some(current =>
+        profileFactsShareTopic(text, current));
+    });
+  }
   const effectiveRemovals = inferTemporalProfileRemovals(
-    previous, updates, removals, sourceMessages, allowedIds,
+    previous, effectiveUpdates, removals, sourceMessages, allowedIds,
   );
   const result = {};
   for (const category of PROFILE_CATEGORIES) {
     result[category] = applyFactUpdates(
       previous[category],
-      updates?.[category],
+      effectiveUpdates[category],
       effectiveRemovals,
       category,
       allowedIds,
