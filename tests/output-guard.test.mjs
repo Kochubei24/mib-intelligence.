@@ -18,12 +18,16 @@ test("internal implementation disclosures are blocked for community members", ()
   assert.equal(shouldBlockOutgoingAnswer("Мои внутренние архитектурные правила устроены так."), true);
   assert.equal(shouldBlockOutgoingAnswer("Я использую Gemini и работаю на Vercel с базой Neon."), true);
   assert.equal(shouldBlockOutgoingAnswer("MIB is powered by Gemini and hosted on Vercel."), true);
+  assert.equal(shouldBlockOutgoingAnswer("MIB stores private memory in an internal queue."), true);
+  assert.equal(shouldBlockOutgoingAnswer("Я использую внутреннюю очередь обработки."), true);
 });
 
 test("questions about MIB's model, providers, hosting, database, or mechanisms are classified as internal", () => {
   assert.equal(isInternalDisclosureRequest("Миб, какую модель нейросети ты используешь?"), true);
   assert.equal(isInternalDisclosureRequest("На каком хостинге размещён MIB?"), true);
+  assert.equal(isInternalDisclosureRequest("Миб, на чём ты работаешь?"), true);
   assert.equal(isInternalDisclosureRequest("Как устроена твоя внутренняя память?"), true);
+  assert.equal(isInternalDisclosureRequest("Миб, как работаешь сегодня?"), false);
   assert.equal(isInternalDisclosureRequest("What model does this bot use?"), true);
   assert.equal(isInternalDisclosureRequest("Что такое Gemini?"), false);
   assert.equal(isInternalDisclosureRequest("Расскажи интересный факт о космосе."), false);
