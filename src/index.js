@@ -380,7 +380,7 @@ export default {
               const tasks = await listBlockedTelegramUpdateTasks(env.DB, 20);
               const response = tasks.length
                 ? [
-                    "🖤 <b>Ответы, ожидающие решения Творца</b>",
+                    await getCommandReply(env.DB, "deliveries_heading"),
                     ...tasks.map(task => {
                       const total = Number(task.part_count || 0);
                       const done = Number(task.next_part_index || 0);
@@ -388,11 +388,11 @@ export default {
                       return `• Update <code>${escapeHtml(task.update_id)}</code> · chat <code>${escapeHtml(task.chat_id)}</code> · фрагмент ${Math.min(done + 1, total)}/${total}\n  ${escapeHtml(detail)}`;
                     }),
                     "",
-                    "Повторить: /delivery_retry UPDATE_ID",
-                    "Отменить: /delivery_cancel UPDATE_ID",
-                    "Сначала решай самую раннюю задачу, чтобы сохранить порядок.",
-                  ].join("\\n")
-                : "Заблокированных ответов нет. Очередь доставки чиста. 🖤";
+                    await getCommandReply(env.DB, "deliveries_retry_hint"),
+                    await getCommandReply(env.DB, "deliveries_cancel_hint"),
+                    await getCommandReply(env.DB, "deliveries_order_hint"),
+                  ].join("\n")
+                : await getCommandReply(env.DB, "deliveries_empty");
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }));
             }
@@ -402,9 +402,9 @@ export default {
               const result = id == null ? { retried: false, reason: "invalid_update_id" }
                 : await retryBlockedTelegramUpdateTask(env.DB, id, { processingLockToken, adminUpdateId: update.update_id });
               const response = result.retried
-                ? `Ответ <code>${escapeHtml(result.updateId)}</code> возвращён в очередь и продолжится с первого неподтверждённого фрагмента. 🖤`
-                : result.reason === "invalid_update_id" ? "Формат: /delivery_retry UPDATE_ID"
-                : "Ответ не найден среди заблокированных задач или его состояние уже изменилось. Посмотри /deliveries.";
+                ? await getCommandReply(env.DB, "delivery_retry_success", { update_id: result.updateId })
+                : result.reason === "invalid_update_id" ? await getCommandReply(env.DB, "delivery_retry_usage")
+                : await getCommandReply(env.DB, "delivery_retry_missing");
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }));
             }
@@ -414,9 +414,9 @@ export default {
               const result = id == null ? { cancelled: false, reason: "invalid_update_id" }
                 : await cancelBlockedTelegramUpdateTask(env.DB, id, { processingLockToken, adminUpdateId: update.update_id });
               const response = result.cancelled
-                ? `Ответ <code>${escapeHtml(result.updateId)}</code> отменён. Очередь продолжит работу. 🖤`
-                : result.reason === "invalid_update_id" ? "Формат: /delivery_cancel UPDATE_ID"
-                : "Задача не найдена среди заблокированных ответов.";
+                ? await getCommandReply(env.DB, "delivery_cancel_success", { update_id: result.updateId })
+                : result.reason === "invalid_update_id" ? await getCommandReply(env.DB, "delivery_cancel_usage")
+                : await getCommandReply(env.DB, "delivery_cancel_missing");
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }));
             }
@@ -424,10 +424,10 @@ export default {
             if (command?.name === "chat_migrations") {
               const rows = await listPendingTelegramChatMigrations(env.DB, 20);
               const response = rows.length
-                ? ["🖤 <b>Миграции групп, ожидающие разрешения</b>",
+                ? [await getCommandReply(env.DB, "chat_migrations_heading"),
                     ...rows.map(row => `• <code>${escapeHtml(row.old_chat_id)}</code> → <code>${escapeHtml(row.new_chat_id)}</code>\n  ${escapeHtml(row.last_error || "Ожидает переноса")}`)]
-                    .join("\\n")
-                : "Ожидающих миграций групп нет. 🖤";
+                    .join("\n")
+                : await getCommandReply(env.DB, "chat_migrations_empty");
               await sendUpdateMessage(env, message.chat.id, response, message.message_id);
               return await acknowledgeUpdate(json({ ok: true }));
             }
@@ -1025,7 +1025,7 @@ async function listAuthorizedChats(db) {
   for (const row of result.results) {
     lines.push(`• ${escapeHtml(row.title || "Без названия")} — <code>${escapeHtml(row.chat_id)}</code>`);
   }  lines.push("", "Чтобы отключить группу, отправь в ней /revoke от имени Творца.");
-  return lines.join("\\n");
+  return lines.join("\n");
 }
 
 export function parseCommand(text) {
