@@ -1690,7 +1690,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
         answer = extractAnswer(aiResult);
       }
 
-      if (!answer || typeof answer !== "string") return "Не получилось сформулировать ответ. Попробуй ещё раз.";
+      if (!answer || typeof answer !== "string") return await getCommandReply(env.DB, "ai_answer_empty");
       const checkedAnswer = await approveOutgoingAnswer(env, answer.trim(), { isCreator: options.isCreator });
       if (shouldSearch && !hasValidSearchCitations(checkedAnswer, webSearch?.sources?.length || 0)) {
         console.warn("Search answer failed citation validation", JSON.stringify({
