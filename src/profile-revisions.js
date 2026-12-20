@@ -14,9 +14,9 @@ function normalizedFactKey(value) {
   return [
     String(value?.basis || ""),
     String(value?.by_user_id || ""),
-    String(value?.text || "").replace(/\\s+/g, " ").trim().toLocaleLowerCase("ru-RU"),
+    String(value?.text || "").replace(/\s+/g, " ").trim().toLocaleLowerCase("ru-RU"),
     [...new Set((Array.isArray(value?.source_message_ids) ? value.source_message_ids : []).map(String))].sort().join(","),
-  ].join("\\u0000");
+  ].join("\u0000");
 }
 
 export function summarizeProfileChanges(previousValue, nextValue) {
@@ -62,7 +62,7 @@ export async function appendProfileRevision(tx, {
     JSON.stringify(profile),
     source,
     actorTelegramId == null ? null : String(actorTelegramId),
-    String(note || "").replace(/[\\u0000-\\u001F\\u007F]/g, " ").slice(0, 240),
+    String(note || "").replace(/[\u0000-\u001F\u007F]/g, " ").slice(0, 240),
     JSON.stringify(Array.isArray(summary) ? summary.slice(0, 20) : []),
   ).run();
 
