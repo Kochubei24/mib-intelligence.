@@ -1480,9 +1480,9 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
   const missing = skill.permissions.filter(permission => !permissionAvailable[permission]);
   if (missing.length) {
     if (missing.includes("conversation.respond")) {
-      return escapeHtml("ИИ-модуль сейчас недоступен. Попробуй немного позже. 🖤");
+      return await getCommandReply(env.DB, "skill_ai_unavailable");
     }
-    return escapeHtml("У этого навыка сейчас нет доступа к необходимым данным текущего чата. 🖤");
+    return await getCommandReply(env.DB, "skill_chat_data_unavailable");
   }
 
   const period = options.period || detectQuestionPeriod(question, skill.defaultPeriodHours);
@@ -1508,7 +1508,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
     });
   }
 
-  return escapeHtml("Этот навык пока не подключён.");
+  return await getCommandReply(env.DB, "skill_not_configured");
 }
 
 export function buildConversationSystemPrompt(isCreator = false) {
@@ -1671,7 +1671,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       }
 
       let answer = extractAnswer(aiResult);
-      if (!answer || typeof answer !== "string") return "Не получилось сформулировать ответ. Попробуй ещё раз.";
+      if (!answer || typeof answer !== "string") return await getCommandReply(env.DB, "ai_answer_empty");
 
       // Retry once with an explicit citation-format correction instead of
       // silently rejecting an otherwise useful grounded answer.
@@ -1729,8 +1729,8 @@ ${String(options.replyContext.text).slice(0, 4000)}
     }
 
     if (job.duplicate) {
-      if (job.status === "sent") return "Этот запрос на анализ истории уже был обработан. 🖤";
-      if (job.status === "failed") return "Предыдущая попытка анализа завершилась с ошибкой. Отправь новый запрос, чтобы повторить её. 🖤";
+      if (job.status === "sent") return await getCommandReply(env.DB, "history_analysis_already_sent");
+      if (job.status === "failed") return await getCommandReply(env.DB, "history_analysis_failed");
 
       // A true ownership transfer increments the generation and must start a
       // fresh Workflow under its generation-specific hook token.
@@ -1755,14 +1755,14 @@ ${String(options.replyContext.text).slice(0, 4000)}
           );
         }
       }
-      return "Этот анализ уже выполняется. Я пришлю результат отдельным сообщением, когда он будет готов. 🖤";
+      return await getCommandReply(env.DB, "history_analysis_running");
     }
 
     if (!Number(job.message_count)) {
       await failHistoryAnalysisStart(
         env.DB, job.id, job.processing_lock_token, Number(job.execution_generation || 1),
       );
-      return "В сохранённой истории пока нет сообщений для анализа. 🖤";
+      return await getCommandReply(env.DB, "history_analysis_no_messages");
     }
 
     options.onProcessingLockHandoff?.();
@@ -1771,7 +1771,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
         token: job.processing_lock_token,
         generation: Number(job.execution_generation || 1),
       });
-      return "Приняла запрос на полный анализ сохранённой истории. Обработаю её поэтапно и пришлю результат отдельным сообщением. 🖤";
+      return await getCommandReply(env.DB, "history_analysis_acknowledged");
     } catch (error) {
       console.error("[MIB] Could not start durable history analysis:", error);
       // Keep the queued job and its source snapshot. Return a non-2xx webhook
@@ -1797,7 +1797,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
 
   const rows = (result.results || []).reverse();
   if (!rows.length && !topicMemory) {
-    return `🖤 <b>MIB Intelligence</b>\nВ переписке ${escapeHtml(period.label)} пока нет подходящих сообщений для ответа.`;
+    return await getCommandReply(env.DB, "history_answer_empty", { period_label: period.label });
   }
 
   let transcript = "";
@@ -1843,7 +1843,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
     const answer = extractModelText(aiResult);
     if (!answer || typeof answer !== "string") {
       console.error("Unexpected AI answer response:", JSON.stringify(aiResult).slice(0, 2000));
-      return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
+      return await getCommandReply(env.DB, "history_answer_invalid");
     }
     const checkedAnswer = await approveOutgoingAnswer(env, answer.trim(), { isCreator: options.isCreator });
     return escapeHtml(checkedAnswer);
@@ -1854,7 +1854,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
 }
 
 async function approveOutgoingAnswer(env, candidate, options = {}) {
-  const blockedReply = "Кажется, в этом ответе есть информация, которую нельзя передавать. Попробую оставить эту часть за кадром. 🖤";
+  const blockedReply = await getCommandReply(env.DB, "outgoing_answer_blocked");
   const text = String(candidate || "").trim();
   if (!text || text.length > 12000) return blockedReply;
 
@@ -1877,7 +1877,7 @@ async function buildSummary(env, chatId, period, updateId = null) {
 
   const rows = (result.results || []).reverse();
   if (!rows.length) {
-    return `🖤 <b>Обзор обсуждений</b>\n${escapeHtml(period.label)}\n\nЗа этот период текстовых сообщений не найдено.`;
+    return await getCommandReply(env.DB, "summary_empty", { period_label: period.label });
   }
 
   let transcript = "";
@@ -1919,7 +1919,7 @@ async function buildSummary(env, chatId, period, updateId = null) {
     const text = extractModelText(result);
     if (!text || typeof text !== "string") {
       console.error("Unexpected AI response:", JSON.stringify(result).slice(0, 2000));
-      return "Не получилось разобрать ответ ИИ. Попробуй ещё раз.";
+      return await getCommandReply(env.DB, "summary_answer_invalid");
     }
     const checkedSummary = await approveOutgoingAnswer(env, text.trim(), { isCreator: false });
     return `🖤 <b>Обзор обсуждений</b>\n${escapeHtml(period.label)}\n\n${escapeHtml(checkedSummary)}`;
