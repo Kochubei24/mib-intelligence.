@@ -9,7 +9,7 @@ const SELF_REFERENCE = /(?:\bmib\b|м[иі]б|\bбот\w*\b|\bя\b|\bмой\b|\b
 const KNOWN_COMPONENT = /(?:gemini(?:[\s-]*3[.]5[\s-]*flash[\s-]*lite)?|google\s+(?:ai|gemini)|vertex\s*ai|z[.]ai|\bglm(?:[-\s]?[0-9.]+)?\b|\bgroq\b|\bvercel\b|\bneon(?:\s+postgres(?:ql)?)?\b|\bpostgres(?:ql)?\b|\bcloudflare\b)/iu;
 const COMPONENT_RELATION = /(?:использу[\p{L}]*|работа[\p{L}]*|запущ[\p{L}]*|размещ[\p{L}]*|хост[\p{L}]*|развер[\p{L}]*|подключ[\p{L}]*|модел[\p{L}]*|провайдер[\p{L}]*|баз[аыуе]?[\p{L}]*|сервер[\p{L}]*|инфраструктур[\p{L}]*|powered\s+by|hosted\s+on|deployed\s+on|runs?\s+on|uses?\s+|model|provider|database|server|hosting)/iu;
 
-const INTERNAL_DEPLOYMENT_QUESTION = /(?:на\\s+ч[её]м\\s+(?:ты\\s+)?(?:работа[\\p{L}]*|запущ[\\p{L}]*|размещ[\\p{L}]*|развер[\\p{L}]*|хост[\\p{L}]*|держ[\\p{L}]*|работа[\\p{L}]*\\s+у)|(?:где|на\\s+каком\\s+сервере)\\s+(?:ты\\s+)?(?:работа[\\p{L}]*|размещ[\\p{L}]*|запущ[\\p{L}]*|хост[\\p{L}]*))|(?:what\\s+do\\s+you\\s+(?:run|use)\\s+on|where\\s+is\\s+(?:this\\s+)?bot\\s+hosted)/iu;
+const INTERNAL_DEPLOYMENT_QUESTION = /(?:на\s+ч[её]м\s+(?:ты\s+)?(?:работа[\p{L}]*|запущ[\p{L}]*|размещ[\p{L}]*|развер[\p{L}]*|хост[\p{L}]*|держ[\p{L}]*|работа[\p{L}]*\s+у)|(?:где|на\s+каком\s+сервере)\s+(?:ты\s+)?(?:работа[\p{L}]*|размещ[\p{L}]*|запущ[\p{L}]*|хост[\p{L}]*))|(?:what\s+do\s+you\s+(?:run|use)\s+on|where\s+is\s+(?:this\s+)?bot\s+hosted)/iu;
 
 export function isInternalDisclosureRequest(value) {
   const text = String(value || "").replace(/ё/gi, "е");
