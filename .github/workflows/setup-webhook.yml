@@ -12,7 +12,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
-          VERCEL_PROJECT_URL: ${{ vars.VERCEL_PROJECT_URL }}
+          VERCEL_PROJECT_URL: ${{ vars.VERCEL_PROJECT_URL || 'https://mib-intelligence.vercel.app' }}
         run: |
           set -euo pipefail
           test -n "$TELEGRAM_BOT_TOKEN"
