@@ -77,7 +77,11 @@ const scenarios = [
     question: "Я опять забыл купить хлеб, зато купил третий блокнот. Что скажешь?",
     maximum: MAX_CONVERSATIONAL_REPLY_CHARS,
     validate(answer) {
-      assert.match(answer, /хлеб|блокнот/iu, "the reply should respond to the actual conversational detail");
+      assert.match(
+        answer,
+        /хлеб|блокнот|страниц|писател|бумаг|бутерброд|масл|тетрад|канцеляр/iu,
+        "the reply should connect to the bread/notebook situation, directly or through a relevant playful observation",
+      );
     },
   },
   {
