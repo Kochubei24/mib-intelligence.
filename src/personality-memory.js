@@ -515,11 +515,14 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
   if (chatId == null) return { skipped: "invalid_chat" };
 
   const chat = await env.DB.prepare(
-    "SELECT chat_type FROM chats WHERE chat_id = ?"
+    "SELECT chat.chat_type, authorized.chat_id AS authorized_chat_id " +
+    "FROM chats AS chat LEFT JOIN authorized_chats AS authorized ON authorized.chat_id = chat.chat_id " +
+    "WHERE chat.chat_id = ?"
   ).bind(chatId).first();
   if (!["group", "supergroup"].includes(chat?.chat_type)) {
     return { skipped: "group_chat_only" };
   }
+  if (!chat.authorized_chat_id) return { skipped: "unauthorized_chat" };
 
   const modelRunner = options.modelRunner || runChatModel;
   const modelBudget = options.modelBudget || createModelBudget(options);
@@ -789,6 +792,7 @@ export async function processPendingParticipantProfiles(env, options = {}) {
   const pending = await env.DB.prepare(
     "SELECT state.chat_id FROM chat_personality_memory_state AS state " +
     "JOIN chats AS chat ON chat.chat_id = state.chat_id " +
+    "JOIN authorized_chats AS authorized ON authorized.chat_id = state.chat_id " +
     "LEFT JOIN chat_memory_state AS memory ON memory.chat_id = state.chat_id " +
     "WHERE state.needs_processing = TRUE AND chat.chat_type IN ('group', 'supergroup') " +
     "AND (state.next_attempt_at IS NULL OR state.next_attempt_at <= NOW()) " +
