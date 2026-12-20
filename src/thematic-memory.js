@@ -145,7 +145,7 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId,
 }
 
 
-async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessageId) {
+async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessageId, rebuildLimit) {
   const cursor = state.last_processed_message_id ?? null;
   const batch = await env.DB.prepare(
     "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, m.edited_at::text AS edited_at, " +
@@ -305,7 +305,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
   });
 
   if (batchChanged) return { indexed: 0, retry: true, deferred: deferredByRequest };
-  if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, options.rebuildLimit);
+  if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, rebuildLimit);
   return { indexed: rows.length, topics: topics.length, needsRebuild };
 }
 
