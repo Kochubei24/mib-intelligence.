@@ -296,8 +296,9 @@ test("Telegram 429 recovery persists retry_after and does not retry before the s
       db, longRetryUpdateId, "long-retry-owner", new Error("Retry exceeds deadline"), 45,
     ), false);
     const terminalRetry = await getTelegramUpdateTask(db, longRetryUpdateId);
-    assert.equal(terminalRetry.status, "failed");
+    assert.equal(terminalRetry.status, "blocked");
     assert.equal(terminalRetry.lease_token, null);
+    assert.deepEqual(terminalRetry.response_parts, ["Retry cannot fit"]);
   } finally {
     globalThis.fetch = originalFetch;
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run().catch(() => {});

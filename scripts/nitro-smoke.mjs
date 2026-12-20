@@ -125,6 +125,7 @@ try {
     "016_history_analysis_execution_generation.sql",
     "017_absolute_request_deadlines.sql",
     "018_personality_memory.sql",
+    "019_telegram_delivery_and_chat_migration.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");

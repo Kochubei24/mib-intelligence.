@@ -421,9 +421,10 @@ test("absolute Telegram delivery deadline terminalizes a task even while its lea
     assert.equal(await hasActiveTelegramUpdateTaskLease(db, updateId, "deadline-owner"), false);
     assert.equal(await failExpiredTelegramUpdateTasks(db), 1);
     const expired = await getTelegramUpdateTask(db, updateId);
-    assert.equal(expired.status, "failed");
+    assert.equal(expired.status, "blocked");
     assert.equal(expired.lease_token, null);
-    assert.equal(expired.response_parts, null);
+    assert.equal(expired.response_parts[0], "Late part");
+    assert.equal(expired.next_part_index, 0);
   } finally {
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     await db.close();
@@ -658,8 +659,10 @@ test("terminal Telegram delivery failure releases ordinary locks but preserves a
     ).bind(ordinaryUpdateId).run();
     assert.equal(await deferTelegramUpdateTaskDelivery(
       db, ordinaryUpdateId, "ordinary-terminal-task", new Error("rate limited"), 5,
-    ), false);
-    assert.equal((await getTelegramUpdateTask(db, ordinaryUpdateId)).status, "failed");
+    ), true);
+    const ordinaryBlocked = await getTelegramUpdateTask(db, ordinaryUpdateId);
+    assert.equal(ordinaryBlocked.status, "blocked");
+    assert.deepEqual(ordinaryBlocked.response_parts, ["Reply"]);
     assert.equal(await db.prepare("SELECT token FROM mib_processing_lock WHERE id = 1").first(), null);
 
     const historyLock = "history-terminal-delivery-lock";
@@ -685,8 +688,10 @@ test("terminal Telegram delivery failure releases ordinary locks but preserves a
     ).bind(historyUpdateId).run();
     assert.equal(await deferTelegramUpdateTaskDelivery(
       db, historyUpdateId, "history-terminal-task", new Error("rate limited"), 5,
-    ), false);
-    assert.equal((await getTelegramUpdateTask(db, historyUpdateId)).status, "failed");
+    ), true);
+    const historyBlocked = await getTelegramUpdateTask(db, historyUpdateId);
+    assert.equal(historyBlocked.status, "blocked");
+    assert.deepEqual(historyBlocked.response_parts, ["Accepted"]);
     assert.equal((await db.prepare("SELECT token FROM mib_processing_lock WHERE id = 1").first()).token, historyLock);
     assert.ok(await db.prepare("SELECT id FROM history_analysis_jobs WHERE id = ?").bind(job.id).first());
   } finally {

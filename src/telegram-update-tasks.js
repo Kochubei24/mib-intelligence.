@@ -36,6 +36,9 @@ export async function claimTelegramUpdateTask(db, {
 
   const existing = await getTelegramUpdateTask(db, id);
   if (!existing) return { claimed: false, missing: true };
+  if (existing.status === "blocked") {
+    return { claimed: false, blocked: true, inProgress: true, task: existing };
+  }
   if (["completed", "ignored", "failed"].includes(existing.status)) {
     return { claimed: false, terminal: true, failed: existing.status === "failed", task: existing };
   }
@@ -86,11 +89,12 @@ export async function claimTelegramUpdateTask(db, {
     if (preparedFailure) return { claimed: true, resumeDelivery: true, token, task: preparedFailure };
   } else if (expiredDeadline) {
     const expired = await db.prepare(
-      "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
-      "lease_token = NULL, lease_until = NULL, processing_lock_token = NULL, last_error = 'Absolute delivery deadline expired', updated_at = NOW() " +
+      "UPDATE mib_telegram_update_tasks SET status = 'blocked', next_attempt_at = NULL, " +
+      "lease_token = NULL, lease_until = NULL, processing_lock_token = NULL, " +
+      "last_error = COALESCE(last_error, 'Absolute delivery deadline expired; Creator action required'), updated_at = NOW() " +
       "WHERE update_id = ? AND status IN ('prepared', 'delivering') AND delivery_deadline_at <= NOW() RETURNING *"
     ).bind(id).first();
-    if (expired) return { claimed: false, terminal: true, failed: true, task: expired };
+    if (expired) return { claimed: false, blocked: true, inProgress: true, task: expired };
   }
 
   if (["prepared", "delivering"].includes(existing.status)) {
@@ -295,7 +299,7 @@ export async function listRecoverableTelegramUpdateTasks(db, limit = 20) {
     "AND NOT EXISTS (" +
       "SELECT 1 FROM mib_telegram_update_tasks AS earlier " +
       "WHERE (earlier.created_at, earlier.update_id) < (task.created_at, task.update_id) " +
-      "AND (earlier.status IN ('prepared', 'delivering') " +
+      "AND (earlier.status IN ('prepared', 'delivering', 'blocked') " +
       "OR (earlier.status = 'processing' AND earlier.lease_until > NOW()))" +
     ") " +
     "ORDER BY task.created_at ASC, task.update_id ASC LIMIT ?"
@@ -320,12 +324,15 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
     "UPDATE mib_telegram_update_tasks AS task SET " +
     "status = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
     "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
-    "AND task.processing_deadline_at + INTERVAL '30 seconds' > NOW() THEN 'prepared' ELSE 'failed' END, " +
+    "AND task.processing_deadline_at + INTERVAL '30 seconds' > NOW() THEN 'prepared' " +
+    "WHEN task.status IN ('prepared', 'delivering') THEN 'blocked' ELSE 'failed' END, " +
     "response_parts = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
     "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
     "AND task.processing_deadline_at + INTERVAL '30 seconds' > NOW() " +
-    "THEN jsonb_build_array('Извините, не удалось завершить обработку запроса в отведённое время. Попробуйте отправить его ещё раз. 🖤') ELSE NULL END, " +
-    "next_part_index = 0, next_attempt_at = NULL, " +
+    "THEN jsonb_build_array('Извините, не удалось завершить обработку запроса в отведённое время. Попробуйте отправить его ещё раз. 🖤') " +
+    "WHEN task.status IN ('prepared', 'delivering') THEN task.response_parts ELSE NULL END, " +
+    "next_part_index = CASE WHEN task.status IN ('prepared', 'delivering') THEN task.next_part_index ELSE 0 END, " +
+    "next_attempt_at = NULL, " +
     "delivery_deadline_at = CASE WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() " +
     "AND NOT EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) " +
     "THEN task.processing_deadline_at + INTERVAL '30 seconds' ELSE task.delivery_deadline_at END, " +
@@ -341,7 +348,7 @@ export async function failExpiredTelegramUpdateTasks(db, { limit = 500 } = {}) {
     "AND EXISTS (SELECT 1 FROM history_analysis_jobs job WHERE job.telegram_update_id = task.update_id) THEN 'History analysis Workflow owns this request' " +
     "WHEN task.status = 'processing' AND task.processing_deadline_at <= NOW() THEN 'Processing deadline expired' " +
     "WHEN task.status = 'processing' THEN 'Execution lease expired before a response was prepared' " +
-    "ELSE 'Absolute delivery deadline expired' END), updated_at = NOW() " +
+    "ELSE 'Absolute delivery deadline expired; Creator action required' END), updated_at = NOW() " +
     "FROM expired WHERE task.update_id = expired.update_id AND task.status IN ('processing', 'prepared', 'delivering') " +
     "AND ((task.status = 'processing' AND (task.lease_until <= NOW() OR task.processing_deadline_at <= NOW())) " +
     "OR (task.status IN ('prepared', 'delivering') AND task.delivery_deadline_at <= NOW())) RETURNING task.update_id"
@@ -389,11 +396,14 @@ export async function deferTelegramUpdateTaskDelivery(db, updateId, token, error
         migrateToChatId: Number.isSafeInteger(error.migrateToChatId) ? error.migrateToChatId : null,
       }).slice(0, 1000)
     : rawMessage.slice(0, 1000);
+  const permanentTelegramRejection = error?.name === "TelegramApiError" &&
+    Number.isInteger(error.httpStatus) && error.httpStatus >= 400 &&
+    error.httpStatus < 500 && error.httpStatus !== 429;
   const terminal = await db.prepare(
     "WITH candidate AS MATERIALIZED (" +
     "SELECT update_id, processing_lock_token FROM mib_telegram_update_tasks " +
     "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() " +
-    "AND (delivery_deadline_at <= NOW() OR NOW() + (? * INTERVAL '1 second') >= delivery_deadline_at) FOR UPDATE), " +
+    "AND (delivery_deadline_at <= NOW() OR NOW() + (? * INTERVAL '1 second') >= delivery_deadline_at OR ?::boolean) FOR UPDATE), " +
     "released AS (" +
     "DELETE FROM mib_processing_lock AS lock USING candidate " +
     "WHERE lock.id = 1 AND lock.token = candidate.processing_lock_token " +
@@ -401,19 +411,82 @@ export async function deferTelegramUpdateTaskDelivery(db, updateId, token, error
     "WHERE job.telegram_update_id = candidate.update_id AND job.processing_lock_token = candidate.processing_lock_token " +
     "AND ((job.status IN ('queued', 'running') AND job.processing_deadline_at > NOW()) " +
     "OR (job.status IN ('completed', 'sending') AND job.delivery_deadline_at > NOW()))) RETURNING lock.token), " +
-    "failed AS (" +
-    "UPDATE mib_telegram_update_tasks AS task SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
+    "blocked AS (" +
+    "UPDATE mib_telegram_update_tasks AS task SET status = 'blocked', next_attempt_at = NULL, " +
     "processing_lock_token = NULL, lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = NOW() " +
     "FROM candidate WHERE task.update_id = candidate.update_id RETURNING task.update_id) " +
-    "SELECT update_id FROM failed"
-  ).bind(id, token, delaySeconds, message).first();
-  if (terminal?.update_id) return false;
+    "SELECT update_id FROM blocked"
+  ).bind(id, token, delaySeconds, permanentTelegramRejection, message).first();
+  if (terminal?.update_id) return true;
   const result = await db.prepare(
     "UPDATE mib_telegram_update_tasks SET lease_until = NOW(), " +
     "next_attempt_at = NOW() + (? * INTERVAL '1 second'), last_error = ?, updated_at = NOW() " +
     "WHERE update_id = ? AND status = 'delivering' AND lease_token = ? AND lease_until > NOW() AND delivery_deadline_at > NOW() RETURNING update_id"
   ).bind(delaySeconds, message, id, token).first();
   return Boolean(result?.update_id);
+}
+
+export async function listBlockedTelegramUpdateTasks(db, limit = 20) {
+  const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 20));
+  const result = await db.prepare(
+    "SELECT update_id::text AS update_id, chat_id::text AS chat_id, command_name, " +
+    "next_part_index, jsonb_array_length(response_parts) AS part_count, last_error, created_at, updated_at " +
+    "FROM mib_telegram_update_tasks WHERE status = 'blocked' " +
+    "ORDER BY created_at ASC, update_id ASC LIMIT ?"
+  ).bind(safeLimit).all();
+  return result.results || [];
+}
+
+async function verifyCreatorDeliveryAction(tx, processingLockToken, adminUpdateId) {
+  if (!processingLockToken || adminUpdateId == null) return false;
+  const owner = await tx.prepare(
+    "SELECT task.update_id FROM mib_telegram_update_tasks AS task " +
+    "JOIN mib_processing_lock AS lock ON lock.id = 1 AND lock.token = task.processing_lock_token " +
+    "WHERE task.update_id = ? AND task.status = 'processing' AND task.lease_until > NOW() " +
+    "AND task.processing_lock_token = ? AND lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
+  ).bind(Number(adminUpdateId), processingLockToken).first();
+  return Boolean(owner?.update_id);
+}
+
+export async function retryBlockedTelegramUpdateTask(db, updateId, { processingLockToken, adminUpdateId } = {}) {
+  const id = validUpdateId(updateId);
+  if (id == null) return { retried: false, reason: "invalid_update_id" };
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    if (!await verifyCreatorDeliveryAction(tx, processingLockToken, adminUpdateId)) {
+      return { retried: false, reason: "not_owner" };
+    }
+    const retried = await tx.prepare(
+      "UPDATE mib_telegram_update_tasks SET status = 'prepared', lease_token = NULL, lease_until = NOW(), " +
+      "next_attempt_at = NOW(), delivery_deadline_at = NOW() + INTERVAL '1 day', processing_lock_token = NULL, " +
+      "attempt_count = attempt_count + 1, updated_at = NOW() " +
+      "WHERE update_id = ? AND status = 'blocked' AND response_parts IS NOT NULL " +
+      "AND next_part_index < jsonb_array_length(response_parts) RETURNING update_id"
+    ).bind(id).first();
+    return retried?.update_id
+      ? { retried: true, updateId: String(retried.update_id) }
+      : { retried: false, reason: "not_blocked_or_response_missing" };
+  });
+}
+
+export async function cancelBlockedTelegramUpdateTask(db, updateId, { processingLockToken, adminUpdateId } = {}) {
+  const id = validUpdateId(updateId);
+  if (id == null) return { cancelled: false, reason: "invalid_update_id" };
+  return db.transaction(async tx => {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    if (!await verifyCreatorDeliveryAction(tx, processingLockToken, adminUpdateId)) {
+      return { cancelled: false, reason: "not_owner" };
+    }
+    const cancelled = await tx.prepare(
+      "UPDATE mib_telegram_update_tasks SET status = 'failed', response_parts = NULL, next_attempt_at = NULL, " +
+      "processing_lock_token = NULL, lease_token = NULL, lease_until = NULL, " +
+      "last_error = 'Manually cancelled by Creator', completed_at = NOW(), updated_at = NOW() " +
+      "WHERE update_id = ? AND status = 'blocked' RETURNING update_id"
+    ).bind(id).first();
+    return cancelled?.update_id
+      ? { cancelled: true, updateId: String(cancelled.update_id) }
+      : { cancelled: false, reason: "not_blocked" };
+  });
 }
 
 export async function pruneTelegramUpdateTasks(db, { limit = 5000 } = {}) {

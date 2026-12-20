@@ -59,7 +59,7 @@ export async function acquireProcessingLock(
       // response slot even if its webhook invocation has already returned.
       const pending = await tx.prepare(
         "SELECT update_id FROM mib_telegram_update_tasks " +
-        "WHERE (status IN ('prepared', 'delivering') OR (status = 'processing' AND lease_until > NOW())) " +
+        "WHERE (status IN ('prepared', 'delivering', 'blocked') OR (status = 'processing' AND lease_until > NOW())) " +
         "AND (?::bigint IS NULL OR update_id <> ?::bigint) LIMIT 1"
       ).bind(allowPendingUpdateId, allowPendingUpdateId).first();
       if (pending) return null;
@@ -144,7 +144,7 @@ export async function claimHistoryJobProcessingLock(db, jobId, now = Date.now())
     await failExpiredTelegramUpdateTasks(tx);
     const pending = await tx.prepare(
       "SELECT update_id FROM mib_telegram_update_tasks " +
-      "WHERE (status IN ('prepared', 'delivering') AND delivery_deadline_at > NOW()) " +
+      "WHERE status = 'blocked' OR (status IN ('prepared', 'delivering') AND delivery_deadline_at > NOW()) " +
       "OR (status = 'processing' AND lease_until > NOW() AND processing_deadline_at > NOW()) LIMIT 1"
     ).first();
     if (pending) return null;

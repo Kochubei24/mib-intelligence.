@@ -22,6 +22,7 @@ export const MIGRATION_ASSETS = [
   { version: "016_history_analysis_execution_generation.sql", url: new URL("../migrations/016_history_analysis_execution_generation.sql", import.meta.url) },
   { version: "017_absolute_request_deadlines.sql", url: new URL("../migrations/017_absolute_request_deadlines.sql", import.meta.url) },
   { version: "018_personality_memory.sql", url: new URL("../migrations/018_personality_memory.sql", import.meta.url) },
+  { version: "019_telegram_delivery_and_chat_migration.sql", url: new URL("../migrations/019_telegram_delivery_and_chat_migration.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {
