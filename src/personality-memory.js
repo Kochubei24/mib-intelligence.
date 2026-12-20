@@ -537,6 +537,10 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
   const claim = await env.DB.transaction(async tx => {
     await lockChat(tx, chatId);
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+    const authorized = await tx.prepare(
+      "SELECT chat_id FROM authorized_chats WHERE chat_id = ?"
+    ).bind(chatId).first();
+    if (!authorized) return { skipped: "unauthorized_chat" };
     const profileState = await tx.prepare(
       "SELECT needs_processing, (next_attempt_at IS NULL OR next_attempt_at <= NOW()) AS attempt_due " +
       "FROM chat_personality_memory_state WHERE chat_id = ?"
