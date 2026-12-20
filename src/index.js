@@ -685,10 +685,28 @@ export default {
       }
       if (typeof ctx?.waitUntil === "function" && (memoryNeedsProcessing || processingLockToken)) {
         ctx.waitUntil((async () => {
+          // Webhook background maintenance shares one bounded Gemini budget
+          // across the just-updated chat and one other pending chat.
+          const modelBudget = {
+            calls: 0,
+            maxCalls: 3,
+            deadlineAt: Date.now() + 60_000,
+          };
           if (memoryNeedsProcessing && memoryChatId != null) {
-            await processChatMemory(env, memoryChatId);
+            await processChatMemory(env, memoryChatId, {
+              rebuildLimit: 2,
+              modelBudget,
+            });
           }
-          await processPendingChatMemories(env, { limit: 3 });
+          if (modelBudget.calls < modelBudget.maxCalls) {
+            await processPendingChatMemories(env, {
+              limit: 1,
+              maxBatches: 1,
+              rebuildLimit: 2,
+              excludeChatId: memoryChatId == null ? null : String(memoryChatId),
+              modelBudget,
+            });
+          }
         })());
       }
     }
