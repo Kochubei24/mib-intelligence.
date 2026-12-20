@@ -1,4 +1,5 @@
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
+import { CONTROL_SESSION_COOKIE } from "../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../src/control-session-store.js";
 import { getDatabase } from "../../src/vercel-runtime.js";
 
 const PROFILE_CATEGORIES = [
@@ -410,7 +411,14 @@ export default async function handler(req, res) {
     return;
   }
 
-  const session = verifyControlSession(getCookie(req, CONTROL_SESSION_COOKIE), {
+  let db;
+  try {
+    db = await getDatabase(env);
+  } catch {
+    sendJson(res, 503, { ok: false, error: "database_unavailable" });
+    return;
+  }
+  const session = await verifyStoredControlSession(db, getCookie(req, CONTROL_SESSION_COOKIE), {
     botToken: env.TELEGRAM_BOT_TOKEN,
     creatorId: env.CREATOR_TELEGRAM_ID,
   });
@@ -427,7 +435,6 @@ export default async function handler(req, res) {
   }
 
   try {
-    const db = await getDatabase(env);
     const community = await db.prepare(
       "SELECT chat_id::text AS chat_id FROM authorized_chats WHERE chat_id = ?"
     ).bind(chatId).first();
