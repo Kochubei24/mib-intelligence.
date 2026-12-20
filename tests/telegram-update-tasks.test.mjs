@@ -25,7 +25,8 @@ test("webhook renews active Telegram execution leases until its invocation finis
   assert.match(webhook, /updateId: update\.update_id/);
   assert.match(webhook, /startTelegramTaskHeartbeat\(\);/);
   assert.match(webhook, /clearInterval\(telegramTaskHeartbeat\)/);
-  assert.match(taskSource, /AND lease_token = \\? AND lease_until > NOW\\(\\)/);
+  assert.match(taskSource, /AND lease_token = \?/);
+  assert.match(taskSource, /AND lease_until > NOW\(\)/);
 });
 
 test("Telegram update task resumes prepared response at the first uncheckpointed fragment", {
