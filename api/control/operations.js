@@ -2,7 +2,7 @@ import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-
 import { getDatabase } from "../../src/vercel-runtime.js";
 
 const INCOMING_STATUSES = ["processing", "prepared", "delivering", "blocked", "completed", "failed", "ignored"];
-const HISTORY_STATUSES = ["queued", "running", "completed", "sending", "failed"];
+const HISTORY_STATUSES = ["queued", "running", "completed", "sending", "sent", "failed"];
 const NOTIFICATION_STATUSES = ["pending", "sending", "sent"];
 
 function sendJson(res, statusCode, body) {
