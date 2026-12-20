@@ -32,6 +32,13 @@
       "schedule": "*/15 * * * *",
       "timezone": "Europe/Kyiv",
       "requestMethod": "GET"
+    },
+    "daily-learning": {
+      "path": "/api/cron/daily-learning",
+      "schedule": "15 4 * * *",
+      "timezone": "Europe/Kyiv",
+      "jitter": 15,
+      "requestMethod": "GET"
     }
   },
   "regions": [
