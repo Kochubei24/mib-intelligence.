@@ -126,9 +126,29 @@ try {
     "017_absolute_request_deadlines.sql",
     "018_personality_memory.sql",
     "019_telegram_delivery_and_chat_migration.sql",
+    "020_control_center_community_controls.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
+  }
+
+  const controlSchema = await smokePool.query(
+    "SELECT column_name, is_nullable, column_default FROM information_schema.columns " +
+    "WHERE table_schema = 'public' AND table_name = 'authorized_chats' AND column_name = 'responses_paused'"
+  );
+  const pauseColumn = controlSchema.rows[0];
+  const controlTables = await smokePool.query(
+    "SELECT to_regclass('public.control_audit_events') AS audit_table, " +
+    "to_regclass('public.mib_control_message_requests') AS request_table"
+  );
+  if (
+    !pauseColumn ||
+    pauseColumn.is_nullable !== "NO" ||
+    !String(pauseColumn.column_default || "").includes("false") ||
+    !controlTables.rows[0]?.audit_table ||
+    !controlTables.rows[0]?.request_table
+  ) {
+    throw new Error("Control Center community control schema was not fully applied");
   }
 
   process.stdout.write("Nitro Vercel health, independent scheduled maintenance routes, and clean-database migration smoke tests passed.\n");
