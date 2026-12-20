@@ -2,6 +2,7 @@ import {
   CONTROL_SESSION_COOKIE,
   CONTROL_SESSION_TTL_SECONDS,
   createControlSession,
+  verifyControlSession,
 } from "../../src/control-auth.js";
 import { getDatabase } from "../../src/vercel-runtime.js";
 import { saveControlSession, verifyStoredControlSession } from "../../src/control-session-store.js";
@@ -94,6 +95,38 @@ export default async function handler(req, res) {
     return;
   }
 
+  let createdSession = null;
+  if (req.method === "GET" || req.method === "DELETE") {
+    const signed = verifyControlSession(getCookie(req, CONTROL_SESSION_COOKIE), {
+      botToken: env.TELEGRAM_BOT_TOKEN,
+      creatorId: env.CREATOR_TELEGRAM_ID,
+    });
+    if (!signed) {
+      if (req.method === "DELETE") clearSessionCookie(res);
+      sendJson(res, 401, { ok: false, error: "unauthorized" });
+      return;
+    }
+  } else {
+    const contentType = String(req.headers?.["content-type"] || "").toLowerCase();
+    if (!contentType.includes("application/json")) {
+      sendJson(res, 415, { ok: false, error: "unsupported_media_type" });
+      return;
+    }
+    const body = readBody(req);
+    if (!body || typeof body.initData !== "string") {
+      sendJson(res, 400, { ok: false, error: "invalid_request" });
+      return;
+    }
+    createdSession = createControlSession(body.initData, {
+      botToken: env.TELEGRAM_BOT_TOKEN,
+      creatorId: env.CREATOR_TELEGRAM_ID,
+    });
+    if (!createdSession) {
+      sendJson(res, 401, { ok: false, error: "unauthorized" });
+      return;
+    }
+  }
+
   let db;
   try {
     db = await getDatabase(env);
@@ -146,33 +179,13 @@ export default async function handler(req, res) {
     return;
   }
 
-  const contentType = String(req.headers?.["content-type"] || "").toLowerCase();
-  if (!contentType.includes("application/json")) {
-    sendJson(res, 415, { ok: false, error: "unsupported_media_type" });
-    return;
-  }
-
-  const body = readBody(req);
-  if (!body || typeof body.initData !== "string") {
-    sendJson(res, 400, { ok: false, error: "invalid_request" });
-    return;
-  }
-
-  const createdSession = createControlSession(body.initData, {
-    botToken: env.TELEGRAM_BOT_TOKEN,
-    creatorId: env.CREATOR_TELEGRAM_ID,
-  });
-  if (!createdSession) {
-    sendJson(res, 401, { ok: false, error: "unauthorized" });
-    return;
-  }
-
   try {
     await saveControlSession(db, createdSession, env.CREATOR_TELEGRAM_ID, req.headers?.["user-agent"]);
   } catch {
     sendJson(res, 503, { ok: false, error: "session_creation_failed" });
     return;
   }
+
   res.setHeader(
     "Set-Cookie",
     CONTROL_SESSION_COOKIE + "=" + createdSession.token +
