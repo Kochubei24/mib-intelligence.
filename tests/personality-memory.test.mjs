@@ -498,15 +498,35 @@ test("personality memory builds durable profiles from group chat and separates t
     ).bind(chatId).first();
     assert.equal(Number(persistent.count), 2);
 
-    // Blocking a member also erases their profile and all opinions attributed
-    // to them in other participants' long-term profiles.
+    // Blocking a member erases their profile revisions and removes their
+    // opinions from every retained snapshot and change summary of other members.
     await db.prepare(
       "INSERT INTO blocked_users (user_id, blocked_by) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING"
     ).bind(aliceId, bobId).run();
+    await db.prepare("DELETE FROM participant_profiles WHERE user_id = ?").bind(aliceId).run();
+    await db.prepare("DELETE FROM participant_profile_revisions WHERE user_id = ?").bind(aliceId).run();
     await db.prepare(
-      "DELETE FROM participant_profiles WHERE user_id = ?"
-    ).bind(aliceId).run();
+      "UPDATE participant_profile_revisions AS history SET " +
+      "profile_snapshot = jsonb_set(history.profile_snapshot, '{third_party_opinions}', COALESCE((" +
+      "SELECT jsonb_agg(opinion.value) FROM jsonb_array_elements(" +
+      "COALESCE(history.profile_snapshot->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+      "WHERE opinion.value->>'by_user_id' <> ?::text), '[]'::jsonb)), " +
+      "change_summary = COALESCE((" +
+      "SELECT jsonb_agg(change.value) FROM jsonb_array_elements(" +
+      "COALESCE(history.change_summary, '[]'::jsonb)) AS change(value) " +
+      "WHERE NOT (change.value->>'category' = 'third_party_opinions' " +
+      "AND change.value->>'by_user_id' = ?::text)), '[]'::jsonb) " +
+      "WHERE history.user_id <> ? AND (" +
+      "EXISTS (SELECT 1 FROM jsonb_array_elements(" +
+      "COALESCE(history.profile_snapshot->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
+      "WHERE opinion.value->>'by_user_id' = ?::text) OR " +
+      "EXISTS (SELECT 1 FROM jsonb_array_elements(" +
+      "COALESCE(history.change_summary, '[]'::jsonb)) AS change(value) " +
+      "WHERE change.value->>'category' = 'third_party_opinions' " +
+      "AND change.value->>'by_user_id' = ?::text))"
+    ).bind(aliceId, aliceId, aliceId, aliceId, aliceId).run();
     await db.prepare(
+      "WITH updated_profiles AS (" +
       "UPDATE participant_profiles AS owner SET profile = jsonb_set(" +
       "owner.profile, '{third_party_opinions}', COALESCE((" +
       "SELECT jsonb_agg(opinion.value) FROM jsonb_array_elements(" +
@@ -515,17 +535,43 @@ test("personality memory builds durable profiles from group chat and separates t
       "revision = revision + 1, updated_at = NOW() " +
       "WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(" +
       "COALESCE(owner.profile->'third_party_opinions', '[]'::jsonb)) AS opinion(value) " +
-      "WHERE opinion.value->>'by_user_id' = ?::text)"
+      "WHERE opinion.value->>'by_user_id' = ?::text) " +
+      "RETURNING chat_id, user_id, revision, profile) " +
+      "INSERT INTO participant_profile_revisions " +
+      "(chat_id, user_id, revision, profile_snapshot, change_source, change_note, change_summary) " +
+      "SELECT chat_id, user_id, revision, profile, 'blocked_cleanup', " +
+      "'Удалены мнения заблокированного участника', '[]'::jsonb FROM updated_profiles"
     ).bind(aliceId, aliceId).run();
 
     const blockedProfile = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
     ).bind(chatId, aliceId).first();
     assert.equal(Number(blockedProfile.count), 0);
+    const blockedHistory = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_profile_revisions WHERE user_id = ?"
+    ).bind(aliceId).first();
+    assert.equal(Number(blockedHistory.count), 0);
     const bobAfterBlock = await db.prepare(
-      "SELECT profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+      "SELECT profile, revision FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
     ).bind(chatId, bobId).first();
     assert.deepEqual(bobAfterBlock.profile.third_party_opinions, []);
+    const bobHistory = await db.prepare(
+      "SELECT profile_snapshot, change_summary, change_source FROM participant_profile_revisions " +
+      "WHERE chat_id = ? AND user_id = ? ORDER BY revision DESC"
+    ).bind(chatId, bobId).all();
+    assert.ok(bobHistory.results.length > 0);
+    assert.equal(bobHistory.results[0].change_source, "blocked_cleanup");
+    for (const revision of bobHistory.results) {
+      assert.equal(
+        (revision.profile_snapshot.third_party_opinions || []).some(opinion => String(opinion.by_user_id) === String(aliceId)),
+        false,
+      );
+      assert.equal(
+        (revision.change_summary || []).some(change =>
+          change.category === "third_party_opinions" && String(change.by_user_id) === String(aliceId)),
+        false,
+      );
+    }
     assert.equal(await getParticipantProfileContext(db, chatId, aliceId), "");
   } finally {
     await db.prepare("DELETE FROM authorized_chats WHERE chat_id IN (?, ?)").bind(chatId, temporalChatId).run().catch(() => {});
