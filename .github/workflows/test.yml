@@ -141,6 +141,11 @@ jobs:
             console.log("Gemini model:", data?.model || "response received");
             console.log("Gemini reply:", answer.slice(0, 200));
           '
+      - name: Evaluate MIB conversational personality and 444-character ceiling
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node scripts/conversation-personality-eval.mjs
+
       - name: Evaluate personality extraction with live Gemini on synthetic dialogue
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

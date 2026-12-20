@@ -4,6 +4,7 @@ import {
   MAX_CONVERSATIONAL_REPLY_CHARS,
   MIB_CONVERSATION_LENGTH_RULE,
   MIB_CONVERSATION_PERSONALITY_PROMPT,
+  buildConversationSystemPrompt,
   countVisibleCharacters,
   fitReplyWithinLimit,
   isWithinConversationalReplyLimit,
@@ -104,6 +105,16 @@ test("personality instructions define an identifiable but non-performative conve
   assert.match(MIB_CONVERSATION_PERSONALITY_PROMPT, /ирони/iu);
   assert.match(MIB_CONVERSATION_PERSONALITY_PROMPT, /не притворяйся человеком/iu);
   assert.match(MIB_CONVERSATION_PERSONALITY_PROMPT, /не поддакивай автоматически/iu);
+});
+
+test("public and Creator prompts share the same voice and length policy", () => {
+  const publicPrompt = buildConversationSystemPrompt(false);
+  const creatorPrompt = buildConversationSystemPrompt(true);
+  assert.match(publicPrompt, /наблюдательност/iu);
+  assert.match(publicPrompt, /444 видимых символ/iu);
+  assert.doesNotMatch(publicPrompt, /Подтверждённый собеседник — Кочубей/iu);
+  assert.match(creatorPrompt, /Подтверждённый собеседник — Кочубей/iu);
+  assert.match(creatorPrompt, /без раболепия/iu);
 });
 
 test("length instruction defines 444 as a hard ceiling rather than a target", () => {
