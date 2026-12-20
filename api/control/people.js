@@ -157,9 +157,7 @@ function collectProfileFacts(profile) {
     facts[category] = entries.flatMap(value => {
       const fact = normalizeFact(value);
       if (!fact) return [];
-      for (const id of fact.sourceMessageIds.slice(-MAX_EVIDENCE_PER_FACT)) {
-        if (evidenceIds.size < MAX_EVIDENCE_MESSAGES) evidenceIds.add(id);
-      }
+      for (const id of fact.sourceMessageIds.slice(-MAX_EVIDENCE_PER_FACT)) evidenceIds.add(id);
       return [fact];
     });
   }
@@ -171,9 +169,7 @@ function collectProfileFacts(profile) {
         const byUserId = normalizePeopleUserId(value.by_user_id);
         if (!fact || !byUserId) return [];
         fact.byUserId = byUserId;
-        for (const id of fact.sourceMessageIds.slice(-MAX_EVIDENCE_PER_FACT)) {
-          if (evidenceIds.size < MAX_EVIDENCE_MESSAGES) evidenceIds.add(id);
-        }
+        for (const id of fact.sourceMessageIds.slice(-MAX_EVIDENCE_PER_FACT)) evidenceIds.add(id);
         return [fact];
       })
     : [];
@@ -205,22 +201,25 @@ export function serializeProfileEvidence(rows) {
   }));
 }
 
-function attachSources(fact, evidence) {
+function attachSources(fact, evidence, loadedEvidenceIds) {
   return {
     text: fact.text,
     confidence: fact.confidence,
     basis: fact.basis,
-    sources: fact.sourceMessageIds.slice(-MAX_EVIDENCE_PER_FACT).map(id => evidence[id] || {
-      messageId: id,
-      unavailable: true,
-    }),
+    sources: fact.sourceMessageIds.slice(-MAX_EVIDENCE_PER_FACT)
+      .filter(id => loadedEvidenceIds.has(id))
+      .map(id => evidence[id] || {
+        messageId: id,
+        unavailable: true,
+      }),
   };
 }
 
-function creatorProfileResponse(profileRow, user, evidenceRows, opinionAuthors, memoryState) {
+function creatorProfileResponse(profileRow, user, evidenceRows, loadedEvidenceIds, opinionAuthors, memoryState) {
   const profile = parseProfile(profileRow?.profile);
   const collected = collectProfileFacts(profile);
   const evidence = serializeProfileEvidence(evidenceRows);
+  const loadedEvidenceIdSet = new Set(loadedEvidenceIds || []);
   const authorById = new Map((opinionAuthors || []).map(row => [
     String(row.user_id),
     {
@@ -235,12 +234,14 @@ function creatorProfileResponse(profileRow, user, evidenceRows, opinionAuthors, 
     category,
     {
       label: CATEGORY_LABELS[category],
-      facts: collected.facts[category].map(fact => attachSources(fact, evidence)),
+      facts: collected.facts[category].map(fact => attachSources(fact, evidence, loadedEvidenceIdSet)),
     },
   ]));
 
-  const thirdPartyOpinions = collected.opinions.map(opinion => ({
-    ...attachSources(opinion, evidence),
+  const thirdPartyOpinions = collected.opinions
+    .filter(opinion => authorById.has(opinion.byUserId))
+    .map(opinion => ({
+    ...attachSources(opinion, evidence, loadedEvidenceIdSet),
     author: authorById.get(opinion.byUserId) || {
       userId: opinion.byUserId,
       username: "",
@@ -342,7 +343,7 @@ async function getPersonDetail(db, chatId, userId) {
 
   const profile = parseProfile(profileRow?.profile);
   const collected = collectProfileFacts(profile);
-  const evidenceIds = collected.evidenceIds;
+  const evidenceIds = collected.evidenceIds.slice(0, MAX_EVIDENCE_MESSAGES);
 
   const evidenceRows = evidenceIds.length
     ? (await db.prepare(
@@ -371,7 +372,7 @@ async function getPersonDetail(db, chatId, userId) {
     "FROM chat_personality_memory_state WHERE chat_id = ?"
   ).bind(chatId).first();
 
-  return creatorProfileResponse(profileRow, user, evidenceRows, opinionAuthors, memoryState);
+  return creatorProfileResponse(profileRow, user, evidenceRows, evidenceIds, opinionAuthors, memoryState);
 }
 
 export default async function handler(req, res) {
