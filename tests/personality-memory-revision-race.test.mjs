@@ -68,6 +68,9 @@ test("stale Gemini profile analysis cannot overwrite a Creator edit made while t
       "(chat_id, user_id, revision, profile_snapshot, change_source, change_note) " +
       "VALUES (?, ?, 1, ?::jsonb, 'baseline', 'Исходная редакция')"
     ).bind(chatId, userId, JSON.stringify(initialProfile)).run();
+    // This isolated integration fixture owns the database-wide worker slot.
+    // Clear any lease left by an earlier serial test before exercising the race.
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1").run();
 
     const result = await processChatPersonalityMemory({
       DB: db,
