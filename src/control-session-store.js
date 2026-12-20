@@ -25,15 +25,11 @@ export async function saveControlSession(db, session, userId, userAgent = "") {
 export async function verifyStoredControlSession(db, token, options = {}) {
   const signed = verifyControlSession(token, options);
   if (!signed || !isControlSessionId(signed.sessionId)) return null;
-  try {
-    const row = await db.prepare(
-      "SELECT session_id::text AS session_id FROM control_sessions " +
-      "WHERE session_id = ?::uuid AND user_id = ? AND revoked_at IS NULL AND expires_at > NOW()"
-    ).bind(signed.sessionId, signed.userId).first();
-    return row ? signed : null;
-  } catch {
-    return null;
-  }
+  const row = await db.prepare(
+    "SELECT session_id::text AS session_id FROM control_sessions " +
+    "WHERE session_id = ?::uuid AND user_id = ? AND revoked_at IS NULL AND expires_at > NOW()"
+  ).bind(signed.sessionId, signed.userId).first();
+  return row ? signed : null;
 }
 
 export async function listActiveControlSessions(db, userId, currentSessionId) {
