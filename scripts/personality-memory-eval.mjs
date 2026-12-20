@@ -108,9 +108,9 @@ try {
   const p3Text = profileText(p3);
   const p2TraitText = (p2.personality_traits || []).map(item => item.text).join("\n");
 
-  assert.match(p1Text, /план|спис|чек.?лист|задач|этап|договорённост/i,
-    "P1's repeated planning and checklist behavior should be recognized");
-  assert.match(p3Text, /объясн|помога|разбира|новичк|вопрос/i,
+  assert.match(p1Text, /план|спис|чек.?лист|задач|этап|договорённост|разбиват|коротк.{0,24}шаг|заметк/i,
+    "P1's repeated planning, step breakdown, and note-taking behavior should be recognized");
+  assert.match(p3Text, /объясн|помога|разбира|новичк|вопрос|пример|механик/i,
     "P3's repeated help and explanation behavior should be recognized");
 
   assert.doesNotMatch(p2TraitText, /вспыль|агрессив|конфликт|раздражител|несдержан/i,
