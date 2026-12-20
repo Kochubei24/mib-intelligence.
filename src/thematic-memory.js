@@ -74,11 +74,12 @@ async function canCommitMemoryWork(tx, chatId) {
   return true;
 }
 
-async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId) {
+async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, limit = 50) {
+  const safeLimit = Math.max(1, Math.min(50, Math.trunc(limit) || 50));
   const stale = await env.DB.prepare(
     "SELECT id, topic_key, title, updated_at::text AS updated_at FROM memory_topics " +
-    "WHERE chat_id = ? AND status = 'stale' ORDER BY updated_at ASC LIMIT 50"
-  ).bind(chatId).all();
+    "WHERE chat_id = ? AND status = 'stale' ORDER BY updated_at ASC LIMIT ?"
+  ).bind(chatId, safeLimit).all();
 
   for (const topic of stale.results || []) {
     await renewLease(env.DB, chatId, token);
@@ -304,7 +305,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
   });
 
   if (batchChanged) return { indexed: 0, retry: true, deferred: deferredByRequest };
-  if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId);
+  if (needsRebuild) await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, options.rebuildLimit);
   return { indexed: rows.length, topics: topics.length, needsRebuild };
 }
 
@@ -336,8 +337,12 @@ export async function processPendingChatMemories(env, options = {}) {
     let totalTopics = 0;
     // Recheck the durable marker after each pass. This also catches messages
     // that arrived while the previous pass still held the per-chat lease.
-    for (let batch = 0; batch < 3; batch++) {
-      result = await processChatMemory(env, row.chat_id, { modelRunner: options.modelRunner });
+    const maxBatches = Math.max(1, Math.min(3, Math.trunc(Number(options.maxBatches) || 3)));
+    for (let batch = 0; batch < maxBatches; batch++) {
+      result = await processChatMemory(env, row.chat_id, {
+        modelRunner: options.modelRunner,
+        rebuildLimit: options.rebuildLimit,
+      });
       batchCount++;
       totalIndexed += Number(result?.indexed || 0);
       totalTopics += Number(result?.topics || 0);
@@ -402,7 +407,7 @@ export async function processChatMemory(env, chatId, options = {}) {
     ).bind(chatId).first();
 
     if (state?.needs_rebuild) {
-      await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId);
+      await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, options.rebuildLimit);
       state = await env.DB.prepare(
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
       ).bind(chatId).first();
@@ -422,7 +427,7 @@ export async function processChatMemory(env, chatId, options = {}) {
         "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
       ).bind(chatId).first();
       if (state?.needs_rebuild) {
-        await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId);
+        await rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId, options.rebuildLimit);
         state = await env.DB.prepare(
           "SELECT last_processed_message_id, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
         ).bind(chatId).first();
