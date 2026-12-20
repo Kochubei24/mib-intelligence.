@@ -55,6 +55,24 @@ test("participant directory ignores malformed IDs and normalizes absent profile 
   }]);
 });
 
+test("participants with persistent profiles remain visible after retained messages are removed", () => {
+  const result = serializeParticipantDirectory([{
+    user_id: "999999",
+    username: "longtime_member",
+    message_count: "0",
+    last_message_at: null,
+    profile_revision: 7,
+    profile_updated_at: "2026-12-19T12:00:00.000Z",
+    has_profile: true,
+  }]);
+
+  assert.equal(result.length, 1);
+  assert.equal(result[0].messageCount, "0");
+  assert.equal(result[0].lastMessageAt, null);
+  assert.equal(result[0].hasProfile, true);
+  assert.equal(result[0].profileRevision, 7);
+});
+
 test("community and participant identifiers are constrained to signed PostgreSQL BIGINT range", () => {
   assert.equal(normalizePeopleChatId("-1001234567890"), "-1001234567890");
   assert.equal(normalizePeopleChatId("123"), null);
