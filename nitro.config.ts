@@ -37,6 +37,10 @@ export default defineConfig({
       handler: "./api/control/people.js",
       format: "node",
     },
+    "/api/control/operations": {
+      handler: "./api/control/operations.js",
+      format: "node",
+    },
     "/api/cron/cleanup-history-jobs": {
       handler: "./server/cleanup-history-jobs.js",
       method: "GET",
@@ -60,6 +64,7 @@ export default defineConfig({
       "/api/control/callback": { maxDuration: 30 },
       "/api/control/communities": { maxDuration: 45 },
       "/api/control/people": { maxDuration: 20 },
+      "/api/control/operations": { maxDuration: 20 },
     },
   },
 });
