@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseTelegramUpdateId } from "../src/index.js";
+import { parseTelegramUpdateId } from "../src/telegram-identifiers.js";
 import {
   COMMAND_REPLY_CATALOG,
   getCommandReply,
@@ -28,7 +28,8 @@ test("Telegram update IDs accept only bounded decimal values", () => {
   assert.equal(parseTelegramUpdateId("1234567890123456"), 1234567890123456);
   assert.equal(parseTelegramUpdateId("12345678901234567"), null);
   assert.equal(parseTelegramUpdateId("abc"), null);
-  assert.equal(parseTelegramUpdateId("\\\\123"), null);
+  assert.equal(parseTelegramUpdateId("12x3"), null);
+  assert.equal(parseTelegramUpdateId("123.4"), null);
 });
 
 test("command reply templates accept only approved variables and balanced safe tags", () => {
