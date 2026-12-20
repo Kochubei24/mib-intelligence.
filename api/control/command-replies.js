@@ -45,7 +45,7 @@ function readBody(req) {
   try { return JSON.parse(raw); } catch { return null; }
 }
 function environmentReady(env) {
-  return Boolean(env?.DATABASE_URL && /^\d+$/.test(String(env?.CREATOR_TELEGRAM_ID || "")));
+  return Boolean(env?.DATABASE_URL && env?.TELEGRAM_BOT_TOKEN && /^\d+$/.test(String(env?.CREATOR_TELEGRAM_ID || "")));
 }
 function samples(key) {
   return COMMAND_REPLY_CATALOG[key].defaults.variables;
