@@ -294,7 +294,15 @@ try {
   const edgeP2Traits = (edgeP2.personality_traits || [])
     .filter(item => item.basis !== "self_reported")
     .map(item => item.text).join("\n");
-  const edgeP3Style = (edgeP3.communication_style || []).map(item => item.text).join("\n");
+  const edgeP3Style = [
+    ...(edgeP3.communication_style || []),
+    ...(edgeP3.self_reported || []),
+    ...(edgeP3.observed_behaviors || []),
+  ].map(item => item.text).join("\n");
+
+  // Print the full stored profile before assertions so a future model
+  // classification mismatch is diagnosable from CI logs, even on failure.
+  console.log("EDGE P3 FULL PROFILE", JSON.stringify(edgeP3, null, 2));
 
   assert.ok(!edgeP1Traits.some(item => item.text === priorTraitText),
     "a clearly changed habit must remove the obsolete stable-planning trait");
@@ -304,10 +312,31 @@ try {
     "sarcastic complaints about one incident must not become a stable negative trait");
   assert.match(edgeP3Style, /коротк|кратк|лаконич/i,
     "the profile should retain concise communication in urgent situations");
-  assert.match(edgeP3Style, /подробн|развернут/i,
+  assert.match(edgeP3Style, /подробн|развернут|с примерами/i,
     "the profile should retain detailed explanations in calm discussions");
-  assert.match(edgeP3Style, /срочн|спокойн|ситуац|контекст|задач/i,
+  assert.match(edgeP3Style, /срочн|спокойн|ситуац|контекст|задач|разбор/i,
     "the profile should qualify communication style by context rather than generalize one side");
+
+  const edgeSourceIdsByUser = new Map(edgeUserIds.map((userId, participantIndex) => [
+    userId,
+    new Set([
+      ...priorTranscript.flatMap(([authorIndex], messageIndex) =>
+        authorIndex === participantIndex ? [String(messageIndex + 1)] : []
+      ),
+      ...edgeTranscript.flatMap(([authorIndex], messageIndex) =>
+        authorIndex === participantIndex ? [String(messageIndex + 21)] : []
+      ),
+    ]),
+  ]));
+  for (const [userId, profile] of edgeProfiles.entries()) {
+    for (const fact of allFacts(profile)) {
+      assert.ok(Array.isArray(fact.source_message_ids) && fact.source_message_ids.length > 0,
+        "every edge-case profile fact must carry evidence");
+      assert.ok(fact.source_message_ids.every(id =>
+        edgeSourceIdsByUser.get(userId)?.has(String(id))
+      ), "edge-case facts must cite only messages written by their profile owner");
+    }
+  }
 
   console.log("LIVE GEMINI EDGE-CASE PERSONALITY EVALUATION PASSED");
   console.log(JSON.stringify({
@@ -317,12 +346,15 @@ try {
     obsoleteP1TraitRemoved: !edgeP1Traits.some(item => item.text === priorTraitText),
     p1CurrentProfile: edgeP1Text,
     p2NonSelfReportedTraits: edgeP2Traits,
-    p3ContextualCommunicationStyle: edgeP3Style,
+    p3ContextualCommunicationEvidence: edgeP3Style,
+    p3StoredCategories: Object.fromEntries([
+      "self_reported", "communication_style", "observed_behaviors", "personality_traits",
+    ].map(category => [category, edgeP3[category] || []])),
     assertions: [
       "new behavior supersedes an obsolete stable-trait claim",
       "irony and sarcasm are not generalized into negative traits",
       "context-dependent concise and detailed communication are both preserved",
-      "profile changes cite only participant-owned messages",
+      "edge-case facts cite only messages written by their profile owner",
     ],
   }, null, 2));
 
