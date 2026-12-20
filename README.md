@@ -115,11 +115,12 @@ Creator identity itself is not stored in D1; it is verified from `CREATOR_TELEGR
 
 The GitHub Actions workflows are manual:
 
-1. Confirm the Vercel Production deployment is healthy and the Neon schema is initialized.
-2. Run **Pause Telegram webhook for Vercel cutover**. It removes the existing webhook with `drop_pending_updates=false`, preserving Telegram's queued updates.
-3. Run **Connect Telegram webhook to Vercel**. It checks the Vercel health endpoint before registering the webhook.
-4. Restore the authorized groups and private users using `/authorize` and `/allow`.
-5. Verify MIB responds in the intended private chat and group.
+1. Before cutover, scope Vercel Authentication to **Preview only** (`ssoProtection.deploymentType: "preview"`). The current `all_except_custom_domains` scope also protects the default `.vercel.app` Production alias, so Telegram cannot reach the webhook without an interactive Vercel login. Preview-only protection keeps Preview deployments protected while allowing the Production domain to receive Telegram requests. Do not set `ssoProtection: null`, which makes all deployment URLs public. See [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection).
+2. Confirm the Vercel Production deployment is healthy and the Neon schema is initialized.
+3. Run **Pause Telegram webhook for Vercel cutover**. It removes the existing webhook with `drop_pending_updates=false`, preserving Telegram's queued updates.
+4. Run **Connect Telegram webhook to Vercel**. It checks that the Production health endpoint is publicly reachable before registering the webhook.
+5. Restore the authorized groups and private users using `/authorize` and `/allow`.
+6. Verify MIB responds in the intended private chat and group.
 
 Keep the current Cloudflare Worker and D1 database intact as a rollback target until the Vercel bot is verified. No D1 export, SQL dump, JSON conversion, or historical data import is required.
 
