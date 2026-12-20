@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  serializeBlockedDeliveries,
   serializeFailureNotifications,
+  serializeOperationEvents,
   serializeHistoryJobs,
   serializeIncomingTasks,
   serializeQueueStatusCounts,
@@ -106,4 +108,68 @@ test("failure notification serialization never returns raw last_error text", () 
   assert.equal(rows[0].attempts, 2);
   assert.equal(rows[0].hasError, true);
   assert.equal("lastError" in rows[0], false);
+});
+
+
+test("blocked-delivery serialization exposes safe progress without response bodies or raw errors", () => {
+  const rows = serializeBlockedDeliveries([{
+    update_id: "900000000000123",
+    chat_id: "-1001234567890",
+    community_title: "MIB group",
+    command_name: "ask",
+    completed_parts: 1,
+    total_parts: 3,
+    attempt_count: 4,
+    accepted_parts: 1,
+    created_at: "2026-12-20T10:00:00Z",
+    updated_at: "2026-12-20T10:02:00Z",
+    delivery_deadline_at: "2026-12-21T10:00:00Z",
+    has_error: true,
+    response_parts: ["private response text"],
+    last_error: "private Telegram error details",
+  }, {
+    update_id: "invalid",
+    chat_id: "-1001234567890",
+  }]);
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].completedParts, 1);
+  assert.equal(rows[0].totalParts, 3);
+  assert.equal(rows[0].acceptedParts, 1);
+  assert.equal(rows[0].hasError, true);
+  assert.equal("responseParts" in rows[0], false);
+  assert.equal("lastError" in rows[0], false);
+});
+
+test("operational event serialization keeps a safe, typed event summary", () => {
+  const rows = serializeOperationEvents([{
+    event_id: "9001",
+    event_source: "telegram_update",
+    entity_id: "900000000000123",
+    chat_id: "-1001234567890",
+    community_title: "MIB group",
+    event_type: "delivery_progress",
+    from_status: "delivering",
+    to_status: "delivering",
+    attempt_count: 3,
+    progress_completed: 2,
+    progress_total: 4,
+    scheduled_at: null,
+    has_error: false,
+    actor_telegram_id: null,
+    created_at: "2026-12-20T10:02:00Z",
+    details: { raw: "must never leave the server" },
+  }, {
+    event_id: "bad",
+    event_source: "untrusted_source",
+    event_type: "arbitrary",
+  }]);
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, "9001");
+  assert.equal(rows[0].eventType, "delivery_progress");
+  assert.equal(rows[0].progressCompleted, 2);
+  assert.equal(rows[0].progressTotal, 4);
+  assert.equal(rows[0].actorIsCreator, false);
+  assert.equal("details" in rows[0], false);
 });
