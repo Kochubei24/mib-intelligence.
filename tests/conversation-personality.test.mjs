@@ -38,6 +38,15 @@ test("fallback never cuts a word when one sentence alone exceeds the limit", () 
   assert.ok(!shortened.slice(0, -1).endsWith("важно"));
 });
 
+test("fallback prefers an early complete word boundary over cutting a later word", () => {
+  const source = "Короткое начало " + "непрерывно".repeat(60);
+  const shortened = shortenAtNaturalBoundary(source);
+  assert.ok(countVisibleCharacters(shortened) <= MAX_CONVERSATIONAL_REPLY_CHARS);
+  assert.ok(shortened.startsWith("Короткое начало"));
+  assert.ok(shortened.endsWith("…"));
+  assert.equal(/[А-Яа-яЁё]…$/u.test(shortened), false);
+});
+
 test("fallback never splits a joined emoji grapheme at a word boundary", () => {
   const source = ("👩‍💻 важное слово ").repeat(80);
   const shortened = shortenAtNaturalBoundary(source);
