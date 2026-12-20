@@ -26,10 +26,12 @@ function isSameOrigin(req) {
 
   const forwardedHost = req.headers?.["x-forwarded-host"] || req.headers?.host || "";
   const requestHost = String(forwardedHost).split(",")[0].trim().toLowerCase();
-  if (!requestHost) return false;
+  const protocol = String(req.headers?.["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  if (!requestHost || protocol !== "https") return false;
 
   try {
-    return new URL(origin).host.toLowerCase() === requestHost;
+    const parsed = new URL(origin);
+    return parsed.protocol === "https:" && parsed.host.toLowerCase() === requestHost;
   } catch {
     return false;
   }
