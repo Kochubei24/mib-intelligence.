@@ -1,9 +1,39 @@
 -- Preserve delivery payloads when Telegram permanently rejects a prepared response.
-ALTER TABLE mib_telegram_update_tasks
-  DROP CONSTRAINT mib_telegram_update_tasks_status_check;
+-- Remove the original inline status check and both row-level checks that
+-- couple status to lease/payload presence. They were auto-named independently.
+DO $mib$
+DECLARE
+  constraint_name TEXT;
+BEGIN
+  FOR constraint_name IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'public.mib_telegram_update_tasks'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) ILIKE '%status%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.mib_telegram_update_tasks DROP CONSTRAINT %I', constraint_name);
+  END LOOP;
+END;
+$mib$;
+
 ALTER TABLE mib_telegram_update_tasks
   ADD CONSTRAINT mib_telegram_update_tasks_status_check
   CHECK (status IN ('processing', 'prepared', 'delivering', 'blocked', 'completed', 'failed', 'ignored'));
+
+ALTER TABLE mib_telegram_update_tasks
+  ADD CONSTRAINT mib_telegram_update_tasks_lease_state_check
+  CHECK (
+    (status IN ('processing', 'prepared', 'delivering') AND lease_token IS NOT NULL AND lease_until IS NOT NULL)
+    OR (status IN ('blocked', 'completed', 'failed', 'ignored') AND lease_token IS NULL AND lease_until IS NULL)
+  );
+
+ALTER TABLE mib_telegram_update_tasks
+  ADD CONSTRAINT mib_telegram_update_tasks_response_state_check
+  CHECK (
+    (status IN ('prepared', 'delivering', 'blocked') AND response_parts IS NOT NULL)
+    OR (status IN ('processing', 'completed', 'failed', 'ignored') AND response_parts IS NULL)
+  );
 
 -- When Telegram upgrades a basic group to a supergroup, one parent key update
 -- carries chat-scoped child rows with it in the same PostgreSQL transaction.
