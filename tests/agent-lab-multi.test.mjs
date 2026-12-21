@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   runMultiAgentResearch,
   buildResearchAspects,
+  buildGapClosureQueries,
   validateCoordinatorEvidence,
   ensureAspectCoverage,
 } from "../src/agent-lab-multi.js";
@@ -452,6 +453,130 @@ test("numbered user checklist becomes six independently tracked research aspects
   ]);
   assert.match(aspects[1].focus, /дубль или клон Archero/);
   assert.match(aspects[4].focus, /Gemini\/API и варианты оплаты/);
+});
+
+test("checklist gap closure derives precise conversational aliases from each requested aspect", () => {
+  const question = [
+    "Восстанови по истории отдельные инициативы.",
+    "1. Программа для расчёта шанса выпадения в Archero.",
+    "2. Шуточный дубль или клон Archero.",
+    "3. Офисная LLM для бухгалтерии «ИИ-Олег».",
+    "4. Игровой бот-помощник и его ограничения.",
+    "5. Расходы на Gemini/API и варианты оплаты.",
+    "6. Тестирование и качество ответов.",
+  ].join("\\n");
+  const aspects = buildResearchAspects(question);
+  const coverage = aspects.map(aspect => ({
+    id: aspect.id,
+    requiresFollowUp: true,
+  }));
+  const priorSearches = [{
+    stats: {
+      coverageSearches: aspects.map(aspect => ({
+        aspectId: aspect.id,
+        query: aspect.focus.slice(0, 45),
+      })),
+    },
+  }];
+
+  const plan = buildGapClosureQueries(aspects, coverage, priorSearches);
+  assert.deepEqual(plan.map(item => item.query), [
+    "прога на шанс",
+    "дубль арчеро",
+    "китаец много не жрет",
+    "archero_helper_bot",
+    "зарубежной карты",
+    "поправить бота",
+  ]);
+  assert.deepEqual(plan.map(item => item.aspectId), aspects.map(aspect => aspect.id));
+});
+
+test("gap closure opens sources round-robin so dense early aspects cannot starve later items", async () => {
+  const question = [
+    "Восстанови по истории отдельные инициативы.",
+    "1. Программа для расчёта шанса выпадения в Archero.",
+    "2. Шуточный дубль или клон Archero.",
+    "3. Офисная LLM для бухгалтерии «ИИ-Олег».",
+    "4. Игровой бот-помощник и его ограничения.",
+    "5. Расходы на Gemini/API и варианты оплаты.",
+    "6. Тестирование и качество ответов.",
+  ].join("\\n");
+  const aspects = buildResearchAspects(question);
+  const initialQueries = aspects.map((_aspect, index) => "initial aspect " + (index + 1));
+  const sourceAspectById = new Map();
+  const openedIds = [];
+  let nextId = 1000;
+
+  const makeSources = (aspectIndex, count) => Array.from({ length: count }, () => {
+    const id = String(++nextId);
+    sourceAspectById.set(id, aspectIndex);
+    return id;
+  });
+
+  const initialSourceIds = aspects.map((_aspect, index) => makeSources(index, index === 0 ? 8 : 2));
+  const gapSourceIds = aspects.map((_aspect, index) => makeSources(index, index === 0 ? 8 : 2));
+
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return { text: aspects.map(aspect => "### [" + aspect.id + "] " + aspect.label + "\\nПроверено.").join("\\n\\n"), modelCalls: 1 };
+    }
+    await options.executeTool("search_chat_messages", { queries: initialQueries }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Независимый журнал поиска.", modelCalls: 1 };
+  };
+
+  const result = await runMultiAgentResearch({
+    question,
+    chat: { title: "Arc2" },
+    tools,
+    executeTool: async (name, args, metadata = {}) => {
+      if (name === "search_chat_messages") {
+        const isGap = Boolean(metadata.gapClosure);
+        const idsByAspect = isGap ? gapSourceIds : initialSourceIds;
+        return {
+          query_results: args.queries.map((query, index) => ({
+            query,
+            matched_count: idsByAspect[index].length,
+            returned_message_ids: idsByAspect[index],
+          })),
+          messages: args.queries.flatMap((query, index) =>
+            idsByAspect[index].map(id => ({
+              message_id: id,
+              author: "@participant" + (index + 1),
+              text: "Исходное сообщение по пункту " + (index + 1) + ", источник " + id,
+              matched_queries: [query],
+            }))
+          ),
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        openedIds.push(...args.message_ids.map(String));
+        return {
+          messages: args.message_ids.map(id => ({
+            message_id: String(id),
+            author: "@participant" + (sourceAspectById.get(String(id)) + 1),
+            text: "Полный исходный текст по пункту " +
+              (sourceAspectById.get(String(id)) + 1) + ", источник " + id,
+            text_truncated: false,
+          })),
+        };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+
+  assert.equal(result.gapClosure.attempted, true);
+  assert.equal(result.gapClosure.contextCalls, 1);
+  assert.equal(openedIds.length, 15);
+  const openedAspectIds = new Set(openedIds.map(id => sourceAspectById.get(id)));
+  assert.deepEqual([...openedAspectIds].sort(), [0, 1, 2, 3, 4, 5]);
+  for (let aspectIndex = 0; aspectIndex < 6; aspectIndex++) {
+    assert.ok(openedIds.some(id => sourceAspectById.get(id) === aspectIndex));
+  }
 });
 
 test("aspect completeness adds an explicit gap instead of silently dropping a requested item", () => {
