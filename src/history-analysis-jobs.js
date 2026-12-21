@@ -89,9 +89,9 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
   // waiting for another chat lock, reversing the memory worker's lock order.
   const candidates = await db.prepare(
     "SELECT DISTINCT job.chat_id FROM history_analysis_jobs AS job " +
-    "WHERE ((" + HISTORY_JOB_NEEDS_PRUNING + ") " +
+    "WHERE (((" + HISTORY_JOB_NEEDS_PRUNING + ") " +
     "AND job.updated_at < NOW() - INTERVAL '1 day') " +
-    "OR (job.topic_catalog IS NOT NULL AND job.topic_catalog_expires_at <= NOW()) " +
+    "OR (job.topic_catalog IS NOT NULL AND job.topic_catalog_expires_at <= NOW())) " +
     "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
     "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
     "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
@@ -118,9 +118,9 @@ export async function pruneExpiredHistoryAnalysisJobs(db, {
   const remaining = await db.prepare(
     "SELECT EXISTS (" +
     "SELECT 1 FROM history_analysis_jobs AS job " +
-    "WHERE ((" + HISTORY_JOB_NEEDS_PRUNING + ") " +
+    "WHERE (((" + HISTORY_JOB_NEEDS_PRUNING + ") " +
     "AND job.updated_at < NOW() - INTERVAL '1 day') " +
-    "OR (job.topic_catalog IS NOT NULL AND job.topic_catalog_expires_at <= NOW()) " +
+    "OR (job.topic_catalog IS NOT NULL AND job.topic_catalog_expires_at <= NOW())) " +
     "AND NOT EXISTS (SELECT 1 FROM mib_processing_lock AS active_lock " +
     "WHERE active_lock.id = 1 AND active_lock.token = job.processing_lock_token " +
     "AND active_lock.lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) " +
