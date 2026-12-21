@@ -60,6 +60,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         type: "object",
         properties: {
           queries: { type: "array", minItems: 1, maxItems: 8, items: { type: "string", minLength: 2, maxLength: 100 }, description: "До восьми коротких буквальных фраз для разных аспектов вопроса; например бот, помощник, API, токены, нейросеть." },
+          aspect_ids: { type: "array", minItems: 1, maxItems: 8, items: { type: "string", minLength: 1, maxLength: 80 }, description: "Необязательные ID аспектов в том же порядке, что и queries. Для точной привязки дополнительного поиска." },
           query: { type: "string", minLength: 2, maxLength: 100, description: "Одна поисковая фраза для совместимости с прежними вызовами; предпочитай queries." },
           author: { type: "string", minLength: 2, maxLength: 80, description: "Необязательное имя или username автора." },
           per_side_limit: { type: "integer", minimum: 1, maximum: 2, description: "Сколько старейших и новейших совпадений вернуть для каждой фразы; по умолчанию 2 с каждого края." },

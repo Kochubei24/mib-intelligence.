@@ -132,11 +132,14 @@ export async function runAgent({
   let successfulToolCalls = 0;
   const answerParts = [];
 
+  let modelCallsAttempted = 0;
+  try {
   for (let modelCall = 0; modelCall < safeModelLimit; modelCall++) {
     const remainingMs = deadlineAt == null ? null : deadlineAt - Date.now();
     if (remainingMs != null && remainingMs <= 0) {
       throw new Error("Agent task deadline expired");
     }
+    modelCallsAttempted += 1;
     await beforeModelCall?.({ modelCall, toolCallsExecuted });
 
     const canCallTools = modelCall < safeModelLimit - 1 && toolCallsExecuted < safeToolLimit && tools.length > 0;
@@ -255,7 +258,23 @@ export async function runAgent({
     }
   }
 
-  throw new Error("Agent could not produce a final answer within its execution budget");
+    throw new Error("Agent could not produce a final answer within its execution budget");
+  } catch (error) {
+    if (error && typeof error === "object") {
+      try {
+        error.agentProgress = {
+          partialAnswer: answerParts.join("\n\n").slice(0, 5_000),
+          modelCallsAttempted,
+          toolCallsExecuted,
+          successfulToolCalls,
+          toolsUsed: [...executedTools],
+        };
+      } catch {
+        // Preserve the original provider/agent failure if its Error object is immutable.
+      }
+    }
+    throw error;
+  }
 }
 
 export function extractAgentToolCalls(result) {
