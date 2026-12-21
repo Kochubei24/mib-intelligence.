@@ -113,6 +113,7 @@ export async function runAgent({
     Math.trunc(Number(maxModelRequestTimeoutMs)) || 20000
   ));
   let modelRetriesRemaining = Math.max(0, Math.min(2, Math.trunc(Number(maxModelRetries)) || 0));
+  let modelRetriesUsed = 0;
   const history = (messages || []).map(message => ({ ...message }));
   const toolNames = new Set(tools.map(tool => String(tool.name)));
   const executedTools = [];
@@ -169,6 +170,7 @@ export async function runAgent({
       // Retry only one transient provider/network failure per Agent request.
       // The retry shares the original absolute deadline and never extends it.
       modelRetriesRemaining--;
+      modelRetriesUsed++;
       await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, retryBudgetMs - 1))));
       const retryRemainingMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
       if (retryRemainingMs <= 0) throw error;
@@ -188,6 +190,7 @@ export async function runAgent({
         text: text.trim(),
         modelCalls: modelCall + 1,
         toolCalls: toolCallsExecuted,
+        modelRetries: modelRetriesUsed,
         toolNames: executedTools,
       };
     }
