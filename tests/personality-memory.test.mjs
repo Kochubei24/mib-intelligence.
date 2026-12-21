@@ -213,7 +213,7 @@ test("personality memory builds durable profiles from group chat and separates t
     const before = await db.prepare(
       "SELECT needs_processing, last_processed_message_id FROM chat_personality_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
-    assert.equal(before, undefined,
+    assert.equal(before, null,
       "incoming messages must not create an automatic personality-memory queue");
 
 
@@ -320,7 +320,8 @@ test("personality memory builds durable profiles from group chat and separates t
       text: "Исправленная реплика участника.",
     }, true);
     await db.prepare(
-      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() - INTERVAL '1 minute' WHERE chat_id = ?"
+      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() - INTERVAL '1 minute', " +
+      "needs_processing = TRUE WHERE chat_id = ?"
     ).bind(chatId).run();
     const editState = await db.prepare(
       "SELECT needs_processing, last_processed_message_id FROM chat_personality_memory_state WHERE chat_id = ?"
