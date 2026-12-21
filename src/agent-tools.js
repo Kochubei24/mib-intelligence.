@@ -204,7 +204,9 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         if (!queryResult) continue;
         queryResult.matched_count = Number(row.matched_count || 0);
         const message = formatMessage(row, 260);
-        queryResult.returned_message_ids.push(message.message_id);
+        if (!queryResult.returned_message_ids.includes(message.message_id)) {
+          queryResult.returned_message_ids.push(message.message_id);
+        }
         const existing = messagesById.get(message.message_id);
         if (existing) {
           if (!existing.matched_queries.includes(row.search_query)) {
