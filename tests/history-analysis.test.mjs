@@ -368,7 +368,7 @@ test("topic reduction merges source summaries and never retains unverified IDs",
   assert.deepEqual(stored.topics[0].source_ids, ["11", "12"]);
 });
 
-test("final topic catalog is capped at 15 and selection summaries are ready before delivery", async () => {
+test("final topic catalog is capped at 12 and selection summaries are ready before delivery", async () => {
   const summaries = [JSON.stringify({ topics: Array.from({ length: 18 }, (_, i) => ({
     title: "Тема " + (i + 1),
     detail: "Содержательный пересказ темы " + (i + 1) + ".",
