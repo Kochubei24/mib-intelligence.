@@ -1,6 +1,6 @@
 import { runAgent } from "./agent-core.js";
 import { extractUsageMetrics } from "./ai-runtime.js";
-import { hasIncompleteEvidence, summarizeAspectCompleteness } from "./research-completeness.js";
+import { hasAdequateSourceSample, hasIncompleteEvidence, summarizeAspectCompleteness } from "./research-completeness.js";
 
 export const MULTI_AGENT_TOOL_NAMES = Object.freeze([
   "search_chat_messages",
@@ -124,7 +124,49 @@ function normalizeGapQuery(value) {
   return String(value || "").trim().toLocaleLowerCase("ru").replace(/ё/gu, "е");
 }
 
-function buildGapClosureQueries(aspects, coverage, researcherResults) {
+function getGapClosureCandidates(aspect) {
+  const predefined = GAP_CLOSURE_TERMS[aspect.id];
+  if (predefined) return predefined;
+
+  const description = normalizeGapQuery([aspect.label, aspect.focus].join(" "));
+  const rules = [
+    {
+      pattern: /(?:шанс|выпад|вероятн|дроп|drop)/u,
+      queries: ["прога на шанс", "шанс выпадения", "выпадения в арчеро"],
+    },
+    {
+      pattern: /(?:клон|дубл|фор\s*фан|шут|clone)/u,
+      queries: ["дубль арчеро", "фор фан", "клон арчеро"],
+    },
+    {
+      pattern: /(?:llm|бухгалтер|ии-?олег|офисн)/u,
+      queries: ["китаец много не жрет", "ии-олег", "llm для бухгалтерии"],
+    },
+    {
+      pattern: /(?:бот|помощник|советник|archero.?helper)/u,
+      queries: ["archero_helper_bot", "советник", "/fix"],
+    },
+    {
+      pattern: /(?:gemini|api|токен|оплат|стоим|расход|карт|санкц|бюджет)/u,
+      queries: ["зарубежной карты", "оплата api", "стоимость токенов"],
+    },
+    {
+      pattern: /(?:тест|качеств|ошиб|провер|реалистич|фикс|ответ)/u,
+      queries: ["поправить бота", "реалистичности", "отдельную ветку"],
+    },
+  ];
+  const matches = rules
+    .filter(rule => rule.pattern.test(description))
+    .flatMap(rule => rule.queries);
+  return [...new Set([
+    ...matches,
+    String(aspect.focus || "").trim(),
+    String(aspect.label || "").trim(),
+    "обсуждали " + String(aspect.label || "").toLocaleLowerCase("ru"),
+  ].filter(Boolean))];
+}
+
+export function buildGapClosureQueries(aspects, coverage, researcherResults) {
   const used = new Set(researcherResults.flatMap(item =>
     item.stats.coverageSearches.map(search => normalizeGapQuery(search.query))
   ));
@@ -134,16 +176,20 @@ function buildGapClosureQueries(aspects, coverage, researcherResults) {
     const aspect = aspects[index];
     const ledger = coverage[index];
     if (!ledger?.requiresFollowUp) continue;
-    const candidates = GAP_CLOSURE_TERMS[aspect.id] || [
-      aspect.focus,
-      aspect.label,
-      "обсуждали " + aspect.label.toLocaleLowerCase("ru"),
-    ];
+    const candidates = getGapClosureCandidates(aspect);
     const selected = candidates.find(query => {
       const normalized = normalizeGapQuery(query);
       return normalized.length >= 2 && !used.has(normalized) && !chosen.has(normalized);
     });
-    const fallback = (aspect.id + " " + String(aspect.focus || aspect.label)).trim().slice(0, 95);
+    const fallbackCandidates = [
+      String(aspect.focus || "").trim().slice(0, 95),
+      String(aspect.label || "").trim().slice(0, 95),
+      "обсуждали " + String(aspect.label || "").toLocaleLowerCase("ru").slice(0, 75),
+    ];
+    const fallback = fallbackCandidates.find(query => {
+      const normalized = normalizeGapQuery(query);
+      return normalized.length >= 2 && !used.has(normalized) && !chosen.has(normalized);
+    });
     const query = selected || fallback;
     const normalized = normalizeGapQuery(query);
     if (!normalized || chosen.has(normalized)) continue;
@@ -352,9 +398,11 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
       thinEvidence: verifiedSourceIds.length < 2,
       requiresFollowUp: incompleteResearchers.length > 0 ||
         (status === "verified"
-          ? verifiedSourceIds.length < 2 ||
-            (!allReturnedMatches && matchedCount > sampledIds.size) ||
-            researchersWithHits.size < 2
+          ? !hasAdequateSourceSample({
+              matchedCount,
+              sampledMessageCount: sampledIds.size,
+              verifiedSourceCount: verifiedSourceIds.length,
+            }) || researchersWithHits.size < 2
           : status === "unverified" || status === "no_hits" || status === "not_checked"),
       searchAttempts: attempts.length,
       distinctQueryCount: distinctQueries.size,
@@ -993,23 +1041,54 @@ export async function runMultiAgentResearch({
         { queries: gapQueries, aspect_ids: gapPlan.map(item => item.aspectId) },
       );
       const searchData = searchResult && typeof searchResult === "object" ? searchResult : {};
-      const candidateIds = new Set();
-      for (let index = 0; index < gapPlan.length; index++) {
-        for (const id of searchData.query_results?.[index]?.returned_message_ids || []) {
-          candidateIds.add(String(id));
+      const candidateIdsByAspect = new Map(
+        gapPlan.map(item => [item.aspectId, []])
+      );
+      const addAspectCandidates = (aspectId, ids) => {
+        const queue = candidateIdsByAspect.get(String(aspectId));
+        if (!queue) return;
+        for (const value of ids || []) {
+          const id = String(value);
+          if (!/^\d{1,20}$/u.test(id) || evidenceById.get(id)?.verified || queue.includes(id)) continue;
+          queue.push(id);
         }
+      };
+
+      // Keep candidates from the new gap search and earlier researcher searches
+      // in separate aspect queues. Never let a dense early topic consume the
+      // whole 15-message context budget before later checklist items are checked.
+      for (let index = 0; index < gapPlan.length; index++) {
+        addAspectCandidates(
+          gapPlan[index].aspectId,
+          searchData.query_results?.[index]?.returned_message_ids || [],
+        );
       }
       for (const item of researcherResults) {
         for (const attempt of item.stats.coverageSearches) {
           if (!coverage.find(aspect => aspect.id === attempt.aspectId)?.requiresFollowUp) continue;
-          for (const id of attempt.returnedMessageIds || []) {
-            if (!evidenceById.get(String(id))?.verified) candidateIds.add(String(id));
-          }
+          addAspectCandidates(attempt.aspectId, attempt.returnedMessageIds || []);
         }
       }
-      const messageIds = [...candidateIds]
-        .filter(id => /^\d{1,20}$/u.test(id) && !evidenceById.get(id)?.verified)
-        .slice(0, 15)
+
+      const selectedMessageIds = [];
+      const selectedIds = new Set();
+      let foundCandidate = true;
+      while (selectedMessageIds.length < 15 && foundCandidate) {
+        foundCandidate = false;
+        for (const planItem of gapPlan) {
+          const queue = candidateIdsByAspect.get(planItem.aspectId) || [];
+          while (queue.length) {
+            const id = queue.shift();
+            if (selectedIds.has(id) || evidenceById.get(id)?.verified) continue;
+            selectedIds.add(id);
+            selectedMessageIds.push(id);
+            foundCandidate = true;
+            break;
+          }
+          if (selectedMessageIds.length >= 15) break;
+        }
+      }
+      const messageIds = selectedMessageIds
         .map(Number)
         .filter(Number.isSafeInteger);
       if (messageIds.length && deadlineAt - Date.now() > 2_000) {
