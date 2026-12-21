@@ -287,12 +287,12 @@ test("ordinary chat search distributes its shared result cap across every query"
   const rows = [];
   const queries = ["бот", "помощник", "API", "токены", "ограничения"];
   for (let queryIndex = 0; queryIndex < queries.length; queryIndex++) {
-    for (let hit = 0; hit < 12; hit++) {
+    for (let hit = 0; hit < 30; hit++) {
       const id = String(1000 + queryIndex * 100 + hit);
       rows.push({
         search_query: queries[queryIndex],
         search_ordinal: queryIndex + 1,
-        matched_count: 50,
+        matched_count: 30,
         oldest_rank: hit + 1,
         newest_rank: 12 - hit,
         message_id: id,
@@ -316,8 +316,11 @@ test("ordinary chat search distributes its shared result cap across every query"
     result.query_results.map(item => item.returned_message_ids.length),
     [7, 7, 7, 7, 7],
   );
-  for (const item of result.query_results) {
-    assert.equal(item.matched_count, 50);
+  for (let index = 0; index < result.query_results.length; index++) {
+    const item = result.query_results[index];
+    assert.equal(item.matched_count, 30);
+    assert.ok(item.returned_message_ids.includes(String(1000 + index * 100)));
+    assert.ok(item.returned_message_ids.includes(String(1029 + index * 100)));
   }
   assert.equal(new Set(result.messages.map(item => item.message_id)).size, 35);
 });
