@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentLabTokenMatches, normalizeAgentLabRequest } from "../api/agent-lab.js";
+import { agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
 
 test("Agent Lab compares access tokens without accepting empty values", () => {
   assert.equal(agentLabTokenMatches("secret-token", "secret-token"), true);
