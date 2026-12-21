@@ -224,6 +224,8 @@ test("Creator can correct and remove profile facts with revision history and opt
     const initial = await invokePeopleApi("GET", { token: session.token, chatId, userId });
     assert.equal(initial.status, 200);
     assert.equal(initial.data.profile.revision, 1);
+    assert.equal(initial.data.learning.mode, "manual");
+    assert.equal(initial.data.learning.needsProcessing, undefined);
     assert.equal(initial.data.profile.revisionHistory.length, 1);
     const originalFact = initial.data.profile.categories.interests.facts[0];
     assert.equal(originalFact.text, "Любит шахматы");
