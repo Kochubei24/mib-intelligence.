@@ -518,14 +518,12 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
 
   // Strip internal markers in either "### [id] title" or "### id: title".
   for (const aspect of aspects) {
-    const marker = aspectHeadingMarker(aspect);
-    text = text.replace(marker, (whole, prefix) => {
-      const remainder = whole.slice(prefix.length).replace(
-        /^(?:\[[^\]]+\]|[A-Za-z][A-Za-z0-9_-]*)(?:[ \t]*[:：—–-][ \t]*|[ \t]+)?/u,
-        "",
-      ).trim();
-      return prefix + (remainder || aspect.label);
-    });
+    const id = escapeAspectId(aspect.id);
+    const stripMarker = new RegExp(
+      "^([ \\t]{0,3}#{1,6}[ \\t]*)(?:\\\\[" + id + "\\\\]|" + id + ")(?:[ \\t]*[:：—–-][ \\t]*|[ \\t]+)?",
+      "mu",
+    );
+    text = text.replace(stripMarker, "$1");
   }
 
   return {

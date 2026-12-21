@@ -227,6 +227,24 @@
         " · " + data.gapClosure.searchCalls + " доп. поисков · " +
         data.gapClosure.contextCalls + " доп. открытий");
     }
+    if (data.gapClosure?.takeover) {
+      const takeover = data.gapClosure.takeover;
+      const takeoverLabels = {
+        not_needed: "не требовалась",
+        pending: "ожидает",
+        running: "выполняется",
+        completed: "завершена",
+        failed: "не завершилась",
+        skipped: "пропущена из-за дедлайна"
+      };
+      items.push("Передача эстафеты: " + (takeoverLabels[takeover.status] || takeover.status) +
+        (takeover.assignedTo ? " · продолжил " + takeover.assignedTo : "") +
+        " · " + takeover.modelCalls + " вызова Gemini · " +
+        takeover.toolCalls + " инструментов" +
+        (takeover.remainingAspectIds?.length
+          ? " · осталось аспектов: " + takeover.remainingAspectIds.join(", ")
+          : ""));
+    }
     if (data.selectedTopic) items.push("Тема #" + data.selectedTopic.number + ": " + data.selectedTopic.title);
     return items;
   }
