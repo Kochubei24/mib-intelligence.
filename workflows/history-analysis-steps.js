@@ -401,10 +401,10 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
         ...evidence.map(source =>
           "<b>#" + escapeHtml(source.messageId) + " · " + escapeHtml(source.author) +
           (source.timestamp ? " · " + escapeHtml(source.timestamp.slice(0, 16).replace("T", " ")) + " UTC" : "") +
-          "</b>\\n“" + escapeHtml(source.quote) + "”"
+          "</b>\n“" + escapeHtml(source.quote) + "”"
         ),
       ] : []),
-    ].join("\\n");
+    ].join("\n");
   }
 
   await db.transaction(async tx => {
