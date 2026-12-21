@@ -756,33 +756,206 @@ export async function runMultiAgentResearch({
     aspects: coverage.filter(item => item.requiresFollowUp).map(item => item.id),
     openedSourceIds: [],
     error: null,
+    takeover: {
+      attempted: false,
+      status: researcherResults.some(item => item.stats.status !== "completed") ? "pending" : "not_needed",
+      assignedTo: null,
+      failedResearchers: researcherResults.filter(item => item.stats.status !== "completed").map(item => item.profile.id),
+      modelCalls: 0,
+      providerRequests: 0,
+      modelRetries: 0,
+      toolCalls: 0,
+      searchedAspectIds: [],
+      remainingAspectIds: [],
+      error: null,
+    },
   };
 
-  const auditor = researcherResults.find(item => item.profile.id === "auditor");
-  if (auditor && coverage.some(item => item.requiresFollowUp) && deadlineAt - Date.now() > 4_000) {
+  const failedResearchers = researcherResults.filter(item => item.stats.status !== "completed");
+  const backupResearcher = successfulResearchers[0] || null;
+  const initialGapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
+
+  // A surviving investigator takes over only the unfinished aspects. The handoff
+  // contains the failed role's query ledger, search excerpts, opened sources,
+  // and any partial final answer preserved by runAgent.
+  if (failedResearchers.length && backupResearcher && initialGapPlan.length && deadlineAt - Date.now() > 12_000) {
+    const takeover = gapClosure.takeover;
+    takeover.attempted = true;
+    takeover.status = "running";
+    takeover.assignedTo = backupResearcher.profile.id;
+    takeover.searchedAspectIds = initialGapPlan.map(item => item.aspectId);
+    const beforeProviderRequests = backupResearcher.stats.providerRequests;
+    const beforeToolCalls = backupResearcher.stats.toolCalls;
+    let attemptedTakeoverCalls = 0;
+
+    const failedMessageIds = new Set(failedResearchers.flatMap(item =>
+      item.stats.coverageSearches.flatMap(search => search.returnedMessageIds || [])
+    ));
+    const failedCollectedMessages = [...failedMessageIds]
+      .map(id => evidenceById.get(String(id)))
+      .filter(Boolean)
+      .slice(0, 35)
+      .map(message => ({
+        message_id: message.message_id,
+        author: message.author,
+        date: message.date,
+        aspectIds: [...(evidenceAspectMap.get(String(message.message_id)) || [])],
+        fullTextVerified: Boolean(message.verified),
+        text: message.text,
+      }));
+    const handoffBundle = {
+      originalQuestion: question,
+      unfinishedAspects: initialGapPlan.map(item => ({
+        aspectId: item.aspectId,
+        aspect: aspects.find(aspect => aspect.id === item.aspectId),
+        suggestedQuery: item.query,
+        coverage: coverage.find(entry => entry.id === item.aspectId),
+      })),
+      failedResearcherProgress: failedResearchers.map(item => ({
+        researcher: item.profile.id,
+        label: item.profile.label,
+        error: item.stats.error,
+        partialFinalText: item.partialReport || "",
+        toolCalls: item.stats.toolCalls,
+        toolsUsed: item.stats.toolsUsed,
+        searches: item.stats.coverageSearches.map(search => ({
+          aspectId: search.aspectId,
+          query: search.query,
+          matchedCount: search.matchedCount,
+          returnedMessageIds: search.returnedMessageIds,
+          invalidAspectMapping: Boolean(search.invalidAspectMapping),
+        })),
+      })),
+      collectedMessages: failedCollectedMessages,
+    };
+    const handoffMessages = [
+      {
+        role: "system",
+        content: [
+          "Ты — резервный исследователь MIB, принимающий незавершённую работу коллеги.",
+          "Не повторяй всё исследование. Продолжи только перечисленные unfinishedAspects.",
+          "Используй failedResearcherProgress как журнал уже проделанной работы. Учитывай partialFinalText, поисковые фразы, ID и открытые источники.",
+          "collectedMessages с fullTextVerified=false — это только поисковые фрагменты и зацепки; не цитируй их, пока не откроешь полное сообщение.",
+          "Полные исходные тексты с fullTextVerified=true можно использовать повторно без лишнего открытия.",
+          "Для search_chat_messages передавай queries и aspect_ids одинаковой длины и порядка, чтобы каждый запрос был привязан к нужному аспекту.",
+          "Открой полные тексты новых важных совпадений через get_chat_message_contexts. В конце выдай короткое дополнение: что удалось закрыть, какие ID и авторы подтверждают выводы, что осталось непроверенным.",
+          "Не утверждай, что исследование завершено, если фактическое покрытие этого не подтверждает. Работай в пределах оставшегося времени и лимита инструментов.",
+        ].join(" "),
+      },
+      { role: "user", content: JSON.stringify(handoffBundle) },
+    ];
+
+    const handoffExecuteTool = async (name, args, metadata) => {
+      backupResearcher.stats.toolCalls += 1;
+      backupResearcher.stats.toolsUsed.push(String(name));
+      if (name === "search_chat_messages") backupResearcher.stats.searchCalls += 1;
+      const result = await executeTool(name, args, {
+        ...metadata,
+        agent: backupResearcher.profile.id,
+        handoffFrom: failedResearchers.map(item => item.profile.id),
+      });
+      captureToolEvidence(
+        name,
+        result,
+        backupResearcher.stats,
+        aspects,
+        evidenceById,
+        evidenceAspectMap,
+        args,
+      );
+      return result;
+    };
+
+    try {
+      const handoffResult = await runAgentFn({
+        env,
+        messages: handoffMessages,
+        tools: evidenceTools,
+        executeTool: handoffExecuteTool,
+        modelRunner: createTrackedModelRunner(modelRunner, backupResearcher.stats),
+        stage: "agent-lab-multi-" + backupResearcher.profile.id + "-handoff",
+        maxModelCalls: 3,
+        maxToolCalls: 2,
+        maxTokens: 1_000,
+        reasoningEffort: "low",
+        requireToolCallOnFirstStep: true,
+        deadlineAt,
+        maxModelRequestTimeoutMs: 12_000,
+        maxModelRetries: 0,
+        beforeModelCall: () => { attemptedTakeoverCalls += 1; },
+      });
+      const completedCalls = Number(handoffResult.modelCalls ?? attemptedTakeoverCalls);
+      backupResearcher.stats.modelCalls += completedCalls;
+      backupResearcher.stats.modelRetries += Number(handoffResult.modelRetries || 0);
+      backupResearcher.report = [
+        backupResearcher.report,
+        "ДОПОЛНЕНИЕ ПО ПЕРЕДАЧЕ ЭСТАФЕТЫ:",
+        String(handoffResult.text || "").slice(0, 4_000),
+      ].filter(Boolean).join("\n\n").slice(0, 10_000);
+      takeover.status = "completed";
+      takeover.modelCalls = completedCalls;
+    } catch (error) {
+      const attemptedCalls = Number(error?.agentProgress?.modelCallsAttempted ?? attemptedTakeoverCalls);
+      backupResearcher.stats.modelCalls += attemptedCalls;
+      backupResearcher.stats.modelRetries += Math.max(0,
+        backupResearcher.stats.providerRequests - beforeProviderRequests - attemptedCalls
+      );
+      takeover.status = "failed";
+      takeover.modelCalls = attemptedCalls;
+      takeover.error = safeErrorMessage(error);
+      const partial = String(error?.agentProgress?.partialAnswer || "");
+      if (partial) {
+        backupResearcher.report = [
+          backupResearcher.report,
+          "ЧАСТИЧНОЕ ДОПОЛНЕНИЕ ПО ПЕРЕДАЧЕ ЭСТАФЕТЫ:",
+          partial,
+        ].filter(Boolean).join("\n\n").slice(0, 10_000);
+      }
+    }
+
+    takeover.providerRequests = backupResearcher.stats.providerRequests - beforeProviderRequests;
+    takeover.toolCalls = backupResearcher.stats.toolCalls - beforeToolCalls;
+    coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap);
+    takeover.remainingAspectIds = coverage.filter(item => item.requiresFollowUp).map(item => item.id);
+  } else if (failedResearchers.length) {
+    gapClosure.takeover.status = "skipped";
+    gapClosure.takeover.remainingAspectIds = coverage.filter(item => item.requiresFollowUp).map(item => item.id);
+    gapClosure.takeover.error = "Недостаточно времени для передачи эстафеты.";
+  }
+
+  // Keep the deterministic, no-model-call gap closure for normal runs. If a
+  // researcher failed and the handoff was skipped, use the surviving role.
+  const gapResearcher = failedResearchers.length
+    ? backupResearcher
+    : researcherResults.find(item => item.profile.id === "auditor") || backupResearcher;
+  const shouldRunDeterministicGapClosure = gapResearcher &&
+    coverage.some(item => item.requiresFollowUp) &&
+    deadlineAt - Date.now() > 4_000 &&
+    (!failedResearchers.length || !gapClosure.takeover.attempted);
+
+  if (shouldRunDeterministicGapClosure) {
     const gapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
     const gapQueries = gapPlan.map(item => item.query);
     try {
       if (!gapQueries.length) throw new Error("No unique follow-up search phrases available.");
       gapClosure.attempted = true;
-      auditor.stats.searchCalls += 1;
-      auditor.stats.toolCalls += 1;
-      auditor.stats.toolsUsed.push("search_chat_messages");
+      gapResearcher.stats.searchCalls += 1;
+      gapResearcher.stats.toolCalls += 1;
+      gapResearcher.stats.toolsUsed.push("search_chat_messages");
       gapClosure.searchCalls += 1;
       const searchResult = await executeTool("search_chat_messages", { queries: gapQueries }, {
-        agent: "auditor",
+        agent: gapResearcher.profile.id,
         gapClosure: true,
       });
       captureToolEvidence(
         "search_chat_messages",
         searchResult,
-        auditor.stats,
+        gapResearcher.stats,
         aspects,
         evidenceById,
         evidenceAspectMap,
         { queries: gapQueries, aspect_ids: gapPlan.map(item => item.aspectId) },
       );
-
       const searchData = searchResult && typeof searchResult === "object" ? searchResult : {};
       const candidateIds = new Set();
       for (let index = 0; index < gapPlan.length; index++) {
@@ -804,19 +977,19 @@ export async function runMultiAgentResearch({
         .map(Number)
         .filter(Number.isSafeInteger);
       if (messageIds.length && deadlineAt - Date.now() > 2_000) {
-        auditor.stats.toolCalls += 1;
-        auditor.stats.toolsUsed.push("get_chat_message_contexts");
+        gapResearcher.stats.toolCalls += 1;
+        gapResearcher.stats.toolsUsed.push("get_chat_message_contexts");
         gapClosure.contextCalls += 1;
         const contextResult = await executeTool("get_chat_message_contexts", {
           message_ids: messageIds,
         }, {
-          agent: "auditor",
+          agent: gapResearcher.profile.id,
           gapClosure: true,
         });
         captureToolEvidence(
           "get_chat_message_contexts",
           contextResult,
-          auditor.stats,
+          gapResearcher.stats,
           aspects,
           evidenceById,
           evidenceAspectMap,
@@ -830,6 +1003,10 @@ export async function runMultiAgentResearch({
       gapClosure.error = safeErrorMessage(error);
     }
     coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap);
+  }
+
+  if (gapClosure.takeover.attempted) {
+    gapClosure.takeover.remainingAspectIds = coverage.filter(item => item.requiresFollowUp).map(item => item.id);
   }
 
   const coordinatorEvidenceBank = getCoordinatorEvidenceBank(
