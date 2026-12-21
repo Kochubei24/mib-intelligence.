@@ -189,7 +189,8 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "WHERE 1 = 1" + filters +
         ") " +
         "SELECT * FROM ranked_matches " +
-        "WHERE oldest_rank <= ? OR newest_rank <= ? " +
+        "WHERE matched_count <= 30 OR oldest_rank <= ? OR newest_rank <= ? " +
+        "OR oldest_rank IN (FLOOR((matched_count + 1)::numeric / 2)::integer, CEIL((matched_count + 1)::numeric / 2)::integer) " +
         "ORDER BY search_ordinal ASC, message_id ASC"
       ).bind(...params, perSideLimit, perSideLimit).all();
 
@@ -203,21 +204,29 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         const queryResult = queryResults[Number(row.search_ordinal) - 1];
         if (!queryResult) continue;
         queryResult.matched_count = Number(row.matched_count || 0);
-        const message = formatMessage(row, 260);
-        if (!queryResult.returned_message_ids.includes(message.message_id)) {
-          queryResult.returned_message_ids.push(message.message_id);
-        }
-        const existing = messagesById.get(message.message_id);
+        const id = String(row.message_id);
+        const existing = messagesById.get(id);
         if (existing) {
           if (!existing.matched_queries.includes(row.search_query)) {
             existing.matched_queries.push(row.search_query);
           }
-        } else {
-          messagesById.set(message.message_id, {
-            ...message,
-            matched_queries: [row.search_query],
-          });
+          const queryIds = queryResult.returned_message_ids;
+          if (!queryIds.includes(id)) queryIds.push(id);
+          continue;
         }
+        // Preserve a bounded amount of source text in the search result. The
+        // model can request a full surrounding context for any selected ID.
+        if (messagesById.size >= 35) continue;
+        const message = formatMessage(row, 120);
+        messagesById.set(id, {
+          message_id: message.message_id,
+          author: message.author,
+          text: message.text,
+          reply_to_message_id: message.reply_to_message_id,
+          matched_queries: [row.search_query],
+        });
+        const queryIds = queryResult.returned_message_ids;
+        if (!queryIds.includes(id)) queryIds.push(id);
       }
       const messages = [...messagesById.values()]
         .sort((left, right) => Number(left.message_id) - Number(right.message_id));
