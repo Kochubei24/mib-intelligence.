@@ -515,7 +515,7 @@ test("gap closure searches only thin aspects and maps new sources to their exact
   assert.ok(openedIds.includes("203"));
   assert.ok(openedIds.includes("204"));
   assert.deepEqual(result.coverage.map(item => item.verifiedSourceCount), [2, 2]);
-  assert.deepEqual(result.coverage.map(item => item.evidenceDepth), ["multiple_sources", "multiple_sources"]);
+  assert.deepEqual(result.coverage.map(item => item.evidenceDepth), ["multi_researcher", "multi_researcher"]);
   assert.equal(result.sourceDiagnostics.searchCalls, 3);
 });
 
