@@ -51,18 +51,16 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
           message,
           notification.request_message_id,
           {
-            persistHistory: false,
+            historyFailureNotificationDelivery: {
+              jobId: notification.job_id,
+              claimedAt: notification.claimed_at,
+            },
             timeoutMs: deadlineAt == null ? 30_000 : Math.max(1, Math.min(30_000, deadlineAt - Date.now())),
           },
         );
         if (delivered?.message_id == null) {
           throw new Error("Telegram did not return the delivered notification message ID");
         }
-        const saved = await db.prepare(
-          "UPDATE history_analysis_job_notifications SET telegram_message_id = ?, updated_at = NOW() " +
-          "WHERE job_id = ? AND status = 'sending' AND claimed_at = ? AND telegram_message_id IS NULL RETURNING job_id"
-        ).bind(delivered.message_id, notification.job_id, notification.claimed_at).first();
-        if (!saved?.job_id) throw new Error("History notification lease was lost after Telegram accepted the message");
       }
 
       const completed = await db.transaction(async tx => {
