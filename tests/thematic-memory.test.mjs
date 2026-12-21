@@ -79,7 +79,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
       "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
     ).bind(Date.now() + 60_000).run();
     const skippedWhileBusy = await processChatMemory(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       chatId,
       { modelRunner: fakeModel },
     );
@@ -91,7 +91,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'active-request'").run();
 
     const indexedBatch = await processPendingChatMemories(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       { limit: 3, modelRunner: fakeModel },
     );
     assert.equal(indexedBatch.processed, 1);
@@ -130,7 +130,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     assert.equal(editPending.needs_rebuild, true);
 
     const rebuilt = await processChatMemory(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       chatId,
       { modelRunner: fakeModel },
     );
@@ -280,7 +280,7 @@ test("memory workers defer database commits when a MIB request acquires the glob
     }
 
     const deferred = await processChatMemory(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       chatId,
       { modelRunner: fakeModel },
     );
@@ -296,7 +296,7 @@ test("memory workers defer database commits when a MIB request acquires the glob
       "DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'memory-write-race'"
     ).run();
     const recovered = await processPendingChatMemories(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       { limit: 2, modelRunner: fakeModel },
     );
     assert.equal(recovered.processed, 1);
@@ -363,7 +363,7 @@ test("thematic memory recovery enforces one shared model-call budget and preserv
     ).bind(chatId).run();
 
     const result = await processChatMemory(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       chatId,
       { modelRunner: fakeModel, rebuildLimit: 3, maxModelCalls: 1 },
     );
