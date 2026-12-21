@@ -124,7 +124,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     }, true);
 
     const editPending = await db.prepare(
-      "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
+      "SELECT needs_processing, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
     assert.equal(editPending.needs_processing, false);
     assert.equal(editPending.needs_rebuild, true);
