@@ -1774,7 +1774,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
           );
         }
       }
-      return await getCommandReply(env.DB, "history_analysis_running");
+      return null;
     }
 
     if (!Number(job.message_count)) {
@@ -1790,7 +1790,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
         token: job.processing_lock_token,
         generation: Number(job.execution_generation || 1),
       });
-      return await getCommandReply(env.DB, "history_analysis_acknowledged");
+      return null;
     } catch (error) {
       console.error("[MIB] Could not start durable history analysis:", error);
       // Keep the queued job and its source snapshot. Return a non-2xx webhook
@@ -2039,7 +2039,10 @@ function escapeHtml(value) {
 }
 
 
-async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt, options = {}) {
+export async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt, options = {}) {
+  // Durable history analysis delivers its final report from the Workflow.
+  // An empty result means the webhook must complete without a chat message.
+  if (text == null || !String(text).trim()) return null;
   const delaySeconds = await getGlobalSetting(env.DB, "response_delay_seconds");
   const remaining = delaySeconds * 1000 - (Date.now() - receivedAt);
   if (remaining > 0) {

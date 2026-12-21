@@ -1,7 +1,7 @@
 import { FatalError, RetryableError } from "workflow";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { runChatModel } from "../src/ai-runtime.js";
-import { shouldBlockOutgoingAnswer } from "../src/output-guard.js";
+import { getOutgoingAnswerBlockReason } from "../src/output-guard.js";
 import {
   buildHistoryEvidenceQuotes,
   chunkHistoryRowsWithMetadata,
@@ -323,9 +323,22 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
     isCreator: Boolean(job.is_creator),
     modelRunner: createDeadlineBoundModelRunner(job),
   });
-  const checkedAnswer = !rawAnswer || rawAnswer.length > 12000 ||
-    shouldBlockOutgoingAnswer(rawAnswer, { isCreator: Boolean(job.is_creator) })
-    ? "Кажется, в этом ответе есть информация, которую нельзя передавать. Попробую оставить эту часть за кадром. 🖤"
+  const answerBlockReason = !rawAnswer
+    ? "empty_output"
+    : rawAnswer.length > 12000
+      ? "answer_too_long"
+      : getOutgoingAnswerBlockReason(rawAnswer, { isCreator: Boolean(job.is_creator) });
+  if (answerBlockReason) {
+    // Log only a reason code and length; never log model-generated content.
+    console.warn("[MIB] History report was withheld by the output check:", {
+      jobId,
+      reason: answerBlockReason,
+      isCreator: Boolean(job.is_creator),
+      outputCharacters: String(rawAnswer || "").length,
+    });
+  }
+  const checkedAnswer = answerBlockReason
+    ? "Не удалось безопасно подготовить аналитический ответ. Попробуй сузить запрос. 🖤"
     : rawAnswer;
 
   const evidenceIds = extractHistoryMessageIds(checkedAnswer).slice(0, 6);

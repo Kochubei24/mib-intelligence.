@@ -16,8 +16,8 @@ export async function runHistoryAnalysisWorkflow(jobId, executionToken, executio
   "use workflow";
 
   try {
-    // The webhook sends its acknowledgement after a short human-style delay.
-    // Suspend briefly so the acknowledgement is delivered before the final report.
+    // Let the webhook finish handing ownership to the durable Workflow before
+    // a short history can complete; keep the deliberate pause before the final report.
     await sleep("8s");
 
     const prepared = await prepareHistoryJobStep(jobId, executionToken, executionGeneration);
