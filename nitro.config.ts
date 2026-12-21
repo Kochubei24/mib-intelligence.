@@ -72,6 +72,11 @@ const labRoutes = {
     method: "POST",
     format: "web",
   },
+  "/api/agent-lab/probe": {
+    handler: "./server/agent-lab-probe.js",
+    method: "GET",
+    format: "web",
+  },
 };
 
 const fullFunctionRules = {
