@@ -152,6 +152,7 @@ try {
     "024_personality_profile_revisions.sql",
     "025_daily_learning.sql",
     "026_manual_memory_learning.sql",
+    "027_per_community_slash_commands.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
@@ -159,9 +160,11 @@ try {
 
   const controlSchema = await smokePool.query(
     "SELECT column_name, is_nullable, column_default FROM information_schema.columns " +
-    "WHERE table_schema = 'public' AND table_name = 'authorized_chats' AND column_name = 'responses_paused'"
+    "WHERE table_schema = 'public' AND table_name = 'authorized_chats' " +
+    "AND column_name IN ('responses_paused', 'slash_commands_enabled')"
   );
-  const pauseColumn = controlSchema.rows[0];
+  const pauseColumn = controlSchema.rows.find(row => row.column_name === "responses_paused");
+  const slashCommandsColumn = controlSchema.rows.find(row => row.column_name === "slash_commands_enabled");
   const controlTables = await smokePool.query(
     "SELECT to_regclass('public.control_audit_events') AS audit_table, " +
     "to_regclass('public.mib_control_message_requests') AS request_table"
@@ -170,6 +173,9 @@ try {
     !pauseColumn ||
     pauseColumn.is_nullable !== "NO" ||
     !String(pauseColumn.column_default || "").includes("false") ||
+    !slashCommandsColumn ||
+    slashCommandsColumn.is_nullable !== "NO" ||
+    !String(slashCommandsColumn.column_default || "").includes("false") ||
     !controlTables.rows[0]?.audit_table ||
     !controlTables.rows[0]?.request_table ||
     !(await smokePool.query("SELECT to_regclass('public.mib_operation_events') AS event_table")).rows[0]?.event_table ||
@@ -178,7 +184,7 @@ try {
     !(await smokePool.query("SELECT to_regclass('public.control_global_settings') AS settings_table")).rows[0]?.settings_table ||
     !(await smokePool.query("SELECT to_regclass('public.participant_profile_revisions') AS profile_revisions_table")).rows[0]?.profile_revisions_table
   ) {
-    throw new Error("Control Center community, journal, command reply, security, and profile revision schema was not fully applied");
+    throw new Error("Control Center community, slash-command, journal, command reply, security, and profile revision schema was not fully applied");
   }
 
   process.stdout.write("Nitro Vercel health, protected maintenance routes, and clean-database migration smoke tests passed.\n");

@@ -219,6 +219,7 @@
     document.getElementById("page-title").textContent = group.title;
     document.getElementById("page-description").textContent = "Состояние сообщества, ответы MIB и прямое управление сообщениями.";
     const paused = group.responsesPaused === true;
+    const slashCommandsEnabled = group.slashCommandsEnabled === true;
     const savedRequestId = readManualRequestId(group.chatId) || "";
 
     pageContent.innerHTML =
@@ -244,6 +245,19 @@
           '" type="button" data-action="toggle-pause" data-chat-id="' + escapeHtml(group.chatId) + '" data-paused="' + (paused ? "true" : "false") + '" aria-pressed="' + (paused ? "true" : "false") + '">' +
           (paused ? "Возобновить ответы" : "Приостановить ответы") + '</button>' +
           '<p class="community-control-note">Даже на паузе MIB продолжает сохранять новые сообщения и обновлять «Память о личностях». Автоматические ответы на новые сообщения не создаются. Уже начатый запрос может завершиться.</p>' +
+        '</section>' +
+        '<div class="community-detail-divider"></div>' +
+        '<section class="community-control-section">' +
+          '<div class="section-kicker">COMMANDS</div>' +
+          '<div class="community-control-heading"><div><h3>Реагировать на команды</h3>' +
+          '<p>Управление slash-командами MIB отдельно для этого сообщества.</p></div>' +
+          '<span class="response-state ' + (slashCommandsEnabled ? "is-active" : "is-paused") + '">' +
+          (slashCommandsEnabled ? "ВКЛЮЧЕНО" : "ОТКЛЮЧЕНО") + '</span></div>' +
+          '<button class="community-action-button ' + (slashCommandsEnabled ? "is-pause" : "is-resume") +
+          '" type="button" data-action="toggle-slash-commands" data-chat-id="' + escapeHtml(group.chatId) + '" data-enabled="' + (slashCommandsEnabled ? "true" : "false") + '" aria-pressed="' + (slashCommandsEnabled ? "true" : "false") + '">' +
+          (slashCommandsEnabled ? "Отключить команды" : "Включить команды") + '</button>' +
+          '<p class="community-control-note">Когда отключено, MIB игнорирует slash-команды в этой группе. Обращения «Миб, ...» и ответы на сообщения MIB продолжают работать. Административные команды /authorize, /revoke и /id не зависят от этой настройки.</p>' +
+          '<div id="slash-commands-feedback" class="control-feedback" role="status" aria-live="polite"></div>' +
         '</section>' +
         '<div class="community-detail-divider"></div>' +
         '<section class="community-control-section">' +
@@ -1020,6 +1034,40 @@
     }
   }
 
+  async function toggleCommunitySlashCommands(button) {
+    const chatId = button.dataset.chatId || "";
+    const group = communityCache.find(item => item.chatId === chatId);
+    if (!group) return;
+    const nextEnabled = group.slashCommandsEnabled !== true;
+    button.disabled = true;
+    const feedback = document.getElementById("slash-commands-feedback");
+    if (feedback) feedback.textContent = nextEnabled ? "Включаем реагирование на команды…" : "Отключаем реагирование на команды…";
+    try {
+      const result = await postCommunityAction({
+        action: "set_slash_commands_enabled",
+        chatId,
+        enabled: nextEnabled,
+      });
+      group.slashCommandsEnabled = result.slashCommandsEnabled === true;
+      renderCommunityDetails(chatId);
+    } catch (error) {
+      if (error.code === "network_error") {
+        try {
+          const latest = await loadCommunities();
+          if (latest !== null) {
+            communityCache = latest;
+            renderCommunityDetails(chatId);
+            const refreshedFeedback = document.getElementById("slash-commands-feedback");
+            if (refreshedFeedback) refreshedFeedback.textContent = "Связь оборвалась во время изменения. Показано фактическое состояние из базы.";
+            return;
+          }
+        } catch {}
+      }
+      if (feedback) feedback.textContent = error.message;
+      button.disabled = false;
+    }
+  }
+
   async function sendManualMessage(form) {
     const chatId = form.dataset.chatId || "";
     const textarea = form.querySelector("textarea[name=text]");
@@ -1744,6 +1792,10 @@
       if (action === "retry-command-replies") { void renderPage("commandReplies"); return; }
       if (action === "toggle-pause") {
         void toggleCommunityPause(actionButton);
+        return;
+      }
+      if (action === "toggle-slash-commands") {
+        void toggleCommunitySlashCommands(actionButton);
         return;
       }
       if (action === "reset-message-attempt") {
