@@ -89,7 +89,7 @@ The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the 
 
 ## Memory updates
 
-Participant profiles and group-topic summaries are durable records in Neon. Incoming messages are stored normally, but they do not enqueue automatic Gemini memory work. The Creator explicitly requests a refresh; the assistant then reviews retained messages from the saved per-community cursors, writes source-linked profile and topic updates, and advances those cursors only after successful persistence. Gemini remains dedicated to MIB's user-facing conversations and user-initiated analysis commands.
+Participant profiles and group-topic summaries are durable records in Neon. Incoming messages are stored normally, but they do not enqueue automatic Gemini memory work. The Creator explicitly requests a refresh in ChatGPT; ChatGPT reviews retained messages from the saved per-community cursors, writes source-linked profile and topic updates to Neon, and advances those cursors only after successful persistence. Gemini remains dedicated to MIB's user-facing conversations and user-initiated analysis commands.
 
 The ordinary 25,000-message retention policy continues independently of memory cursors. A manual refresh can therefore use only messages still retained when it is requested. Existing profiles and topic records are not deleted when automatic learning is disabled.
 
