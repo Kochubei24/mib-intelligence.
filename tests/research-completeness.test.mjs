@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasIncompleteEvidence, summarizeAspectCompleteness } from "../src/research-completeness.js";
+import { hasAdequateSourceSample, hasIncompleteEvidence, summarizeAspectCompleteness } from "../src/research-completeness.js";
 
 test("separates the presence of answer sections from source-backed evidence completeness", () => {
   const result = summarizeAspectCompleteness(
@@ -45,4 +45,33 @@ test("accepts evidence-complete aspects when every source ledger is sufficient",
   assert.equal(result.evidenceCompleteAspectCount, 2);
   assert.deepEqual(result.evidenceIncompleteAspectIds, []);
   assert.equal(hasIncompleteEvidence(result), false);
+});
+
+
+test("accepts a bounded representative source sample without requiring every broad search hit", () => {
+  assert.equal(hasAdequateSourceSample({
+    matchedCount: 29,
+    sampledMessageCount: 15,
+    verifiedSourceCount: 5,
+  }), true);
+  assert.equal(hasAdequateSourceSample({
+    matchedCount: 29,
+    sampledMessageCount: 15,
+    verifiedSourceCount: 4,
+  }), false);
+  assert.equal(hasAdequateSourceSample({
+    matchedCount: 4,
+    sampledMessageCount: 4,
+    verifiedSourceCount: 1,
+  }), false);
+  assert.equal(hasAdequateSourceSample({
+    matchedCount: 1,
+    sampledMessageCount: 1,
+    verifiedSourceCount: 1,
+  }), false);
+  assert.equal(hasAdequateSourceSample({
+    matchedCount: 3,
+    sampledMessageCount: 3,
+    verifiedSourceCount: 2,
+  }), true);
 });
