@@ -164,3 +164,25 @@ test("history research fails closed if the model ignores the required evidence t
     /did not consult an evidence tool/,
   );
 });
+
+test("history research cannot answer after every evidence tool execution fails", async () => {
+  let calls = 0;
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Кто начал тему?" }],
+      tools: [{ name: "search_messages", description: "Search sources", parameters: { type: "object", properties: {} } }],
+      requireToolCallOnFirstStep: true,
+      maxModelCalls: 3,
+      maxToolCalls: 2,
+      executeTool: async () => { throw new Error("Источник временно недоступен."); },
+      modelRunner: async (_env, input) => {
+        calls++;
+        if (calls === 1) return toolCall("search_messages", {});
+        assert.ok(input.messages.some(item => item.role === "tool" && item.content.includes("Источник временно недоступен.")));
+        return { choices: [{ message: { content: "Вероятно, начал @alice." } }] };
+      },
+    }),
+    error => error.code === "AGENT_EVIDENCE_REQUIRED",
+  );
+  assert.equal(calls, 2);
+});
