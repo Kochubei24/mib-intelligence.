@@ -658,7 +658,7 @@ export function formatHistoryTopicCatalog(catalog, messageCount) {
     "",
     ...topics.map((topic, index) => (index + 1) + ". " + escapeHistoryHtml(topic.title)),
     "",
-    "Напиши номер темы — подготовлю подробный разбор.",
+    "Ответь на это сообщение номером темы — подготовлю подробный разбор.",
   ];
   return lines.join("\\n");
 }
