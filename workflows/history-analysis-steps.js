@@ -361,7 +361,7 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
     });
   const answerBlockReason = !rawAnswer
     ? "empty_output"
-    : rawAnswer.length > 12000
+    : (job.analysis_mode !== "topic_catalog" && rawAnswer.length > 12000)
       ? "answer_too_long"
       : getOutgoingAnswerBlockReason(rawAnswer, { isCreator: Boolean(job.is_creator) });
   if (answerBlockReason) {
