@@ -97,55 +97,29 @@ function makeSystemPrompt(mode, chat, topic) {
 export default defineHandler(async event => {
   const request = event.req;
   const env = process.env;
+  if (request.method !== "POST") {
+    return json(405, { ok: false, error: "method_not_allowed" }, { allow: "POST" });
+  }
   if (env.VERCEL_ENV !== "preview" || env.AGENT_LAB_ENABLED !== "1") {
     return json(404, { ok: false, error: "not_found" });
   }
 
-  let payload;
-  if (request.method === "GET") {
-    // Temporary self-test for the isolated Preview. It has a separate
-    // branch-scoped secret and never sends Telegram requests or stores messages.
-    let url;
-    try { url = new URL(request.url); } catch {
-      return json(400, { ok: false, error: "invalid_url" });
-    }
-    if (!agentLabTokenMatches(url.searchParams.get("key"), env.AGENT_LAB_PROBE_SECRET)) {
-      return json(401, { ok: false, error: "unauthorized" });
-    }
-    const test = url.searchParams.get("test");
-    if (test === "history") {
-      payload = {
-        mode: "history",
-        question: "Найди в истории Arc2 обсуждения создания ИИ-ботов и помощников. Какие задачи участники хотели им поручить, какие ограничения и вопросы оплаты API обсуждали? Приведи авторов и подтверждай ключевые выводы исходными сообщениями. Отделяй факты от предположений.",
-      };
-    } else if (test === "topic") {
-      payload = {
-        mode: "topic",
-        topicNumber: 1,
-        question: "Проверь только один вопрос в сохранённом наборе этой темы: Артемида и Атрей в сообщениях 47024–47028 — это два разных персонажа или варианты одного имени? Найди исходные реплики и точное авторство. Затем проверь более позднюю реплику «Почему Артея, если он АТрей?» и объясни, подтверждает ли она различие или исправляет написание. Приведи точные ID и короткие цитаты. Не делай вывод по внешнему сходству имён; если данных недостаточно, прямо скажи.",
-      };
-    } else {
-      return json(400, { ok: false, error: "unknown_probe_test" });
-    }
-  } else if (request.method === "POST") {
-    const authorization = request.headers.get("authorization") || "";
-    const providedToken = authorization.replace(/^Bearer\s+/i, "");
-    if (!agentLabTokenMatches(providedToken, env.AGENT_LAB_SECRET)) {
-      return json(401, { ok: false, error: "unauthorized", message: "Проверь ключ доступа." });
-    }
-    try {
-      const contentLength = Number(request.headers.get("content-length") || 0);
-      if (contentLength > 5_000) throw new Error("Запрос слишком большой.");
-      payload = normalizeAgentLabRequest(await request.json());
-    } catch (error) {
-      return json(400, { ok: false, error: "invalid_request", message: error.message || "Ожидается корректный JSON." });
-    }
-  } else {
-    return json(405, { ok: false, error: "method_not_allowed" }, { allow: "GET, POST" });
+  const authorization = request.headers.get("authorization") || "";
+  const providedToken = authorization.replace(/^Bearer\\s+/i, "");
+  if (!agentLabTokenMatches(providedToken, env.AGENT_LAB_SECRET)) {
+    return json(401, { ok: false, error: "unauthorized", message: "Проверь ключ доступа." });
   }
-
   if (!env.GEMINI_API_KEY || !env.DATABASE_URL || !env.AGENT_LAB_CHAT_ID) {
     return json(503, { ok: false, error: "lab_not_configured" });
+  }
+
+  let payload;
+  try {
+    const contentLength = Number(request.headers.get("content-length") || 0);
+    if (contentLength > 5_000) throw new Error("Запрос слишком большой.");
+    payload = normalizeAgentLabRequest(await request.json());
+  } catch (error) {
+    return json(400, { ok: false, error: "invalid_request", message: error.message || "Ожидается корректный JSON." });
   }
 
   try {
