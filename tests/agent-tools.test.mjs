@@ -281,3 +281,43 @@ test("selected-topic message context is restricted to the analysis job while ord
   assert.equal(db.calls.length, 3);
   assert.ok(db.calls.every(call => !call.sql.includes("history_analysis_job_messages")));
 });
+
+
+test("ordinary chat search distributes its shared result cap across every query", async () => {
+  const rows = [];
+  const queries = ["бот", "помощник", "API", "токены", "ограничения"];
+  for (let queryIndex = 0; queryIndex < queries.length; queryIndex++) {
+    for (let hit = 0; hit < 12; hit++) {
+      const id = String(1000 + queryIndex * 100 + hit);
+      rows.push({
+        search_query: queries[queryIndex],
+        search_ordinal: queryIndex + 1,
+        matched_count: 50,
+        oldest_rank: hit + 1,
+        newest_rank: 12 - hit,
+        message_id: id,
+        message_date: "2026-12-20T10:00:00.000Z",
+        text: "Совпадение по запросу " + queries[queryIndex] + " №" + hit,
+        sender_type: "user",
+        reply_to_message_id: null,
+        username: "user" + queryIndex,
+      });
+    }
+  }
+  const toolset = createChatAgentTools({
+    db: mockDatabase({ allResult: { results: rows } }),
+    chatId: "-100999",
+    currentMessageId: 2000,
+  });
+  const result = await toolset.execute("search_chat_messages", { queries });
+
+  assert.equal(result.returned_messages, 35);
+  assert.deepEqual(
+    result.query_results.map(item => item.returned_message_ids.length),
+    [7, 7, 7, 7, 7],
+  );
+  for (const item of result.query_results) {
+    assert.equal(item.matched_count, 50);
+  }
+  assert.equal(new Set(result.messages.map(item => item.message_id)).size, 35);
+});
