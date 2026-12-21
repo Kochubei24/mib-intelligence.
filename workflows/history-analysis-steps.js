@@ -572,7 +572,7 @@ export async function sendHistoryJobResultPartStep(jobId, partIndex, executionTo
       {
         skipHistoryJobInvalidationForJobId: jobId,
         historyDelivery: { jobId, partIndex, partCount: claim.partCount, processingLockToken: claim.processingLockToken },
-        persistHistory: false,
+        persistHistory: true,
         deferRetention: true,
         timeoutMs: remainingMs,
       },
