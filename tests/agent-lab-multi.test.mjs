@@ -238,7 +238,7 @@ test("coverage ledger is built from aspect search results and fully opened messa
       assert.match(input, /БАНК ПОЛНОСТЬЮ ОТКРЫТЫХ ИСХОДНЫХ СООБЩЕНИЙ/);
       await options.modelRunner({}, { messages: [] }, { stage: options.stage });
       return {
-        text: "Основная тема подтверждена: ID 101 «обсуждали создание ботов».",
+        text: "Основная тема подтверждена: ID 101, автор: @alice — «Обсуждали создание ботов».",
         modelCalls: 1,
         modelRetries: 0,
       };
@@ -526,6 +526,7 @@ test("coordinator source bank reserves evidence for sparse aspects before fillin
   const runAgentFn = async options => {
     if (options.stage.endsWith("coordinator")) {
       coordinatorInput = options.messages[1].content;
+      assert.match(coordinatorInput, /АУДИТ ДОПОЛНИТЕЛЬНОГО ПОИСКА/);
       await options.modelRunner({}, { messages: [] }, { stage: options.stage });
       return {
         text: "По теме и задачам есть проверенные сообщения.",
