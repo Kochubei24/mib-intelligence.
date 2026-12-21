@@ -160,15 +160,31 @@
         unverified: "совпадения без полной проверки",
         not_checked: "не исследовано"
       };
+      const depthLabels = {
+        none: "нет открытых источников",
+        single_source: "1 источник · ограниченная опора",
+        multiple_sources: "несколько проверенных источников",
+        multi_researcher: "источники открыли оба исследователя"
+      };
       for (const aspect of data.coverage) {
         items.push(aspect.label + ": " + (labels[aspect.status] || aspect.status) +
-          " · " + aspect.maxMatchedCount + " совп. · " + aspect.verifiedSourceIds.length + " источн.");
+          " · " + (aspect.maxMatchedCount ?? 0) + " совп. · " +
+          (aspect.verifiedSourceCount ?? aspect.verifiedSourceIds?.length ?? 0) + " провер. источн." +
+          (aspect.evidenceDepth ? " · " + (depthLabels[aspect.evidenceDepth] || aspect.evidenceDepth) : "") +
+          (aspect.requiresFollowUp ? " · нужен доп. поиск" : ""));
       }
     }
     if (data.citationValidation) {
       items.push("Сверка: " + data.citationValidation.checkedSourceCount + " источников · " +
         data.citationValidation.invalidIds.length + " неподтверждённых ID · " +
-        data.citationValidation.invalidQuoteCount + " неподтверждённых цитат");
+        data.citationValidation.invalidQuoteCount + " неподтверждённых цитат · " +
+        (data.citationValidation.invalidAuthors?.length || 0) + " ошибок авторства");
+    }
+    if (data.sourceDiagnostics) {
+      items.push("Источники: " + data.sourceDiagnostics.uniqueSearchHitCount + " уникальных попаданий · " +
+        data.sourceDiagnostics.fullyOpenedSourceCount + " полностью открыто · " +
+        data.sourceDiagnostics.unopenedSourceCount + " не открыто · " +
+        data.sourceDiagnostics.truncatedSourceCount + " усечённых фрагментов");
     }
     if (data.selectedTopic) items.push("Тема #" + data.selectedTopic.number + ": " + data.selectedTopic.title);
     for (const item of items) {
