@@ -4,13 +4,13 @@ function authorName(row) {
   return [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник";
 }
 
-function formatMessage(row) {
+function formatMessage(row, maxTextCharacters = 500) {
   const date = row.message_date ? new Date(row.message_date) : null;
   return {
     message_id: String(row.message_id),
     date: date && !Number.isNaN(date.getTime()) ? date.toISOString() : null,
     author: authorName(row),
-    text: String(row.text || "").slice(0, 500),
+    text: String(row.text || "").slice(0, maxTextCharacters),
     reply_to_message_id: row.reply_to_message_id == null ? null : String(row.reply_to_message_id),
   };
 }
@@ -45,17 +45,19 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
   const tools = [
     {
       name: "search_chat_messages",
-      description: "Найти сообщения текущей разрешённой группы по буквальной поисковой фразе. Этот инструмент ищет в общей сохранённой истории до текущего запроса, а не только внутри выбранной темы. Возвращает найденные сообщения в хронологическом порядке.",
+      description: "Искать в общей сохранённой истории текущей разрешённой группы по нескольким буквальным фразам за один вызов. Для каждой фразы возвращает совпадения с обоих краёв истории: самые ранние и самые новые, в хронологическом порядке. Это помогает не пропустить первоначальное описание и более позднее продолжение обсуждения. Для получения полного текста важных совпадений используй get_chat_message_context.",
       parameters: {
         type: "object",
         properties: {
-          query: { type: "string", minLength: 2, maxLength: 100, description: "Короткая буквальная фраза или характерные слова из обсуждения." },
+          queries: { type: "array", minItems: 1, maxItems: 5, items: { type: "string", minLength: 2, maxLength: 100 }, description: "До пяти коротких буквальных фраз для разных аспектов вопроса; например бот, помощник, API, токены, нейросеть." },
+          query: { type: "string", minLength: 2, maxLength: 100, description: "Одна поисковая фраза для совместимости с прежними вызовами; предпочитай queries." },
           author: { type: "string", minLength: 2, maxLength: 80, description: "Необязательное имя или username автора." },
-          limit: { type: "integer", minimum: 1, maximum: 15, description: "Максимум результатов; по умолчанию 12." },
+          per_side_limit: { type: "integer", minimum: 1, maximum: 2, description: "Сколько старейших и новейших совпадений вернуть для каждой фразы; по умолчанию 2 с каждого края." },
+          limit: { type: "integer", minimum: 1, maximum: 15, description: "Устаревший лимит; для совместимости ограничивается двумя сообщениями с каждого края." },
           before_message_id: { type: "integer", minimum: 1, description: "Необязательная верхняя граница Telegram message_id." },
           after_message_id: { type: "integer", minimum: 1, description: "Необязательная нижняя граница Telegram message_id." },
         },
-        required: ["query"],
+        required: ["queries"],
         additionalProperties: false,
       },
     },
@@ -150,24 +152,78 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
 
   async function execute(name, args) {
     if (name === "search_chat_messages") {
-      const query = String(args.query || "").trim().slice(0, 100);
-      if (query.length < 2) throw new Error("Поисковая фраза слишком короткая.");
-      const params = [chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER, query];
-      let where = "m.chat_id = ? AND m.message_id < ? AND m.text IS NOT NULL AND strpos(lower(m.text), lower(?)) > 0";
+      const queries = normalizeQueries(args.queries ?? args.query);
+      const perSideLimit = safeLimit(args.per_side_limit ?? args.limit, 2, 2);
+      const params = [queries, chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER];
+      let filters = "";
       if (args.author != null && String(args.author).trim()) {
         params.push(String(args.author).trim().slice(0, 80));
-        where += " AND strpos(lower(CONCAT_WS(' ', u.username, u.first_name, u.last_name)), lower(?)) > 0";
+        filters += " AND strpos(lower(CONCAT_WS(' ', u.username, u.first_name, u.last_name)), lower(?)) > 0";
       }
       if (args.before_message_id != null) {
         params.push(safeMessageId(args.before_message_id));
-        where += " AND m.message_id < ?";
+        filters += " AND m.message_id < ?";
       }
       if (args.after_message_id != null) {
         params.push(safeMessageId(args.after_message_id));
-        where += " AND m.message_id > ?";
+        filters += " AND m.message_id > ?";
       }
-      const rows = await selectRows(where, params, safeLimit(args.limit, 12, 15), "DESC");
-      return { query, returned_messages: rows.length, messages: rows };
+
+      // A literal search used to return only the newest N hits. That hid the
+      // original setup message whenever a topic continued much later. Rank
+      // every phrase from both ends of the timeline, then merge duplicate IDs.
+      const result = await db.prepare(
+        "WITH search_terms AS (" +
+        "SELECT query, ordinal FROM unnest(?::text[]) WITH ORDINALITY AS term(query, ordinal)" +
+        "), ranked_matches AS (" +
+        "SELECT terms.query AS search_query, terms.ordinal AS search_ordinal, " +
+        "m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
+        "u.username, u.first_name, u.last_name, " +
+        "COUNT(*) OVER (PARTITION BY terms.ordinal)::integer AS matched_count, " +
+        "ROW_NUMBER() OVER (PARTITION BY terms.ordinal ORDER BY m.message_id ASC) AS oldest_rank, " +
+        "ROW_NUMBER() OVER (PARTITION BY terms.ordinal ORDER BY m.message_id DESC) AS newest_rank " +
+        "FROM search_terms AS terms " +
+        "JOIN messages AS m ON m.chat_id = ? AND m.message_id < ? AND m.text IS NOT NULL " +
+        "AND strpos(lower(m.text), lower(terms.query)) > 0 " +
+        "LEFT JOIN users AS u ON u.user_id = m.user_id " +
+        "WHERE 1 = 1" + filters +
+        ") " +
+        "SELECT * FROM ranked_matches " +
+        "WHERE oldest_rank <= ? OR newest_rank <= ? " +
+        "ORDER BY search_ordinal ASC, message_id ASC"
+      ).bind(...params, perSideLimit, perSideLimit).all();
+
+      const queryResults = queries.map(query => ({
+        query,
+        matched_count: 0,
+        returned_message_ids: [],
+      }));
+      const messagesById = new Map();
+      for (const row of result.results || []) {
+        const queryResult = queryResults[Number(row.search_ordinal) - 1];
+        if (!queryResult) continue;
+        queryResult.matched_count = Number(row.matched_count || 0);
+        const message = formatMessage(row, 260);
+        queryResult.returned_message_ids.push(message.message_id);
+        const existing = messagesById.get(message.message_id);
+        if (existing) {
+          if (!existing.matched_queries.includes(row.search_query)) {
+            existing.matched_queries.push(row.search_query);
+          }
+        } else {
+          messagesById.set(message.message_id, {
+            ...message,
+            matched_queries: [row.search_query],
+          });
+        }
+      }
+      const messages = [...messagesById.values()]
+        .sort((left, right) => Number(left.message_id) - Number(right.message_id));
+      return {
+        query_results: queryResults,
+        returned_messages: messages.length,
+        messages,
+      };
     }
 
     if (name === "get_chat_message_context" || name === "get_selected_topic_message_context") {
