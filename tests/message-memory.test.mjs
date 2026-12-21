@@ -398,7 +398,7 @@ test("editing or deleting a reply parent invalidates topics linked through repli
     const memoryState = await db.prepare(
       "SELECT needs_processing, needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
-    assert.equal(memoryState.needs_processing, true);
+    assert.equal(memoryState.needs_processing, false);
     assert.equal(memoryState.needs_rebuild, true);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
@@ -495,8 +495,7 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "INSERT INTO history_analysis_job_messages (job_id, ordinal, chat_id, message_id) " +
       "VALUES (?, 1, ?, 1), (?, 1, ?, 2)"
     ).bind(deliveredJobId, chatId, activeJobId, chatId).run();
-    // Model a group whose retained history has already been incorporated into
-    // its long-term profile. Only the newly inserted row should remain pending.
+    // Keep a profile cursor, but let retention operate independently of it.
     await db.prepare(
       "INSERT INTO chat_personality_memory_state " +
       "(chat_id, last_processed_message_id, needs_processing) VALUES (?, 26999, FALSE)"
@@ -688,7 +687,7 @@ test("history report part and durable delivery checkpoint are stored atomically"
 });
 
 
-test("post-delivery retention trims only the excess above the 25,000-message target", {
+test("post-delivery retention reaches the 25,000-message target even with pending manual memory cursors", {
   skip: !databaseUrl,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
