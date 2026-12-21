@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeHistoryInChunks, chunkHistoryRows, chunkHistoryRowsWithMetadata, formatHistoryChunkFromRows, summarizeHistoryChunk, reduceHistorySummaryGroup, synthesizeHistorySummaries, isFullHistoryRequest, isHistoryAnalysisRequest, parseRequestedMessageCount } from "../src/history-analysis.js";
+import { analyzeHistoryInChunks, chunkHistoryRows, chunkHistoryRowsWithMetadata, formatHistoryChunkFromRows, summarizeHistoryChunk, reduceHistorySummaryGroup, synthesizeHistorySummaries, isFullHistoryRequest, isHistoryAnalysisRequest, parseRequestedMessageCount, normalizeHistoryTopicCatalog, summarizeHistoryTopicsChunk, reduceHistoryTopicSummaryGroup, synthesizeHistoryTopicCatalog, parseHistoryTopicSelection, formatHistoryTopicCatalog, formatHistoryTopicDetail } from "../src/history-analysis.js";
 
 function row(id, text = "Сообщение " + id) {
   return {
@@ -292,4 +292,123 @@ test("durable chunk, reduction and final synthesis helpers validate message refe
   assert.doesNotMatch(finalSystemPrompt, /444 видимых символ/iu,
     "the distinctive voice applies to full-history reports without imposing the ordinary reply cap");
   assert.equal(calls.length, 3);
+});
+
+
+test("topic catalog normalization bounds titles, details, topics, and source references", () => {
+  const allowed = new Set(["11", "12"]);
+  const catalog = normalizeHistoryTopicCatalog({
+    topics: [
+      { title: " A clear topic title ", detail: "  Short analytical detail.  ", source_ids: ["11", "999", "11"] },
+      { title: "a CLEAR topic title", detail: "Duplicate topic.", source_ids: ["12"] },
+      { title: "B".repeat(80), detail: "D".repeat(1900), source_ids: ["12"] },
+    ],
+  }, allowed);
+  assert.equal(catalog.topics.length, 2);
+  assert.equal(catalog.topics[0].title, "A clear topic title");
+  assert.equal(catalog.topics[0].detail, "Short analytical detail.");
+  assert.deepEqual(catalog.topics[0].source_ids, ["11"]);
+  assert.equal(Array.from(catalog.topics[1].title).length, 63);
+  assert.equal(Array.from(catalog.topics[1].detail).length, 1800);
+  assert.deepEqual(catalog.topics[1].source_ids, ["12"]);
+  assert.throws(() => normalizeHistoryTopicCatalog({ topics: [] }, allowed), /no valid topics/);
+});
+
+test("topic analysis chunk output is structured and rejects invented message IDs", async () => {
+  let call;
+  const result = await summarizeHistoryTopicsChunk({
+    env: {},
+    transcript: "[2026-01-01; message_id=11] @a: обсуждали план",
+    question: "Что обсуждали?",
+    chunkIndex: 0,
+    chunkCount: 1,
+    messageIds: ["11"],
+    modelRunner: async (_env, input, options) => {
+      call = { input, options };
+      return JSON.stringify({ topics: [
+        { title: "Планы", detail: "Участники сравнили несколько вариантов.", source_ids: ["11", "999"] },
+      ] });
+    },
+  });
+  const stored = JSON.parse(result.summary);
+  assert.equal(call.options.stage, "history_topic_chunk");
+  assert.match(call.input.messages[0].content, /недоверенные данные/);
+  assert.deepEqual(stored.topics[0].source_ids, ["11"]);
+  assert.deepEqual(result.messageIds, ["11"]);
+});
+
+test("topic reduction merges source summaries and never retains unverified IDs", async () => {
+  const summaries = [
+    JSON.stringify({ topics: [{ title: "Планы", detail: "Обсудили вариант A.", source_ids: ["11"] }] }),
+    JSON.stringify({ topics: [{ title: "Продолжение планов", detail: "Обсудили вариант B.", source_ids: ["12"] }] }),
+  ];
+  let call;
+  const result = await reduceHistoryTopicSummaryGroup({
+    env: {},
+    question: "Что обсуждали?",
+    summaries,
+    level: 1,
+    batchIndex: 1,
+    batchCount: 1,
+    modelRunner: async (_env, input, options) => {
+      call = { input, options };
+      return JSON.stringify({ topics: [
+        { title: "Планы", detail: "Сопоставили варианты A и B.", source_ids: ["11", "12", "999"] },
+      ] });
+    },
+  });
+  const stored = JSON.parse(result.summary);
+  assert.equal(call.options.stage, "history_topic_reduce");
+  assert.match(call.input.messages[0].content, /Объединяй повторяющиеся/);
+  assert.deepEqual(stored.topics[0].source_ids, ["11", "12"]);
+});
+
+test("final topic catalog is capped at 15 and selection summaries are ready before delivery", async () => {
+  const summaries = [JSON.stringify({ topics: Array.from({ length: 18 }, (_, i) => ({
+    title: "Тема " + (i + 1),
+    detail: "Содержательный пересказ темы " + (i + 1) + ".",
+    source_ids: ["11"],
+  })) })];
+  let call;
+  const catalog = await synthesizeHistoryTopicCatalog({
+    env: {},
+    question: "Что обсуждали за последние 500 сообщений?",
+    summaries,
+    messageCount: 500,
+    modelRunner: async (_env, input, options) => {
+      call = { input, options };
+      return JSON.stringify({ topics: Array.from({ length: 18 }, (_, i) => ({
+        title: "Тема " + (i + 1),
+        detail: "Подробный пересказ, контекст, позиции участников и результат обсуждения.",
+        source_ids: ["11", "999"],
+      })) });
+    },
+  });
+  assert.equal(call.options.stage, "history_topic_catalog");
+  assert.match(call.input.messages[0].content, /не длиннее 63 символов/);
+  assert.equal(catalog.topics.length, 15);
+  assert.deepEqual(catalog.topics[0].source_ids, ["11"]);
+});
+
+test("topic selection accepts only a clear single number", () => {
+  assert.equal(parseHistoryTopicSelection("1"), 1);
+  assert.equal(parseHistoryTopicSelection("тема 2"), 2);
+  assert.equal(parseHistoryTopicSelection("15."), 15);
+  assert.equal(parseHistoryTopicSelection("0"), null);
+  assert.equal(parseHistoryTopicSelection("выбери тему 2"), null);
+  assert.equal(parseHistoryTopicSelection("два"), null);
+});
+
+test("topic catalog and detailed answer use bounded, HTML-escaped text", () => {
+  const catalog = normalizeHistoryTopicCatalog({
+    topics: [{ title: "<Планы>", detail: "Обсуждение & итоги.", source_ids: ["11"] }],
+  }, new Set(["11"]));
+  const listing = formatHistoryTopicCatalog(catalog, 500);
+  const detail = formatHistoryTopicDetail(catalog, 1);
+  assert.match(listing, /Темы последних 500 сообщений/);
+  assert.match(listing, /1\. &lt;Планы&gt;/);
+  assert.match(listing, /Напиши номер темы/);
+  assert.match(detail, /&lt;Планы&gt;/);
+  assert.match(detail, /Обсуждение &amp; итоги\./);
+  assert.equal(formatHistoryTopicDetail(catalog, 2), null);
 });
