@@ -66,7 +66,7 @@ The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the 
 - `nitro.config.ts` — Nitro routes, Vercel preset, and Workflow module registration.
 - `server/webhook.js` — public Nitro-native Telegram webhook and Vercel `waitUntil` integration.
 - `server/cleanup-history-jobs.js` — authenticated six-hour cleanup of expired Workflow artifacts, Telegram response tasks, and old update receipts.
-- `server/recover-history-jobs.js` — authenticated 15-minute recovery of Workflow starts, failure notifications, abandoned Telegram response deliveries.
+- `server/recover-history-jobs.js` — authenticated 15-minute recovery of history-analysis Workflow starts, failure notifications, and abandoned Telegram response deliveries.
 - `api/webhook.js` — legacy Node adapter retained as a fallback for `/api/webhook`.
 - `api/health.js` — health endpoint, including a database connectivity check.
 - `api/control/operations.js` — Creator-only operational queues, event journal, and guarded blocked-delivery controls.
