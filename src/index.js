@@ -1532,7 +1532,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
       title: String(topic.title || "").slice(0, 120),
       detail: String(topic.detail || "").slice(0, 1200),
       sourceIds: (Array.isArray(topic.source_ids) ? topic.source_ids : [])
-        .map(String).filter(value => /^\\d{1,20}$/.test(value)).slice(0, 80),
+        .map(String).filter(value => /^\d{1,20}$/.test(value)).slice(0, 80),
     };
   }
 
