@@ -19,7 +19,6 @@ import { recoverPendingTelegramDeliveries } from "./telegram-update-recovery.js"
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory } from "./thematic-memory.js";
 import { getParticipantProfileContext } from "./personality-memory.js";
-import { isDailyLearningQuietWindow } from "./daily-learning-time.js";
 import { isFullHistoryRequest } from "./history-analysis.js";
 import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim, releaseTelegramUpdateClaimForRetry } from "./telegram-update-receipts.js";
@@ -264,7 +263,7 @@ export default {
 
         // A Creator-controlled community pause stops fresh automatic replies
         // without interrupting an already-owned task or losing live conversation.
-        // Messages still enter the ordinary history and memory-learning pipeline.
+        // Messages continue entering ordinary history; memory updates are Creator-triggered.
         if (isGroup && !existingUpdateTask) {
           const responseState = await env.DB.prepare(
             "SELECT responses_paused FROM authorized_chats WHERE chat_id = ?"
@@ -287,33 +286,6 @@ export default {
             await ignoreTelegramUpdate(env.DB, update.update_id);
             return json({ ok: true, ignored: "community_responses_paused" });
           }
-        }
-
-        // During the daily learning window, ingest authorised messages but do not
-        // create request tasks, resume deliveries, execute commands, or call Gemini.
-        if (isDailyLearningQuietWindow()) {
-          let mayPersist = false;
-          if (isPrivate) {
-            mayPersist = creator || (
-              !(await isUserBlocked(env.DB, message.from.id)) &&
-              await isUserAuthorized(env.DB, message.from.id)
-            );
-          } else if (isGroup) {
-            const authorized = await isChatAuthorized(env.DB, message.chat.id);
-            mayPersist = authorized && (
-              creator || !(await isUserBlocked(env.DB, message.from.id))
-            );
-          }
-          if (!mayPersist) return await acknowledgeUpdate(json({ ok: true, dailyLearningPaused: true }));
-
-          await storeIncomingMessage(env.DB, message, Boolean(update.edited_message), {
-            ignoreSlashCommand: true,
-          });
-          if (!isNewMessageUpdate) {
-            return await acknowledgeUpdate(json({ ok: true, edited: true, dailyLearningPaused: true }));
-          }
-          await ignoreTelegramUpdate(env.DB, update.update_id);
-          return json({ ok: true, ignored: "daily_learning" });
         }
 
         const earlyAdminCommand = isPrivate
