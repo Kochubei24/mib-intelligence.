@@ -5,6 +5,12 @@ const DEFAULT_MAX_TOOL_CALLS = 4;
 const MAX_ARGUMENT_CHARACTERS = 6000;
 const MAX_TOOL_RESULT_CHARACTERS = 9000;
 
+function evidenceRequiredError() {
+  const error = new Error("Agent could not obtain a successful evidence-tool result before answering the history question");
+  error.code = "AGENT_EVIDENCE_REQUIRED";
+  return error;
+}
+
 function readToolCalls(result) {
   const direct = result?.tool_calls ??
     result?.choices?.[0]?.message?.tool_calls ??
@@ -105,6 +111,7 @@ export async function runAgent({
   const toolNames = new Set(tools.map(tool => String(tool.name)));
   const executedTools = [];
   let toolCallsExecuted = 0;
+  let successfulToolCalls = 0;
 
   for (let modelCall = 0; modelCall < safeModelLimit; modelCall++) {
     const remainingMs = deadlineAt == null ? null : deadlineAt - Date.now();
@@ -138,8 +145,8 @@ export async function runAgent({
 
     const calls = readToolCalls(result);
     if (!calls.length) {
-      if (modelCall === 0 && requireToolCallOnFirstStep && tools.length && canCallTools) {
-        throw new Error("Agent did not consult an evidence tool before answering the history question");
+      if (requireToolCallOnFirstStep && tools.length && successfulToolCalls === 0) {
+        throw evidenceRequiredError();
       }
       const text = extractModelText(result);
       if (typeof text !== "string" || !text.trim()) {
@@ -165,6 +172,7 @@ export async function runAgent({
           const args = parseArguments(call.arguments);
           const value = await executeTool(call.name, args, { env, modelCall, toolCallsExecuted });
           content = serializeToolResult({ ok: true, data: value });
+          successfulToolCalls++;
           toolCallsExecuted++;
           executedTools.push(call.name);
         } catch (error) {
