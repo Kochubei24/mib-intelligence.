@@ -26,6 +26,7 @@ BEGIN
          error_code = 'source_history_changed',
          result_text = NULL,
          question = '',
+         send_claimed_at = NULL,
          topic_catalog = NULL,
          topic_catalog_expires_at = NULL,
          send_claimed_at = NULL,
