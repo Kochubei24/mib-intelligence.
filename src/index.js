@@ -664,6 +664,7 @@ export default {
         // the gap in which a memory worker could otherwise snapshot that request as
         // ordinary history before the request acquired the global lock.
         let historyTopicSelection = null;
+        let pendingHistoryTopicSelection = null;
         const requestedTopicNumber = isNewMessageUpdate && !command
           ? parseHistoryTopicSelection(message.text || "")
           : null;
@@ -674,17 +675,13 @@ export default {
             replyToMessageId: message.reply_to_message?.message_id ?? null,
           });
           if (historyTopicSelection) {
-            const saved = await saveHistoryTopicSelection(env.DB, {
+            historyTopicSelection.selected_topic_number = requestedTopicNumber;
+            pendingHistoryTopicSelection = {
               chatId: message.chat.id,
               requesterUserId: message.from.id,
               jobId: historyTopicSelection.id,
               topicNumber: requestedTopicNumber,
-            });
-            if (saved) {
-              historyTopicSelection.selected_topic_number = requestedTopicNumber;
-            } else {
-              historyTopicSelection = null;
-            }
+            };
           }
         } else if (potentialAddressedQuestion && !isHistoryAnalysisRequest(potentialAddressedQuestion)) {
           historyTopicSelection = await findActiveHistoryTopicSelectionSession(env.DB, {
@@ -807,6 +804,19 @@ export default {
           // remain in history; command messages follow the command-history policy.
           await ignoreTelegramUpdate(env.DB, update.update_id);
           return json({ ok: true, ignored: "mib_busy" });
+        }
+
+        if (pendingHistoryTopicSelection) {
+          const saved = await saveHistoryTopicSelection(env.DB, pendingHistoryTopicSelection);
+          if (!saved) {
+            await sendUpdateMessage(
+              env,
+              message.chat.id,
+              escapeHtml("Эта подборка тем уже недоступна. Запроси новый анализ истории. 🖤"),
+              message.message_id,
+            );
+            return await acknowledgeUpdate(json({ ok: true, topicSelectionExpired: true }));
+          }
         }
 
         if (command && command.name === "whoami") {
