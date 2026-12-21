@@ -26,6 +26,13 @@ function safeMessageId(value) {
   return String(number);
 }
 
+function normalizeMessageIds(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 15) {
+    throw new Error("Укажи от одного до 15 идентификаторов сообщений.");
+  }
+  return [...new Set(value.map(safeMessageId))];
+}
+
 function normalizeQueries(value) {
   const raw = Array.isArray(value) ? value : [value];
   const queries = [...new Set(raw.map(item => String(item || "").trim().slice(0, 100)).filter(item => item.length >= 2))].slice(0, 5);
@@ -58,6 +65,24 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           after_message_id: { type: "integer", minimum: 1, description: "Необязательная нижняя граница Telegram message_id." },
         },
         required: ["queries"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "get_chat_message_contexts",
+      description: "Пакетно получить полные тексты до 15 найденных сообщений из общей истории текущей группы одним вызовом. Используй после широкого поиска, чтобы проверить несколько разных аспектов вопроса без множества отдельных вызовов. Для проверки соседних реплик и цепочек ответов используй get_chat_message_context.",
+      parameters: {
+        type: "object",
+        properties: {
+          message_ids: {
+            type: "array",
+            minItems: 1,
+            maxItems: 15,
+            items: { type: "integer", minimum: 1 },
+            description: "От 1 до 15 точных Telegram message_id, полученных из результатов поиска.",
+          },
+        },
+        required: ["message_ids"],
         additionalProperties: false,
       },
     },
@@ -234,6 +259,25 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         query_results: queryResults,
         returned_messages: messages.length,
         messages,
+      };
+    }
+
+    if (name === "get_chat_message_contexts") {
+      const messageIds = normalizeMessageIds(args.message_ids);
+      const result = await db.prepare(
+        "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
+        "u.username, u.first_name, u.last_name " +
+        "FROM messages AS m LEFT JOIN users AS u ON u.user_id = m.user_id " +
+        "WHERE m.chat_id = ? AND m.message_id = ANY(?::bigint[]) AND m.message_id < ? " +
+        "ORDER BY m.message_id ASC"
+      ).bind(chatId, messageIds, currentMessageId ?? Number.MAX_SAFE_INTEGER).all();
+      const rows = result.results || [];
+      const foundIds = new Set(rows.map(row => String(row.message_id)));
+      return {
+        requested_count: messageIds.length,
+        found_count: rows.length,
+        missing_message_ids: messageIds.filter(id => !foundIds.has(id)),
+        messages: rows.map(row => formatMessage(row, 350)),
       };
     }
 

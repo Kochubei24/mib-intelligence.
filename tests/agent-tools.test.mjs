@@ -195,6 +195,67 @@ test("ordinary chat search returns every match for a low-frequency exact phrase"
   assert.deepEqual(result.messages.map(message=>message.message_id),["201","202","203","204"]);
 });
 
+test("batch message context retrieves full texts for multiple IDs in one group-scoped query", async () => {
+  const db = mockDatabase({
+    allResult: {
+      results: [
+        {
+          message_id: "101",
+          message_date: "2026-12-01T10:00:00.000Z",
+          text: "Полный исходный текст первого сообщения, который длиннее краткого поискового фрагмента.",
+          sender_type: "user",
+          reply_to_message_id: null,
+          username: "alice",
+        },
+        {
+          message_id: "103",
+          message_date: "2026-12-03T10:00:00.000Z",
+          text: "Полный исходный текст третьего сообщения.",
+          sender_type: "user",
+          reply_to_message_id: "102",
+          username: "bob",
+        },
+      ],
+    },
+  });
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-100999",
+    currentMessageId: 500,
+  });
+  const result = await toolset.execute("get_chat_message_contexts", {
+    message_ids: [101, 102, 103],
+  });
+
+  assert.equal(result.requested_count, 3);
+  assert.equal(result.found_count, 2);
+  assert.deepEqual(result.missing_message_ids, ["102"]);
+  assert.deepEqual(result.messages.map(message => message.message_id), ["101", "103"]);
+  assert.match(result.messages[0].text, /длиннее краткого поискового фрагмента/);
+  assert.ok(db.calls[0].sql.includes("m.chat_id = ?"));
+  assert.ok(db.calls[0].sql.includes("m.message_id = ANY(?::bigint[])"));
+  assert.ok(db.calls[0].sql.includes("m.message_id < ?"));
+  assert.deepEqual(db.calls[0].params, ["-100999", ["101", "102", "103"], 500]);
+});
+
+test("batch message context rejects empty and oversized ID lists", async () => {
+  const toolset = createChatAgentTools({
+    db: mockDatabase(),
+    chatId: "-100999",
+    currentMessageId: 500,
+  });
+  await assert.rejects(
+    toolset.execute("get_chat_message_contexts", { message_ids: [] }),
+    /от одного до 15/
+  );
+  await assert.rejects(
+    toolset.execute("get_chat_message_contexts", {
+      message_ids: Array.from({ length: 16 }, (_, index) => index + 1),
+    }),
+    /от одного до 15/
+  );
+});
+
 test("selected-topic message context is restricted to the analysis job while ordinary context remains available", async () => {
   const db = mockDatabase();
   const toolset = createChatAgentTools({
