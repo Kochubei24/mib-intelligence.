@@ -315,16 +315,22 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
       .filter(item => item.matchedCount > 0)
       .every(item => item.returnedMessageIds.length >= item.matchedCount);
     const completedResearchers = researcherResults.filter(item => item.stats.status === "completed");
+    const completedResearchersSearched = completedResearchers.filter(item =>
+      attempts.some(attempt => attempt.researcher === item.profile.id)
+    );
+    const successfulCoverageExists = completedResearchersSearched.length > 0;
     const allResearchersCompletedAndSearched = completedResearchers.length === researcherResults.length &&
       completedResearchers.length > 0 &&
-      completedResearchers.every(item => attempts.some(attempt => attempt.researcher === item.profile.id));
-    const incompleteResearchers = researcherResults
-      .filter(item => item.stats.status !== "completed" ||
-        !attempts.some(attempt => attempt.researcher === item.profile.id))
-      .map(item => item.profile.id);
+      completedResearchersSearched.length === completedResearchers.length;
+    const incompleteResearchers = successfulCoverageExists
+      ? []
+      : researcherResults
+        .filter(item => item.stats.status !== "completed" ||
+          !attempts.some(attempt => attempt.researcher === item.profile.id))
+        .map(item => item.profile.id);
 
     let status = "not_checked";
-    if (attempts.length && matchedCount === 0 && allResearchersCompletedAndSearched) status = "no_hits";
+    if (attempts.length && matchedCount === 0 && successfulCoverageExists) status = "no_hits";
     else if (verifiedSourceIds.length) status = "verified";
     else if (attempts.length && matchedCount > 0) status = "unverified";
     else if (attempts.length) status = "not_checked";
@@ -467,17 +473,34 @@ function extractAuthorAttributions(text) {
   return [...unique.values()];
 }
 
+function escapeAspectId(value) {
+  return String(value || "").replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+}
+
+function aspectHeadingMarker(aspect) {
+  const id = escapeAspectId(aspect.id);
+  return new RegExp(
+    "^([ \t]{0,3}#{1,6}[ \t]*)(?:\\[" + id + "\\]|" + id + ")(?=$|[ \t:：—–-])",
+    "mu",
+  );
+}
+
 export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
   let text = String(answer || "").trim();
   const missingAspectIds = [];
   const coverageById = new Map(coverage.map(item => [String(item.id), item]));
 
   for (const aspect of aspects) {
-    const marker = new RegExp(
-      "^[ \t]{0,3}#{1,6}[ \t]*\\[" + aspect.id + "\\][ \t]*",
-      "mu",
+    const marker = aspectHeadingMarker(aspect);
+    const normalizedLabel = normalizeEvidenceText(aspect.label);
+    const headings = [...text.matchAll(/^[ \t]{0,3}#{1,6}[ \t]*(.+?)[ \t]*#*[ \t]*$/gmu)]
+      .map(match => String(match[1] || "").trim());
+    const hasIdHeading = marker.test(text);
+    const hasLabelHeading = Boolean(normalizedLabel) && headings.some(heading =>
+      normalizeEvidenceText(heading).startsWith(normalizedLabel)
     );
-    if (marker.test(text)) continue;
+    if (hasIdHeading || hasLabelHeading) continue;
+
     missingAspectIds.push(aspect.id);
     const ledger = coverageById.get(aspect.id);
     let note = "Этот обязательный пункт не получил отдельного раздела в итоговом синтезе. Это пробел ответа, а не свидетельство отсутствия обсуждения.";
@@ -493,12 +516,16 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
     text += (text ? "\n\n" : "") + "### " + aspect.label + "\n" + note;
   }
 
+  // Strip internal markers in either "### [id] title" or "### id: title".
   for (const aspect of aspects) {
-    const marker = new RegExp(
-      "^([ \t]{0,3}#{1,6}[ \t]*)\\[" + aspect.id + "\\][ \t]*",
-      "mu",
-    );
-    text = text.replace(marker, "$1");
+    const marker = aspectHeadingMarker(aspect);
+    text = text.replace(marker, (whole, prefix) => {
+      const remainder = whole.slice(prefix.length).replace(
+        /^(?:\[[^\]]+\]|[A-Za-z][A-Za-z0-9_-]*)(?:[ \t]*[:：—–-][ \t]*|[ \t]+)?/u,
+        "",
+      ).trim();
+      return prefix + (remainder || aspect.label);
+    });
   }
 
   return {
@@ -508,6 +535,7 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
     totalAspectCount: aspects.length,
   };
 }
+
 
 export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank = null) {
   const verifiedSources = evidenceBank || getCoordinatorEvidenceBank(evidenceById);
@@ -693,10 +721,18 @@ export async function runMultiAgentResearch({
       return { profile, stats, report: String(result.text || "").slice(0, 7_000) };
     } catch (error) {
       stats.status = "failed";
-      stats.modelCalls = attemptedModelCalls;
-      stats.modelRetries = Math.max(0, stats.providerRequests - attemptedModelCalls);
+      stats.modelCalls = Number(error?.agentProgress?.modelCallsAttempted ?? attemptedModelCalls);
+      stats.modelRetries = Math.max(0, stats.providerRequests - stats.modelCalls);
       stats.error = safeErrorMessage(error);
-      return { profile, stats, report: "" };
+      const partialReport = String(error?.agentProgress?.partialAnswer || "").slice(0, 5_000);
+      stats.partialOutputCharacters = partialReport.length;
+      return {
+        profile,
+        stats,
+        report: "",
+        partialReport,
+        progress: error?.agentProgress || null,
+      };
     }
   };
 
