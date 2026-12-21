@@ -60,6 +60,32 @@ async function assertHistoryDeliveryOwnership(tx, historyDelivery) {
   }
 }
 
+async function checkpointHistoryFailureNotification(tx, delivery, messageId) {
+  const jobId = delivery?.jobId;
+  const claimedAt = delivery?.claimedAt;
+  if (!jobId || !claimedAt || messageId == null) {
+    throw new Error("History failure notification checkpoint requires its job, claim, and Telegram message ID");
+  }
+
+  const checkpointed = await tx.prepare(
+    "UPDATE history_analysis_job_notifications AS notice SET telegram_message_id = ?, updated_at = NOW() " +
+    "FROM history_analysis_jobs AS job WHERE notice.job_id = ? AND job.id = notice.job_id " +
+    "AND job.status = 'failed' AND notice.status = 'sending' AND notice.claimed_at = ? " +
+    "AND notice.telegram_message_id IS NULL RETURNING notice.job_id"
+  ).bind(messageId, jobId, claimedAt).first();
+  if (checkpointed?.job_id) return true;
+
+  // A retry of the same Telegram update/message is idempotent after a committed
+  // transaction, even if its acknowledgement was lost.
+  const existing = await tx.prepare(
+    "SELECT job_id FROM history_analysis_job_notifications " +
+    "WHERE job_id = ? AND telegram_message_id = ?"
+  ).bind(jobId, messageId).first();
+  if (existing?.job_id) return true;
+
+  throw new Error("History failure notification checkpoint no longer belongs to this delivery lease");
+}
+
 async function rewindPersonalityMemoryCursor(tx, chatId, beforeMessageId) {
   const chat = await tx.prepare(
     "SELECT chat_type FROM chats WHERE chat_id = ?"
@@ -290,6 +316,7 @@ async function removeEditedMessage(db, message) {
 async function persistMessage(db, input, {
   skipHistoryJobInvalidationForJobId = null,
   historyDelivery = null,
+  historyFailureNotificationDelivery = null,
   telegramTaskDelivery = null,
   deferRetention = false,
 } = {}) {
@@ -303,6 +330,9 @@ async function persistMessage(db, input, {
     await withChatLock(tx, chat.id);
     if (historyDelivery && senderType === "bot") {
       await assertHistoryDeliveryOwnership(tx, historyDelivery);
+    }
+    if (historyFailureNotificationDelivery && senderType !== "bot") {
+      throw new Error("History failure notifications must be stored as MIB messages");
     }
     const now = new Date().toISOString();
     await ensureChat(tx, chat, now);
@@ -320,6 +350,9 @@ async function persistMessage(db, input, {
           "ON CONFLICT(job_id, part_index) DO NOTHING"
         ).bind(historyDelivery.jobId, historyDelivery.partIndex, historyDelivery.partCount, messageId).run();
       }
+      if (historyFailureNotificationDelivery) {
+        await checkpointHistoryFailureNotification(tx, historyFailureNotificationDelivery, messageId);
+      }
       if (telegramTaskDelivery) {
         const checkpointed = await advanceTelegramUpdateDeliveryInTransaction(
           tx, telegramTaskDelivery.updateId, telegramTaskDelivery.token,
@@ -330,7 +363,7 @@ async function persistMessage(db, input, {
       return {
         stored: false,
         duplicate: true,
-        deliveryCheckpointed: Boolean(historyDelivery || telegramTaskDelivery),
+        deliveryCheckpointed: Boolean(historyDelivery || historyFailureNotificationDelivery || telegramTaskDelivery),
       };
     }
 
@@ -383,6 +416,9 @@ async function persistMessage(db, input, {
         "ON CONFLICT(job_id, part_index) DO NOTHING"
       ).bind(historyDelivery.jobId, historyDelivery.partIndex, historyDelivery.partCount, messageId).run();
     }
+    if (historyFailureNotificationDelivery) {
+      await checkpointHistoryFailureNotification(tx, historyFailureNotificationDelivery, messageId);
+    }
     if (telegramTaskDelivery) {
       const checkpointed = await advanceTelegramUpdateDeliveryInTransaction(
         tx, telegramTaskDelivery.updateId, telegramTaskDelivery.token,
@@ -399,7 +435,7 @@ async function persistMessage(db, input, {
     return {
       stored: wasInserted,
       duplicate: !wasInserted,
-      deliveryCheckpointed: Boolean(historyDelivery || telegramTaskDelivery),
+      deliveryCheckpointed: Boolean(historyDelivery || historyFailureNotificationDelivery || telegramTaskDelivery),
     };
   });
 }
