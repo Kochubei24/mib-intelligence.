@@ -616,6 +616,19 @@ export async function runMultiAgentResearch({
 
   const citationValidation = validateCoordinatorEvidence(String(coordinated.text || ""), evidenceById);
   const publicAgents = agents.map(({ coverageSearches, ...agent }) => agent);
+  const searchedSourceIds = new Set(researcherResults.flatMap(item =>
+    item.stats.coverageSearches.flatMap(search => search.returnedMessageIds || [])
+  ));
+  const fullyOpenedSearchedIds = [...searchedSourceIds].filter(id => evidenceById.get(id)?.verified);
+  const truncatedSearchedIds = [...searchedSourceIds].filter(id => evidenceById.get(id)?.text_truncated);
+  const sourceDiagnostics = {
+    searchCalls: researcherResults.reduce((sum, item) =>
+      sum + item.stats.coverageSearches.filter(search => search.aspectId).length, 0),
+    uniqueSearchHitCount: searchedSourceIds.size,
+    fullyOpenedSourceCount: fullyOpenedSearchedIds.length,
+    truncatedSourceCount: truncatedSearchedIds.length,
+    unopenedSourceCount: Math.max(0, searchedSourceIds.size - fullyOpenedSearchedIds.length),
+  };
   return {
     text: citationValidation.text,
     modelCalls: agents.reduce((sum, item) => sum + item.modelCalls, 0),
@@ -626,6 +639,7 @@ export async function runMultiAgentResearch({
     agents: publicAgents,
     tokenUsage,
     coverage,
+    sourceDiagnostics,
     citationValidation: {
       checkedSourceCount: citationValidation.checkedSourceCount,
       invalidIds: citationValidation.invalidIds,
