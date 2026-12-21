@@ -89,17 +89,75 @@ test("selected-topic participant count reports the exact query scope", async () 
   assert.deepEqual(db.calls[0].params, ["job-uuid", "-100123", "астероид", "космос"]);
 });
 
-test("ordinary chat search remains scoped to the active group and current message", async () => {
+test("ordinary chat search accepts multiple phrases and remains scoped to the active group and current message", async () => {
   const db = mockDatabase();
   const toolset = createChatAgentTools({
     db,
     chatId: "-100999",
     currentMessageId: 500,
   });
-  await toolset.execute("search_chat_messages", { query: "план", limit: 7 });
+  await toolset.execute("search_chat_messages", {
+    queries: ["бот", "помощник", "API"],
+    per_side_limit: 2,
+  });
+  assert.match(db.calls[0].sql, /unnest\(\?::text\[\]\)/);
   assert.match(db.calls[0].sql, /m\.chat_id = \?/);
   assert.match(db.calls[0].sql, /m\.message_id < \?/);
-  assert.deepEqual(db.calls[0].params.slice(0, 3), ["-100999", 500, "план"]);
+  assert.match(db.calls[0].sql, /oldest_rank/);
+  assert.match(db.calls[0].sql, /newest_rank/);
+  assert.deepEqual(db.calls[0].params, [["бот", "помощник", "API"], "-100999", 500, 2, 2]);
+});
+
+test("ordinary chat search balances early and recent hits and deduplicates messages across phrases", async () => {
+  const db = mockDatabase({
+    allResult: {
+      results: [
+        {
+          search_query: "бот", search_ordinal: 1, matched_count: 12,
+          oldest_rank: 1, newest_rank: 12, message_id: "101",
+          message_date: "2026-12-01T10:00:00.000Z", text: "Исходное описание бота",
+          sender_type: "user", reply_to_message_id: null, username: "alice",
+        },
+        {
+          search_query: "бот", search_ordinal: 1, matched_count: 12,
+          oldest_rank: 12, newest_rank: 1, message_id: "900",
+          message_date: "2026-12-21T10:00:00.000Z", text: "Позднее обсуждение бота",
+          sender_type: "user", reply_to_message_id: null, username: "bob",
+        },
+        {
+          search_query: "помощник", search_ordinal: 2, matched_count: 3,
+          oldest_rank: 1, newest_rank: 3, message_id: "101",
+          message_date: "2026-12-01T10:00:00.000Z", text: "Исходное описание бота",
+          sender_type: "user", reply_to_message_id: null, username: "alice",
+        },
+        {
+          search_query: "помощник", search_ordinal: 2, matched_count: 3,
+          oldest_rank: 2, newest_rank: 2, message_id: "500",
+          message_date: "2026-12-15T10:00:00.000Z", text: "Обсуждение помощника",
+          sender_type: "user", reply_to_message_id: null, username: "carol",
+        },
+      ],
+    },
+  });
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-100999",
+    currentMessageId: 1000,
+  });
+  const result = await toolset.execute("search_chat_messages", {
+    queries: ["бот", "помощник"],
+    per_side_limit: 2,
+  });
+
+  assert.deepEqual(result.query_results, [
+    { query: "бот", matched_count: 12, returned_message_ids: ["101", "900"] },
+    { query: "помощник", matched_count: 3, returned_message_ids: ["101", "500"] },
+  ]);
+  assert.equal(result.returned_messages, 3);
+  assert.deepEqual(result.messages.map(message => message.message_id), ["101", "500", "900"]);
+  assert.deepEqual(result.messages[0].matched_queries, ["бот", "помощник"]);
+  assert.equal(result.messages[0].author, "@alice");
+  assert.equal(result.messages[0].text, "Исходное описание бота");
 });
 
 test("selected-topic message context is restricted to the analysis job while ordinary context remains available", async () => {
