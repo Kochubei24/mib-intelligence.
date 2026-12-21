@@ -166,15 +166,21 @@
     if (data.modelRetries != null && data.modelRetries > 0) items.push(data.modelRetries + " повторов модели");
     if (data.tokenUsage?.available) items.push(data.tokenUsage.totalTokens + " токенов всего (" + data.tokenUsage.inputTokens + " вход / " + data.tokenUsage.outputTokens + " выход)");
     if (Array.isArray(data.toolsUsed) && data.toolsUsed.length) items.push("Tools: " + data.toolsUsed.join(", "));
-    if (data.researchStatus === "partial") items.push("Исследование: частичное · один или несколько исследователей не завершились");
+    if (data.researchStatus === "partial") items.push("Исследование: частичное · есть недостаточно проверенные аспекты или незавершённые роли");
     else if (data.researchStatus === "partial_synthesis") items.push("Синтез: неполный · некоторые обязательные пункты не получили отдельного раздела");
     if (Array.isArray(data.failedResearchers) && data.failedResearchers.length) {
       items.push("Сбой ролей: " + data.failedResearchers.map(agent => agent.label || agent.id).join(", "));
     }
     if (data.completeness) {
-      items.push("Полнота ответа: " + data.completeness.checkedAspectCount + "/" + data.completeness.totalAspectCount + " аспектов");
+      items.push("Отдельные разделы ответа: " + data.completeness.checkedAspectCount + "/" + data.completeness.totalAspectCount);
+      if (data.completeness.evidenceCompleteAspectCount != null) {
+        items.push("Достаточно подтверждено источниками: " + data.completeness.evidenceCompleteAspectCount + "/" + data.completeness.totalAspectCount + " аспектов");
+      }
+      if (Array.isArray(data.completeness.evidenceIncompleteAspectIds) && data.completeness.evidenceIncompleteAspectIds.length) {
+        items.push("Требуют дополнительной проверки: " + data.completeness.evidenceIncompleteAspectIds.join(", "));
+      }
       if (Array.isArray(data.completeness.missingAspectIds) && data.completeness.missingAspectIds.length) {
-        items.push("Не раскрыты отдельно: " + data.completeness.missingAspectIds.join(", "));
+        items.push("Не раскрыты отдельными разделами: " + data.completeness.missingAspectIds.join(", "));
       }
     }
     if (Array.isArray(data.agents)) {
@@ -182,6 +188,9 @@
         const statusLabel = agent.status === "completed" ? "готов" : agent.status === "failed" ? "сбой" : "в работе";
         const tokenLabel = agent.tokenUsage?.available ? " · " + agent.tokenUsage.totalTokens + " ток." : "";
         items.push(agent.label + ": " + statusLabel + " · " + agent.modelCalls + " вызовов · " + agent.toolCalls + " инструментов" + tokenLabel);
+        if (agent.errorCode || agent.error) {
+          items.push(agent.label + " · причина: " + [agent.errorCode, agent.error].filter(Boolean).join(" — "));
+        }
       }
     }
     if (Array.isArray(data.coverage)) {
