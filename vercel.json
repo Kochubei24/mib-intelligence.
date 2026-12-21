@@ -21,6 +21,20 @@
       "destination": "/api/health"
     }
   ],
+  "schedules": {
+    "history-artifact-cleanup": {
+      "path": "/api/cron/cleanup-history-jobs",
+      "schedule": "0 */6 * * *",
+      "timezone": "Europe/Kyiv",
+      "requestMethod": "GET"
+    },
+    "history-workflow-recovery": {
+      "path": "/api/cron/recover-history-jobs",
+      "schedule": "*/15 * * * *",
+      "timezone": "Europe/Kyiv",
+      "requestMethod": "GET"
+    }
+  },
   "regions": [
     "fra1"
   ],
