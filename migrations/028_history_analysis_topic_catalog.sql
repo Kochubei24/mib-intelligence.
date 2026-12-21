@@ -29,7 +29,6 @@ BEGIN
          send_claimed_at = NULL,
          topic_catalog = NULL,
          topic_catalog_expires_at = NULL,
-         send_claimed_at = NULL,
          updated_at = NOW()
    WHERE id = OLD.job_id
      AND status IN ('queued', 'running', 'completed', 'sending');
