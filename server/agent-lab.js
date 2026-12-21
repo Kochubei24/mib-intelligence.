@@ -127,7 +127,7 @@ export default defineHandler(async event => {
     }
   } else if (request.method === "POST") {
     const authorization = request.headers.get("authorization") || "";
-    const providedToken = authorization.replace(/^Bearer\\s+/i, "");
+    const providedToken = authorization.replace(/^Bearer\s+/i, "");
     if (!agentLabTokenMatches(providedToken, env.AGENT_LAB_SECRET)) {
       return json(401, { ok: false, error: "unauthorized", message: "Проверь ключ доступа." });
     }
