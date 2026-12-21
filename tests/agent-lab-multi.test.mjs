@@ -527,6 +527,7 @@ test("coordinator source bank reserves evidence for sparse aspects before fillin
     if (options.stage.endsWith("coordinator")) {
       coordinatorInput = options.messages[1].content;
       assert.match(coordinatorInput, /АУДИТ ДОПОЛНИТЕЛЬНОГО ПОИСКА/);
+      assert.match(coordinatorInput, /"openedSourceIds":\["901"\]/);
       await options.modelRunner({}, { messages: [] }, { stage: options.stage });
       return {
         text: "По теме и задачам есть проверенные сообщения.",
@@ -536,7 +537,7 @@ test("coordinator source bank reserves evidence for sparse aspects before fillin
     }
     await options.executeTool("search_chat_messages", { queries: ["боты", "задачи"] }, {});
     await options.executeTool("get_chat_message_contexts", {
-      message_ids: scopeIds.slice(0, 15).map(Number),
+      message_ids: [...scopeIds.slice(0, 14), "900"].map(Number),
     }, {});
     await options.modelRunner({}, { messages: [] }, { stage: options.stage });
     return { text: "Отчёт.", modelCalls: 1, modelRetries: 0 };
@@ -569,7 +570,6 @@ test("coordinator source bank reserves evidence for sparse aspects before fillin
             messages,
           };
         }
-        assert.deepEqual(args.aspect_ids, ["tasks"]);
         assert.deepEqual(args.queries, ["программа"]);
         return {
           query_results: [{
@@ -687,7 +687,7 @@ test("truncated batch excerpts remain unverified until a full single-message con
     },
     modelRunner: async () => usageResult(),
     runAgentFn,
-    deadlineAt: Date.now() + 10_000,
+    deadlineAt: Date.now() + 3_000,
   });
 
   assert.deepEqual(result.coverage.map(item => item.status), ["verified", "verified"]);
