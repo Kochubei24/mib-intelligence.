@@ -705,6 +705,14 @@ test("post-delivery retention trims only the excess above the 25,000-message tar
       "FROM generate_series(1, 30003) AS n",
       [chatId, 30003],
     );
+    await db.prepare(
+      "INSERT INTO chat_personality_memory_state (chat_id, last_processed_message_id, needs_processing) " +
+      "VALUES (?, NULL, TRUE)"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chat_memory_state (chat_id, last_processed_message_id, needs_rebuild, needs_processing) " +
+      "VALUES (?, NULL, FALSE, TRUE)"
+    ).bind(chatId).run();
 
     const deleted = await enforceMessageRetention(db, chatId, { force: true });
     const count = await db.prepare(
