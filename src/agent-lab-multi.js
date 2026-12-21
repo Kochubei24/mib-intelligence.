@@ -334,15 +334,48 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
   });
 }
 
-function getCoordinatorEvidenceBank(evidenceById) {
-  return [...evidenceById.values()]
+function getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap = null, aspects = [], limit = 30) {
+  const verified = [...evidenceById.values()]
     .filter(message => message.verified)
-    .sort((left, right) => Number(left.message_id) - Number(right.message_id))
-    .slice(0, 30);
+    .sort((left, right) => Number(left.message_id) - Number(right.message_id));
+  const byId = new Map(verified.map(message => [String(message.message_id), message]));
+  const selected = new Set();
+
+  // Reserve room for up to three distinct sources per aspect before filling
+  // the remaining coordinator budget. This prevents a busy early topic from
+  // evicting sparse or newly recovered aspects from the evidence bank.
+  for (let round = 0; round < 3 && selected.size < limit; round++) {
+    for (const aspect of aspects) {
+      const candidates = verified.filter(message =>
+        evidenceAspectMap?.get(message.message_id)?.has(aspect.id)
+      );
+      if (!candidates.length) continue;
+      const index = candidates.length <= 3
+        ? round
+        : round === 0
+          ? 0
+          : round === 1
+            ? Math.floor((candidates.length - 1) / 2)
+            : candidates.length - 1;
+      const candidate = candidates[index];
+      if (candidate) selected.add(String(candidate.message_id));
+      if (selected.size >= limit) break;
+    }
+  }
+
+  for (const message of verified) {
+    if (selected.size >= limit) break;
+    selected.add(String(message.message_id));
+  }
+
+  return [...selected]
+    .map(id => byId.get(id))
+    .filter(Boolean)
+    .sort((left, right) => Number(left.message_id) - Number(right.message_id));
 }
 
-function formatVerifiedEvidence(evidenceById) {
-  const messages = getCoordinatorEvidenceBank(evidenceById);
+function formatVerifiedEvidence(evidenceById, evidenceAspectMap = null, aspects = [], evidenceBank = null) {
+  const messages = evidenceBank || getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap, aspects);
   if (!messages.length) return "Проверенных исходных сообщений пока нет.";
   return messages.map(message => [
     "ID " + message.message_id,
@@ -403,8 +436,8 @@ function extractAuthorAttributions(text) {
   return [...unique.values()];
 }
 
-export function validateCoordinatorEvidence(answer, evidenceById) {
-  const verifiedSources = getCoordinatorEvidenceBank(evidenceById);
+export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank = null) {
+  const verifiedSources = evidenceBank || getCoordinatorEvidenceBank(evidenceById);
   const sourceById = new Map(verifiedSources.map(message => [String(message.message_id), message]));
   const verifiedIds = new Set(sourceById.keys());
   const invalidIds = [];
@@ -690,11 +723,20 @@ export async function runMultiAgentResearch({
     coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap);
   }
 
+  const coordinatorEvidenceBank = getCoordinatorEvidenceBank(
+    evidenceById,
+    evidenceAspectMap,
+    aspects,
+    30,
+  );
+  const coordinatorEvidenceById = new Map(
+    coordinatorEvidenceBank.map(message => [String(message.message_id), message])
+  );
   const coordinatorInput = [
     "Исходный запрос пользователя:\n" + question,
     "ОБЯЗАТЕЛЬНЫЕ АСПЕКТЫ:\n" + JSON.stringify(aspects),
     "ФАКТИЧЕСКИЙ ЖУРНАЛ ПОКРЫТИЯ (вычислен по результатам инструментов):\n" + JSON.stringify(coverage),
-    "БАНК ПОЛНОСТЬЮ ОТКРЫТЫХ ИСХОДНЫХ СООБЩЕНИЙ. Цитировать и ссылаться разрешено только на записи отсюда:\n" + formatVerifiedEvidence(evidenceById),
+    "БАНК ПОЛНОСТЬЮ ОТКРЫТЫХ ИСХОДНЫХ СООБЩЕНИЙ. Цитировать и ссылаться разрешено только на записи отсюда:\n" + formatVerifiedEvidence(evidenceById, evidenceAspectMap, aspects, coordinatorEvidenceBank),
     ...researcherResults.map(item => [
       "ОТЧЁТ " + item.profile.reportLabel.toUpperCase() + " (" + item.stats.status + "):",
       item.report || ("Исследователь не завершился: " + (item.stats.error || "причина не указана.")),
@@ -749,7 +791,11 @@ export async function runMultiAgentResearch({
     available: agents.some(item => item.tokenUsage.available),
   };
 
-  const citationValidation = validateCoordinatorEvidence(String(coordinated.text || ""), evidenceById);
+  const citationValidation = validateCoordinatorEvidence(
+    String(coordinated.text || ""),
+    coordinatorEvidenceById,
+    coordinatorEvidenceBank,
+  );
   const publicAgents = agents.map(({ coverageSearches, ...agent }) => agent);
   const searchedSourceIds = new Set(researcherResults.flatMap(item =>
     item.stats.coverageSearches.flatMap(search => search.returnedMessageIds || [])
