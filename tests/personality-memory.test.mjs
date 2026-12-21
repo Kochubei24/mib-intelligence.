@@ -58,7 +58,7 @@ test("personality memory builds durable profiles from group chat and separates t
 
   const fakeModel = async (_env, input, options) => {
     modelCalls++;
-    assert.equal(options.provider, "gemini");
+    assert.equal(options.provider, undefined);
     assert.equal(options.stage, "personality_memory");
     const payload = JSON.parse(input.messages.at(-1).content);
     assert.equal(payload.messages.length, 12);
@@ -213,13 +213,14 @@ test("personality memory builds durable profiles from group chat and separates t
     const before = await db.prepare(
       "SELECT needs_processing, last_processed_message_id FROM chat_personality_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
-    assert.equal(before.needs_processing, true);
-    assert.equal(before.last_processed_message_id, null);
+    assert.equal(before, undefined,
+      "incoming messages must not create an automatic personality-memory queue");
+
 
     const result = await processChatPersonalityMemory(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       chatId,
-      { modelRunner: fakeModel },
+      { modelRunner: fakeModel, manual: true },
     );
     assert.equal(result.processed, 12);
     assert.equal(result.profilesUpdated, 2);
@@ -283,6 +284,10 @@ test("personality memory builds durable profiles from group chat and separates t
       date: nowSeconds,
       text: "Сейчас мне удобнее определить главную цель, а шаги выбирать по обстоятельствам, а не составлять подробный план.",
     });
+    await db.prepare(
+      "UPDATE chat_personality_memory_state SET needs_processing = TRUE, " +
+      "next_attempt_at = NOW() + INTERVAL '1 minute' WHERE chat_id = ?"
+    ).bind(chatId).run();
     const throttled = await processChatPersonalityMemory(
       { DB: db, GEMINI_API_KEY: "test-key" },
       chatId,
@@ -292,7 +297,8 @@ test("personality memory builds durable profiles from group chat and separates t
     assert.equal(modelCalls, 1);
 
     await db.prepare(
-      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() - INTERVAL '1 minute' WHERE chat_id = ?"
+      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() - INTERVAL '1 minute', " +
+      "needs_processing = TRUE WHERE chat_id = ?"
     ).bind(chatId).run();
     const deferred = await processChatPersonalityMemory(
       { DB: db, GEMINI_API_KEY: "test-key" },
@@ -334,6 +340,7 @@ test("personality memory builds durable profiles from group chat and separates t
       { DB: db, GEMINI_API_KEY: "test-key" },
       chatId,
       {
+        manual: true,
         modelRunner: async (_env, input) => {
           const payload = JSON.parse(input.messages.at(-1).content);
           const aliceProfile = payload.current_profiles.find(item => item.participant_key === "P1");
@@ -433,9 +440,11 @@ test("personality memory builds durable profiles from group chat and separates t
       third_party_opinions: [],
     })).run();
     await db.prepare(
-      "UPDATE chat_personality_memory_state SET last_processed_message_id = 3, " +
-      "needs_processing = FALSE, next_attempt_at = NOW() - INTERVAL '1 minute' " +
-      "WHERE chat_id = ?"
+      "INSERT INTO chat_personality_memory_state " +
+      "(chat_id, last_processed_message_id, needs_processing, next_attempt_at) " +
+      "VALUES (?, 3, TRUE, NOW() - INTERVAL '1 minute') " +
+      "ON CONFLICT(chat_id) DO UPDATE SET last_processed_message_id = 3, " +
+      "needs_processing = TRUE, next_attempt_at = NOW() - INTERVAL '1 minute'"
     ).bind(temporalChatId).run();
 
     await storeIncomingMessage(db, {
@@ -457,6 +466,7 @@ test("personality memory builds durable profiles from group chat and separates t
       { DB: db, GEMINI_API_KEY: "test-key" },
       temporalChatId,
       {
+        manual: true,
         modelRunner: async (_env, input) => {
           const payload = JSON.parse(input.messages.at(-1).content);
           assert.match(payload.messages.map(message => message.text).join("\n"), /больше не составляю/);
