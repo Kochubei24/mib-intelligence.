@@ -184,7 +184,10 @@
       items.push("Источники: " + data.sourceDiagnostics.uniqueSearchHitCount + " уникальных попаданий · " +
         data.sourceDiagnostics.fullyOpenedSourceCount + " полностью открыто · " +
         data.sourceDiagnostics.unopenedSourceCount + " не открыто · " +
-        data.sourceDiagnostics.truncatedSourceCount + " усечённых фрагментов");
+        data.sourceDiagnostics.truncatedSourceCount + " усечённых фрагментов" +
+        (data.sourceDiagnostics.invalidSearchMappings
+          ? " · " + data.sourceDiagnostics.invalidSearchMappings + " поисковых привязок отклонено"
+          : ""));
     }
     if (data.selectedTopic) items.push("Тема #" + data.selectedTopic.number + ": " + data.selectedTopic.title);
     for (const item of items) {
