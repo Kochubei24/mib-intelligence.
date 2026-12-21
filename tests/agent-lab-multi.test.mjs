@@ -82,7 +82,9 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   assert.match(prompts[1], /Аудитор/);
   assert.match(result.text, /Единый ответ/);
   assert.equal(result.modelCalls, 3);
-  assert.equal(result.toolCalls, 4);
+  assert.equal(result.toolCalls, 5);
+  assert.equal(result.gapClosure.attempted, true);
+  assert.equal(result.gapClosure.searchCalls, 1);
   assert.equal(result.providerRequests, 3);
   assert.equal(modelRequests, 3);
   assert.equal(result.tokenUsage.totalTokens, 360);
