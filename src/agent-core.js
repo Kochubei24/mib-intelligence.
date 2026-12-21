@@ -50,8 +50,11 @@ function serializeToolResult(value) {
     text = JSON.stringify({ ok: false, error: "Результат инструмента невозможно сериализовать." });
   }
   if (text.length <= MAX_TOOL_RESULT_CHARACTERS) return text;
-  return text.slice(0, MAX_TOOL_RESULT_CHARACTERS) +
-    "… [результат ограничен по размеру; запроси более узкую выборку]";
+  return JSON.stringify({
+    truncated: true,
+    note: "Результат слишком объёмный. Выполни более узкий поиск или уменьши лимит выборки.",
+    preview: text.slice(0, 3500),
+  });
 }
 
 function assistantMessage(result, calls) {
