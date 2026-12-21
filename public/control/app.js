@@ -807,11 +807,9 @@
     currentProfileRevision = Number(profile.revision || 0);
     const categories = profile.categories || {};
     const opinionFacts = Array.isArray(profile.thirdPartyOpinions) ? profile.thirdPartyOpinions : [];
-    const learningLabel = learning.needsProcessing
-      ? "Есть новые сообщения для анализа"
-      : learning.lastProcessedMessageId
-        ? "Обработка дошла до сообщения № " + learning.lastProcessedMessageId
-        : "Обработка профилей ещё не получила контрольную отметку";
+    const learningLabel = learning.lastProcessedMessageId
+      ? "Режим ручного обновления. Контрольная отметка: сообщение № " + learning.lastProcessedMessageId
+      : "Режим ручного обновления. Контрольная отметка ещё не создана.";
 
     document.getElementById("page-kicker").textContent = "CONTROL / PERSONALITY MEMORY";
     document.getElementById("breadcrumb-current").textContent = "ПАМЯТЬ О ЛИЧНОСТЯХ";
@@ -870,7 +868,7 @@
         '<div class="profile-summary-grid">' +
           '<div class="profile-summary-stat"><span>РЕДАКЦИЯ ПРОФИЛЯ</span><b>' + (profile.revision ? formatCount(profile.revision) : "—") + '</b></div>' +
           '<div class="profile-summary-stat"><span>ПОСЛЕДНЕЕ ОБНОВЛЕНИЕ</span><b>' + escapeHtml(profile.updatedAt ? formatCommunityDate(profile.updatedAt) : "Пока не обновлялся") + '</b></div>' +
-          '<div class="profile-summary-stat"><span>ОБРАБОТКА ПАМЯТИ</span><b class="profile-learning-state">' + escapeHtml(learning.needsProcessing ? "ОЖИДАЕТ" : "АКТУАЛЬНО") + '</b></div>' +
+          '<div class="profile-summary-stat"><span>РЕЖИМ ОБНОВЛЕНИЯ</span><b class="profile-learning-state">РУЧНОЙ</b></div>' +
         '</div>' +
         '<p class="profile-learning-note">' + escapeHtml(learningLabel) + '.</p>' +
         '<div class="community-detail-divider"></div>' +
@@ -1374,7 +1372,6 @@
     const incoming = summary.incoming || { total: "0", byStatus: {} };
     const history = summary.history || { total: "0", byStatus: {} };
     const notifications = summary.notifications || { total: "0", byStatus: {} };
-    const memory = summary.personalityMemory || {};
     const lock = summary.processingLock || {};
     const activeIncoming = ["processing", "prepared", "delivering"]
       .reduce((sum, status) => sum + Number(incoming.byStatus?.[status] || 0), 0);
@@ -1401,7 +1398,7 @@
         '<article class="ops-metric"><span>ВХОДЯЩИЕ ЗАДАЧИ</span><b>' + operationsCount(incoming.total) + '</b><small>Активны: ' + operationsCount(activeIncoming) + '</small></article>' +
         '<article class="ops-metric"><span>АНАЛИЗ ИСТОРИИ</span><b>' + operationsCount(history.total) + '</b><small>В работе: ' + operationsCount(activeHistory) + '</small></article>' +
         '<article class="ops-metric"><span>УВЕДОМЛЕНИЯ ОБ ОШИБКАХ</span><b>' + operationsCount(notifications.total) + '</b><small>Ожидают: ' + operationsCount(activeNotifications) + '</small></article>' +
-        '<article class="ops-metric"><span>ПАМЯТЬ О ЛИЧНОСТЯХ</span><b>' + operationsCount(memory.pendingCommunities) + '</b><small>Групп ожидают обработки · готовы к запуску: ' + operationsCount(memory.dueCommunities) + '</small></article>' +
+        '<article class="ops-metric"><span>ПАМЯТЬ О ЛИЧНОСТЯХ</span><b>РУЧНОЙ РЕЖИМ</b><small>Обновление по запросу Творца</small></article>' +
       '</div>' +
       '<section class="ops-section ops-blocked-section"><div class="section-header"><div><div class="section-kicker">CREATOR ACTION REQUIRED</div><h2>Заблокированные доставки</h2></div><span class="section-note">ПОВТОР ИЛИ ОТМЕНА</span></div>' +
         renderBlockedDeliveryRows(blocked) +
@@ -1500,7 +1497,6 @@
         (service.incomingPending != null ? '<small>Входящие: ' + formatCount(service.incomingPending) + '</small>' : '') +
         (service.historyPending != null ? '<small>Анализ истории: ' + formatCount(service.historyPending) + '</small>' : '') +
         (service.notificationsPending != null ? '<small>Уведомления: ' + formatCount(service.notificationsPending) + '</small>' : '') +
-        (service.personalityPending != null ? '<small>Память о личностях: ' + formatCount(service.personalityPending) + '</small>' : '') +
         (service.generation ? '<small>Проверка генерации: ' + (service.generation.ok ? "OK" : service.generation.skipped ? "пропущена" : "ошибка") + '</small>' : '') +
       '</article>'
     ).join("");
