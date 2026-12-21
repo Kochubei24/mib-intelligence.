@@ -92,6 +92,7 @@ export async function runAgent({
   maxToolCalls = DEFAULT_MAX_TOOL_CALLS,
   maxTokens = 700,
   reasoningEffort = "low",
+  requireToolCallOnFirstStep = false,
   deadlineAt = null,
   beforeModelCall = null,
 }) {
@@ -113,9 +114,14 @@ export async function runAgent({
     await beforeModelCall?.({ modelCall, toolCallsExecuted });
 
     const canCallTools = modelCall < safeModelLimit - 1 && toolCallsExecuted < safeToolLimit && tools.length > 0;
+    const toolChoice = tools.length
+      ? (modelCall === 0 && requireToolCallOnFirstStep && canCallTools
+        ? "required"
+        : canCallTools ? "auto" : "none")
+      : undefined;
     const input = {
       messages: history,
-      ...(tools.length ? { tools, tool_choice: canCallTools ? "auto" : "none" } : {}),
+      ...(tools.length ? { tools, tool_choice: toolChoice } : {}),
       max_tokens: maxTokens,
       reasoning_effort: ["minimal", "low", "medium", "high"].includes(reasoningEffort)
         ? reasoningEffort
@@ -134,6 +140,9 @@ export async function runAgent({
 
     const calls = readToolCalls(result);
     if (!calls.length) {
+      if (modelCall === 0 && requireToolCallOnFirstStep && tools.length && canCallTools) {
+        throw new Error("Agent did not consult an evidence tool before answering the history question");
+      }
       const text = extractModelText(result);
       if (typeof text !== "string" || !text.trim()) {
         throw new Error("Agent model returned neither a final answer nor a valid tool call");
