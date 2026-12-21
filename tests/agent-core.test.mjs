@@ -453,13 +453,14 @@ test("agent completes a long researcher report with a fifth continuation call", 
   let calls = 0;
   const result = await runAgent({
     messages: [{ role: "user", content: "Собери полный отчёт по источникам." }],
+    tools: [{ name: "lookup", description: "Lookup", parameters: { type: "object", properties: {} } }],
+    executeTool: async () => ({ found: true }),
     maxModelCalls: 5,
+    maxToolCalls: 3,
     maxTokens: 1_600,
     modelRunner: async () => {
       calls++;
-      if (calls < 4) {
-        return { choices: [{ message: { content: "Подготовка " + calls } }] };
-      }
+      if (calls < 4) return toolCall("lookup", {}, "lookup-" + calls);
       if (calls === 4) {
         return {
           choices: [{
@@ -479,5 +480,6 @@ test("agent completes a long researcher report with a fifth continuation call", 
 
   assert.equal(calls, 5);
   assert.equal(result.modelCalls, 5);
+  assert.equal(result.toolCalls, 3);
   assert.equal(result.text, "Большая часть отчёта, оборванная лимитом.\n\nЗавершение отчёта.");
 });
