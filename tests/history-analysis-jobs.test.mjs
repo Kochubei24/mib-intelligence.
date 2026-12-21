@@ -1611,7 +1611,7 @@ test("topic catalogs are selectable only after delivery, by their requester or a
     assert.equal(created.analysis_mode, "topic_catalog");
 
     await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'sent', topic_catalog = ?::jsonb, " +
+      "UPDATE history_analysis_jobs SET status = 'completed', topic_catalog = ?::jsonb, " +
       "topic_catalog_expires_at = NOW() + INTERVAL '2 hours' WHERE id = ?"
     ).bind(JSON.stringify({ version: 1, topics: [{ id: "1", title: "Plans", detail: "Detailed interpretation.", source_ids: [] }] }), jobId).run();
 
@@ -1624,6 +1624,7 @@ test("topic catalogs are selectable only after delivery, by their requester or a
       "INSERT INTO history_analysis_job_deliveries (job_id, part_index, part_count, telegram_message_id) " +
       "VALUES (?, 0, 1, 78888)"
     ).bind(jobId).run();
+    await db.prepare("UPDATE history_analysis_jobs SET status = 'sent' WHERE id = ?").bind(jobId).run();
 
     const requesterSession = await findHistoryTopicSelectionSession(db, {
       chatId, requesterUserId: 50001,
@@ -1651,6 +1652,7 @@ test("topic catalogs are selectable only after delivery, by their requester or a
     }), null);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = 50001").run();
     await db.close();
   }
 });
