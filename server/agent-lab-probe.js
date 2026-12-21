@@ -1,4 +1,3 @@
-import { defineHandler } from "nitro";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { runAgent } from "../src/agent-core.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
@@ -65,12 +64,10 @@ function questionFor(test) {
   return "По исходным сообщениям этой темы: какие игровые персонажи и скины участники рекомендовали и какие аргументы приводили? Укажи авторов, не обобщай мнение одного человека на всю группу и подтверждай ключевые утверждения сообщениями.";
 }
 
-export default defineHandler(async event => {
-  const request = event.req;
+export async function handleAgentLabProbe(request, env) {
   if (request.method !== "GET") {
     return reply(405, { ok: false, error: "method_not_allowed" });
   }
-  const env = process.env;
   if (env.VERCEL_ENV !== "preview" || env.AGENT_LAB_ENABLED !== "1") {
     return reply(404, { ok: false, error: "not_found" });
   }
@@ -173,4 +170,4 @@ export default defineHandler(async event => {
       message: formatAIProviderFailure(error, { isCreator: true }),
     });
   }
-});
+}
