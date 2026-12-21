@@ -100,7 +100,7 @@ function createResearchMessages(profile, question, chat) {
       "; участников: " + Number(chat?.participant_count || 0) + ".",
   ];
   return [
-    { role: "system", content: [...common, ...profile.instructions].join(" ") },
+    { role: "system", content: [...common, "Твоя основная зона ответственности: " + profile.focus + ".", ...profile.instructions].join(" ") },
     { role: "user", content: "Исходный исследовательский запрос:\n" + question },
   ];
 }
@@ -147,7 +147,7 @@ export async function runMultiAgentResearch({
         modelRunner: createTrackedModelRunner(modelRunner, stats),
         stage: "agent-lab-multi-" + profile.id,
         maxModelCalls: 4,
-        maxToolCalls: 2,
+        maxToolCalls: 3,
         maxTokens: 1_250,
         reasoningEffort: "low",
         requireToolCallOnFirstStep: true,
