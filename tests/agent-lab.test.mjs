@@ -27,6 +27,10 @@ test("Agent Lab accepts the supported research modes", () => {
     { mode: "history", question: "Кто начал обсуждение?" }
   );
   assert.deepEqual(
+    normalizeAgentLabRequest({ mode: "multi_history", question: "Исследуй историю двумя агентами" }),
+    { mode: "multi_history", question: "Исследуй историю двумя агентами" }
+  );
+  assert.deepEqual(
     normalizeAgentLabRequest({ mode: "conversation", question: "Привет" }),
     { mode: "conversation", question: "Привет" }
   );
