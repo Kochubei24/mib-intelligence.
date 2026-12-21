@@ -1506,6 +1506,20 @@ function detectQuestionPeriod(question, defaultHours = 6) {
 }
 
 async function executeSkill(env, chatId, currentMessageId, question, options = {}) {
+  const selectedTopicNumber = parseHistoryTopicSelection(question);
+  if (selectedTopicNumber && options.historyTopicSelection) {
+    const storedCatalog = options.historyTopicSelection.topic_catalog;
+    const catalog = typeof storedCatalog === "string"
+      ? JSON.parse(storedCatalog)
+      : storedCatalog;
+    const detail = formatHistoryTopicDetail(catalog, selectedTopicNumber);
+    if (detail) return detail;
+    const topicCount = Array.isArray(catalog?.topics) ? catalog.topics.length : 0;
+    return escapeHtml(topicCount
+      ? "В этой подборке " + topicCount + " тем. Выбери номер от 1 до " + topicCount + "."
+      : "Срок действия этой подборки истёк. Запроси новый анализ истории. 🖤");
+  }
+
   const skill = getSkillDefinition(options.skillId || resolveSkillIntent(question));
   const chatAuthorized = options.chatAuthorized === true;
 
@@ -1556,22 +1570,6 @@ export async function buildAnswer(env, chatId, currentMessageId, question, perio
   // v1 does not include a public search provider. Never present model-only output as live search.
   if (options.forceWebSearch === true) {
     return escapeHtml("Публичный поиск сейчас отключён. Не буду выдавать ответ из памяти модели как результат свежего поиска. 🖤");
-  }
-
-  // A numeric reply to an active topic catalog is a deterministic selection,
-  // not a new Gemini conversation or a new history-analysis job.
-  const selectedTopicNumber = parseHistoryTopicSelection(question);
-  if (selectedTopicNumber && options.historyTopicSelection) {
-    const storedCatalog = options.historyTopicSelection.topic_catalog;
-    const catalog = typeof storedCatalog === "string"
-      ? JSON.parse(storedCatalog)
-      : storedCatalog;
-    const detail = formatHistoryTopicDetail(catalog, selectedTopicNumber);
-    if (detail) return detail;
-    const topicCount = Array.isArray(catalog?.topics) ? catalog.topics.length : 0;
-    return escapeHtml(topicCount
-      ? "В этой подборке " + topicCount + " тем. Выбери номер от 1 до " + topicCount + "."
-      : "Срок действия этой подборки истёк. Запроси новый анализ истории. 🖤");
   }
 
   // Use deterministic handling only for live clock facts; let the model handle conversation.
