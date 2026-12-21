@@ -585,7 +585,11 @@ test("verified sources for each explicit checklist item are all handed to the co
   assert.match(coordinatorInput, /Аспекты: \[requested_5\] Пункт 5/);
   assert.equal(result.completeness.totalAspectCount, 6);
   assert.deepEqual(result.completeness.missingAspectIds, []);
-  assert.equal(result.researchStatus, "complete");
+  assert.equal(result.completeness.evidenceCompleteAspectCount, 1);
+  assert.deepEqual(result.completeness.evidenceIncompleteAspectIds, [
+    "requested_1", "requested_2", "requested_3", "requested_4", "requested_6",
+  ]);
+  assert.equal(result.researchStatus, "partial");
 });
 
 test("coordinator citation validation rejects IDs and quotes absent from opened source messages", () => {
