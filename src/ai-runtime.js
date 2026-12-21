@@ -56,8 +56,25 @@ async function readGeminiErrorResponse(response) {
   if (responseText) {
     try {
       const parsed = JSON.parse(responseText);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) payload = parsed;
-      else bodyExcerpt = safeProviderResponseBody(responseText);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        payload = parsed;
+        const errorPayload = parsed.error;
+        if (!errorPayload?.message && !parsed.message) {
+          const snippets = [];
+          for (const candidate of [errorPayload, parsed]) {
+            if (typeof candidate === "string") snippets.push(candidate);
+            else if (candidate && typeof candidate === "object") {
+              for (const key of ["message", "status", "code", "type", "reason", "error_description"]) {
+                const value = candidate[key];
+                if (typeof value === "string" || typeof value === "number") {
+                  if (String(value).trim()) snippets.push(key + ": " + value);
+                }
+              }
+            }
+          }
+          if (snippets.length) bodyExcerpt = safeProviderResponseBody(snippets.join("; "));
+        }
+      } else bodyExcerpt = safeProviderResponseBody(responseText);
     } catch {
       bodyExcerpt = safeProviderResponseBody(responseText);
     }
