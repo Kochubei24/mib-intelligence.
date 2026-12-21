@@ -5,7 +5,7 @@ import { runMultiAgentResearch, buildResearchAspects, getCoordinatorEvidenceBank
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
 import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
-import { hasIncompleteEvidence, summarizeAspectCompleteness } from "../src/research-completeness.js";
+import { hasAdequateSourceSample, hasIncompleteEvidence, summarizeAspectCompleteness } from "../src/research-completeness.js";
 
 const JSON_HEADERS = {
   "cache-control": "no-store, max-age=0",
@@ -187,7 +187,11 @@ function buildSingleAgentCoverage(metrics, aspects) {
       evidenceDepth,
       thinEvidence: verifiedSourceIds.length < 2,
       requiresFollowUp: status === "verified"
-        ? verifiedSourceIds.length < 2 || (!allReturnedMatches && matchedCount > sampledIds.size)
+        ? !hasAdequateSourceSample({
+            matchedCount,
+            sampledMessageCount: sampledIds.size,
+            verifiedSourceCount: verifiedSourceIds.length,
+          })
         : status === "unverified" || status === "no_hits",
       searchAttempts: attempts.length,
       distinctQueryCount: new Set(attempts.map(item => item.query)).size,
