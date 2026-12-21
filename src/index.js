@@ -2,8 +2,8 @@ import { checkGeminiConnection, extractModelText, formatAIProviderFailure, runCh
 import { isCreator } from "./identity.js";
 import { getCommandReply } from "./command-replies.js";
 import { getGlobalSetting } from "./global-settings.js";
-import { parseTelegramUpdateId } from "./telegram-identifiers.js";
-export { parseTelegramUpdateId } from "./telegram-identifiers.js";
+import { parseTelegramUpdateId, getTelegramReplyTargetUserId } from "./telegram-identifiers.js";
+export { parseTelegramUpdateId, getTelegramReplyTargetUserId } from "./telegram-identifiers.js";
 import { shouldBlockOutgoingAnswer } from "./output-guard.js";
 import {
   MAX_CONVERSATIONAL_REPLY_CHARS, MIB_CONVERSATION_LENGTH_RULE, MIB_CONVERSATION_PERSONALITY_PROMPT,
@@ -646,19 +646,8 @@ export default {
           // Creator can identify a participant by replying to their message.
           // Telegram Bot API cannot resolve arbitrary private users from @username/profile links.
           if (creator && command?.name === "id") {
-            const targetMessage = message.reply_to_message;
-            const hasForwardOrigin = Boolean(targetMessage?.forward_origin);
-            const forwardedUser = targetMessage?.forward_origin?.type === "user"
-              ? targetMessage.forward_origin.sender_user
-              : null;
-            // If Telegram hides the original forward author, never mistake the forwarder for them.
-            const targetId = hasForwardOrigin
-              ? forwardedUser?.id
-              : targetMessage?.from?.id;
-            const targetIsBot = hasForwardOrigin
-              ? forwardedUser?.is_bot
-              : targetMessage?.from?.is_bot;
-            if (targetId != null && !targetIsBot) {
+            const targetId = getTelegramReplyTargetUserId(message.reply_to_message);
+            if (targetId != null) {
               await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "id_success", { user_id: targetId }), message.message_id);
             } else if (command.args) {
               await sendUpdateMessage(
