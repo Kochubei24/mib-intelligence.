@@ -465,6 +465,16 @@ function normalizeTopicText(value, maxCharacters) {
     .join("");
 }
 
+function normalizeTopicDetail(value, maxCharacters) {
+  const normalized = String(value || "")
+    .replace(/\r\n?/g, "\n")
+    .split(/\n\s*\n/)
+    .map(paragraph => paragraph.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n\n");
+  return Array.from(normalized).slice(0, maxCharacters).join("");
+}
+
 export function normalizeHistoryTopicCatalog(value, allowedMessageIds, {
   maxTopics = 15,
   maxSourceIdsPerTopic = 12,
@@ -481,7 +491,7 @@ export function normalizeHistoryTopicCatalog(value, allowedMessageIds, {
   const topics = [];
   for (const topic of parsed.topics) {
     const title = normalizeTopicText(topic?.title, 63);
-    const detail = normalizeTopicText(topic?.detail, maxDetailCharacters);
+    const detail = normalizeTopicDetail(topic?.detail, maxDetailCharacters);
     const normalizedTitle = title.toLocaleLowerCase("ru-RU");
     if (!title || !detail || seen.has(normalizedTitle)) continue;
     seen.add(normalizedTitle);
@@ -624,7 +634,7 @@ export async function synthesizeHistoryTopicCatalog({
           "Собери из них единый каталог самостоятельных тем. Объедини дубли и близкие продолжения, но сохрани отдельными темы с разным предметом обсуждения.",
           "Выбери до 12 наиболее значимых и содержательных тем. Порядок: сначала наиболее важные/развёрнутые, затем менее значимые.",
           "Заголовок каждой темы должен быть ясным, конкретным и не длиннее 63 символов.",
-          "Для каждой темы подготовь подробный, но компактный разбор до 1200 символов: контекст, позиции и аргументы, динамика обсуждения, фактический итог и открытые вопросы.",
+          "Для каждой темы подготовь подробный, но компактный разбор до 1200 символов в 2–3 коротких абзацах: контекст и позиции; динамика и аргументы; фактический итог и открытые вопросы.",
           "Пересказывай своими словами; не копируй исходные сообщения и не вставляй длинные цитаты.",
           "Чётко различай предложение, обсуждение и принятое решение. Не приписывай людям мотивы, не выдумывай авторство, факты или точные количества сообщений.",
           "source_ids должны содержать только реальные ссылки из входных сводок, относящиеся к данной теме.",
