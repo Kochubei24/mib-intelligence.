@@ -1302,7 +1302,7 @@ a { color: inherit; text-decoration: none; }
 /* Compact, searchable command navigation in the Creator panel */
 .reply-editor-search{max-width:560px;margin-top:18px}
 .reply-editor-search label{display:block;margin-bottom:7px;color:#8298a1;font-size:8px;font-weight:750;letter-spacing:.12em}
-.reply-editor-search input{display:block;width:100%;min-height:42px;padding:0 13px;border:1px solid rgba(126,158,173,.22);border-radius:9px;outline:none;color:#dce8e9;background:rgba(5,11,16,.62);font:11px/1.5 inherit;transition:border-color .18s ease,background .18s ease}
+.reply-editor-search input{display:block;width:100%;min-height:42px;padding:0 13px;border:1px solid rgba(126,158,173,.22);border-radius:9px;outline:none;color:#dce8e9;background:rgba(5,11,16,.62);font:11px/1.5 ui-sans-serif,system-ui,sans-serif;transition:border-color .18s ease,background .18s ease}
 .reply-editor-search input::placeholder{color:#5f7480}
 .reply-editor-search input:focus{border-color:rgba(112,226,220,.5);background:rgba(5,11,16,.82)}
 .reply-editor-search-status{min-height:14px;margin:9px 0 0!important;color:#78919b!important;font-size:9px!important}
