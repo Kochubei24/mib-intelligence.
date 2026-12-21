@@ -13,6 +13,7 @@ const HISTORY_JOB_NEEDS_PRUNING =
   "OR job.workflow_run_id IS NOT NULL OR job.is_creator OR job.message_count <> 0 " +
   "OR job.chunk_count <> 0 OR job.reduction_levels <> 0 OR job.delivery_part_count IS NOT NULL " +
   "OR job.send_claimed_at IS NOT NULL OR job.processing_lock_token IS NOT NULL " +
+  "OR job.topic_catalog IS NOT NULL OR job.topic_catalog_expires_at IS NOT NULL " +
   "OR EXISTS (SELECT 1 FROM history_analysis_job_summaries AS summary WHERE summary.job_id = job.id) " +
   "OR EXISTS (SELECT 1 FROM history_analysis_job_deliveries AS delivery WHERE delivery.job_id = job.id) " +
   "OR EXISTS (SELECT 1 FROM history_analysis_job_messages AS source WHERE source.job_id = job.id) " +
@@ -23,6 +24,12 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
   await tx.prepare(
     "SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))"
   ).run();
+  // Enforce the short topic-selection lifetime even when its parent job remains
+  // in the one-day operational-retention window.
+  await tx.prepare(
+    "UPDATE history_analysis_jobs SET topic_catalog = NULL, topic_catalog_expires_at = NULL " +
+    "WHERE chat_id = ? AND topic_catalog_expires_at IS NOT NULL AND topic_catalog_expires_at <= NOW()"
+  ).bind(chatId).run();
   const limitSql = Number.isInteger(limit) && limit > 0 ? " LIMIT ?" : "";
   const staleJobs = await tx.prepare(
     "SELECT job.id FROM history_analysis_jobs AS job " +
@@ -50,7 +57,8 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
     "THEN 'stale_job_expired' ELSE error_code END, " +
     "question = '', result_text = NULL, requester_user_id = NULL, workflow_run_id = NULL, " +
     "is_creator = FALSE, message_count = 0, chunk_count = 0, reduction_levels = 0, " +
-    "delivery_part_count = NULL, send_claimed_at = NULL, updated_at = NOW() " +
+    "delivery_part_count = NULL, send_claimed_at = NULL, topic_catalog = NULL, " +
+    "topic_catalog_expires_at = NULL, updated_at = NOW() " +
     "WHERE id = ANY(?::uuid[])"
   ).bind(staleIds).run();
   await tx.prepare(
@@ -141,6 +149,7 @@ export async function createHistoryAnalysisJob(db, {
   isCreator = false,
   processingLockToken = null,
   telegramUpdateId = null,
+  analysisMode = "full_report",
 }) {
   const id = randomUUID();
 
@@ -151,8 +160,8 @@ export async function createHistoryAnalysisJob(db, {
 
     const inserted = await tx.prepare(
       "INSERT INTO history_analysis_jobs " +
-      "(id, chat_id, request_message_id, requester_user_id, question, is_creator, status, processing_lock_token, telegram_update_id, processing_deadline_at) " +
-      "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, COALESCE((SELECT processing_deadline_at FROM mib_telegram_update_tasks WHERE update_id = ?), NOW() + INTERVAL '5 minutes')) " +
+      "(id, chat_id, request_message_id, requester_user_id, question, is_creator, analysis_mode, status, processing_lock_token, telegram_update_id, processing_deadline_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, COALESCE((SELECT processing_deadline_at FROM mib_telegram_update_tasks WHERE update_id = ?), NOW() + INTERVAL '5 minutes')) " +
       "ON CONFLICT(chat_id, request_message_id) DO NOTHING " +
       "RETURNING id, status"
     ).bind(
@@ -162,6 +171,7 @@ export async function createHistoryAnalysisJob(db, {
       requesterUserId ?? null,
       String(question || "").trim(),
       Boolean(isCreator),
+      analysisMode === "topic_catalog" ? "topic_catalog" : "full_report",
       processingLockToken,
       telegramUpdateId,
       telegramUpdateId,
@@ -208,6 +218,7 @@ export async function createHistoryAnalysisJob(db, {
       execution_generation: 1,
       processing_lock_token: processingLockToken,
       message_count: Number(count?.message_count || 0),
+      analysis_mode: analysisMode === "topic_catalog" ? "topic_catalog" : "full_report",
       duplicate: false,
     };
   });
@@ -273,4 +284,32 @@ export async function failHistoryAnalysisStart(db, jobId, executionToken, execut
     await tx.prepare("SELECT set_config('mib.skip_history_job_invalidation', 'on', true)").run();
     await tx.prepare("DELETE FROM history_analysis_job_messages WHERE job_id = ?").bind(jobId).run();
   });
+}
+
+
+export async function findHistoryTopicSelectionSession(db, {
+  chatId,
+  requesterUserId,
+  replyToMessageId = null,
+}) {
+  if (chatId == null) return null;
+  if (replyToMessageId == null && requesterUserId == null) return null;
+  return db.prepare(
+    "SELECT job.id, job.chat_id, job.requester_user_id, job.message_count, job.topic_catalog, " +
+    "job.topic_catalog_expires_at, job.created_at " +
+    "FROM history_analysis_jobs AS job " +
+    "WHERE job.chat_id = ? AND job.status = 'sent' " +
+    "AND job.topic_catalog IS NOT NULL AND job.topic_catalog_expires_at > NOW() " +
+    "AND ((?::bigint IS NOT NULL AND EXISTS (" +
+    "SELECT 1 FROM history_analysis_job_deliveries AS delivery " +
+    "WHERE delivery.job_id = job.id AND delivery.telegram_message_id = ?)) " +
+    "OR (?::bigint IS NULL AND job.requester_user_id = ?)) " +
+    "ORDER BY job.created_at DESC, job.id DESC LIMIT 1"
+  ).bind(
+    chatId,
+    replyToMessageId,
+    replyToMessageId,
+    replyToMessageId,
+    requesterUserId,
+  ).first();
 }
