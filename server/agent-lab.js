@@ -268,6 +268,8 @@ export default defineHandler(async event => {
       toolsUsed: result.toolNames,
       agents: result.agents || undefined,
       tokenUsage: result.tokenUsage || undefined,
+      coverage: result.coverage || undefined,
+      citationValidation: result.citationValidation || undefined,
       group: {
         title: chat.title,
         messageCount: Number(chat.message_count || 0),
