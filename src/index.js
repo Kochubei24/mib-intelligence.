@@ -676,12 +676,19 @@ export default {
           });
           if (historyTopicSelection) {
             historyTopicSelection.selected_topic_number = requestedTopicNumber;
-            pendingHistoryTopicSelection = {
-              chatId: message.chat.id,
-              requesterUserId: message.from.id,
-              jobId: historyTopicSelection.id,
-              topicNumber: requestedTopicNumber,
-            };
+            let catalog = historyTopicSelection.topic_catalog;
+            if (typeof catalog === "string") {
+              try { catalog = JSON.parse(catalog); } catch { catalog = null; }
+            }
+            const topicCount = Array.isArray(catalog?.topics) ? catalog.topics.length : 0;
+            if (requestedTopicNumber <= topicCount) {
+              pendingHistoryTopicSelection = {
+                chatId: message.chat.id,
+                requesterUserId: message.from.id,
+                jobId: historyTopicSelection.id,
+                topicNumber: requestedTopicNumber,
+              };
+            }
           }
         } else if (potentialAddressedQuestion && !isHistoryAnalysisRequest(potentialAddressedQuestion)) {
           historyTopicSelection = await findActiveHistoryTopicSelectionSession(env.DB, {
