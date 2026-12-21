@@ -520,7 +520,7 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
   for (const aspect of aspects) {
     const id = escapeAspectId(aspect.id);
     const stripMarker = new RegExp(
-      "^([ \\t]{0,3}#{1,6}[ \\t]*)(?:\\\\[" + id + "\\\\]|" + id + ")(?:[ \\t]*[:：—–-][ \\t]*|[ \\t]+)?",
+    "^([ \t]{0,3}#{1,6}[ \t]*)(?:\\[" + id + "\\]|" + id + ")(?:[ \t]*[:：—–-][ \t]*|[ \t]+)?",
       "mu",
     );
     text = text.replace(stripMarker, "$1");
