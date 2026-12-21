@@ -286,11 +286,14 @@ test("coverage ledger is built from aspect search results and fully opened messa
     },
     modelRunner: async () => usageResult(),
     runAgentFn,
-    deadlineAt: Date.now() + 10_000,
+    deadlineAt: Date.now() + 3_000,
   });
 
   assert.deepEqual(result.coverage.map(item => item.status), ["verified", "verified", "verified"]);
   assert.deepEqual(result.coverage.map(item => item.verifiedSourceIds), [["101"], ["102"], ["103"]]);
+  assert.deepEqual(result.citationValidation.invalidIds, []);
+  assert.equal(result.citationValidation.invalidQuoteCount, 0);
+  assert.deepEqual(result.citationValidation.invalidAuthors, []);
   assert.equal(result.citationValidation.allCitationsVerified, true);
   assert.equal(result.citationValidation.checkedSourceCount, 3);
 });
@@ -609,7 +612,7 @@ test("coordinator source bank reserves evidence for sparse aspects before fillin
   assert.match(coordinatorInput, /ID 901/);
   assert.equal(result.coverage[1].verifiedSourceCount, 2);
   assert.equal(result.sourceDiagnostics.uniqueSearchHitCount, 34);
-  assert.equal(result.citationValidation.checkedSourceCount, 30);
+  assert.equal(result.citationValidation.checkedSourceCount, 16);
 });
 
 test("truncated batch excerpts remain unverified until a full single-message context is opened", async () => {
