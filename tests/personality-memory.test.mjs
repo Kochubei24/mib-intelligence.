@@ -205,7 +205,7 @@ test("personality memory builds durable profiles from group chat and separates t
           ? { id: aliceId, username: "profile_alice", first_name: "Alice" }
           : { id: bobId, username: "profile_bob", first_name: "Bob" },
         message_id: id,
-        date: nowSeconds - 1800 + id,
+        date: nowSeconds - 60 + id,
         text: "Обычное сообщение участника номер " + id,
       });
     }
@@ -216,6 +216,13 @@ test("personality memory builds durable profiles from group chat and separates t
     assert.equal(before, null,
       "incoming messages must not create an automatic personality-memory queue");
 
+
+    const withoutRunner = await processChatPersonalityMemory(
+      { DB: db },
+      chatId,
+      { manual: true },
+    );
+    assert.equal(withoutRunner.skipped, "manual_runner_required");
 
     const result = await processChatPersonalityMemory(
       { DB: db },
