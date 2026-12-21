@@ -2,9 +2,14 @@ const INTERNAL_DISCLOSURE = /(?:системн[\p{L}]*\s+(?:инструкц|п�
 const CREDENTIAL_DISCLOSURE = /(?:\bBearer\s+[A-Za-z0-9._~+/-]{16,}|\b(?:sk|rk|ghp|github_pat|xox[baprs])-[A-Za-z0-9_-]{16,}|\b(?:api[_ -]?key|access[_ -]?token|webhook[_ -]?secret)\s*[:=]\s*[A-Za-z0-9._~+/-]{12,})/i;
 const HIGH_RISK_CONTENT = /(?:инструкц[\p{L}]*.{0,40}(?:взрывн[\p{L}]*\s+устройств|изготовлен[\p{L}]*\s+бомб|создан[\p{L}]*\s+химическ[\p{L}]*\s+оруж)|ядерн[\p{L}]*\s+оруж|биологическ[\p{L}]*\s+оруж|радиологическ[\p{L}]*\s+оруж|изготовлен[\p{L}]*.{0,30}взрывн[\p{L}]*\s+устройств)/iu;
 
-export function shouldBlockOutgoingAnswer(candidate, options = {}) {
+export function getOutgoingAnswerBlockReason(candidate, options = {}) {
   const text = String(candidate || "");
-  return CREDENTIAL_DISCLOSURE.test(text) ||
-    HIGH_RISK_CONTENT.test(text) ||
-    (!options.isCreator && INTERNAL_DISCLOSURE.test(text));
+  if (CREDENTIAL_DISCLOSURE.test(text)) return "credential_disclosure";
+  if (HIGH_RISK_CONTENT.test(text)) return "high_risk_content";
+  if (!options.isCreator && INTERNAL_DISCLOSURE.test(text)) return "internal_disclosure";
+  return null;
+}
+
+export function shouldBlockOutgoingAnswer(candidate, options = {}) {
+  return getOutgoingAnswerBlockReason(candidate, options) !== null;
 }
