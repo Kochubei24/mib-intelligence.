@@ -289,7 +289,7 @@ test("personality memory builds durable profiles from group chat and separates t
       "next_attempt_at = NOW() + INTERVAL '1 minute' WHERE chat_id = ?"
     ).bind(chatId).run();
     const throttled = await processChatPersonalityMemory(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       chatId,
       { modelRunner: fakeModel },
     );
@@ -301,7 +301,7 @@ test("personality memory builds durable profiles from group chat and separates t
       "needs_processing = TRUE WHERE chat_id = ?"
     ).bind(chatId).run();
     const deferred = await processChatPersonalityMemory(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       chatId,
       { modelRunner: fakeModel },
     );
@@ -337,7 +337,7 @@ test("personality memory builds durable profiles from group chat and separates t
       "confidence must be reduced when editing leaves only one supporting message");
 
     const corrected = await processChatPersonalityMemory(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       chatId,
       {
         manual: true,
@@ -463,7 +463,7 @@ test("personality memory builds durable profiles from group chat and separates t
     });
 
     const temporalResult = await processChatPersonalityMemory(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       temporalChatId,
       {
         manual: true,
