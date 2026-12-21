@@ -3,7 +3,7 @@ import { getDatabase } from "../src/vercel-runtime.js";
 import { runAgent } from "../src/agent-core.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure } from "../src/ai-runtime.js";
-import { agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
 
 const JSON_HEADERS = {
   "cache-control": "no-store, max-age=0",
@@ -105,7 +105,7 @@ export default defineHandler(async event => {
   }
 
   const authorization = request.headers.get("authorization") || "";
-  const providedToken = authorization.replace(/^Bearer\\s+/i, "");
+  const providedToken = extractAgentLabBearerToken(authorization);
   if (!agentLabTokenMatches(providedToken, env.AGENT_LAB_SECRET)) {
     return json(401, { ok: false, error: "unauthorized", message: "Проверь ключ доступа." });
   }
