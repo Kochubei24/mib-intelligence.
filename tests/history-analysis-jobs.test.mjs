@@ -1517,3 +1517,47 @@ test("scheduled cleanup removes a delivered failure notice after its retention w
     await db.close();
   }
 });
+
+
+test("count-limited history jobs snapshot exactly the requested latest messages in chronological order", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000788;
+  const userId = 9000000000788;
+  const requestMessageId = 9;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Count-limited history snapshot test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_count_test', 'Count')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "SELECT ?, message_id, ?, 'user', NOW() - ((9 - message_id) * INTERVAL '1 minute'), " +
+      "'Message ' || message_id::text, 'text' FROM generate_series(1, 9) AS message_id"
+    ).bind(chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId, requesterUserId: userId,
+      question: "Что обсуждали за последние 3 сообщения?",
+      messageLimit: 3,
+    });
+    jobId = created.id;
+    const snapshot = await db.prepare(
+      "SELECT message_id, ordinal FROM history_analysis_job_messages WHERE job_id = ? ORDER BY ordinal ASC"
+    ).bind(jobId).all();
+    assert.deepEqual((snapshot.results || []).map(row => Number(row.message_id)), [6, 7, 8]);
+    assert.deepEqual((snapshot.results || []).map(row => Number(row.ordinal)), [1, 2, 3]);
+    assert.equal(Number(created.message_count), 3);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
