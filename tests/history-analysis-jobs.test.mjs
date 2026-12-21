@@ -1540,7 +1540,7 @@ test("count-limited history jobs snapshot exactly the requested latest messages 
     await db.prepare(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
       "SELECT ?, message_id, ?, 'user', NOW() - ((9 - message_id) * INTERVAL '1 minute'), " +
-      "'Message ' || message_id::text, 'text' FROM generate_series(1, 9) AS message_id"
+      "'Message ' || message_id::text, 'text' FROM generate_series(1, 9) AS seq(message_id)"
     ).bind(chatId, userId).run();
 
     const created = await createHistoryAnalysisJob(db, {
