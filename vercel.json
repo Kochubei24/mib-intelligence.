@@ -3,6 +3,7 @@
   "framework": "nitro",
   "git": {
     "deploymentEnabled": {
+      "main": false,
       "feat/**": false
     }
   },
