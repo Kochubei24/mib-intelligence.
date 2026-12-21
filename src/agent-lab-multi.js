@@ -414,6 +414,7 @@ function createUsageStats(id, label) {
     label,
     status: "running",
     coverageSearches: [],
+    searchCalls: 0,
     modelCalls: 0,
     providerRequests: 0,
     modelRetries: 0,
@@ -505,6 +506,7 @@ export async function runMultiAgentResearch({
     let attemptedModelCalls = 0;
     const roleExecuteTool = async (name, args, metadata) => {
       stats.toolCalls += 1;
+      if (name === "search_chat_messages") stats.searchCalls += 1;
       stats.toolsUsed.push(String(name));
       const result = await executeTool(name, args, { ...metadata, agent: profile.id });
       captureToolEvidence(name, result, stats, aspects, evidenceById, evidenceAspectMap, args);
@@ -622,7 +624,8 @@ export async function runMultiAgentResearch({
   const fullyOpenedSearchedIds = [...searchedSourceIds].filter(id => evidenceById.get(id)?.verified);
   const truncatedSearchedIds = [...searchedSourceIds].filter(id => evidenceById.get(id)?.text_truncated);
   const sourceDiagnostics = {
-    searchCalls: researcherResults.reduce((sum, item) =>
+    searchCalls: researcherResults.reduce((sum, item) => sum + item.stats.searchCalls, 0),
+    searchedPhraseCount: researcherResults.reduce((sum, item) =>
       sum + item.stats.coverageSearches.filter(search => search.aspectId).length, 0),
     uniqueSearchHitCount: searchedSourceIds.size,
     fullyOpenedSourceCount: fullyOpenedSearchedIds.length,
