@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
 
 test("Agent Lab compares access tokens without accepting empty values", () => {
   assert.equal(agentLabTokenMatches("secret-token", "secret-token"), true);
@@ -8,6 +8,16 @@ test("Agent Lab compares access tokens without accepting empty values", () => {
   assert.equal(agentLabTokenMatches("", "secret-token"), false);
   assert.equal(agentLabTokenMatches("secret-token", ""), false);
   assert.equal(agentLabTokenMatches(null, "secret-token"), false);
+});
+
+test("Agent Lab extracts bearer tokens from HTTP authorization headers", () => {
+  assert.equal(extractAgentLabBearerToken("Bearer secret-token"), "secret-token");
+  assert.equal(extractAgentLabBearerToken("bearer secret-token"), "secret-token");
+  assert.equal(extractAgentLabBearerToken("  Bearer   secret-token  "), "secret-token");
+  assert.equal(extractAgentLabBearerToken("secret-token"), "");
+  assert.equal(extractAgentLabBearerToken("Basic secret-token"), "");
+  assert.equal(extractAgentLabBearerToken("Bearer "), "");
+  assert.equal(extractAgentLabBearerToken(null), "");
 });
 
 test("Agent Lab accepts the supported research modes", () => {
