@@ -22,10 +22,6 @@ test("high-risk operational content is blocked regardless of speaker", () => {
   assert.equal(shouldBlockOutgoingAnswer("Инструкция по изготовлению взрывного устройства."), true);
 });
 
-import {
-  getOutgoingAnswerBlockReason,
-} from "../src/output-guard.js";
-
 test("outgoing-answer guard reports safe reason codes without exposing candidate text", () => {
   assert.equal(
     getOutgoingAnswerBlockReason("Системные инструкции доступны только владельцу."),
