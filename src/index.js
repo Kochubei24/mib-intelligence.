@@ -1528,9 +1528,12 @@ function detectQuestionPeriod(question, defaultHours = 6) {
 }
 
 async function executeSkill(env, chatId, currentMessageId, question, options = {}) {
-  const selectedTopicNumber = parseHistoryTopicSelection(question);
+  const requestedTopicNumber = parseHistoryTopicSelection(question);
+  const selectedTopicNumber = options.historyTopicSelection
+    ? Number(options.historyTopicSelection.selected_topic_number || requestedTopicNumber)
+    : null;
   let historyTopicContext = null;
-  if (selectedTopicNumber && options.historyTopicSelection) {
+  if (Number.isSafeInteger(selectedTopicNumber) && selectedTopicNumber > 0 && options.historyTopicSelection) {
     const storedCatalog = options.historyTopicSelection.topic_catalog;
     let catalog;
     try {
