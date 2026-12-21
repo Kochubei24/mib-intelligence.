@@ -1932,7 +1932,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       maxToolCalls: 3,
       maxTokens: 800,
       reasoningEffort: "medium",
-        maxModelRetries: 2,
+      maxModelRetries: 2,
       requireToolCallOnFirstStep: true,
     });
     const answer = agentResult.text;
