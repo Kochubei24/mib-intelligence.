@@ -193,7 +193,7 @@ test("stored messages do not enqueue memory; an explicit update can drain reques
       const state = await db.prepare(
         "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
       ).bind(fixture.chatId).first();
-      assert.equal(state, undefined,
+      assert.equal(state, null,
         "incoming messages must not create an automatic thematic-memory queue");
     }
 
