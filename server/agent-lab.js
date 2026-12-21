@@ -5,6 +5,7 @@ import { runMultiAgentResearch, buildResearchAspects, getCoordinatorEvidenceBank
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
 import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { hasIncompleteEvidence, summarizeAspectCompleteness } from "../src/research-completeness.js";
 
 const JSON_HEADERS = {
   "cache-control": "no-store, max-age=0",
@@ -204,7 +205,12 @@ function buildSingleAgentCoverage(metrics, aspects) {
 
 function finalizeSingleAgentTelemetry(result, metrics, aspects) {
   const coverage = buildSingleAgentCoverage(metrics, aspects);
-  const completeness = ensureAspectCoverage(result.text, aspects, coverage);
+  const sectionCompleteness = ensureAspectCoverage(result.text, aspects, coverage);
+  const completeness = summarizeAspectCompleteness({
+    checkedAspectCount: sectionCompleteness.checkedAspectCount,
+    totalAspectCount: sectionCompleteness.totalAspectCount,
+    missingAspectIds: sectionCompleteness.missingAspectIds,
+  }, coverage);
   const evidenceBank = getCoordinatorEvidenceBank(
     metrics.evidenceById,
     metrics.evidenceAspectMap,
@@ -214,19 +220,18 @@ function finalizeSingleAgentTelemetry(result, metrics, aspects) {
   const evidenceById = new Map(
     evidenceBank.map(message => [String(message.message_id), message])
   );
-  const validation = validateCoordinatorEvidence(completeness.text, evidenceById, evidenceBank);
+  const validation = validateCoordinatorEvidence(sectionCompleteness.text, evidenceById, evidenceBank);
   const searchedIds = new Set(metrics.coverageSearches.flatMap(entry => entry.returnedMessageIds));
   const verifiedSearchedIds = [...searchedIds].filter(id => metrics.evidenceById.get(id)?.verified);
   const truncatedSearchedIds = [...searchedIds].filter(id => metrics.evidenceById.get(id)?.text_truncated);
+  const researchStatus = completeness.missingAspectIds.length || hasIncompleteEvidence(completeness)
+    ? "partial"
+    : "complete";
   return {
     ...result,
     text: validation.text,
-    researchStatus: completeness.missingAspectIds.length ? "partial_synthesis" : "complete",
-    completeness: {
-      checkedAspectCount: completeness.checkedAspectCount,
-      totalAspectCount: completeness.totalAspectCount,
-      missingAspectIds: completeness.missingAspectIds,
-    },
+    researchStatus,
+    completeness,
     providerRequests: metrics.providerRequests,
     toolNames: [...new Set(metrics.toolsUsed)],
     tokenUsage: metrics.tokenUsage,
@@ -534,11 +539,15 @@ export default defineHandler(async event => {
       });
     }
     if (error?.code === "AGENT_MULTI_RESEARCH_FAILED") {
+      const agents = Array.isArray(error.agentRuns) ? error.agentRuns : [];
+      const allTruncated = agents.length > 0 && agents.every(agent => agent.errorCode === "AGENT_ANSWER_INCOMPLETE");
       return json(502, {
         ok: false,
         error: "multi_agent_failed",
-        message: "Оба независимых исследователя не смогли завершить поиск. Проверь статус Gemini и повтори запрос.",
-        agents: error.agentRuns || [],
+        message: allTruncated
+          ? "Оба исследователя собрали материалы, но их итоговые отчёты оборвались по лимиту длины. Это не означает, что Gemini недоступен; смотри причины и прогресс по ролям ниже."
+          : "Оба независимых исследователя не смогли завершить отчёты. Причины по каждой роли приведены в метаданных ниже; это не обязательно означает, что Gemini недоступен.",
+        agents,
       });
     }
     if (error?.code === "AGENT_COORDINATOR_FAILED") {
