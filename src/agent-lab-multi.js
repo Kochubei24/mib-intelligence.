@@ -131,16 +131,24 @@ function mergeEvidence(evidenceById, message, verified = false) {
   if (!message || message.message_id == null) return;
   const id = String(message.message_id);
   const existing = evidenceById.get(id) || {};
-  const text = String(message.text || existing.text || "");
+  const incomingText = String(message.text || "");
+  const incomingTruncated = Boolean(message.text_truncated);
+  const keepExistingFullText = Boolean(existing.verified && incomingTruncated);
+  const text = keepExistingFullText ? existing.text : (incomingText || existing.text || "");
+  const isVerified = Boolean(existing.verified || (verified && !incomingTruncated));
   evidenceById.set(id, {
     message_id: id,
     date: message.date || existing.date || null,
     author: message.author || existing.author || "Автор не установлен",
     text,
+    text_length: isVerified
+      ? Number(message.text_length ?? existing.text_length ?? text.length)
+      : Number(message.text_length ?? existing.text_length ?? text.length),
+    text_truncated: !isVerified && incomingTruncated,
     reply_to_message_id: message.reply_to_message_id == null
       ? (existing.reply_to_message_id || null)
       : String(message.reply_to_message_id),
-    verified: Boolean(existing.verified || verified),
+    verified: isVerified,
   });
 }
 
@@ -338,7 +346,7 @@ function createResearchMessages(profile, question, chat, aspects) {
     "Для первого поиска используй search_chat_messages и передай по одной короткой буквальной фразе на каждый аспект, строго в указанном порядке. Не заменяй несколько аспектов одним общим словом. Допускается до восьми фраз.",
     "В query_results каждый результат соответствует фразе с тем же номером. Сверь matched_count отдельно по каждому аспекту. Если аспект не получил совпадений или нашёл слишком мало, сделай дополнительный поиск с альтернативной формулировкой именно для этого аспекта, повторив весь массив запросов в том же порядке и заменив только нужную фразу.",
     "Не считай нулевые совпадения по одной буквальной фразе доказательством отсутствия темы. Пиши «не найдено по проверенным формулировкам».",
-    "После поиска выбери источники из разных аспектов и одним вызовом get_chat_message_contexts открой полные тексты до 15 сообщений. Укажи, какие аспекты получили проверенные источники, а какие остались без них.",
+    "После поиска выбери источники из разных аспектов и одним вызовом get_chat_message_contexts открой до 15 сообщений. Проверь text_truncated: если у важного источника стоит true, открой именно его через get_chat_message_context с before_count=0 и after_count=0, чтобы получить исходный текст (до 4096 символов). Не считай усечённый фрагмент полностью проверенным.",
     "Контекст группы: " + String(chat?.title || "группа") +
       "; сообщений: " + Number(chat?.message_count || 0) +
       "; участников: " + Number(chat?.participant_count || 0) + ".",
