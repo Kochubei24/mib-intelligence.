@@ -1,7 +1,7 @@
 import { FatalError, RetryableError } from "workflow";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { runChatModel } from "../src/ai-runtime.js";
-import { getOutgoingAnswerBlockReason } from "../src/output-guard.js";
+import { getOutgoingAnswerBlockReason, mayExposeCreatorOnlyDetails } from "../src/output-guard.js";
 import {
   buildHistoryEvidenceQuotes,
   chunkHistoryRowsWithMetadata,
@@ -363,7 +363,12 @@ export async function finalizeHistoryJobStep(jobId, finalLevel, finalCount, exec
     ? "empty_output"
     : (job.analysis_mode !== "topic_catalog" && rawAnswer.length > 12000)
       ? "answer_too_long"
-      : getOutgoingAnswerBlockReason(rawAnswer, { isCreator: Boolean(job.is_creator) });
+      : getOutgoingAnswerBlockReason(rawAnswer, {
+      isCreator: mayExposeCreatorOnlyDetails({
+        analysisMode: job.analysis_mode,
+        isCreator: Boolean(job.is_creator),
+      }),
+    });
   if (answerBlockReason) {
     // Log only a reason code and length; never log model-generated content.
     console.warn("[MIB] History report was withheld by the output check:", {
