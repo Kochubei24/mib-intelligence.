@@ -208,6 +208,7 @@ export default defineHandler(async event => {
       reasoningEffort: payload.mode === "conversation" ? "low" : "medium",
       requireToolCallOnFirstStep: payload.mode === "history" || payload.mode === "topic",
       maxModelRequestTimeoutMs: 35_000,
+      maxModelRetries: 1,
       deadlineAt: Date.now() + 55_000,
     });
 
