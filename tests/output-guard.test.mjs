@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { shouldBlockOutgoingAnswer } from "../src/output-guard.js";
+import {
+  getOutgoingAnswerBlockReason,
+  shouldBlockOutgoingAnswer,
+} from "../src/output-guard.js";
 
 test("ordinary conversation is not blocked by the local disclosure guard", () => {
   assert.equal(shouldBlockOutgoingAnswer("Привет! Рад тебя видеть. 🖤"), false);
