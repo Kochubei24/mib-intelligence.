@@ -154,27 +154,31 @@ export async function runAgent({
       timeoutMs,
     });
     let result;
-    try {
-      result = await invokeModel(initialTimeoutMs);
-    } catch (error) {
-      const status = Number(error?.status ?? error?.statusCode);
-      const retryable = [408, 429, 500, 502, 503, 504].includes(status) ||
-        error?.networkDetails?.causeName === "TimeoutError" ||
-        error?.name === "GeminiNetworkError" ||
-        error?.name === "ZaiNetworkError";
-      const retryBudgetMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
-      if (!retryable || modelRetriesRemaining <= 0 || retryBudgetMs <= 1_000) {
-        throw error;
-      }
+    let requestTimeoutMs = initialTimeoutMs;
+    while (true) {
+      try {
+        result = await invokeModel(requestTimeoutMs);
+        break;
+      } catch (error) {
+        const status = Number(error?.status ?? error?.statusCode);
+        const retryable = [408, 429, 500, 502, 503, 504].includes(status) ||
+          error?.networkDetails?.causeName === "TimeoutError" ||
+          error?.name === "GeminiNetworkError" ||
+          error?.name === "ZaiNetworkError";
+        const retryBudgetMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
+        if (!retryable || modelRetriesRemaining <= 0 || retryBudgetMs <= 1_000) {
+          throw error;
+        }
 
-      // Retry only one transient provider/network failure per Agent request.
-      // The retry shares the original absolute deadline and never extends it.
-      modelRetriesRemaining--;
-      modelRetriesUsed++;
-      await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, retryBudgetMs - 1))));
-      const retryRemainingMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
-      if (retryRemainingMs <= 0) throw error;
-      result = await invokeModel(Math.max(1, Math.min(safeModelTimeout, retryRemainingMs)));
+        // Every retry shares the original absolute deadline and consumes the
+        // one-request retry budget. No retry can extend the caller's deadline.
+        modelRetriesRemaining--;
+        modelRetriesUsed++;
+        await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, retryBudgetMs - 1))));
+        const retryRemainingMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
+        if (retryRemainingMs <= 0) throw error;
+        requestTimeoutMs = Math.max(1, Math.min(safeModelTimeout, retryRemainingMs));
+      }
     }
 
     const calls = readToolCalls(result);
