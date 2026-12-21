@@ -43,6 +43,10 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   const runAgentFn = async options => {
     stages.push(options.stage);
     prompts.push(options.messages[0].content);
+    if (!options.stage.endsWith("coordinator")) {
+      assert.equal(options.maxModelCalls, 5);
+      assert.equal(options.maxTokens, 1_600);
+    }
     if (options.stage.endsWith("coordinator")) {
       const combinedBrief = options.messages[1].content;
       assert.match(combinedBrief, /ОТЧЁТ АРХИВИСТА/);
