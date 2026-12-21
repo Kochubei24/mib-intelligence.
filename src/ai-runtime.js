@@ -136,7 +136,7 @@ async function runZaiModel(env, input, stage, timeoutMs = 20000) {
 
 async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
-  const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: "low" };
+  const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: input.reasoning_effort || "low" };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
   // Gemini 3.5 Flash-Lite is optimized for high-throughput, low-latency work.
   // Use light reasoning for conversational responses and omit legacy sampling controls.
@@ -193,6 +193,10 @@ function normalizeExternalToolHistory(input) {
   const messages = Array.isArray(input?.messages) ? input.messages : [];
   const toolResults = messages.filter(message => message?.role === "tool" || message?.role === "function");
   if (!toolResults.length) return input;
+  if (Array.isArray(input?.tools) && input.tools.length) return input;
+  // Preserve the complete Gemini function-call transcript whenever the next
+  // request still includes the tool declarations. Legacy flattening is only
+  // needed for a follow-up request that deliberately has no tools.
 
   // Some OpenAI-compatible providers reject a tool-result transcript when the
   // follow-up request intentionally has no tools. Convert the completed tool
