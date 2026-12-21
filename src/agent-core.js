@@ -100,6 +100,7 @@ export async function runAgent({
   reasoningEffort = "low",
   requireToolCallOnFirstStep = false,
   deadlineAt = null,
+  maxModelRequestTimeoutMs = 20000,
   beforeModelCall = null,
 }) {
   if (typeof modelRunner !== "function") throw new TypeError("Agent requires a modelRunner");
@@ -107,6 +108,9 @@ export async function runAgent({
 
   const safeModelLimit = Math.max(1, Math.min(6, Math.trunc(maxModelCalls) || DEFAULT_MAX_MODEL_CALLS));
   const safeToolLimit = Math.max(0, Math.min(8, Math.trunc(maxToolCalls) || DEFAULT_MAX_TOOL_CALLS));
+  const safeModelTimeout = Math.max(1, Math.min(55000,
+    Math.trunc(Number(maxModelRequestTimeoutMs)) || 20000
+  ));
   const history = (messages || []).map(message => ({ ...message }));
   const toolNames = new Set(tools.map(tool => String(tool.name)));
   const executedTools = [];
@@ -140,7 +144,9 @@ export async function runAgent({
     }
     const result = await modelRunner(env, input, {
       stage: stage + (modelCall ? "-step-" + (modelCall + 1) : ""),
-      timeoutMs: remainingMs == null ? undefined : Math.max(1, Math.min(20000, remainingMs)),
+      timeoutMs: remainingMs == null
+        ? safeModelTimeout
+        : Math.max(1, Math.min(safeModelTimeout, remainingMs)),
     });
 
     const calls = readToolCalls(result);
