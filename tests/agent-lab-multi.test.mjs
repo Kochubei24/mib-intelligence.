@@ -548,25 +548,37 @@ test("verified sources for each explicit checklist item are all handed to the co
     question,
     chat: {},
     tools,
-    executeTool: async (name, args) => {
+    executeTool: async (name, args, metadata = {}) => {
       if (name === "search_chat_messages") {
         if (args.aspect_ids) {
           return { query_results: args.queries.map(query => ({
             query, matched_count: 0, returned_message_ids: [],
           })), messages: [] };
         }
-        return {
-          query_results: args.queries.map((query, index) => ({
+        const queryResults = args.queries.map((query, index) => {
+          const aspectIndex = metadata.gapClosure
+            ? aspects.findIndex(aspect => String(aspect.focus || "").startsWith(String(query)))
+            : index;
+          const matchingRecords = records.filter(record => record[3] === aspectIndex);
+          return {
             query,
-            matched_count: records.filter(record => record[3] === index).length,
-            returned_message_ids: records.filter(record => record[3] === index).map(record => record[0]),
-          })),
-          messages: records.map(record => ({
-            message_id: record[0],
-            author: record[1],
-            text: record[2],
-            matched_queries: [args.queries[record[3]]],
-          })),
+            matched_count: matchingRecords.length,
+            returned_message_ids: matchingRecords.map(record => record[0]),
+          };
+        });
+        return {
+          query_results: queryResults,
+          messages: queryResults.flatMap(item => {
+            const matchingRecords = records.filter(record =>
+              item.returned_message_ids.includes(record[0])
+            );
+            return matchingRecords.map(record => ({
+              message_id: record[0],
+              author: record[1],
+              text: record[2],
+              matched_queries: [item.query],
+            }));
+          }),
         };
       }
       if (name === "get_chat_message_contexts") {
