@@ -3,7 +3,8 @@ import { getDatabase } from "../src/vercel-runtime.js";
 import { runAgent } from "../src/agent-core.js";
 import { runMultiAgentResearch } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
-import { runChatModel, formatAIProviderFailure } from "../src/ai-runtime.js";
+import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
+import { validateCoordinatorEvidence } from "../src/agent-lab-multi.js";
 import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
 
 const JSON_HEADERS = {
@@ -44,6 +45,160 @@ async function findActiveTopicCatalog(db, chatId) {
   const catalog = parseTopicCatalog(job.topic_catalog);
   if (!catalog) return null;
   return { ...job, catalog };
+}
+
+function createSingleAgentTelemetry() {
+  return {
+    providerRequests: 0,
+    searchCalls: 0,
+    toolsUsed: [],
+    tokenUsage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      cachedInputTokens: 0,
+      available: false,
+    },
+    evidenceById: new Map(),
+    queryStats: new Map(),
+    querySourceMap: new Map(),
+  };
+}
+
+function addSingleAgentUsage(metrics, result) {
+  const usage = extractUsageMetrics(result);
+  if (!usage) return;
+  for (const key of ["inputTokens", "outputTokens", "totalTokens", "cachedInputTokens"]) {
+    if (Number.isFinite(usage[key])) metrics.tokenUsage[key] += usage[key];
+  }
+  metrics.tokenUsage.available = true;
+}
+
+function recordSingleAgentEvidence(metrics, message, verified = false) {
+  if (!message || message.message_id == null) return;
+  const id = String(message.message_id);
+  const existing = metrics.evidenceById.get(id) || {};
+  const incomingText = String(message.text || "");
+  const incomingTruncated = Boolean(message.text_truncated);
+  const keepExistingFullText = Boolean(existing.verified && incomingTruncated);
+  const text = keepExistingFullText ? existing.text : (incomingText || existing.text || "");
+  const isVerified = Boolean(existing.verified || (verified && !incomingTruncated));
+  metrics.evidenceById.set(id, {
+    message_id: id,
+    date: message.date || existing.date || null,
+    author: message.author || existing.author || "Автор не установлен",
+    text,
+    text_length: Number(message.text_length ?? existing.text_length ?? text.length),
+    text_truncated: !isVerified && incomingTruncated,
+    verified: isVerified,
+  });
+}
+
+function captureSingleAgentToolEvidence(metrics, name, result) {
+  const value = result && typeof result === "object" ? result : {};
+  if (name === "search_chat_messages") {
+    metrics.searchCalls += 1;
+    for (const item of Array.isArray(value.query_results) ? value.query_results : []) {
+      const query = String(item.query || "").trim();
+      if (!query) continue;
+      const entry = metrics.queryStats.get(query) || {
+        query,
+        searchAttempts: 0,
+        matchedCount: 0,
+        sampledIds: new Set(),
+      };
+      entry.searchAttempts += 1;
+      entry.matchedCount = Math.max(entry.matchedCount, Number(item.matched_count || 0));
+      for (const idValue of item.returned_message_ids || []) {
+        const id = String(idValue);
+        entry.sampledIds.add(id);
+        if (!metrics.querySourceMap.has(id)) metrics.querySourceMap.set(id, new Set());
+        metrics.querySourceMap.get(id).add(query);
+      }
+      metrics.queryStats.set(query, entry);
+    }
+    for (const message of Array.isArray(value.messages) ? value.messages : []) {
+      recordSingleAgentEvidence(metrics, message, false);
+      const id = String(message.message_id);
+      for (const query of message.matched_queries || []) {
+        const key = String(query);
+        if (!metrics.querySourceMap.has(id)) metrics.querySourceMap.set(id, new Set());
+        metrics.querySourceMap.get(id).add(key);
+      }
+    }
+    return;
+  }
+  if (name === "get_chat_message_contexts" || name === "get_chat_message_context") {
+    for (const message of Array.isArray(value.messages) ? value.messages : []) {
+      recordSingleAgentEvidence(metrics, message, true);
+    }
+  }
+}
+
+function buildSingleAgentCoverage(metrics) {
+  return [...metrics.queryStats.values()].map(entry => {
+    const verifiedSourceIds = [...metrics.evidenceById.values()]
+      .filter(message => message.verified && metrics.querySourceMap.get(message.message_id)?.has(entry.query))
+      .map(message => message.message_id)
+      .sort((left, right) => Number(left) - Number(right));
+    const sampledMessageCount = entry.sampledIds.size;
+    const evidenceDepth = verifiedSourceIds.length === 0
+      ? "none"
+      : verifiedSourceIds.length === 1
+        ? "single_source"
+        : "multiple_sources";
+    return {
+      id: "query-" + entry.query,
+      label: "Поиск: «" + entry.query + "»",
+      status: entry.matchedCount === 0
+        ? "no_hits"
+        : verifiedSourceIds.length
+          ? "verified"
+          : "unverified",
+      evidenceDepth,
+      thinEvidence: verifiedSourceIds.length < 2,
+      requiresFollowUp: verifiedSourceIds.length < 2 || entry.matchedCount > sampledMessageCount,
+      searchAttempts: entry.searchAttempts,
+      distinctQueryCount: 1,
+      searchedBy: ["one_agent"],
+      researchersWithHits: entry.matchedCount > 0 ? ["one_agent"] : [],
+      verifiedByResearchers: [],
+      maxMatchedCount: entry.matchedCount,
+      sampledMessageCount,
+      allReturnedMatches: entry.matchedCount <= sampledMessageCount,
+      verifiedSourceCount: verifiedSourceIds.length,
+      verifiedSourceIds,
+    };
+  });
+}
+
+function finalizeSingleAgentTelemetry(result, metrics) {
+  const validation = validateCoordinatorEvidence(result.text, metrics.evidenceById);
+  const searchedIds = new Set([...metrics.queryStats.values()].flatMap(entry => [...entry.sampledIds]));
+  const verifiedSearchedIds = [...searchedIds].filter(id => metrics.evidenceById.get(id)?.verified);
+  const truncatedSearchedIds = [...searchedIds].filter(id => metrics.evidenceById.get(id)?.text_truncated);
+  return {
+    ...result,
+    text: validation.text,
+    providerRequests: metrics.providerRequests,
+    toolNames: [...new Set(metrics.toolsUsed)],
+    tokenUsage: metrics.tokenUsage,
+    coverage: buildSingleAgentCoverage(metrics),
+    citationValidation: {
+      checkedSourceCount: validation.checkedSourceCount,
+      invalidIds: validation.invalidIds,
+      invalidQuoteCount: validation.invalidQuoteCount,
+      invalidAuthors: validation.invalidAuthors,
+      allCitationsVerified: validation.allCitationsVerified,
+    },
+    sourceDiagnostics: {
+      searchCalls: metrics.searchCalls,
+      uniqueSearchHitCount: searchedIds.size,
+      fullyOpenedSourceCount: verifiedSearchedIds.length,
+      truncatedSourceCount: truncatedSearchedIds.length,
+      unopenedSourceCount: Math.max(0, searchedIds.size - verifiedSearchedIds.length),
+    },
+  };
 }
 
 function safeSourceIds(topic) {
@@ -214,6 +369,27 @@ export default defineHandler(async event => {
         deadlineAt: Date.now() + 48_000,
       });
     } else {
+      const historyMetrics = payload.mode === "history" ? createSingleAgentTelemetry() : null;
+      const trackedExecuteTool = historyMetrics
+        ? async (name, args, metadata) => {
+            historyMetrics.toolsUsed.push(String(name));
+            const toolResult = await executeTool(name, args, metadata);
+            captureSingleAgentToolEvidence(historyMetrics, name, toolResult);
+            return toolResult;
+          }
+        : executeTool;
+      const baseModelRunner = (modelEnv, input, options) => runChatModel(modelEnv, input, {
+        stage: String(options?.stage || ("agent-lab-" + payload.mode)),
+        timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
+      });
+      const trackedModelRunner = historyMetrics
+        ? async (modelEnv, input, options) => {
+            historyMetrics.providerRequests += 1;
+            const modelResult = await baseModelRunner(modelEnv, input, options);
+            addSingleAgentUsage(historyMetrics, modelResult);
+            return modelResult;
+          }
+        : baseModelRunner;
       result = await runAgent({
         env,
         messages: [
@@ -221,11 +397,8 @@ export default defineHandler(async event => {
           { role: "user", content: payload.question },
         ],
         tools,
-        executeTool,
-        modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
-          stage: "agent-lab-" + payload.mode,
-          timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
-        }),
+        executeTool: trackedExecuteTool,
+        modelRunner: trackedModelRunner,
         stage: "agent-lab-" + payload.mode,
         maxModelCalls: 7,
         maxToolCalls: payload.mode === "history" ? 7 : 5,
@@ -236,6 +409,7 @@ export default defineHandler(async event => {
         maxModelRetries: 2,
         deadlineAt: Date.now() + 55_000,
       });
+      if (historyMetrics) result = finalizeSingleAgentTelemetry(result, historyMetrics);
     }
 
     // Safe execution metadata only: never log prompts, query arguments or source text.
