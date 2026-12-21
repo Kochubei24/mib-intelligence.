@@ -33,6 +33,17 @@ function readToolCalls(result) {
   }));
 }
 
+function readFinishReason(result) {
+  const choice = result?.choices?.[0] ?? result?.result?.choices?.[0];
+  return String(choice?.finish_reason || "").toLowerCase();
+}
+
+function incompleteAnswerError() {
+  const error = new Error("Agent final answer was truncated by the provider token limit before it could be completed");
+  error.code = "AGENT_ANSWER_INCOMPLETE";
+  return error;
+}
+
 function parseArguments(value) {
   if (typeof value === "string") {
     if (value.length > MAX_ARGUMENT_CHARACTERS) throw new Error("Аргументы инструмента слишком длинные.");
@@ -107,7 +118,7 @@ export async function runAgent({
   if (typeof modelRunner !== "function") throw new TypeError("Agent requires a modelRunner");
   if (typeof executeTool !== "function" && tools.length) throw new TypeError("Agent tools require an executeTool handler");
 
-  const safeModelLimit = Math.max(1, Math.min(6, Math.trunc(maxModelCalls) || DEFAULT_MAX_MODEL_CALLS));
+  const safeModelLimit = Math.max(1, Math.min(7, Math.trunc(maxModelCalls) || DEFAULT_MAX_MODEL_CALLS));
   const safeToolLimit = Math.max(0, Math.min(8, Math.trunc(maxToolCalls) || DEFAULT_MAX_TOOL_CALLS));
   const safeModelTimeout = Math.max(1, Math.min(55000,
     Math.trunc(Number(maxModelRequestTimeoutMs)) || 20000
@@ -119,6 +130,7 @@ export async function runAgent({
   const executedTools = [];
   let toolCallsExecuted = 0;
   let successfulToolCalls = 0;
+  const answerParts = [];
 
   for (let modelCall = 0; modelCall < safeModelLimit; modelCall++) {
     const remainingMs = deadlineAt == null ? null : deadlineAt - Date.now();
@@ -190,8 +202,19 @@ export async function runAgent({
       if (typeof text !== "string" || !text.trim()) {
         throw new Error("Agent model returned neither a final answer nor a valid tool call");
       }
+      const finalChunk = text.trim();
+      if (readFinishReason(result) === "length") {
+        answerParts.push(finalChunk);
+        if (modelCall >= safeModelLimit - 1) throw incompleteAnswerError();
+        history.push({ role: "assistant", content: finalChunk });
+        history.push({
+          role: "user",
+          content: "Продолжи ответ строго с того места, где оборвался предыдущий фрагмент. Не повторяй уже изложенное. Сохрани авторов, ссылки на исходные сообщения и цитаты. Не добавляй фактов без подтверждения. Заверши ответ полным предложением.",
+        });
+        continue;
+      }
       return {
-        text: text.trim(),
+        text: [...answerParts, finalChunk].join("\n\n"),
         modelCalls: modelCall + 1,
         toolCalls: toolCallsExecuted,
         modelRetries: modelRetriesUsed,
