@@ -4,7 +4,7 @@ import { createPostgresDatabase, initializePostgresDatabase } from "../src/postg
 import { claimTelegramUpdate } from "../src/telegram-update-receipts.js";
 import { claimTelegramUpdateTask, failExpiredTelegramUpdateTasks } from "../src/telegram-update-tasks.js";
 import { recoverPendingHistoryAnalysisWorkflowStarts, startHistoryAnalysisWorkflow } from "../src/history-analysis-workflow.js";
-import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, findHistoryTopicSelectionSession, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
+import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, findHistoryTopicSelectionSession, saveHistoryTopicSelection, findActiveHistoryTopicSelectionSession, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, getActiveHistoryJobProcessingIdentity, releaseProcessingLock } from "../src/processing-lock.js";
 
@@ -519,12 +519,13 @@ test("scheduled history cleanup releases each chat lock before moving to the nex
   assert.deepEqual(result, { chatsProcessed: 2, jobsPruned: 0, morePending: false });
   assert.equal(transactions.length, 2);
   for (const [index, events] of transactions.entries()) {
-    assert.equal(events.length, 4);
+    assert.equal(events.length, 5);
     assert.ok(events[0].sql.includes("hashtextextended(?::text, 0)"));
     assert.equal(events[0].params[0], index === 0 ? "chat-a" : "chat-b");
     assert.match(events[1].sql, /mib-global-processing-slot/);
     assert.match(events[2].sql, /topic_catalog_expires_at <= NOW\(\)/);
-    assert.ok(events[3].sql.includes("SELECT job.id"));
+    assert.match(events[3].sql, /DELETE FROM history_analysis_topic_selections/);
+    assert.ok(events[4].sql.includes("SELECT job.id"));
   }
 });
 
@@ -1654,6 +1655,18 @@ test("topic catalogs are selectable only after delivery, by their requester or a
     });
     assert.equal(replySession.id, jobId);
 
+    assert.equal(await saveHistoryTopicSelection(db, {
+      chatId, requesterUserId: 99999, jobId, topicNumber: 1,
+    }), true);
+    const activeSelection = await findActiveHistoryTopicSelectionSession(db, {
+      chatId, requesterUserId: 99999,
+    });
+    assert.equal(activeSelection.id, jobId);
+    assert.equal(Number(activeSelection.selected_topic_number), 1);
+    assert.equal(await saveHistoryTopicSelection(db, {
+      chatId, requesterUserId: 99999, jobId, topicNumber: 2,
+    }), false);
+
     assert.equal(await findHistoryTopicSelectionSession(db, {
       chatId, requesterUserId: 99999,
     }), null);
@@ -1666,6 +1679,9 @@ test("topic catalogs are selectable only after delivery, by their requester or a
     ).bind(jobId).run();
     assert.equal(await findHistoryTopicSelectionSession(db, {
       chatId, requesterUserId: 50001,
+    }), null);
+    assert.equal(await findActiveHistoryTopicSelectionSession(db, {
+      chatId, requesterUserId: 99999,
     }), null);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();

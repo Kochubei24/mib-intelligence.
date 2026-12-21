@@ -1,0 +1,201 @@
+import { extractModelText } from "./ai-runtime.js";
+
+const DEFAULT_MAX_MODEL_CALLS = 4;
+const DEFAULT_MAX_TOOL_CALLS = 4;
+const MAX_ARGUMENT_CHARACTERS = 6000;
+const MAX_TOOL_RESULT_CHARACTERS = 9000;
+
+function evidenceRequiredError() {
+  const error = new Error("Agent could not obtain a successful evidence-tool result before answering the history question");
+  error.code = "AGENT_EVIDENCE_REQUIRED";
+  return error;
+}
+
+function readToolCalls(result) {
+  const direct = result?.tool_calls ??
+    result?.choices?.[0]?.message?.tool_calls ??
+    result?.result?.tool_calls ??
+    result?.result?.choices?.[0]?.message?.tool_calls;
+  if (Array.isArray(direct) && direct.length) {
+    return direct.map((call, index) => ({
+      id: String(call?.id || call?.call_id || `agent-call-${index + 1}`),
+      name: String(call?.function?.name || call?.name || ""),
+      arguments: call?.function?.arguments ?? call?.arguments ?? {},
+    }));
+  }
+
+  const output = result?.output ?? result?.result?.output;
+  if (!Array.isArray(output)) return [];
+  return output.filter(item => item?.type === "function_call").map((call, index) => ({
+    id: String(call?.call_id || call?.id || `agent-call-${index + 1}`),
+    name: String(call?.name || ""),
+    arguments: call?.arguments ?? {},
+  }));
+}
+
+function parseArguments(value) {
+  if (typeof value === "string") {
+    if (value.length > MAX_ARGUMENT_CHARACTERS) throw new Error("Аргументы инструмента слишком длинные.");
+    try {
+      value = JSON.parse(value);
+    } catch {
+      throw new Error("Модель передала некорректные аргументы инструмента.");
+    }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Аргументы инструмента должны быть JSON-объектом.");
+  }
+  return value;
+}
+
+function serializeToolResult(value) {
+  let text;
+  try {
+    text = JSON.stringify(value ?? null);
+  } catch {
+    text = JSON.stringify({ ok: false, error: "Результат инструмента невозможно сериализовать." });
+  }
+  if (text.length <= MAX_TOOL_RESULT_CHARACTERS) return text;
+  return JSON.stringify({
+    truncated: true,
+    note: "Результат слишком объёмный. Выполни более узкий поиск или уменьши лимит выборки.",
+    preview: text.slice(0, 3500),
+  });
+}
+
+function assistantMessage(result, calls) {
+  const original = result?.choices?.[0]?.message ?? result?.result?.choices?.[0]?.message;
+  if (original && Array.isArray(original.tool_calls)) {
+    // Keep the provider's complete assistant message, including any Gemini
+    // metadata required to continue a function-calling turn.
+    return { ...original, role: "assistant" };
+  }
+  const content = original?.content ?? null;
+  return {
+    role: "assistant",
+    content: typeof content === "string" && content.trim() ? content : null,
+    tool_calls: calls.map(call => ({
+      id: call.id,
+      type: "function",
+      function: {
+        name: call.name,
+        arguments: typeof call.arguments === "string"
+          ? call.arguments
+          : JSON.stringify(call.arguments ?? {}),
+      },
+    })),
+  };
+}
+
+export async function runAgent({
+  env,
+  messages,
+  tools = [],
+  executeTool,
+  modelRunner,
+  stage = "agent",
+  maxModelCalls = DEFAULT_MAX_MODEL_CALLS,
+  maxToolCalls = DEFAULT_MAX_TOOL_CALLS,
+  maxTokens = 700,
+  reasoningEffort = "low",
+  requireToolCallOnFirstStep = false,
+  deadlineAt = null,
+  beforeModelCall = null,
+}) {
+  if (typeof modelRunner !== "function") throw new TypeError("Agent requires a modelRunner");
+  if (typeof executeTool !== "function" && tools.length) throw new TypeError("Agent tools require an executeTool handler");
+
+  const safeModelLimit = Math.max(1, Math.min(6, Math.trunc(maxModelCalls) || DEFAULT_MAX_MODEL_CALLS));
+  const safeToolLimit = Math.max(0, Math.min(8, Math.trunc(maxToolCalls) || DEFAULT_MAX_TOOL_CALLS));
+  const history = (messages || []).map(message => ({ ...message }));
+  const toolNames = new Set(tools.map(tool => String(tool.name)));
+  const executedTools = [];
+  let toolCallsExecuted = 0;
+  let successfulToolCalls = 0;
+
+  for (let modelCall = 0; modelCall < safeModelLimit; modelCall++) {
+    const remainingMs = deadlineAt == null ? null : deadlineAt - Date.now();
+    if (remainingMs != null && remainingMs <= 0) {
+      throw new Error("Agent task deadline expired");
+    }
+    await beforeModelCall?.({ modelCall, toolCallsExecuted });
+
+    const canCallTools = modelCall < safeModelLimit - 1 && toolCallsExecuted < safeToolLimit && tools.length > 0;
+    const toolChoice = tools.length
+      ? (canCallTools ? "auto" : "none")
+      : undefined;
+    const input = {
+      messages: history,
+      ...(tools.length ? { tools, tool_choice: toolChoice } : {}),
+      max_tokens: maxTokens,
+      reasoning_effort: ["minimal", "low", "medium", "high"].includes(reasoningEffort)
+        ? reasoningEffort
+        : "low",
+    };
+    if (!canCallTools && modelCall > 0) {
+      history.push({
+        role: "system",
+        content: "Заверши задачу на основании уже полученных данных. Новые инструменты сейчас недоступны. Если доказательств недостаточно, прямо укажи ограничение и не делай неподтверждённых выводов.",
+      });
+    }
+    const result = await modelRunner(env, input, {
+      stage: stage + (modelCall ? "-step-" + (modelCall + 1) : ""),
+      timeoutMs: remainingMs == null ? undefined : Math.max(1, Math.min(20000, remainingMs)),
+    });
+
+    const calls = readToolCalls(result);
+    if (!calls.length) {
+      if (requireToolCallOnFirstStep && tools.length && successfulToolCalls === 0) {
+        throw evidenceRequiredError();
+      }
+      const text = extractModelText(result);
+      if (typeof text !== "string" || !text.trim()) {
+        throw new Error("Agent model returned neither a final answer nor a valid tool call");
+      }
+      return {
+        text: text.trim(),
+        modelCalls: modelCall + 1,
+        toolCalls: toolCallsExecuted,
+        toolNames: executedTools,
+      };
+    }
+
+    history.push(assistantMessage(result, calls));
+    for (const call of calls) {
+      let content;
+      if (!toolNames.has(call.name)) {
+        content = serializeToolResult({ ok: false, error: "Этот инструмент недоступен." });
+      } else if (toolCallsExecuted >= safeToolLimit || modelCall >= safeModelLimit - 1) {
+        content = serializeToolResult({ ok: false, error: "Достигнут лимит действий для одного запроса. Сделай вывод только по уже полученным данным." });
+      } else {
+        try {
+          const args = parseArguments(call.arguments);
+          const value = await executeTool(call.name, args, { env, modelCall, toolCallsExecuted });
+          content = serializeToolResult({ ok: true, data: value });
+          successfulToolCalls++;
+          toolCallsExecuted++;
+          executedTools.push(call.name);
+        } catch (error) {
+          content = serializeToolResult({
+            ok: false,
+            error: String(error?.message || "Не удалось выполнить инструмент").slice(0, 240),
+          });
+          toolCallsExecuted++;
+          executedTools.push(call.name);
+        }
+      }
+      history.push({
+        role: "tool",
+        tool_call_id: call.id,
+        name: call.name,
+        content,
+      });
+    }
+  }
+
+  throw new Error("Agent could not produce a final answer within its execution budget");
+}
+
+export function extractAgentToolCalls(result) {
+  return readToolCalls(result);
+}

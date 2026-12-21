@@ -121,6 +121,7 @@ export async function migrateTelegramGroupChat(db,oldValue,newValue,{
     else if(oldAuth&&newAuth)await tx.prepare("DELETE FROM authorized_chats WHERE chat_id=?").bind(oldId).run();
 
     await tx.prepare("UPDATE mib_telegram_update_tasks SET chat_id=? WHERE chat_id=?").bind(newId,oldId).run();
+    await tx.prepare("UPDATE history_analysis_topic_selections SET chat_id=? WHERE chat_id=?").bind(newId,oldId).run();
     const errorPattern='%"migrateToChatId":'+newId+'%';
     await tx.prepare(
       "UPDATE mib_telegram_update_tasks SET status='prepared',lease_token=gen_random_uuid()::text,lease_until=NOW(),next_attempt_at=NOW(),"+

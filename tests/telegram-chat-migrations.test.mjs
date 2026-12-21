@@ -77,6 +77,11 @@ test("Telegram group migration cascades all dependent state and resumes a blocke
     await db.prepare(
       "INSERT INTO history_analysis_job_messages (job_id, ordinal, chat_id, message_id) VALUES (?, 1, ?, 101)"
     ).bind(jobId, oldId).run();
+    await db.prepare(
+      "INSERT INTO history_analysis_topic_selections " +
+      "(chat_id, requester_user_id, job_id, topic_number, expires_at) " +
+      "VALUES (?, ?, ?, 1, NOW() + INTERVAL '1 hour')"
+    ).bind(oldId, userId, jobId).run();
 
     await db.prepare(
       "INSERT INTO mib_telegram_update_receipts (update_id, status, lease_until) VALUES (?, 'processing', NOW() + INTERVAL '1 hour')"
@@ -94,7 +99,7 @@ test("Telegram group migration cascades all dependent state and resumes a blocke
     for (const table of [
       "messages", "chat_daily_stats", "user_daily_stats", "memory_topics", "memory_topic_messages",
       "chat_memory_state", "participant_profiles", "chat_personality_memory_state",
-      "history_analysis_jobs", "history_analysis_job_messages",
+      "history_analysis_jobs", "history_analysis_job_messages", "history_analysis_topic_selections",
     ]) {
       assert.ok(await db.prepare(`SELECT 1 FROM ${table} WHERE chat_id = ? LIMIT 1`).bind(newId).first(), table + " must be migrated");
     }

@@ -30,6 +30,13 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
     "UPDATE history_analysis_jobs SET topic_catalog = NULL, topic_catalog_expires_at = NULL " +
     "WHERE chat_id = ? AND topic_catalog_expires_at IS NOT NULL AND topic_catalog_expires_at <= NOW()"
   ).bind(chatId).run();
+  await tx.prepare(
+    "DELETE FROM history_analysis_topic_selections AS selection " +
+    "WHERE selection.chat_id = ? AND (selection.expires_at <= NOW() OR NOT EXISTS (" +
+    "SELECT 1 FROM history_analysis_jobs AS job WHERE job.id = selection.job_id " +
+    "AND job.chat_id = selection.chat_id AND job.status = 'sent' " +
+    "AND job.topic_catalog IS NOT NULL AND job.topic_catalog_expires_at > NOW()))"
+  ).bind(chatId).run();
   const limitSql = Number.isInteger(limit) && limit > 0 ? " LIMIT ?" : "";
   const staleJobs = await tx.prepare(
     "SELECT job.id FROM history_analysis_jobs AS job " +
@@ -289,6 +296,51 @@ export async function failHistoryAnalysisStart(db, jobId, executionToken, execut
   });
 }
 
+
+export async function saveHistoryTopicSelection(db, {
+  chatId,
+  requesterUserId,
+  jobId,
+  topicNumber,
+}) {
+  if (chatId == null || requesterUserId == null || !jobId) return false;
+  const number = Number(topicNumber);
+  if (!Number.isSafeInteger(number) || number < 1 || number > 12) return false;
+
+  const saved = await db.prepare(
+    "INSERT INTO history_analysis_topic_selections " +
+    "(chat_id, requester_user_id, job_id, topic_number, expires_at) " +
+    "SELECT job.chat_id, ?, job.id, ?, job.topic_catalog_expires_at " +
+    "FROM history_analysis_jobs AS job " +
+    "WHERE job.id = ? AND job.chat_id = ? AND job.status = 'sent' " +
+    "AND job.topic_catalog IS NOT NULL AND job.topic_catalog_expires_at > NOW() " +
+    "AND CASE WHEN jsonb_typeof(job.topic_catalog->'topics') = 'array' " +
+    "THEN jsonb_array_length(job.topic_catalog->'topics') >= ? ELSE FALSE END " +
+    "ON CONFLICT (chat_id, requester_user_id) DO UPDATE SET " +
+    "job_id = EXCLUDED.job_id, topic_number = EXCLUDED.topic_number, " +
+    "selected_at = NOW(), expires_at = EXCLUDED.expires_at " +
+    "RETURNING job_id"
+  ).bind(requesterUserId, number, jobId, chatId, number).first();
+  return Boolean(saved?.job_id);
+}
+
+export async function findActiveHistoryTopicSelectionSession(db, {
+  chatId,
+  requesterUserId,
+}) {
+  if (chatId == null || requesterUserId == null) return null;
+  return db.prepare(
+    "SELECT job.id, job.chat_id::text AS chat_id, job.requester_user_id, job.message_count, " +
+    "job.topic_catalog, job.topic_catalog_expires_at, job.created_at, " +
+    "selection.topic_number AS selected_topic_number " +
+    "FROM history_analysis_topic_selections AS selection " +
+    "JOIN history_analysis_jobs AS job ON job.id = selection.job_id AND job.chat_id = selection.chat_id " +
+    "WHERE selection.chat_id = ? AND selection.requester_user_id = ? " +
+    "AND selection.expires_at > NOW() AND job.status = 'sent' " +
+    "AND job.topic_catalog IS NOT NULL AND job.topic_catalog_expires_at > NOW() " +
+    "ORDER BY selection.selected_at DESC LIMIT 1"
+  ).bind(chatId, requesterUserId).first();
+}
 
 export async function findHistoryTopicSelectionSession(db, {
   chatId,

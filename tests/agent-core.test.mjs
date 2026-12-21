@@ -1,0 +1,188 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { runAgent, extractAgentToolCalls } from "../src/agent-core.js";
+
+function toolCall(name, args, id = "call-1") {
+  return {
+    choices: [{
+      message: {
+        role: "assistant",
+        content: null,
+        tool_calls: [{
+          id,
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        }],
+      },
+    }],
+  };
+}
+
+test("agent returns a plain answer without calling tools", async () => {
+  let calls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Привет" }],
+    modelRunner: async () => {
+      calls++;
+      return { choices: [{ message: { content: "Привет! 🖤" } }] };
+    },
+    tools: [],
+    executeTool: async () => null,
+  });
+  assert.equal(result.text, "Привет! 🖤");
+  assert.equal(result.modelCalls, 1);
+  assert.equal(calls, 1);
+});
+
+test("agent executes a requested tool and supplies its result to the next model call", async () => {
+  const seen = [];
+  let modelCalls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Сколько участников?" }],
+    tools: [{ name: "count_people", description: "Count people", parameters: { type: "object", properties: {} } }],
+    reasoningEffort: "medium",
+    executeTool: async (name, args) => {
+      assert.equal(name, "count_people");
+      assert.deepEqual(args, {});
+      return { participant_count: 4 };
+    },
+    modelRunner: async (_env, input) => {
+      modelCalls++;
+      seen.push(input.messages.at(-1));
+      if (modelCalls === 1) {
+        const response = toolCall("count_people", {});
+        response.choices[0].message.gemini_metadata = { marker: "preserve-me" };
+        return response;
+      }
+      assert.ok(input.messages.some(item => item.role === "assistant" && item.gemini_metadata?.marker === "preserve-me"));
+      assert.ok(input.messages.some(item => item.role === "tool" && item.content.includes('"participant_count":4')));
+      assert.equal(input.tool_choice, "auto");
+      assert.equal(input.reasoning_effort, "medium");
+      return { choices: [{ message: { content: "Участвовали 4 человека." } }] };
+    },
+  });
+  assert.equal(result.text, "Участвовали 4 человека.");
+  assert.equal(result.toolCalls, 1);
+  assert.deepEqual(result.toolNames, ["count_people"]);
+  assert.equal(modelCalls, 2);
+});
+
+test("agent supports Responses-style function_call entries", () => {
+  assert.deepEqual(extractAgentToolCalls({
+    output: [{ type: "function_call", call_id: "c1", name: "lookup", arguments: "{\"id\":1}" }],
+  }), [{ id: "c1", name: "lookup", arguments: "{\"id\":1}" }]);
+});
+
+test("invalid arguments are returned to the model as a tool error", async () => {
+  let calls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Найди это" }],
+    tools: [{ name: "lookup", description: "Lookup", parameters: { type: "object", properties: {} } }],
+    executeTool: async () => { throw new Error("Не хватает обязательного аргумента."); },
+    modelRunner: async (_env, input) => {
+      calls++;
+      if (calls === 1) return toolCall("lookup", {});
+      assert.ok(input.messages.some(item => item.role === "tool" && item.content.includes("Не хватает обязательного аргумента.")));
+      return { choices: [{ message: { content: "Не смог найти, не хватает данных." } }] };
+    },
+  });
+  assert.match(result.text, /не хватает данных/);
+  assert.equal(result.toolCalls, 1);
+});
+
+test("agent fails closed when the model cannot produce a final answer in its budget", async () => {
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Research" }],
+      tools: [{ name: "lookup", description: "Lookup", parameters: { type: "object", properties: {} } }],
+      executeTool: async () => ({ ok: true }),
+      maxModelCalls: 2,
+      maxToolCalls: 2,
+      modelRunner: async () => toolCall("lookup", {}),
+    }),
+    /final answer within its execution budget/,
+  );
+});
+
+test("final agent step keeps function-call history while disabling further tool calls", async () => {
+  let calls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Сделай проверку" }],
+    tools: [{ name: "lookup", description: "Lookup", parameters: { type: "object", properties: {} } }],
+    maxModelCalls: 2,
+    maxToolCalls: 1,
+    executeTool: async () => ({ found: true }),
+    modelRunner: async (_env, input) => {
+      calls++;
+      if (calls === 1) return toolCall("lookup", {});
+      assert.equal(input.tool_choice, "none");
+      assert.equal(input.tools.length, 1);
+      assert.ok(input.messages.some(item => item.role === "assistant" && item.tool_calls?.length));
+      assert.ok(input.messages.some(item => item.role === "tool"));
+      return { choices: [{ message: { content: "Проверка завершена." } }] };
+    },
+  });
+  assert.equal(result.text, "Проверка завершена.");
+  assert.equal(result.toolCalls, 1);
+});
+
+test("history research requires an evidence tool before a model answer", async () => {
+  let calls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Кто начал обсуждение?" }],
+    tools: [{ name: "search_messages", description: "Search sources", parameters: { type: "object", properties: {} } }],
+    requireToolCallOnFirstStep: true,
+    maxModelCalls: 3,
+    maxToolCalls: 2,
+    executeTool: async () => ({ messages: [{ message_id: "101", author: "@alice", text: "Я предлагаю обсудить космос." }] }),
+    modelRunner: async (_env, input) => {
+      calls++;
+      if (calls === 1) {
+        assert.equal(input.tool_choice, "auto");
+        return toolCall("search_messages", {});
+      }
+      assert.ok(input.messages.some(item => item.role === "tool"));
+      return { choices: [{ message: { content: "Обсуждение начала @alice; исходное сообщение 101." } }] };
+    },
+  });
+  assert.equal(result.text, "Обсуждение начала @alice; исходное сообщение 101.");
+  assert.equal(result.toolCalls, 1);
+});
+
+test("history research fails closed if the model ignores the required evidence tool", async () => {
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Сколько участников?" }],
+      tools: [{ name: "count_people", description: "Count people", parameters: { type: "object", properties: {} } }],
+      requireToolCallOnFirstStep: true,
+      modelRunner: async (_env, input) => {
+        assert.equal(input.tool_choice, "auto");
+        return { choices: [{ message: { content: "Думаю, человек шесть." } }] };
+      },
+      executeTool: async () => ({ participant_count: 6 }),
+    }),
+    /could not obtain a successful evidence-tool result/,
+  );
+});
+
+test("history research cannot answer after every evidence tool execution fails", async () => {
+  let calls = 0;
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Кто начал тему?" }],
+      tools: [{ name: "search_messages", description: "Search sources", parameters: { type: "object", properties: {} } }],
+      requireToolCallOnFirstStep: true,
+      maxModelCalls: 3,
+      maxToolCalls: 2,
+      executeTool: async () => { throw new Error("Источник временно недоступен."); },
+      modelRunner: async (_env, input) => {
+        calls++;
+        if (calls === 1) return toolCall("search_messages", {});
+        assert.ok(input.messages.some(item => item.role === "tool" && item.content.includes("Источник временно недоступен.")));
+        return { choices: [{ message: { content: "Вероятно, начал @alice." } }] };
+      },
+    }),
+    error => error.code === "AGENT_EVIDENCE_REQUIRED",
+  );
+  assert.equal(calls, 2);
+});

@@ -10,6 +10,7 @@ Telegram community assistant running on Vercel with the Nitro v3 Vercel preset, 
 - **Database:** Neon PostgreSQL, pooled connection in Frankfurt.
 - **Function region:** Frankfurt (`fra1`), colocated with Neon.
 - **AI provider:** Google Gemini 3.5 Flash-Lite only. Z.ai code is dormant and is never selected as an automatic fallback in MIB v1.
+- **Agent runtime:** a bounded Gemini function-calling loop. The model can choose from typed, read-only tools; application code validates and executes each tool call, then returns its result to Gemini. Each request is limited to four model calls and three tool calls.
 - **Public web search:** intentionally disabled in v1; no external search provider is configured.
 - **Messaging:** Telegram webhook at `/webhook`.
 - **Maintenance:** Vercel Schedules in `Europe/Kyiv`; cleanup runs every 6 hours and recovery every 15 minutes.
@@ -19,6 +20,8 @@ Cloudflare Workers and D1 are not part of the target runtime architecture. The e
 ## Capabilities
 
 - Natural-language conversation with a stable MIB identity.
+- Agentic, read-only research of the current authorized group, including message search, adjacent-message context, and exact counts for explicitly matched message sets.
+- Source-backed follow-up research for a selected history-analysis topic, restricted to the recorded message set of that analysis job.
 - Creator recognition based only on the verified Telegram user ID.
 - Protection of internal instructions and credentials.
 - `/search` fails closed while public web search is disabled; MIB will not present model-only output as a fresh web search.
@@ -81,7 +84,9 @@ The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the 
 - `src/telegram-update-tasks.js` — durable webhook execution tasks, prepared response fragments, delivery leases, and per-fragment checkpoints.
 - `src/telegram-update-recovery.js` — scheduled recovery of partially delivered webhook replies under the global processing lock.
 - Recovery preserves Telegram update order: an expired later reply is not sent while an earlier request or prepared reply still owns the response slot.
-- `src/ai-runtime.js` — AI inference and provider diagnostics.
+- `src/ai-runtime.js` — AI inference, provider diagnostics, and Gemini function-call transcript handling.
+- `src/agent-core.js` — bounded model/tool loop and per-request reasoning limits.
+- `src/agent-tools.js` — typed, read-only research tools scoped to the active chat or selected history-analysis job.
 - `src/identity.js` — creator identity verification.
 - `src/intelligence-core.js` — reasoning and evidence principles.
 - `src/output-guard.js` — outgoing disclosure guard.
