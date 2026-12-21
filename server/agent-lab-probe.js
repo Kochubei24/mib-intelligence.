@@ -140,7 +140,7 @@ export async function handleAgentLabProbe(request, env) {
       reasoningEffort: "medium",
       requireToolCallOnFirstStep: true,
       maxModelRequestTimeoutMs: 35_000,
-      maxModelRetries: 1,
+      maxModelRetries: 2,
       deadlineAt: Date.now() + 55_000,
     });
 
@@ -150,6 +150,7 @@ export async function handleAgentLabProbe(request, env) {
       answer: result.text,
       modelCalls: result.modelCalls,
       toolCalls: result.toolCalls,
+      modelRetries: result.modelRetries,
       toolsUsed: result.toolNames,
       group: {
         title: chat.title,
