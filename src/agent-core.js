@@ -115,9 +115,7 @@ export async function runAgent({
 
     const canCallTools = modelCall < safeModelLimit - 1 && toolCallsExecuted < safeToolLimit && tools.length > 0;
     const toolChoice = tools.length
-      ? (modelCall === 0 && requireToolCallOnFirstStep && canCallTools
-        ? "required"
-        : canCallTools ? "auto" : "none")
+      ? (canCallTools ? "auto" : "none")
       : undefined;
     const input = {
       messages: history,
