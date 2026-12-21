@@ -317,3 +317,54 @@ test("checks Gemini API access and generation separately", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("preserves bounded sanitized Gemini 503 response details for creator diagnostics", async () => {
+  const originalFetch = globalThis.fetch;
+  const secret = "AIzaSy123456789012345678901234567890";
+  globalThis.fetch = async () => new Response(
+    "upstream capacity exhausted; api_key=" + secret + " " + "x".repeat(400),
+    {
+      status: 503,
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "retry-after": "2",
+        "x-goog-request-id": "google-request-123",
+        "x-cloud-trace-context": "trace-abc/123;o=1",
+        "server-timing": "gfet4t7; dur=120",
+      },
+    },
+  );
+  try {
+    let failure;
+    try {
+      await runChatModel(
+        { GEMINI_API_KEY: "gemini-test-key" },
+        { messages: [{ role: "user", content: "hello" }] },
+        { stage: "503-diagnostics-test" },
+      );
+    } catch (error) {
+      failure = error;
+    }
+
+    assert.ok(failure);
+    assert.equal(failure.status, 503);
+    assert.equal(failure.retryAfterMs, 2_000);
+    assert.equal(failure.providerResponse.contentType, "text/plain; charset=utf-8");
+    assert.equal(failure.providerResponse.retryAfter, "2");
+    assert.equal(failure.providerResponse.requestId, "google-request-123");
+    assert.equal(failure.providerResponse.traceId, "trace-abc/123;o=1");
+    assert.match(failure.providerResponse.bodyExcerpt, /upstream capacity exhausted/);
+    assert.doesNotMatch(failure.providerResponse.bodyExcerpt, /AIza|123456789012345678901234567890/);
+    assert.ok(failure.providerResponse.bodyExcerpt.length <= 240);
+
+    const diagnostic = formatAIProviderFailure(failure, { isCreator: true });
+    assert.match(diagnostic, /HTTP 503/);
+    assert.match(diagnostic, /Retry-After: 2/);
+    assert.match(diagnostic, /google-request-123/);
+    assert.doesNotMatch(diagnostic, /AIza|123456789012345678901234567890|gemini-test-key/);
+    assert.doesNotMatch(formatAIProviderFailure(failure), /google-request-123|503/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
