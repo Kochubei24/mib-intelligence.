@@ -105,47 +105,48 @@ const ASPECT_DEFINITIONS = Object.freeze([
 ]);
 
 const GAP_CLOSURE_TERMS = Object.freeze({
-  tasks: ["шанс выпадения", "summary", "stats", "fix"],
-  constraints: ["только по игре", "токены жжете", "не по назначению"],
+  scope: ["помощник", "советник", "бот"],
+  tasks: ["программа", "скрипт", "расчет", "функция"],
+  constraints: ["только по игре", "не по назначению", "ограничение"],
   risks: ["выдумывает", "несет ерунду", "неправильно отвечает", "бред"],
   costs: ["зарубежной карты", "оплата api", "токены", "доллар"],
-  people: ["предложил", "создал", "разработал", "инициатор"],
+  people: ["разработчик", "создатель", "инициатор", "предложил"],
   timeline: ["сначала", "потом", "раньше", "позже"],
-  outcomes: ["тестировать", "выдумывает ерунду", "ошибки", "неправильно отвечает"],
-  alternatives: ["DeepSeek", "GPT Astra", "китаец", "модель"],
+  outcomes: ["тестировать", "работает", "ошибки", "неправильно отвечает"],
+  alternatives: ["DeepSeek", "альтернатива", "другая модель", "сравнение"],
 });
+
+function normalizeGapQuery(value) {
+  return String(value || "").trim().toLocaleLowerCase("ru").replace(/ё/gu, "е");
+}
 
 function buildGapClosureQueries(aspects, coverage, researcherResults) {
   const used = new Set(researcherResults.flatMap(item =>
-    item.stats.coverageSearches.map(search => String(search.query || "").trim())
+    item.stats.coverageSearches.map(search => normalizeGapQuery(search.query))
   ));
   const chosen = new Set();
-  return aspects.map((aspect, index) => {
+  const plan = [];
+  for (let index = 0; index < aspects.length; index++) {
+    const aspect = aspects[index];
     const ledger = coverage[index];
-    const previous = researcherResults.flatMap(item =>
-      item.stats.coverageSearches
-        .filter(search => search.aspectId === aspect.id && search.query)
-        .map(search => String(search.query).trim())
-    );
-    let candidates;
-    if (aspect.id === "scope") {
-      const isBotTopic = /бот|ии|нейросет|помощник|archero|archero 2/iu.test(aspect.focus);
-      candidates = isBotTopic
-        ? ["Советник", "archero_helper_bot", "помощник"]
-        : [...previous].reverse();
-    } else if (ledger?.requiresFollowUp) {
-      candidates = GAP_CLOSURE_TERMS[aspect.id] || [...previous].reverse();
-    } else {
-      candidates = [...previous].reverse();
-    }
-    const selected = candidates.find(query =>
-      query && query.length >= 2 && !used.has(query) && !chosen.has(query)
-    ) || candidates.find(query => query && query.length >= 2 && !chosen.has(query));
-    const fallback = String(aspect.focus || aspect.label).trim().slice(0, 90);
-    const query = selected || fallback || ("аспект " + (index + 1));
-    chosen.add(query);
-    return query;
-  });
+    if (!ledger?.requiresFollowUp) continue;
+    const candidates = GAP_CLOSURE_TERMS[aspect.id] || [
+      aspect.focus,
+      aspect.label,
+      "обсуждали " + aspect.label.toLocaleLowerCase("ru"),
+    ];
+    const selected = candidates.find(query => {
+      const normalized = normalizeGapQuery(query);
+      return normalized.length >= 2 && !used.has(normalized) && !chosen.has(normalized);
+    });
+    const fallback = (aspect.id + " " + String(aspect.focus || aspect.label)).trim().slice(0, 95);
+    const query = selected || fallback;
+    const normalized = normalizeGapQuery(query);
+    if (!normalized || chosen.has(normalized)) continue;
+    chosen.add(normalized);
+    plan.push({ aspectId: aspect.id, query });
+  }
+  return plan;
 }
 
 function splitQuestionClauses(question) {
@@ -209,8 +210,12 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
   if (name === "search_chat_messages") {
     const queryResults = Array.isArray(value.query_results) ? value.query_results : [];
     const requestedQueries = Array.isArray(args.queries) ? args.queries : [];
-    const orderedMappingValid = requestedQueries.length === aspects.length &&
-      queryResults.length === aspects.length &&
+    const requestedAspectIds = Array.isArray(args.aspect_ids) ? args.aspect_ids : aspects.map(aspect => aspect.id);
+    const mappedAspects = requestedAspectIds.map(id => aspects.find(aspect => aspect.id === String(id)));
+    const orderedMappingValid = requestedQueries.length > 0 &&
+      requestedQueries.length === mappedAspects.length &&
+      mappedAspects.every(Boolean) &&
+      queryResults.length === requestedQueries.length &&
       queryResults.every((item, index) => String(item.query || "") === String(requestedQueries[index] || ""));
     if (!orderedMappingValid) {
       stats.coverageSearches.push({
@@ -226,7 +231,7 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
     }
     const aspectByQuery = new Map();
     queryResults.forEach((item, index) => {
-      const aspect = aspects[index];
+      const aspect = mappedAspects[index];
       if (!aspect) return;
       aspectByQuery.set(String(item.query || ""), aspect.id);
       stats.coverageSearches.push({
@@ -614,8 +619,10 @@ export async function runMultiAgentResearch({
 
   const auditor = researcherResults.find(item => item.profile.id === "auditor");
   if (auditor && coverage.some(item => item.requiresFollowUp) && deadlineAt - Date.now() > 4_000) {
-    const gapQueries = buildGapClosureQueries(aspects, coverage, researcherResults);
+    const gapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
+    const gapQueries = gapPlan.map(item => item.query);
     try {
+      if (!gapQueries.length) throw new Error("No unique follow-up search phrases available.");
       gapClosure.attempted = true;
       auditor.stats.searchCalls += 1;
       auditor.stats.toolCalls += 1;
@@ -632,13 +639,12 @@ export async function runMultiAgentResearch({
         aspects,
         evidenceById,
         evidenceAspectMap,
-        { queries: gapQueries },
+        { queries: gapQueries, aspect_ids: gapPlan.map(item => item.aspectId) },
       );
 
       const searchData = searchResult && typeof searchResult === "object" ? searchResult : {};
       const candidateIds = new Set();
-      for (let index = 0; index < gapQueries.length; index++) {
-        if (!coverage[index]?.requiresFollowUp) continue;
+      for (let index = 0; index < gapPlan.length; index++) {
         for (const id of searchData.query_results?.[index]?.returned_message_ids || []) {
           candidateIds.add(String(id));
         }
