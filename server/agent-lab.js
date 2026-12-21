@@ -210,7 +210,7 @@ export default defineHandler(async event => {
       }),
       stage: "agent-lab-" + payload.mode,
       maxModelCalls: 7,
-      maxToolCalls: 5,
+      maxToolCalls: payload.mode === "history" ? 7 : 5,
       maxTokens: 2_400,
       reasoningEffort: "low",
       requireToolCallOnFirstStep: payload.mode === "history" || payload.mode === "topic",
@@ -218,6 +218,15 @@ export default defineHandler(async event => {
       maxModelRetries: 2,
       deadlineAt: Date.now() + 55_000,
     });
+
+    // Safe execution metadata only: never log prompts, query arguments or source text.
+    console.info("[MIB Agent Lab] Execution summary", JSON.stringify({
+      mode: payload.mode,
+      modelCalls: result.modelCalls,
+      toolCalls: result.toolCalls,
+      modelRetries: result.modelRetries,
+      toolsUsed: result.toolNames,
+    }));
 
     return json(200, {
       ok: true,
