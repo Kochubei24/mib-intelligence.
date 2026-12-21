@@ -616,7 +616,8 @@ export async function completeHistoryJobDeliveryStep(jobId, executionToken, exec
     if (Number(snapshot?.count || 0) !== Number(job.message_count)) {
       await tx.prepare(
         "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'source_history_changed', " +
-        "result_text = NULL, question = '', send_claimed_at = NULL, updated_at = NOW() " +
+        "result_text = NULL, question = '', topic_catalog = NULL, topic_catalog_expires_at = NULL, " +
+      "send_claimed_at = NULL, updated_at = NOW() " +
         "WHERE id = ? AND status = 'sending'"
       ).bind(jobId).run();
       await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
