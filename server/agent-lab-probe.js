@@ -134,9 +134,9 @@ export async function handleAgentLabProbe(request, env) {
         timeoutMs: Math.min(35_000, Number(options?.timeoutMs) || 35_000),
       }),
       stage: "agent-lab-probe-" + test,
-      maxModelCalls: 6,
+      maxModelCalls: 7,
       maxToolCalls: 5,
-      maxTokens: 1_400,
+      maxTokens: 2_400,
       reasoningEffort: "medium",
       requireToolCallOnFirstStep: true,
       maxModelRequestTimeoutMs: 35_000,
@@ -165,6 +165,14 @@ export async function handleAgentLabProbe(request, env) {
       } : null,
     });
   } catch (error) {
+    if (error?.code === "AGENT_ANSWER_INCOMPLETE") {
+      return reply(422, {
+        ok: false,
+        test,
+        error: "answer_incomplete",
+        message: "Gemini оборвал ответ по лимиту токенов. Не буду выдавать неполный текст за готовый результат.",
+      });
+    }
     console.error("[MIB] Agent lab probe failed:", error);
     return reply(502, {
       ok: false,
