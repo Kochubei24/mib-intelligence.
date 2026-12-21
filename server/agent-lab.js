@@ -96,7 +96,7 @@ export default defineHandler(async event => {
   const request = event.req;
   const env = process.env;
   if (request.method !== "POST") {
-    return json(405, { ok: false, error: "method_not_allowed" }, { allow: "GET, POST" });
+    return json(405, { ok: false, error: "method_not_allowed" }, { allow: "POST" });
   }
   if (env.VERCEL_ENV !== "preview" || env.AGENT_LAB_ENABLED !== "1") {
     return json(404, { ok: false, error: "not_found" });
