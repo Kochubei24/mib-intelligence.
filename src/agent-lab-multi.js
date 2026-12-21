@@ -149,7 +149,10 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
   if (name === "search_chat_messages") {
     const queryResults = Array.isArray(value.query_results) ? value.query_results : [];
     const requestedQueries = Array.isArray(args.queries) ? args.queries : [];
-    if (requestedQueries.length !== aspects.length || queryResults.length !== aspects.length) {
+    const orderedMappingValid = requestedQueries.length === aspects.length &&
+      queryResults.length === aspects.length &&
+      queryResults.every((item, index) => String(item.query || "") === String(requestedQueries[index] || ""));
+    if (!orderedMappingValid) {
       stats.coverageSearches.push({
         aspectId: null,
         invalidAspectMapping: true,
