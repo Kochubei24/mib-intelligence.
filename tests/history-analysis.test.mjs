@@ -402,7 +402,7 @@ test("topic selection accepts only a clear single number", () => {
 
 test("topic catalog and detailed answer use bounded, HTML-escaped text", () => {
   const catalog = normalizeHistoryTopicCatalog({
-    topics: [{ title: "<Планы>", detail: "Контекст обсуждения & выбора.\n\nУчастники сравнили варианты.\n  Итог: отложили решение.", source_ids: ["11"] }],
+    topics: [{ title: "<Планы>", detail: "Контекст обсуждения & выбора.\n\nУчастники сравнили варианты.\n\nИтог: отложили решение.", source_ids: ["11"] }],
   }, new Set(["11"]));
   const listing = formatHistoryTopicCatalog(catalog, 500);
   const detail = formatHistoryTopicDetail(catalog, 1);
