@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>MIB · Agent Core Lab</title>
+  <style>
+    :root{color-scheme:dark;font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#0b0e13;color:#edf1f7}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 15% 0%,#1a2534 0,transparent 44%),#0b0e13}
+    main{max-width:920px;margin:0 auto;padding:34px 18px 64px}
+    header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:26px}
+    h1{margin:0;font-size:25px;letter-spacing:.02em}
+    .sub{color:#9ca8b8;margin-top:7px;font-size:13px;line-height:1.5}
+    .mark{border:1px solid #364253;border-radius:999px;padding:7px 11px;color:#cbd7e7;font-size:11px;white-space:nowrap}
+    .panel{background:rgba(19,25,34,.94);border:1px solid #2b3543;border-radius:16px;padding:20px;margin:14px 0;box-shadow:0 14px 36px rgba(0,0,0,.18)}
+    label{display:block;font-size:12px;color:#b8c3d2;margin:0 0 7px}
+    input,select,textarea{display:block;width:100%;background:#0d131b;color:#edf1f7;border:1px solid #374456;border-radius:9px;padding:12px 13px;font:inherit;font-size:14px;outline:none}
+    input:focus,select:focus,textarea:focus{border-color:#8aa8ce}
+    textarea{min-height:125px;resize:vertical;line-height:1.55}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+    .field{margin-bottom:16px}
+    .actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+    button{border:1px solid #536981;border-radius:9px;background:#d6e2f1;color:#142033;font-weight:650;padding:11px 16px;font-size:13px;cursor:pointer}
+    button.secondary{background:#172230;color:#d6e2f1;border-color:#3b4b60}
+    button:disabled{opacity:.55;cursor:wait}
+    .hint{font-size:12px;line-height:1.5;color:#91a0b2;margin-top:9px}
+    .status{font-size:12px;color:#aab8ca;min-height:18px}
+    .answer{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:14px;color:#edf1f7}
+    .meta{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+    .pill{border:1px solid #344253;background:#101821;border-radius:999px;padding:6px 9px;color:#bdc9d8;font-size:11px}
+    .danger{color:#e4b7b7}
+    .empty{color:#8e9bad}
+    .topicrow{display:flex;gap:8px;align-items:center}
+    .topicrow select{flex:1}
+    footer{margin-top:20px;color:#748194;font-size:11px;line-height:1.6}
+    @media(max-width:650px){main{padding:24px 13px 44px}.grid{grid-template-columns:1fr;gap:0}header{display:block}.mark{display:inline-block;margin-top:14px}.panel{padding:16px}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>MIB · Agent Core Lab</h1>
+      <div class="sub">Изолированная лаборатория исследования истории Arc2 через Gemini и read-only инструменты.</div>
+    </div>
+    <span class="mark">PREVIEW ONLY · NO TELEGRAM</span>
+  </header>
+
+  <section class="panel">
+    <div class="field">
+      <label for="secret">Ключ доступа к лаборатории</label>
+      <input id="secret" type="password" autocomplete="off" spellcheck="false" placeholder="Вставь ключ, полученный отдельно">
+      <div class="hint">Ключ остаётся только в памяти этой вкладки и не сохраняется в браузере.</div>
+    </div>
+    <div class="grid">
+      <div class="field">
+        <label for="mode">Режим агента</label>
+        <select id="mode">
+          <option value="history">Исследование общей истории</option>
+          <option value="topic">Продолжение выбранной темы</option>
+          <option value="conversation">Обычный разговор</option>
+        </select>
+      </div>
+      <div class="field" id="topicField" hidden>
+        <label for="topic">Выбранная тема анализа</label>
+        <div class="topicrow">
+          <select id="topic"><option value="">Сначала загрузи темы</option></select>
+          <button class="secondary" type="button" id="refreshTopics">Обновить</button>
+        </div>
+      </div>
+    </div>
+    <div class="field">
+      <label for="question">Вопрос MIB</label>
+      <textarea id="question" maxlength="1500" placeholder="Например: Что участники говорили о выборе скинов и кто аргументировал свои рекомендации?"></textarea>
+    </div>
+    <div class="actions">
+      <button id="ask" type="button">Исследовать</button>
+      <span class="status" id="status" aria-live="polite"></span>
+    </div>
+    <div class="hint">Запросы и ответы не записываются в таблицу сообщений и не отправляются в Telegram. Agent Core использует отдельную копию Neon.</div>
+  </section>
+
+  <section class="panel">
+    <div class="meta" id="meta"></div>
+    <div class="answer empty" id="answer">Ответ агента появится здесь.</div>
+  </section>
+
+  <footer>
+    Среда ограничена одной тестовой группой. В режиме выбранной темы инструменты ограничены сообщениями из сохранённого набора конкретного анализа. Эта страница доступна только через защищённый Vercel Preview и отдельный ключ.
+  </footer>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const secret = $("secret");
+  const mode = $("mode");
+  const topic = $("topic");
+  const topicField = $("topicField");
+  const question = $("question");
+  const ask = $("ask");
+  const refresh = $("refreshTopics");
+  const status = $("status");
+  const answer = $("answer");
+  const meta = $("meta");
+
+  async function call(payload) {
+    const response = await fetch("/api/agent-lab", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "authorization": "Bearer " + secret.value
+      },
+      cache: "no-store",
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json().catch(() => ({ok:false,message:"Сервер вернул некорректный ответ."}));
+    if (!response.ok || !data.ok) {
+      const error = new Error(data.message || data.error || "Запрос не выполнен.");
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function setBusy(value, message) {
+    ask.disabled = value;
+    refresh.disabled = value;
+    status.textContent = message || "";
+  }
+
+  function renderMeta(data) {
+    meta.replaceChildren();
+    const items = [];
+    if (data.group) {
+      items.push(data.group.title || "Arc2");
+      items.push(data.group.messageCount + " сообщений");
+      items.push(data.group.participantCount + " участников");
+    }
+    if (data.modelCalls != null) items.push(data.modelCalls + " вызова Gemini");
+    if (data.toolCalls != null) items.push(data.toolCalls + " инструментов");
+    if (Array.isArray(data.toolsUsed) && data.toolsUsed.length) items.push("Tools: " + data.toolsUsed.join(", "));
+    if (data.selectedTopic) items.push("Тема #" + data.selectedTopic.number + ": " + data.selectedTopic.title);
+    for (const item of items) {
+      const span = document.createElement("span");
+      span.className = "pill";
+      span.textContent = item;
+      meta.append(span);
+    }
+  }
+
+  async function loadTopics() {
+    if (!secret.value.trim()) throw new Error("Сначала введи ключ доступа.");
+    setBusy(true, "Загружаю активный каталог тем…");
+    try {
+      const data = await call({mode:"topics"});
+      topic.replaceChildren();
+      for (const item of data.topics || []) {
+        const option = document.createElement("option");
+        option.value = String(item.number);
+        option.textContent = item.number + ". " + item.title;
+        topic.append(option);
+      }
+      if (!data.topics?.length) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = data.message || "Активных тем нет";
+        topic.append(option);
+      }
+      status.textContent = data.topics?.length
+        ? "Загружено тем: " + data.topics.length + "."
+        : (data.message || "Активных тем нет.");
+    } finally {
+      setBusy(false, "");
+    }
+  }
+
+  mode.addEventListener("change", () => {
+    topicField.hidden = mode.value !== "topic";
+  });
+  refresh.addEventListener("click", () => loadTopics().catch(error => {
+    status.textContent = error.message;
+  }));
+  ask.addEventListener("click", async () => {
+    const selectedMode = mode.value;
+    const prompt = question.value.trim();
+    if (!secret.value.trim()) {
+      status.textContent = "Сначала введи ключ доступа.";
+      return;
+    }
+    if (!prompt) {
+      status.textContent = "Напиши вопрос.";
+      return;
+    }
+    const payload = {mode:selectedMode, question:prompt};
+    if (selectedMode === "topic") {
+      if (!topic.value) {
+        status.textContent = "Загрузи каталог и выбери тему.";
+        return;
+      }
+      payload.topicNumber = Number(topic.value);
+    }
+    meta.replaceChildren();
+    answer.className = "answer empty";
+    answer.textContent = "Gemini исследует исходные сообщения…";
+    setBusy(true, "MIB работает…");
+    try {
+      const data = await call(payload);
+      answer.className = "answer";
+      answer.textContent = data.answer || "Пустой ответ.";
+      renderMeta(data);
+      status.textContent = "Готово.";
+    } catch (error) {
+      answer.className = "answer danger";
+      answer.textContent = error.message;
+      status.textContent = error.status === 401 ? "Ключ доступа не принят." : "Испытание не завершилось.";
+    } finally {
+      setBusy(false, "");
+    }
+  });
+})();
+</script>
+</body>
+</html>
