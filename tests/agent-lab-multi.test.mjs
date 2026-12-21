@@ -346,3 +346,88 @@ test("coverage refuses to associate query results returned in a different aspect
   });
   assert.deepEqual(result.coverage.map(item => item.status), ["not_checked", "not_checked", "not_checked"]);
 });
+
+
+test("truncated batch excerpts remain unverified until a full single-message context is opened", async () => {
+  const question = "Найди обсуждение ботов. Какие задачи им хотели поручить?";
+  const longSource = "Полный исходный текст о создании и настройке помощника. ".repeat(12);
+  let coordinatorInput = "";
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      coordinatorInput = options.messages[1].content;
+      assert.match(coordinatorInput, /Полный исходный текст о создании и настройке помощника\./);
+      assert.match(coordinatorInput, /Проверенных исходных сообщений|ID 101/);
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return { text: "Источник ID 101 проверен.", modelCalls: 1, modelRetries: 0 };
+    }
+    await options.executeTool("search_chat_messages", { queries: ["боты", "задачи"] }, {});
+    await options.executeTool("get_chat_message_contexts", { message_ids: [101, 102] }, {});
+    await options.executeTool("get_chat_message_context", {
+      message_id: 101,
+      before_count: 0,
+      after_count: 0,
+    }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Исследователь нашёл источники ID 101 и 102.", modelCalls: 1, modelRetries: 0 };
+  };
+
+  const result = await runMultiAgentResearch({
+    question,
+    chat: {},
+    tools,
+    executeTool: async name => {
+      if (name === "search_chat_messages") {
+        return {
+          query_results: [
+            { query: "боты", matched_count: 2, returned_message_ids: ["101"] },
+            { query: "задачи", matched_count: 1, returned_message_ids: ["102"] },
+          ],
+          messages: [
+            { message_id: "101", author: "@alice", text: "Фрагмент помощника", matched_queries: ["боты"] },
+            { message_id: "102", author: "@bob", text: "Задача помощника", matched_queries: ["задачи"] },
+          ],
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        return {
+          messages: [
+            {
+              message_id: "101",
+              author: "@alice",
+              text: longSource.slice(0, 500),
+              text_length: longSource.length,
+              text_truncated: true,
+            },
+            {
+              message_id: "102",
+              author: "@bob",
+              text: "Хотели поручить помощнику отдельную задачу.",
+              text_length: 46,
+              text_truncated: false,
+            },
+          ],
+        };
+      }
+      if (name === "get_chat_message_context") {
+        return {
+          messages: [{
+            message_id: "101",
+            author: "@alice",
+            text: longSource,
+            text_length: longSource.length,
+            text_truncated: false,
+          }],
+        };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+
+  assert.deepEqual(result.coverage.map(item => item.status), ["verified", "verified"]);
+  assert.deepEqual(result.coverage.map(item => item.verifiedSourceIds), [["101"], ["102"]]);
+  assert.equal(result.citationValidation.checkedSourceCount, 2);
+  assert.ok(coordinatorInput.includes(longSource));
+});
