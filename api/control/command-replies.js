@@ -63,6 +63,14 @@ function serialize(key, saved) {
 }
 
 export default async function handler(req, res) {
+  // The Agent Core lab must not expose live Telegram or Control API handlers.
+  if (process.env.VERCEL_ENV === "preview" && process.env.AGENT_LAB_ENABLED === "1") {
+    res.statusCode = 404;
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.end("Not Found");
+    return;
+  }
   secure(res);
   if (!["GET", "POST"].includes(req.method)) {
     res.setHeader("Allow", "GET, POST"); return sendJson(res, 405, { ok: false, error: "method_not_allowed" });
