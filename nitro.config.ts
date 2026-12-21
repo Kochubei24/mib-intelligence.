@@ -69,12 +69,6 @@ const labRoutes = {
   },
   "/api/agent-lab": {
     handler: "./server/agent-lab.js",
-    method: "POST",
-    format: "web",
-  },
-  "/api/agent-lab/probe": {
-    handler: "./server/agent-lab-probe.js",
-    method: "GET",
     format: "web",
   },
 };
