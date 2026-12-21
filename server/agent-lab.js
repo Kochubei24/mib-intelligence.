@@ -1,6 +1,7 @@
 import { defineHandler } from "nitro";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { runAgent } from "../src/agent-core.js";
+import { runMultiAgentResearch } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure } from "../src/ai-runtime.js";
 import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
@@ -198,36 +199,62 @@ export default defineHandler(async event => {
       return toolset.execute(name, args, metadata);
     };
 
-    const result = await runAgent({
-      env,
-      messages: [
-        { role: "system", content: makeSystemPrompt(payload.mode, chat, topic) },
-        { role: "user", content: payload.question },
-      ],
-      tools,
-      executeTool,
-      modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
+    let result;
+    if (payload.mode === "multi_history") {
+      result = await runMultiAgentResearch({
+        env,
+        question: payload.question,
+        chat,
+        tools,
+        executeTool,
+        modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
+          stage: String(options?.stage || "agent-lab-multi"),
+          timeoutMs: Math.max(1, Math.min(18_000, Number(options?.timeoutMs) || 18_000)),
+        }),
+        deadlineAt: Date.now() + 48_000,
+      });
+    } else {
+      result = await runAgent({
+        env,
+        messages: [
+          { role: "system", content: makeSystemPrompt(payload.mode, chat, topic) },
+          { role: "user", content: payload.question },
+        ],
+        tools,
+        executeTool,
+        modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
+          stage: "agent-lab-" + payload.mode,
+          timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
+        }),
         stage: "agent-lab-" + payload.mode,
-        timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
-      }),
-      stage: "agent-lab-" + payload.mode,
-      maxModelCalls: 7,
-      maxToolCalls: payload.mode === "history" ? 7 : 5,
-      maxTokens: 2_400,
-      reasoningEffort: "low",
-      requireToolCallOnFirstStep: payload.mode === "history" || payload.mode === "topic",
-      maxModelRequestTimeoutMs: 35_000,
-      maxModelRetries: 2,
-      deadlineAt: Date.now() + 55_000,
-    });
+        maxModelCalls: 7,
+        maxToolCalls: payload.mode === "history" ? 7 : 5,
+        maxTokens: 2_400,
+        reasoningEffort: "low",
+        requireToolCallOnFirstStep: payload.mode === "history" || payload.mode === "topic",
+        maxModelRequestTimeoutMs: 35_000,
+        maxModelRetries: 2,
+        deadlineAt: Date.now() + 55_000,
+      });
+    }
 
     // Safe execution metadata only: never log prompts, query arguments or source text.
     console.info("[MIB Agent Lab] Execution summary", JSON.stringify({
       mode: payload.mode,
       modelCalls: result.modelCalls,
+      providerRequests: result.providerRequests ?? null,
       toolCalls: result.toolCalls,
       modelRetries: result.modelRetries,
       toolsUsed: result.toolNames,
+      agents: Array.isArray(result.agents) ? result.agents.map(agent => ({
+        id: agent.id,
+        status: agent.status,
+        modelCalls: agent.modelCalls,
+        providerRequests: agent.providerRequests,
+        modelRetries: agent.modelRetries,
+        toolCalls: agent.toolCalls,
+      })) : undefined,
+      tokenUsage: result.tokenUsage?.available ? result.tokenUsage : undefined,
     }));
 
     return json(200, {
@@ -235,9 +262,12 @@ export default defineHandler(async event => {
       mode: payload.mode,
       answer: result.text,
       modelCalls: result.modelCalls,
+      providerRequests: result.providerRequests ?? null,
       toolCalls: result.toolCalls,
       modelRetries: result.modelRetries,
       toolsUsed: result.toolNames,
+      agents: result.agents || undefined,
+      tokenUsage: result.tokenUsage || undefined,
       group: {
         title: chat.title,
         messageCount: Number(chat.message_count || 0),
@@ -266,6 +296,14 @@ export default defineHandler(async event => {
         ok: false,
         error: "evidence_required",
         message: "Не удалось подтвердить ответ по исходным сообщениям. Агент не стал угадывать.",
+      });
+    }
+    if (error?.code === "AGENT_MULTI_RESEARCH_FAILED") {
+      return json(502, {
+        ok: false,
+        error: "multi_agent_failed",
+        message: "Оба независимых исследователя не смогли завершить поиск. Проверь статус Gemini и повтори запрос.",
+        agents: error.agentRuns || [],
       });
     }
     console.error("[MIB] Agent lab request failed:", error);
