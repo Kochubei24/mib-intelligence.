@@ -215,3 +215,67 @@ test("history research cannot answer after every evidence tool execution fails",
   );
   assert.equal(calls, 2);
 });
+
+test("agent retries one transient provider 503 and keeps its original deadline", async () => {
+  let calls = 0;
+  const startedAt = Date.now();
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Research" }],
+    maxModelRetries: 1,
+    maxModelRequestTimeoutMs: 35_000,
+    deadlineAt: startedAt + 10_000,
+    modelRunner: async (_env, _input, options) => {
+      calls++;
+      assert.ok(options.timeoutMs > 0 && options.timeoutMs <= 10_000);
+      if (calls === 1) {
+        const error = new Error("Temporary provider outage");
+        error.status = 503;
+        throw error;
+      }
+      return { choices: [{ message: { content: "Recovered." } }] };
+    },
+  });
+  assert.equal(result.text, "Recovered.");
+  assert.equal(calls, 2);
+});
+
+test("agent does not retry authentication or malformed-request failures", async () => {
+  for (const status of [400, 401, 403]) {
+    let calls = 0;
+    await assert.rejects(
+      runAgent({
+        messages: [{ role: "user", content: "Research" }],
+        maxModelRetries: 1,
+        deadlineAt: Date.now() + 10_000,
+        modelRunner: async () => {
+          calls++;
+          const error = new Error("Permanent provider failure");
+          error.status = status;
+          throw error;
+        },
+      }),
+      /Permanent provider failure/,
+    );
+    assert.equal(calls, 1);
+  }
+});
+
+test("agent does not retry a transient failure after its absolute deadline", async () => {
+  let calls = 0;
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Research" }],
+      maxModelRetries: 1,
+      deadlineAt: Date.now() - 1,
+      modelRunner: async () => {
+        calls++;
+        const error = new Error("Temporary provider outage");
+        error.status = 503;
+        throw error;
+      },
+    }),
+    /Agent task deadline expired/,
+  );
+  assert.equal(calls, 0);
+});
+
