@@ -1,10 +1,9 @@
 import { defineHandler } from "nitro";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { runAgent } from "../src/agent-core.js";
-import { runMultiAgentResearch } from "../src/agent-lab-multi.js";
+import { runMultiAgentResearch, buildResearchAspects, validateCoordinatorEvidence } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
-import { validateCoordinatorEvidence } from "../src/agent-lab-multi.js";
 import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
 
 const JSON_HEADERS = {
@@ -60,8 +59,9 @@ function createSingleAgentTelemetry() {
       available: false,
     },
     evidenceById: new Map(),
-    queryStats: new Map(),
-    querySourceMap: new Map(),
+    evidenceAspectMap: new Map(),
+    coverageSearches: [],
+    invalidSearchMappings: 0,
   };
 }
 
@@ -94,37 +94,60 @@ function recordSingleAgentEvidence(metrics, message, verified = false) {
   });
 }
 
-function captureSingleAgentToolEvidence(metrics, name, result) {
+function captureSingleAgentToolEvidence(metrics, name, result, args, aspects) {
   const value = result && typeof result === "object" ? result : {};
   if (name === "search_chat_messages") {
     metrics.searchCalls += 1;
-    for (const item of Array.isArray(value.query_results) ? value.query_results : []) {
-      const query = String(item.query || "").trim();
-      if (!query) continue;
-      const entry = metrics.queryStats.get(query) || {
+    const queryResults = Array.isArray(value.query_results) ? value.query_results : [];
+    const requestedQueries = Array.isArray(args?.queries)
+      ? args.queries.map(item => String(item || "").trim())
+      : args?.query ? [String(args.query).trim()] : [];
+    const requestedAspectIds = Array.isArray(args?.aspect_ids)
+      ? args.aspect_ids
+      : aspects.map(aspect => aspect.id);
+    const mappedAspects = requestedAspectIds.map(id => aspects.find(aspect => aspect.id === String(id)));
+    const mappingValid = requestedQueries.length > 0 &&
+      requestedQueries.length === mappedAspects.length &&
+      mappedAspects.every(Boolean) &&
+      queryResults.length === requestedQueries.length &&
+      queryResults.every((item, index) =>
+        String(item.query || "") === requestedQueries[index]
+      );
+    if (!mappingValid) {
+      metrics.invalidSearchMappings += 1;
+      for (const message of Array.isArray(value.messages) ? value.messages : []) {
+        recordSingleAgentEvidence(metrics, message, false);
+      }
+      return;
+    }
+
+    const aspectByQuery = new Map();
+    queryResults.forEach((item, index) => {
+      const aspect = mappedAspects[index];
+      const query = String(item.query || "");
+      aspectByQuery.set(query, aspect.id);
+      metrics.coverageSearches.push({
+        aspectId: aspect.id,
         query,
-        searchAttempts: 0,
-        matchedCount: 0,
-        sampledIds: new Set(),
-      };
-      entry.searchAttempts += 1;
-      entry.matchedCount = Math.max(entry.matchedCount, Number(item.matched_count || 0));
+        matchedCount: Number(item.matched_count || 0),
+        returnedMessageIds: (item.returned_message_ids || []).map(String),
+      });
       for (const idValue of item.returned_message_ids || []) {
         const id = String(idValue);
-        entry.sampledIds.add(id);
-        if (!metrics.querySourceMap.has(id)) metrics.querySourceMap.set(id, new Set());
-        metrics.querySourceMap.get(id).add(query);
+        if (!metrics.evidenceAspectMap.has(id)) metrics.evidenceAspectMap.set(id, new Set());
+        metrics.evidenceAspectMap.get(id).add(aspect.id);
       }
-      metrics.queryStats.set(query, entry);
-    }
+    });
     for (const message of Array.isArray(value.messages) ? value.messages : []) {
-      recordSingleAgentEvidence(metrics, message, false);
       const id = String(message.message_id);
       for (const query of message.matched_queries || []) {
-        const key = String(query);
-        if (!metrics.querySourceMap.has(id)) metrics.querySourceMap.set(id, new Set());
-        metrics.querySourceMap.get(id).add(key);
+        const aspectId = aspectByQuery.get(String(query));
+        if (aspectId) {
+          if (!metrics.evidenceAspectMap.has(id)) metrics.evidenceAspectMap.set(id, new Set());
+          metrics.evidenceAspectMap.get(id).add(aspectId);
+        }
       }
+      recordSingleAgentEvidence(metrics, message, false);
     }
     return;
   }
@@ -135,46 +158,53 @@ function captureSingleAgentToolEvidence(metrics, name, result) {
   }
 }
 
-function buildSingleAgentCoverage(metrics) {
-  return [...metrics.queryStats.values()].map(entry => {
+function buildSingleAgentCoverage(metrics, aspects) {
+  return aspects.map(aspect => {
+    const attempts = metrics.coverageSearches.filter(item => item.aspectId === aspect.id);
+    const matchedCount = attempts.reduce((maximum, item) => Math.max(maximum, item.matchedCount), 0);
+    const sampledIds = new Set(attempts.flatMap(item => item.returnedMessageIds));
     const verifiedSourceIds = [...metrics.evidenceById.values()]
-      .filter(message => message.verified && metrics.querySourceMap.get(message.message_id)?.has(entry.query))
+      .filter(message => message.verified && metrics.evidenceAspectMap.get(message.message_id)?.has(aspect.id))
       .map(message => message.message_id)
       .sort((left, right) => Number(left) - Number(right));
-    const sampledMessageCount = entry.sampledIds.size;
+    const allReturnedMatches = attempts
+      .filter(item => item.matchedCount > 0)
+      .every(item => item.returnedMessageIds.length >= item.matchedCount);
+    let status = "not_checked";
+    if (attempts.length && matchedCount === 0) status = "no_hits";
+    else if (verifiedSourceIds.length) status = "verified";
+    else if (attempts.length && matchedCount > 0) status = "unverified";
     const evidenceDepth = verifiedSourceIds.length === 0
       ? "none"
       : verifiedSourceIds.length === 1
         ? "single_source"
         : "multiple_sources";
     return {
-      id: "query-" + entry.query,
-      label: "Поиск: «" + entry.query + "»",
-      status: entry.matchedCount === 0
-        ? "no_hits"
-        : verifiedSourceIds.length
-          ? "verified"
-          : "unverified",
+      id: aspect.id,
+      label: aspect.label,
+      status,
       evidenceDepth,
       thinEvidence: verifiedSourceIds.length < 2,
-      requiresFollowUp: verifiedSourceIds.length < 2 || entry.matchedCount > sampledMessageCount,
-      searchAttempts: entry.searchAttempts,
-      distinctQueryCount: 1,
-      searchedBy: ["one_agent"],
-      researchersWithHits: entry.matchedCount > 0 ? ["one_agent"] : [],
+      requiresFollowUp: status === "verified"
+        ? verifiedSourceIds.length < 2 || (!allReturnedMatches && matchedCount > sampledIds.size)
+        : status === "unverified" || status === "no_hits",
+      searchAttempts: attempts.length,
+      distinctQueryCount: new Set(attempts.map(item => item.query)).size,
+      searchedBy: attempts.length ? ["one_agent"] : [],
+      researchersWithHits: matchedCount > 0 ? ["one_agent"] : [],
       verifiedByResearchers: [],
-      maxMatchedCount: entry.matchedCount,
-      sampledMessageCount,
-      allReturnedMatches: entry.matchedCount <= sampledMessageCount,
+      maxMatchedCount: matchedCount,
+      sampledMessageCount: sampledIds.size,
+      allReturnedMatches,
       verifiedSourceCount: verifiedSourceIds.length,
       verifiedSourceIds,
     };
   });
 }
 
-function finalizeSingleAgentTelemetry(result, metrics) {
+function finalizeSingleAgentTelemetry(result, metrics, aspects) {
   const validation = validateCoordinatorEvidence(result.text, metrics.evidenceById);
-  const searchedIds = new Set([...metrics.queryStats.values()].flatMap(entry => [...entry.sampledIds]));
+  const searchedIds = new Set(metrics.coverageSearches.flatMap(entry => entry.returnedMessageIds));
   const verifiedSearchedIds = [...searchedIds].filter(id => metrics.evidenceById.get(id)?.verified);
   const truncatedSearchedIds = [...searchedIds].filter(id => metrics.evidenceById.get(id)?.text_truncated);
   return {
@@ -183,7 +213,7 @@ function finalizeSingleAgentTelemetry(result, metrics) {
     providerRequests: metrics.providerRequests,
     toolNames: [...new Set(metrics.toolsUsed)],
     tokenUsage: metrics.tokenUsage,
-    coverage: buildSingleAgentCoverage(metrics),
+    coverage: buildSingleAgentCoverage(metrics, aspects),
     citationValidation: {
       checkedSourceCount: validation.checkedSourceCount,
       invalidIds: validation.invalidIds,
@@ -193,6 +223,8 @@ function finalizeSingleAgentTelemetry(result, metrics) {
     },
     sourceDiagnostics: {
       searchCalls: metrics.searchCalls,
+      searchedPhraseCount: metrics.coverageSearches.length,
+      invalidSearchMappings: metrics.invalidSearchMappings,
       uniqueSearchHitCount: searchedIds.size,
       fullyOpenedSourceCount: verifiedSearchedIds.length,
       truncatedSourceCount: truncatedSearchedIds.length,
@@ -220,7 +252,7 @@ async function loadLabChat(db, chatId) {
   ).bind(chatId).first();
 }
 
-function makeSystemPrompt(mode, chat, topic) {
+function makeSystemPrompt(mode, chat, topic, aspects = []) {
   const base = [
     "Ты — исследовательский агент MIB, работающий в закрытой тестовой группе.",
     "Используй инструменты самостоятельно, когда вопрос касается истории, людей, авторства, хронологии, решений или событий.",
@@ -241,7 +273,7 @@ function makeSystemPrompt(mode, chat, topic) {
   if (mode === "history") {
     base.push(
       "Это исследовательский вопрос по общей истории группы. До ответа обязательно получи успешный результат хотя бы одного инструмента общей истории.",
-      "Если вопрос составной и затрагивает несколько аспектов, начни с одного широкого вызова search_chat_messages с массивом queries: включи до пяти коротких буквальных фраз, по одной-две на каждый отдельный аспект вопроса, а не только общее слово.",
+      "Обязательная карта аспектов исследования: " + JSON.stringify(aspects) + ". В первом поиске передай ровно по одной короткой буквальной фразе на каждый аспект в том же порядке; используй массив queries. Допускается до восьми запросов. Не сливай два аспекта в одну фразу.",
       "Для вопроса о создании ИИ-ботов ищи не только слово «бот»: отдельно ищи конкретные запрошенные задачи или программы (например, «шанс выпадения»), названия технологий (например, LLM, DeepSeek), бухгалтерские/офисные проекты, оплату API и токенов, а также сообщения о тестировании и качестве работы. Выбирай самые информативные буквальные фразы из самого вопроса.",
       "Поиск возвращает все совпадения, если их не больше 30 на фразу; для более частых слов возвращает ранние, центральные и поздние совпадения. Не считай выборку из самых новых сообщений полной картиной обсуждения.",
       "После широкого поиска сначала используй get_chat_message_contexts одним пакетным вызовом для проверки полных текстов до 15 ключевых найденных сообщений. Выбирай сообщения из разных аспектов вопроса, а не только самые новые или самые очевидные. Это экономит лимит вызовов и помогает не потерять отдельные ветки обсуждения.",
@@ -373,11 +405,12 @@ export default defineHandler(async event => {
       });
     } else {
       const historyMetrics = payload.mode === "history" ? createSingleAgentTelemetry() : null;
+      const historyAspects = historyMetrics ? buildResearchAspects(payload.question) : [];
       const trackedExecuteTool = historyMetrics
         ? async (name, args, metadata) => {
             historyMetrics.toolsUsed.push(String(name));
             const toolResult = await executeTool(name, args, metadata);
-            captureSingleAgentToolEvidence(historyMetrics, name, toolResult);
+            captureSingleAgentToolEvidence(historyMetrics, name, toolResult, args, historyAspects);
             return toolResult;
           }
         : executeTool;
@@ -396,7 +429,7 @@ export default defineHandler(async event => {
       result = await runAgent({
         env,
         messages: [
-          { role: "system", content: makeSystemPrompt(payload.mode, chat, topic) },
+          { role: "system", content: makeSystemPrompt(payload.mode, chat, topic, historyAspects) },
           { role: "user", content: payload.question },
         ],
         tools,
@@ -412,7 +445,7 @@ export default defineHandler(async event => {
         maxModelRetries: 2,
         deadlineAt: Date.now() + 55_000,
       });
-      if (historyMetrics) result = finalizeSingleAgentTelemetry(result, historyMetrics);
+      if (historyMetrics) result = finalizeSingleAgentTelemetry(result, historyMetrics, historyAspects);
     }
 
     // Safe execution metadata only: never log prompts, query arguments or source text.
