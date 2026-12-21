@@ -45,7 +45,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
   const tools = [
     {
       name: "search_chat_messages",
-      description: "Найти реальные сообщения в текущей разрешённой группе по буквальной поисковой фразе. Используй для проверки того, кто, что и когда писал. Возвращает найденные сообщения в хронологическом порядке.",
+      description: "Найти сообщения текущей разрешённой группы по буквальной поисковой фразе. Этот инструмент ищет в общей сохранённой истории до текущего запроса, а не только внутри выбранной темы. Возвращает найденные сообщения в хронологическом порядке.",
       parameters: {
         type: "object",
         properties: {
@@ -61,7 +61,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     },
     {
       name: "get_chat_message_context",
-      description: "Получить исходное сообщение и несколько непосредственно соседних реплик. Используй для проверки хронологии, авторства и контекста.",
+      description: "Получить исходное сообщение и несколько непосредственно соседних реплик из общей сохранённой истории текущей группы. Для проверки сообщений выбранной темы используй отдельный инструмент контекста темы.",
       parameters: {
         type: "object",
         properties: {
@@ -88,14 +88,21 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
   ];
 
   if (analysisJobId) {
-    // A selected analysis session is a closed snapshot: do not mix in messages
-    // that arrived after the user requested that analysis.
-    for (let index = tools.length - 1; index >= 0; index--) {
-      if (["search_chat_messages", "count_chat_participants"].includes(tools[index].name)) {
-        tools.splice(index, 1);
-      }
-    }
     tools.push(
+      {
+        name: "get_selected_topic_message_context",
+        description: "Получить сообщение и соседние реплики, только если они принадлежат набору исходных message ID выбранного анализа. Используй для проверки хронологии и автора внутри выбранного обсуждения.",
+        parameters: {
+          type: "object",
+          properties: {
+            message_id: { type: "integer", minimum: 1 },
+            before_count: { type: "integer", minimum: 0, maximum: 5 },
+            after_count: { type: "integer", minimum: 0, maximum: 5 },
+          },
+          required: ["message_id"],
+          additionalProperties: false,
+        },
+      },
       {
         name: "get_selected_topic_sources",
         description: "Получить исходные сообщения, которые были непосредственно привязаны к выбранной теме при анализе истории. Это доказательные примеры, но не обязательно полный перечень сообщений темы.",
@@ -103,7 +110,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       },
       {
         name: "search_selected_topic_messages",
-        description: "Искать буквальные фразы во всём неизменяемом снимке сообщений, использованном при создании выбранного каталога тем. Используй для поиска полной цепочки обсуждения внутри исходной выборки.",
+        description: "Искать буквальные фразы среди message ID, сохранённых для выбранного задания анализа. Это набор исходных сообщений задания; содержание сообщений берётся из доступной текущей истории.",
         parameters: {
           type: "object",
           properties: {
@@ -116,7 +123,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       },
       {
         name: "count_selected_topic_participants",
-        description: "Точно подсчитать уникальных участников среди сообщений исходного снимка выбранного анализа, совпадающих с одной или несколькими буквальными поисковыми фразами. Результат точен для совпавших сообщений; нельзя выдавать его за полный охват темы без проверки полноты поисковых фраз.",
+        description: "Точно подсчитать уникальных участников среди доступных сообщений, входящих в сохранённый набор ID выбранного задания анализа и совпадающих с одной или несколькими буквальными поисковыми фразами. Результат точен для совпавших сообщений; нельзя выдавать его за полный охват темы без проверки полноты поисковых фраз.",
         parameters: {
           type: "object",
           properties: {
@@ -163,20 +170,23 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       return { query, returned_messages: rows.length, messages: rows };
     }
 
-    if (name === "get_chat_message_context") {
+    if (name === "get_chat_message_context" || name === "get_selected_topic_message_context") {
       const messageId = safeMessageId(args.message_id);
       const beforeCount = Math.max(0, Math.min(5, Number(args.before_count ?? 3) || 0));
       const afterCount = Math.max(0, Math.min(5, Number(args.after_count ?? 3) || 0));
-      const snapshotFilter = analysisJobId ? " AND EXISTS (SELECT 1 FROM history_analysis_job_messages AS jm WHERE jm.job_id = ? AND jm.chat_id = m.chat_id AND jm.message_id = m.message_id)" : "";
-      const makeParams = boundary => analysisJobId
+      const selectedOnly = name === "get_selected_topic_message_context";
+      if (selectedOnly && !analysisJobId) throw new Error("Нет активной сессии анализа выбранной темы.");
+      const snapshotFilter = selectedOnly
+        ? " AND EXISTS (SELECT 1 FROM history_analysis_job_messages AS jm WHERE jm.job_id = ? AND jm.chat_id = m.chat_id AND jm.message_id = m.message_id)"
+        : "";
+      const makeParams = boundary => selectedOnly
         ? [chatId, boundary, currentMessageId ?? Number.MAX_SAFE_INTEGER, analysisJobId]
         : [chatId, boundary, currentMessageId ?? Number.MAX_SAFE_INTEGER];
       const [targetResult, beforeResult, afterResult] = await Promise.all([
         db.prepare(
           "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, u.username, u.first_name, u.last_name " +
           "FROM messages m LEFT JOIN users u ON u.user_id = m.user_id " +
-          "WHERE m.chat_id = ? AND m.message_id = ? AND m.message_id < ?" +
-          (analysisJobId ? " AND EXISTS (SELECT 1 FROM history_analysis_job_messages jm WHERE jm.job_id = ? AND jm.chat_id = m.chat_id AND jm.message_id = m.message_id)" : "")
+          "WHERE m.chat_id = ? AND m.message_id = ? AND m.message_id < ?" + snapshotFilter
         ).bind(...makeParams(messageId)).all(),
         db.prepare(
           "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, u.username, u.first_name, u.last_name " +
@@ -194,7 +204,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       const before = (beforeResult.results || []).reverse().map(formatMessage);
       const target = (targetResult.results || []).map(formatMessage);
       const after = (afterResult.results || []).map(formatMessage);
-      return { found: target.length > 0, messages: [...before, ...target, ...after] };
+      return { found: target.length > 0, scope: selectedOnly ? "только сохранённый набор ID выбранного анализа" : "общая сохранённая история текущей группы", messages: [...before, ...target, ...after] };
     }
 
     if (name === "count_chat_participants") {
@@ -234,7 +244,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           "JOIN messages AS m ON m.chat_id = jm.chat_id AND m.message_id = jm.message_id " +
           "WHERE jm.job_id = ? AND jm.chat_id = ? AND m.sender_type = 'user' AND m.user_id IS NOT NULL AND " + predicate
         ).bind(...params).first();
-        return { queries, participant_count: Number(row?.participant_count || 0), matched_message_count: Number(row?.matched_message_count || 0), scope: "точное число уникальных участников среди сообщений исходного снимка, совпавших с поисковыми фразами; это не гарантированно полный подсчёт всей темы" };
+        return { queries, participant_count: Number(row?.participant_count || 0), matched_message_count: Number(row?.matched_message_count || 0), scope: "точное число уникальных участников среди доступных сообщений из сохранённого набора ID, совпавших с поисковыми фразами; это не гарантированно полный подсчёт всей темы" };
       }
       const rows = await db.prepare(
         "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
