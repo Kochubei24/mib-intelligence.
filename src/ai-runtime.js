@@ -172,7 +172,15 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   const requestDurationMs = Math.max(0, Date.now() - requestStartedAt);
   const payload = await response.json().catch(() => ({}));
   if (response.ok) {
+    const choice = payload?.choices?.[0] || {};
+    const content = choice?.message?.content;
     console.info("[MIB AI] Gemini provider used", JSON.stringify({ stage, model: GEMINI_MODEL }));
+    console.info("[MIB AI] Gemini completion metadata", JSON.stringify({
+      stage,
+      finishReason: choice?.finish_reason || null,
+      contentCharacters: typeof content === "string" ? content.length : 0,
+      toolCalls: Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls.length : 0,
+    }));
     logUsageMetrics("gemini", stage, GEMINI_MODEL, payload);
     return payload;
   }
