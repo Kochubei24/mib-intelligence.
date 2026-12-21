@@ -390,7 +390,6 @@ function extractAuthorAttributions(text) {
     { regex: /\bID\s*[:#]?\s*(\d{1,20})\b[^.!?\n]{0,100}?\bавтор(?:\s+сообщения)?\s*[:—-]\s*(@[\p{L}\p{N}_.-]+|[\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)/giu, order: "id-first" },
     { regex: /\bавтор(?:\s+сообщения)?\s*[:—-]\s*(@[\p{L}\p{N}_.-]+|[\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)[^.!?\n]{0,100}?\bID\s*[:#]?\s*(\d{1,20})\b/giu, order: "author-first" },
     { regex: /(@[\p{L}\p{N}_.-]+)\s*\(\s*ID\s*[:#]?\s*(\d{1,20})\s*\)/giu, order: "author-first" },
-    { regex: /([\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)\s*\(\s*ID\s*[:#]?\s*(\d{1,20})\s*\)/gu, order: "author-first" },
   ];
   for (const { regex, order } of patterns) {
     for (const match of String(text || "").matchAll(regex)) {
