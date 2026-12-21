@@ -368,3 +368,33 @@ test("preserves bounded sanitized Gemini 503 response details for creator diagno
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("captures structured Gemini JSON error fields when the provider omits error.message", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(
+    JSON.stringify({ error: { code: 503, status: "UNAVAILABLE", reason: "service overloaded" } }),
+    { status: 503, headers: { "content-type": "application/json" } },
+  );
+  try {
+    let failure;
+    try {
+      await runChatModel(
+        { GEMINI_API_KEY: "gemini-test-key" },
+        { messages: [{ role: "user", content: "hello" }] },
+        { stage: "503-structured-diagnostics-test" },
+      );
+    } catch (error) {
+      failure = error;
+    }
+
+    assert.ok(failure);
+    assert.equal(failure.providerCode, 503);
+    assert.equal(failure.errorType, "UNAVAILABLE");
+    assert.match(failure.providerResponse.bodyExcerpt, /status: UNAVAILABLE/);
+    assert.match(failure.providerResponse.bodyExcerpt, /reason: service overloaded/);
+    assert.match(formatAIProviderFailure(failure, { isCreator: true }), /service overloaded/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
