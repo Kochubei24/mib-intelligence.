@@ -59,7 +59,8 @@
       <div class="field">
         <label for="mode">Режим агента</label>
         <select id="mode">
-          <option value="history">Исследование общей истории</option>
+          <option value="history">Один агент · контрольный режим</option>
+          <option value="multi_history">Два исследователя + координатор</option>
           <option value="topic">Продолжение выбранной темы</option>
           <option value="conversation">Обычный разговор</option>
         </select>
@@ -140,8 +141,18 @@
       items.push(data.group.participantCount + " участников");
     }
     if (data.modelCalls != null) items.push(data.modelCalls + " вызова Gemini");
+    if (data.providerRequests != null) items.push(data.providerRequests + " запросов к API");
     if (data.toolCalls != null) items.push(data.toolCalls + " инструментов");
+    if (data.modelRetries != null && data.modelRetries > 0) items.push(data.modelRetries + " повторов модели");
+    if (data.tokenUsage?.available) items.push(data.tokenUsage.totalTokens + " токенов всего (" + data.tokenUsage.inputTokens + " вход / " + data.tokenUsage.outputTokens + " выход)");
     if (Array.isArray(data.toolsUsed) && data.toolsUsed.length) items.push("Tools: " + data.toolsUsed.join(", "));
+    if (Array.isArray(data.agents)) {
+      for (const agent of data.agents) {
+        const statusLabel = agent.status === "completed" ? "готов" : agent.status === "failed" ? "сбой" : "в работе";
+        const tokenLabel = agent.tokenUsage?.available ? " · " + agent.tokenUsage.totalTokens + " ток." : "";
+        items.push(agent.label + ": " + statusLabel + " · " + agent.modelCalls + " вызовов · " + agent.toolCalls + " инструментов" + tokenLabel);
+      }
+    }
     if (data.selectedTopic) items.push("Тема #" + data.selectedTopic.number + ": " + data.selectedTopic.title);
     for (const item of items) {
       const span = document.createElement("span");
