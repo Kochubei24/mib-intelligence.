@@ -843,7 +843,7 @@ export default {
           }
         } else if (!command) {
           const question = addressedQuestion;
-          if (question && env.GEMINI_API_KEY) {
+          if (question && (historyTopicSelection || env.GEMINI_API_KEY)) {
             const intent = resolveSkillIntent(question);
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
               updateId: update.update_id,
