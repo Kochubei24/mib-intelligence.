@@ -4,6 +4,7 @@ import {
   runMultiAgentResearch,
   buildResearchAspects,
   validateCoordinatorEvidence,
+  ensureAspectCoverage,
 } from "../src/agent-lab-multi.js";
 
 const tools = [
@@ -137,6 +138,10 @@ test("multi-agent coordinator marks a failed researcher as incomplete instead of
   assert.equal(result.agents[1].providerRequests, 2);
   assert.equal(result.agents[1].modelRetries, 1);
   assert.equal(result.agents[2].status, "completed");
+  assert.equal(result.researchStatus, "partial");
+  assert.deepEqual(result.failedResearchers.map(item => item.id), ["auditor"]);
+  assert.deepEqual(result.completeness.missingAspectIds, ["scope"]);
+  assert.match(result.text, /Частичное исследование/);
   assert.match(result.text, /аудит не завершён/);
 });
 
@@ -201,6 +206,131 @@ test("question decomposition preserves separate task, limitation, risk, cost and
   assert.deepEqual(aspects.map(aspect => aspect.id), [
     "scope", "tasks", "constraints", "risks", "costs", "people",
   ]);
+});
+
+test("numbered user checklist becomes six independently tracked research aspects", () => {
+  const question = [
+    "Восстанови по истории отдельные инициативы.",
+    "1. Программа для расчёта шанса выпадения в Archero.",
+    "2. Шуточный дубль или клон Archero.",
+    "3. Офисная LLM для бухгалтерии «ИИ-Олег».",
+    "4. Игровой бот-помощник и его ограничения.",
+    "5. Расходы на Gemini/API и варианты оплаты.",
+    "6. Тестирование и качество ответов.",
+  ].join("\n");
+  const aspects = buildResearchAspects(question);
+  assert.deepEqual(aspects.map(aspect => aspect.id), [
+    "requested_1", "requested_2", "requested_3",
+    "requested_4", "requested_5", "requested_6",
+  ]);
+  assert.match(aspects[1].focus, /дубль или клон Archero/);
+  assert.match(aspects[4].focus, /Gemini\/API и варианты оплаты/);
+});
+
+test("aspect completeness adds an explicit gap instead of silently dropping a requested item", () => {
+  const aspects = [
+    { id: "requested_1", label: "Пункт 1: калькулятор шансов" },
+    { id: "requested_2", label: "Пункт 2: шуточный клон" },
+  ];
+  const result = ensureAspectCoverage(
+    "### [requested_1] Пункт 1: калькулятор шансов\nID 47044 подтверждает запрос.",
+    aspects,
+    [
+      { id: "requested_1", status: "verified" },
+      { id: "requested_2", status: "unverified" },
+    ],
+  );
+  assert.deepEqual(result.missingAspectIds, ["requested_2"]);
+  assert.equal(result.checkedAspectCount, 1);
+  assert.match(result.text, /### Пункт 1: калькулятор шансов/);
+  assert.match(result.text, /### Пункт 2: шуточный клон/);
+  assert.match(result.text, /Совпадения найдены, но полные исходные сообщения не были проверены/);
+  assert.doesNotMatch(result.text, /\[requested_1\]/);
+});
+
+test("verified sources for each explicit checklist item are all handed to the coordinator with their aspect labels", async () => {
+  const question = [
+    "Восстанови шесть направлений.",
+    "1. Калькулятор шанса выпадения.",
+    "2. Шуточный клон Archero.",
+    "3. Офисная LLM «ИИ-Олег».",
+    "4. Игровой помощник.",
+    "5. Стоимость API и токенов.",
+    "6. Качество и тестирование.",
+  ].join("\n");
+  const aspects = buildResearchAspects(question);
+  const records = [
+    ["47044", "@mullerproduct", "А можешь собрать прогу на шанс выпадения в арчеро?", 0],
+    ["47046", "@mullerproduct", "Может дубль арчеро создать? Чисто фор фан", 1],
+    ["47116", "@CABBA1", "Олег это отдельная LLM для бухгалтерии.", 2],
+    ["44885", "@CABBA1", "Советник — игровой помощник по Archero 2.", 3],
+    ["47529", "@CABBA1", "Расходы на API составили около 0.56 доллара.", 4],
+    ["47534", "@CABBA1", "Обсуждали стоимость запросов и токенов.", 4],
+    ["47552", "@CABBA1", "Можно оплатить через криптовалютную карту.", 4],
+    ["47616", "@DivineWukong", "Выдумывает дичь.", 5],
+  ];
+  let coordinatorInput = "";
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      coordinatorInput = options.messages[1].content;
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return {
+        text: aspects.map(aspect => "### [" + aspect.id + "] " + aspect.label + "\nПункт проверен.").join("\n\n"),
+        modelCalls: 1,
+        modelRetries: 0,
+      };
+    }
+    await options.executeTool("search_chat_messages", {
+      queries: aspects.map(aspect => aspect.focus.slice(0, 45)),
+    }, {});
+    await options.executeTool("get_chat_message_contexts", {
+      message_ids: records.map(record => Number(record[0])),
+    }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Независимый отчёт по шести пунктам.", modelCalls: 1, modelRetries: 0 };
+  };
+  const result = await runMultiAgentResearch({
+    question,
+    chat: {},
+    tools,
+    executeTool: async (name, args) => {
+      if (name === "search_chat_messages") {
+        if (args.aspect_ids) {
+          return { query_results: args.queries.map(query => ({
+            query, matched_count: 0, returned_message_ids: [],
+          })), messages: [] };
+        }
+        return {
+          query_results: args.queries.map((query, index) => ({
+            query,
+            matched_count: records.filter(record => record[3] === index).length,
+            returned_message_ids: records.filter(record => record[3] === index).map(record => record[0]),
+          })),
+          messages: records.map(record => ({
+            message_id: record[0],
+            author: record[1],
+            text: record[2],
+            matched_queries: [args.queries[record[3]]],
+          })),
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        return { messages: args.message_ids.map(id => {
+          const item = records.find(record => record[0] === String(id));
+          return { message_id: String(id), author: item[1], text: item[2], text_truncated: false };
+        }) };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+  for (const record of records) assert.ok(coordinatorInput.includes("ID " + record[0]));
+  assert.match(coordinatorInput, /Аспекты: \[requested_5\] Пункт 5/);
+  assert.equal(result.completeness.totalAspectCount, 6);
+  assert.deepEqual(result.completeness.missingAspectIds, []);
+  assert.equal(result.researchStatus, "complete");
 });
 
 test("coordinator citation validation rejects IDs and quotes absent from opened source messages", () => {

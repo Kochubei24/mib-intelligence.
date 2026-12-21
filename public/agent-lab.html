@@ -85,6 +85,10 @@
   </section>
 
   <section class="panel">
+    <div class="actions" style="margin-bottom:12px">
+      <button class="secondary" id="copyResult" type="button" disabled>Скопировать ответ и метаданные</button>
+      <span class="status" id="copyStatus" aria-live="polite"></span>
+    </div>
     <div class="meta" id="meta"></div>
     <div class="answer empty" id="answer">Ответ агента появится здесь.</div>
   </section>
@@ -106,6 +110,16 @@
   const status = $("status");
   const answer = $("answer");
   const meta = $("meta");
+  const copyResult = $("copyResult");
+  const copyStatus = $("copyStatus");
+  let lastRun = null;
+
+  const MODE_LABELS = {
+    history: "Один агент · контрольный режим",
+    multi_history: "Два исследователя + координатор",
+    topic: "Продолжение выбранной темы",
+    conversation: "Обычный разговор",
+  };
 
   async function call(payload) {
     const response = await fetch("/api/agent-lab", {
@@ -121,6 +135,7 @@
     if (!response.ok || !data.ok) {
       const error = new Error(data.message || data.error || "Запрос не выполнен.");
       error.status = response.status;
+      error.payload = data;
       throw error;
     }
     return data;
@@ -132,8 +147,7 @@
     status.textContent = message || "";
   }
 
-  function renderMeta(data) {
-    meta.replaceChildren();
+  function buildMetaItems(data) {
     const items = [];
     if (data.group) {
       items.push(data.group.title || "Arc2");
@@ -146,6 +160,17 @@
     if (data.modelRetries != null && data.modelRetries > 0) items.push(data.modelRetries + " повторов модели");
     if (data.tokenUsage?.available) items.push(data.tokenUsage.totalTokens + " токенов всего (" + data.tokenUsage.inputTokens + " вход / " + data.tokenUsage.outputTokens + " выход)");
     if (Array.isArray(data.toolsUsed) && data.toolsUsed.length) items.push("Tools: " + data.toolsUsed.join(", "));
+    if (data.researchStatus === "partial") items.push("Исследование: частичное · один или несколько исследователей не завершились");
+    else if (data.researchStatus === "partial_synthesis") items.push("Синтез: неполный · некоторые обязательные пункты не получили отдельного раздела");
+    if (Array.isArray(data.failedResearchers) && data.failedResearchers.length) {
+      items.push("Сбой ролей: " + data.failedResearchers.map(agent => agent.label || agent.id).join(", "));
+    }
+    if (data.completeness) {
+      items.push("Полнота ответа: " + data.completeness.checkedAspectCount + "/" + data.completeness.totalAspectCount + " аспектов");
+      if (Array.isArray(data.completeness.missingAspectIds) && data.completeness.missingAspectIds.length) {
+        items.push("Не раскрыты отдельно: " + data.completeness.missingAspectIds.join(", "));
+      }
+    }
     if (Array.isArray(data.agents)) {
       for (const agent of data.agents) {
         const statusLabel = agent.status === "completed" ? "готов" : agent.status === "failed" ? "сбой" : "в работе";
@@ -197,13 +222,62 @@
         data.gapClosure.contextCalls + " доп. открытий");
     }
     if (data.selectedTopic) items.push("Тема #" + data.selectedTopic.number + ": " + data.selectedTopic.title);
-    for (const item of items) {
+    return items;
+  }
+
+  function renderMeta(data) {
+    meta.replaceChildren();
+    for (const item of buildMetaItems(data || {})) {
       const span = document.createElement("span");
       span.className = "pill";
       span.textContent = item;
       meta.append(span);
     }
   }
+
+  function buildCopyText(run) {
+    const metadata = buildMetaItems(run.metadata || {});
+    return [
+      "Режим проверки: " + (MODE_LABELS[run.mode] || run.mode || "не указан"),
+      "Ответ:",
+      run.answer || "Пустой ответ.",
+      "",
+      "Метаданные:",
+      metadata.length ? metadata.join("\n") : "Метаданные отсутствуют.",
+    ].join("\n");
+  }
+
+  async function copyToClipboard(value) {
+    if (navigator.clipboard?.writeText && window.isSecureContext) {
+      await navigator.clipboard.writeText(value);
+      return;
+    }
+    const temporary = document.createElement("textarea");
+    temporary.value = value;
+    temporary.setAttribute("readonly", "");
+    temporary.style.position = "fixed";
+    temporary.style.opacity = "0";
+    temporary.style.pointerEvents = "none";
+    document.body.append(temporary);
+    temporary.select();
+    const copied = document.execCommand("copy");
+    temporary.remove();
+    if (!copied) throw new Error("Браузер не разрешил доступ к буферу обмена.");
+  }
+
+  copyResult.addEventListener("click", async () => {
+    if (!lastRun) return;
+    copyResult.disabled = true;
+    copyStatus.textContent = "Копирую ответ и метаданные…";
+    try {
+      await copyToClipboard(buildCopyText(lastRun));
+      copyStatus.textContent = "Ответ и метаданные скопированы.";
+    } catch (error) {
+      copyStatus.textContent = error.message || "Не удалось скопировать результат.";
+    } finally {
+      copyResult.disabled = false;
+    }
+  });
 
   async function loadTopics() {
     if (!secret.value.trim()) throw new Error("Сначала введи ключ доступа.");
@@ -257,6 +331,9 @@
       payload.topicNumber = Number(topic.value);
     }
     meta.replaceChildren();
+    lastRun = null;
+    copyResult.disabled = true;
+    copyStatus.textContent = "";
     answer.className = "answer empty";
     answer.textContent = "Gemini исследует исходные сообщения…";
     setBusy(true, "MIB работает…");
@@ -265,10 +342,16 @@
       answer.className = "answer";
       answer.textContent = data.answer || "Пустой ответ.";
       renderMeta(data);
+      lastRun = { mode: selectedMode, answer: data.answer || "Пустой ответ.", metadata: data };
+      copyResult.disabled = false;
       status.textContent = "Готово.";
     } catch (error) {
       answer.className = "answer danger";
       answer.textContent = error.message;
+      const errorMetadata = error.payload || {};
+      renderMeta(errorMetadata);
+      lastRun = { mode: selectedMode, answer: error.message, metadata: errorMetadata };
+      copyResult.disabled = false;
       status.textContent = error.status === 401 ? "Ключ доступа не принят." : "Испытание не завершилось.";
     } finally {
       setBusy(false, "");

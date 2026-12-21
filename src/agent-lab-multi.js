@@ -47,6 +47,9 @@ const COORDINATOR_PROMPT = [
   "Ты — Координатор исследовательской системы MIB. Подготовь точный ответ по двум независимым отчётам и техническому журналу исследования.",
   "Карта покрытия и банк открытых исходных сообщений важнее уверенных формулировок исследователей: это отдельные проверяемые данные, а не пересказ.",
   "Разбери каждый обязательный аспект. Статус verified означает только то, что хотя бы одно исходное сообщение полностью открыто; он НЕ означает достаточную полноту. no_hits означает только отсутствие совпадений по использованным буквальным фразам, а не доказательство отсутствия обсуждения; unverified означает, что совпадения найдены, но полные источники не открыты; not_checked означает, что аспект не исследован.",
+  "ПОЛНОТА ОБЯЗАТЕЛЬНА: для КАЖДОГО аспекта из карты создай отдельный раздел строго в исходном порядке. Заголовок каждого раздела должен начинаться с точного маркера «### [aspectId] label» (подставь реальный id и label из карты). Не объединяй два пользовательских пункта в один раздел и не пропускай пункт, даже если по нему нет подтверждения.",
+  "В каждом разделе сначала проверь его verifiedSourceIds и метки «Аспекты» у записей доказательного банка. Используй все непосредственно относящиеся к пункту открытые источники, а не только первый найденный. Для факта/инициативы укажи ID, автора и короткую цитату. Если источников нет, напиши «в проверенных формулировках не найдено» и объясни, исследован ли пункт полностью; не превращай отсутствие совпадений в доказательство отсутствия обсуждения.",
+  "Если в журнале есть incompleteResearchers или один исследователь завершился со сбоем, явно назови результат частичным в начале ответа. Используй уже открытые источники и отчёт завершившегося исследователя, но не делай выводов об отсутствии фактов в непроверенной части.";
   "Учитывай evidenceDepth: single_source — один проверенный источник, поэтому вывод должен быть узким и привязанным к этому сообщению; multiple_sources — несколько разных проверенных сообщений; multi_researcher — источники были независимо открыты обоими исследователями. Это показатель глубины выборки, а не автоматическое доказательство истинности или полноты.",
   "Никогда не называй исследование полным, если хотя бы один аспект имеет статус no_hits, unverified или not_checked. Кратко укажи, что именно осталось неподтверждённым.",
   "Используй только сообщения из банка проверенных источников. ID, автор и цитата должны соответствовать одному и тому же исходному сообщению. Не цитируй поисковые фрагменты, которых нет в банке.",
@@ -156,9 +159,31 @@ function splitQuestionClauses(question) {
     .filter(Boolean);
 }
 
+function extractExplicitChecklistItems(question) {
+  const items = [];
+  for (const line of String(question || "").split(/\r?\n/u)) {
+    const match = line.match(/^\s*(?:\d{1,2}[.)]|[-*•])\s+(.+?)\s*$/u);
+    if (!match) continue;
+    const item = String(match[1] || "")
+      .replace(/^\*\*(.*)\*\*$/u, "$1")
+      .trim();
+    if (item) items.push(item);
+  }
+  return items.length >= 2 ? items.slice(0, 8) : [];
+}
+
 export function buildResearchAspects(question) {
-  const clauses = splitQuestionClauses(question);
   const source = String(question || "").trim();
+  const checklist = extractExplicitChecklistItems(source);
+  if (checklist.length) {
+    return checklist.map((item, index) => ({
+      id: "requested_" + (index + 1),
+      label: "Пункт " + (index + 1) + ": " + item.slice(0, 110),
+      focus: item.slice(0, 220),
+    }));
+  }
+
+  const clauses = splitQuestionClauses(source);
   const scope = clauses[0] || source || "Основной вопрос пользователя";
   const aspects = [{
     id: "scope",
@@ -178,7 +203,6 @@ export function buildResearchAspects(question) {
 
   return aspects.slice(0, 8);
 }
-
 function mergeEvidence(evidenceById, message, verified = false, researcherId = null) {
   if (!message || message.message_id == null) return;
   const id = String(message.message_id);
@@ -294,6 +318,10 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
     const allResearchersCompletedAndSearched = completedResearchers.length === researcherResults.length &&
       completedResearchers.length > 0 &&
       completedResearchers.every(item => attempts.some(attempt => attempt.researcher === item.profile.id));
+    const incompleteResearchers = researcherResults
+      .filter(item => item.stats.status !== "completed" ||
+        !attempts.some(attempt => attempt.researcher === item.profile.id))
+      .map(item => item.profile.id);
 
     let status = "not_checked";
     if (attempts.length && matchedCount === 0 && allResearchersCompletedAndSearched) status = "no_hits";
@@ -315,15 +343,17 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
       status,
       evidenceDepth,
       thinEvidence: verifiedSourceIds.length < 2,
-      requiresFollowUp: status === "verified"
-        ? verifiedSourceIds.length < 2 ||
-          (!allReturnedMatches && matchedCount > sampledIds.size) ||
-          researchersWithHits.size < 2
-        : status === "unverified" || status === "no_hits",
+      requiresFollowUp: incompleteResearchers.length > 0 ||
+        (status === "verified"
+          ? verifiedSourceIds.length < 2 ||
+            (!allReturnedMatches && matchedCount > sampledIds.size) ||
+            researchersWithHits.size < 2
+          : status === "unverified" || status === "no_hits" || status === "not_checked"),
       searchAttempts: attempts.length,
       distinctQueryCount: distinctQueries.size,
       searchedBy: [...new Set(attempts.map(item => item.researcher))],
       researchersWithHits: [...researchersWithHits],
+      incompleteResearchers,
       verifiedByResearchers: [...verifiedResearchers],
       maxMatchedCount: matchedCount,
       sampledMessageCount: sampledIds.size,
@@ -334,29 +364,25 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
   });
 }
 
-export function getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap = null, aspects = [], limit = 30) {
+export function getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap = null, aspects = [], limit = 40) {
   const verified = [...evidenceById.values()]
     .filter(message => message.verified)
     .sort((left, right) => Number(left.message_id) - Number(right.message_id));
   const byId = new Map(verified.map(message => [String(message.message_id), message]));
   const selected = new Set();
 
-  // Reserve room for up to three distinct sources per aspect before filling
-  // the remaining coordinator budget. This prevents a busy early topic from
-  // evicting sparse or newly recovered aspects from the evidence bank.
-  for (let round = 0; round < 3 && selected.size < limit; round++) {
+  // Reserve up to four distinct sources per requested aspect, sampled across
+  // the timeline, before filling the shared coordinator evidence budget.
+  const timelineFractions = [0, 1 / 3, 2 / 3, 1];
+  for (let round = 0; round < timelineFractions.length && selected.size < limit; round++) {
     for (const aspect of aspects) {
       const candidates = verified.filter(message =>
         evidenceAspectMap?.get(message.message_id)?.has(aspect.id)
       );
       if (!candidates.length) continue;
-      const index = candidates.length <= 3
+      const index = candidates.length <= timelineFractions.length
         ? round
-        : round === 0
-          ? 0
-          : round === 1
-            ? Math.floor((candidates.length - 1) / 2)
-            : candidates.length - 1;
+        : Math.round((candidates.length - 1) * timelineFractions[round]);
       const candidate = candidates[index];
       if (candidate) selected.add(String(candidate.message_id));
       if (selected.size >= limit) break;
@@ -377,14 +403,19 @@ export function getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap = nul
 function formatVerifiedEvidence(evidenceById, evidenceAspectMap = null, aspects = [], evidenceBank = null) {
   const messages = evidenceBank || getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap, aspects);
   if (!messages.length) return "Проверенных исходных сообщений пока нет.";
-  return messages.map(message => [
-    "ID " + message.message_id,
-    "Автор: " + message.author,
-    message.date ? "Дата: " + message.date : "",
-    "Текст: " + message.text,
-  ].filter(Boolean).join(" | ")).join("\n");
+  const labelsById = new Map(aspects.map(aspect => [aspect.id, aspect.label]));
+  return messages.map(message => {
+    const aspectIds = [...(evidenceAspectMap?.get(String(message.message_id)) || [])];
+    const aspectLabels = aspectIds.map(id => "[" + id + "] " + (labelsById.get(id) || id));
+    return [
+      "ID " + message.message_id,
+      "Автор: " + message.author,
+      aspectLabels.length ? "Аспекты: " + aspectLabels.join("; ") : "Аспекты: не сопоставлены",
+      message.date ? "Дата: " + message.date : "",
+      "Текст: " + message.text,
+    ].filter(Boolean).join(" | ");
+  }).join("\n");
 }
-
 function normalizeEvidenceText(value) {
   return String(value || "")
     .toLocaleLowerCase("ru")
@@ -434,6 +465,48 @@ function extractAuthorAttributions(text) {
   const unique = new Map();
   for (const check of checks) unique.set(check.messageId + ":" + normalizeAuthor(check.claimedAuthor), check);
   return [...unique.values()];
+}
+
+export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
+  let text = String(answer || "").trim();
+  const missingAspectIds = [];
+  const coverageById = new Map(coverage.map(item => [String(item.id), item]));
+
+  for (const aspect of aspects) {
+    const marker = new RegExp(
+      "^[ \t]{0,3}#{1,6}[ \t]*\\[" + aspect.id + "\\][ \t]*",
+      "mu",
+    );
+    if (marker.test(text)) continue;
+    missingAspectIds.push(aspect.id);
+    const ledger = coverageById.get(aspect.id);
+    let note = "Этот обязательный пункт не получил отдельного раздела в итоговом синтезе. Это пробел ответа, а не свидетельство отсутствия обсуждения.";
+    if (ledger?.status === "no_hits") {
+      note = "По проверенным буквальным формулировкам совпадений не найдено. Это не доказывает, что обсуждения не было.";
+    } else if (ledger?.status === "unverified") {
+      note = "Совпадения найдены, но полные исходные сообщения не были проверены. Вывод пока не подтверждён.";
+    } else if (ledger?.status === "not_checked") {
+      note = "Этот пункт не удалось полноценно исследовать. Нельзя заключать, что обсуждение отсутствовало.";
+    } else if (ledger?.status === "verified") {
+      note = "Исходные сообщения проверены, но координатор не выделил их в отдельный вывод. Проверь ID источников в диагностике покрытия.";
+    }
+    text += (text ? "\n\n" : "") + "### " + aspect.label + "\n" + note;
+  }
+
+  for (const aspect of aspects) {
+    const marker = new RegExp(
+      "^([ \t]{0,3}#{1,6}[ \t]*)\\[" + aspect.id + "\\][ \t]*",
+      "mu",
+    );
+    text = text.replace(marker, "$1");
+  }
+
+  return {
+    text,
+    missingAspectIds,
+    checkedAspectCount: Math.max(0, aspects.length - missingAspectIds.length),
+    totalAspectCount: aspects.length,
+  };
 }
 
 export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank = null) {
@@ -727,7 +800,7 @@ export async function runMultiAgentResearch({
     evidenceById,
     evidenceAspectMap,
     aspects,
-    30,
+    40,
   );
   const coordinatorEvidenceById = new Map(
     coordinatorEvidenceBank.map(message => [String(message.message_id), message])
@@ -792,11 +865,25 @@ export async function runMultiAgentResearch({
     available: agents.some(item => item.tokenUsage.available),
   };
 
-  const citationValidation = validateCoordinatorEvidence(
+  const completeness = ensureAspectCoverage(
     String(coordinated.text || ""),
+    aspects,
+    coverage,
+  );
+  const citationValidation = validateCoordinatorEvidence(
+    completeness.text,
     coordinatorEvidenceById,
     coordinatorEvidenceBank,
   );
+  const failedResearchers = researcherResults
+    .filter(item => item.stats.status !== "completed")
+    .map(item => ({ id: item.profile.id, label: item.profile.label, error: item.stats.error || null }));
+  const researchStatus = failedResearchers.length ? "partial" : "complete";
+  const partialNotice = failedResearchers.length
+    ? "⚠ Частичное исследование: не завершился " +
+      failedResearchers.map(item => item.label).join(", ") +
+      ". Итог использует отчёт завершившегося исследователя и уже открытые источники; отсутствие сведений в непроверенной части не считается доказанным.\n\n"
+    : "";
   const publicAgents = agents.map(({ coverageSearches, ...agent }) => agent);
   const searchedSourceIds = new Set(researcherResults.flatMap(item =>
     item.stats.coverageSearches.flatMap(search => search.returnedMessageIds || [])
@@ -815,7 +902,14 @@ export async function runMultiAgentResearch({
     unopenedSourceCount: Math.max(0, searchedSourceIds.size - fullyOpenedSearchedIds.length),
   };
   return {
-    text: citationValidation.text,
+    text: partialNotice + citationValidation.text,
+    researchStatus,
+    failedResearchers,
+    completeness: {
+      checkedAspectCount: completeness.checkedAspectCount,
+      totalAspectCount: completeness.totalAspectCount,
+      missingAspectIds: completeness.missingAspectIds,
+    },
     modelCalls: agents.reduce((sum, item) => sum + item.modelCalls, 0),
     providerRequests: agents.reduce((sum, item) => sum + item.providerRequests, 0),
     toolCalls: agents.reduce((sum, item) => sum + item.toolCalls, 0),
