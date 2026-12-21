@@ -60,6 +60,11 @@ test("accepts a bounded representative source sample without requiring every bro
     verifiedSourceCount: 4,
   }), false);
   assert.equal(hasAdequateSourceSample({
+    matchedCount: 29,
+    sampledMessageCount: 3,
+    verifiedSourceCount: 2,
+  }), false);
+  assert.equal(hasAdequateSourceSample({
     matchedCount: 4,
     sampledMessageCount: 4,
     verifiedSourceCount: 1,
