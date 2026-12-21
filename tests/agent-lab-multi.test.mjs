@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runMultiAgentResearch } from "../src/agent-lab-multi.js";
+import {
+  runMultiAgentResearch,
+  buildResearchAspects,
+  validateCoordinatorEvidence,
+} from "../src/agent-lab-multi.js";
 
 const tools = [
   { name: "search_chat_messages", description: "search" },
@@ -184,4 +188,109 @@ test("multi-agent research requires search and batch context tools", async () =>
     }),
     /requires search and batch-context tools/,
   );
+});
+
+
+test("question decomposition preserves separate task, limitation, risk, cost and author obligations", () => {
+  const aspects = buildResearchAspects(
+    "Найди в истории Arc2 обсуждения создания ИИ-ботов и помощников. " +
+    "Какие задачи участники хотели им поручить? " +
+    "Какие ограничения, опасения и вопросы оплаты API обсуждали? " +
+    "Приведи авторов и подтверждай ключевые выводы исходными сообщениями."
+  );
+  assert.deepEqual(aspects.map(aspect => aspect.id), [
+    "scope", "tasks", "constraints", "risks", "costs", "people",
+  ]);
+});
+
+test("coordinator citation validation rejects IDs and quotes absent from opened source messages", () => {
+  const sources = new Map([
+    ["101", {
+      message_id: "101",
+      author: "@alice",
+      text: "Советник, бот отвечает только на вопросы об игре.",
+      verified: true,
+    }],
+  ]);
+  const result = validateCoordinatorEvidence(
+    "Подтверждённый источник: ID 101, цитата «бот отвечает только на вопросы об игре». " +
+    "Непроверенная ссылка: ID 99999. Непроверенная цитата: «бот умеет всё на свете».",
+    sources,
+  );
+  assert.match(result.text, /ID 101/);
+  assert.doesNotMatch(result.text, /ID 99999/);
+  assert.match(result.text, /ID не подтверждён/);
+  assert.match(result.text, /цитата не подтверждена/);
+  assert.deepEqual(result.invalidIds, ["99999"]);
+  assert.equal(result.invalidQuoteCount, 1);
+  assert.equal(result.checkedSourceCount, 1);
+  assert.equal(result.allCitationsVerified, false);
+});
+
+test("coverage ledger is built from aspect search results and fully opened message contexts", async () => {
+  const question =
+    "Найди в истории создание ботов. Какие задачи им хотели поручить? Какие ограничения обсуждали?";
+  const expectedIds = ["101", "102", "103"];
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      const input = options.messages[1].content;
+      assert.match(input, /ФАКТИЧЕСКИЙ ЖУРНАЛ ПОКРЫТИЯ/);
+      assert.match(input, /БАНК ПОЛНОСТЬЮ ОТКРЫТЫХ ИСХОДНЫХ СООБЩЕНИЙ/);
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return {
+        text: "Основная тема подтверждена: ID 101 «обсуждали создание ботов».",
+        modelCalls: 1,
+        modelRetries: 0,
+      };
+    }
+    await options.executeTool("search_chat_messages", {
+      queries: ["боты", "задачи", "ограничения"],
+    }, {});
+    await options.executeTool("get_chat_message_contexts", {
+      message_ids: expectedIds.map(Number),
+    }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Отчёт с найденными источниками ID 101, 102, 103.", modelCalls: 1, modelRetries: 0 };
+  };
+
+  const result = await runMultiAgentResearch({
+    question,
+    chat: { title: "Arc2", message_count: 1098, participant_count: 23 },
+    tools,
+    executeTool: async name => {
+      if (name === "search_chat_messages") {
+        const queries = ["боты", "задачи", "ограничения"];
+        return {
+          query_results: queries.map((query, index) => ({
+            query,
+            matched_count: [12, 4, 2][index],
+            returned_message_ids: [expectedIds[index]],
+          })),
+          messages: [
+            { message_id: "101", author: "@alice", text: "Создание ботов", matched_queries: ["боты"] },
+            { message_id: "102", author: "@bob", text: "Задачи для помощника", matched_queries: ["задачи"] },
+            { message_id: "103", author: "@carol", text: "Ограничения бота", matched_queries: ["ограничения"] },
+          ],
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        return {
+          messages: [
+            { message_id: "101", author: "@alice", text: "Обсуждали создание ботов.", date: "2026-12-01T10:00:00.000Z" },
+            { message_id: "102", author: "@bob", text: "Хотели поручить боту задачи помощника.", date: "2026-12-02T10:00:00.000Z" },
+            { message_id: "103", author: "@carol", text: "У бота были ограничения по функциям.", date: "2026-12-03T10:00:00.000Z" },
+          ],
+        };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+
+  assert.deepEqual(result.coverage.map(item => item.status), ["verified", "verified", "verified"]);
+  assert.deepEqual(result.coverage.map(item => item.verifiedSourceIds), [["101"], ["102"], ["103"]]);
+  assert.equal(result.citationValidation.allCitationsVerified, true);
+  assert.equal(result.citationValidation.checkedSourceCount, 3);
 });
