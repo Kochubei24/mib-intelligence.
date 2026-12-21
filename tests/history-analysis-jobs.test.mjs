@@ -1092,9 +1092,19 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     assert.equal(Number(delivered.telegram_message_id), 9702);
     assert.ok(delivered.sent_at);
     const storedNotice = await db.prepare(
-      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND reply_to_message_id = 702 AND sender_type = 'bot'"
+      "SELECT message_id, sender_type, text FROM messages " +
+      "WHERE chat_id = ? AND reply_to_message_id = 702 AND sender_type = 'bot' " +
+      "ORDER BY message_id"
+    ).bind(chatId).all();
+    assert.equal(storedNotice.results.length, 1);
+    assert.equal(Number(storedNotice.results[0].message_id), 9702);
+    assert.equal(storedNotice.results[0].sender_type, "bot");
+    assert.equal(storedNotice.results[0].text,
+      "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤");
+    const staleNotice = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 9701"
     ).bind(chatId).first();
-    assert.equal(Number(storedNotice.count), 0);
+    assert.equal(Number(staleNotice.count), 0);
 
     const job = await db.prepare(
       "SELECT error_code FROM history_analysis_jobs WHERE id = ?"
@@ -1162,6 +1172,10 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     assert.equal(queued.status, "pending");
     assert.equal(queued.telegram_message_id, null);
     assert.equal(Number(queued.attempts), 1);
+    const unsentNotice = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND reply_to_message_id = 802 AND sender_type = 'bot'"
+    ).bind(chatId).first();
+    assert.equal(Number(unsentNotice.count), 0);
     assert.ok(new Date(queued.next_attempt_at).getTime() > Date.now());
     assert.match(queued.last_error, /temporarily unavailable/);
 
