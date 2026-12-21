@@ -83,7 +83,7 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   assert.equal(result.tokenUsage.totalTokens, 360);
   assert.equal(result.tokenUsage.cachedInputTokens, 30);
   assert.deepEqual(result.agents.map(agent => agent.status), ["completed", "completed", "completed"]);
-  assert.deepEqual(result.toolsUsed, ["search_chat_messages", "get_chat_message_contexts"]);
+  assert.deepEqual(result.toolNames, ["search_chat_messages", "get_chat_message_contexts"]);
 });
 
 test("multi-agent coordinator marks a failed researcher as incomplete instead of hiding it", async () => {
