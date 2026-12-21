@@ -77,6 +77,14 @@ async function checkpointHistoryFailureNotification(tx, delivery, messageId) {
 
   // A retry of the same Telegram update/message is idempotent after a committed
   // transaction, even if its acknowledgement was lost.
+  // Additional fragments from the same still-active Telegram delivery share
+  // the notification's first-message checkpoint but are also persisted.
+  const activeMultipartDelivery = await tx.prepare(
+    "SELECT job_id FROM history_analysis_job_notifications " +
+    "WHERE job_id = ? AND status = 'sending' AND claimed_at = ? AND telegram_message_id IS NOT NULL"
+  ).bind(jobId, claimedAt).first();
+  if (activeMultipartDelivery?.job_id) return true;
+
   const existing = await tx.prepare(
     "SELECT job_id FROM history_analysis_job_notifications " +
     "WHERE job_id = ? AND telegram_message_id = ?"
