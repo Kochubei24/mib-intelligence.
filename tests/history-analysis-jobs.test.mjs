@@ -66,6 +66,7 @@ test("Workflow start retries stop at the job's absolute processing deadline", {
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'workflow-start-deadline-owner'").run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = 50001").run();
     await db.close();
   }
 });
@@ -518,11 +519,12 @@ test("scheduled history cleanup releases each chat lock before moving to the nex
   assert.deepEqual(result, { chatsProcessed: 2, jobsPruned: 0, morePending: false });
   assert.equal(transactions.length, 2);
   for (const [index, events] of transactions.entries()) {
-    assert.equal(events.length, 3);
+    assert.equal(events.length, 4);
     assert.ok(events[0].sql.includes("hashtextextended(?::text, 0)"));
     assert.equal(events[0].params[0], index === 0 ? "chat-a" : "chat-b");
     assert.match(events[1].sql, /mib-global-processing-slot/);
-    assert.ok(events[2].sql.includes("SELECT job.id"));
+    assert.match(events[2].sql, /topic_catalog_expires_at <= NOW\(\)/);
+    assert.ok(events[3].sql.includes("SELECT job.id"));
   }
 });
 
@@ -1594,6 +1596,9 @@ test("topic catalogs are selectable only after delivery, by their requester or a
     await db.prepare(
       "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Topic catalog selection test')"
     ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (50001, 'topic_catalog_test', 'Topic test')"
+    ).run();
 
     const created = await createHistoryAnalysisJob(db, {
       chatId,
