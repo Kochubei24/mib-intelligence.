@@ -1536,8 +1536,9 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
     };
   }
 
-  const skill = getSkillDefinition(options.skillId ||
-    (historyTopicContext ? "community_history" : resolveSkillIntent(question)));
+  const skill = getSkillDefinition(historyTopicContext
+    ? "community_history"
+    : (options.skillId || resolveSkillIntent(question)));
   const chatAuthorized = options.chatAuthorized === true;
 
   const permissionAvailable = {
