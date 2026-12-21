@@ -4,7 +4,7 @@ import { createPostgresDatabase, initializePostgresDatabase } from "../src/postg
 import { claimTelegramUpdate } from "../src/telegram-update-receipts.js";
 import { claimTelegramUpdateTask, failExpiredTelegramUpdateTasks } from "../src/telegram-update-tasks.js";
 import { recoverPendingHistoryAnalysisWorkflowStarts, startHistoryAnalysisWorkflow } from "../src/history-analysis-workflow.js";
-import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, findHistoryTopicSelectionSession, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
+import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, findHistoryTopicSelectionSession, saveHistoryTopicSelection, findActiveHistoryTopicSelectionSession, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, getActiveHistoryJobProcessingIdentity, releaseProcessingLock } from "../src/processing-lock.js";
 
@@ -1654,6 +1654,18 @@ test("topic catalogs are selectable only after delivery, by their requester or a
     });
     assert.equal(replySession.id, jobId);
 
+    assert.equal(await saveHistoryTopicSelection(db, {
+      chatId, requesterUserId: 99999, jobId, topicNumber: 1,
+    }), true);
+    const activeSelection = await findActiveHistoryTopicSelectionSession(db, {
+      chatId, requesterUserId: 99999,
+    });
+    assert.equal(activeSelection.id, jobId);
+    assert.equal(Number(activeSelection.selected_topic_number), 1);
+    assert.equal(await saveHistoryTopicSelection(db, {
+      chatId, requesterUserId: 99999, jobId, topicNumber: 2,
+    }), false);
+
     assert.equal(await findHistoryTopicSelectionSession(db, {
       chatId, requesterUserId: 99999,
     }), null);
@@ -1666,6 +1678,9 @@ test("topic catalogs are selectable only after delivery, by their requester or a
     ).bind(jobId).run();
     assert.equal(await findHistoryTopicSelectionSession(db, {
       chatId, requesterUserId: 50001,
+    }), null);
+    assert.equal(await findActiveHistoryTopicSelectionSession(db, {
+      chatId, requesterUserId: 99999,
     }), null);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
