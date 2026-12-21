@@ -348,6 +348,77 @@ test("coverage refuses to associate query results returned in a different aspect
 });
 
 
+test("citation validation accepts ellipsis excerpts and checks the cited author against the source", () => {
+  const sources = new Map([
+    ["101", {
+      message_id: "101",
+      author: "@alice",
+      text: "Советник отвечает только по игре, помогает со статистикой и сводками чата.",
+      verified: true,
+    }],
+  ]);
+  const result = validateCoordinatorEvidence(
+    "Подтверждено: ID 101, автор: @bob. Исходный фрагмент: «Советник отвечает только по игре… и сводками чата».",
+    sources,
+  );
+  assert.equal(result.invalidIds.length, 0);
+  assert.equal(result.invalidQuoteCount, 0);
+  assert.equal(result.invalidAuthors.length, 1);
+  assert.deepEqual(result.invalidAuthors[0], {
+    messageId: "101",
+    claimedAuthor: "@bob",
+    sourceAuthor: "@alice",
+  });
+  assert.equal(result.allCitationsVerified, false);
+});
+
+test("coverage exposes evidence depth separately from source verification", async () => {
+  const question = "Найди создание ботов. Какие задачи им хотели поручить?";
+  const ids = ["201", "202"];
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return { text: "Два подтверждённых сообщения: ID 201, автор: @alice.", modelCalls: 1, modelRetries: 0 };
+    }
+    await options.executeTool("search_chat_messages", { queries: ["боты", "задачи"] }, {});
+    await options.executeTool("get_chat_message_contexts", { message_ids: ids.map(Number) }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Отчёт.", modelCalls: 1, modelRetries: 0 };
+  };
+  const result = await runMultiAgentResearch({
+    question,
+    chat: {},
+    tools,
+    executeTool: async name => {
+      if (name === "search_chat_messages") {
+        return {
+          query_results: [
+            { query: "боты", matched_count: 2, returned_message_ids: ["201"] },
+            { query: "задачи", matched_count: 1, returned_message_ids: ["202"] },
+          ],
+          messages: [
+            { message_id: "201", author: "@alice", text: "Создали бота", matched_queries: ["боты"] },
+            { message_id: "202", author: "@bob", text: "Задачи помощника", matched_queries: ["задачи"] },
+          ],
+        };
+      }
+      return {
+        messages: [
+          { message_id: "201", author: "@alice", text: "Создали игрового бота." },
+          { message_id: "202", author: "@bob", text: "Хотели поручить задачи помощника." },
+        ],
+      };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+  assert.deepEqual(result.coverage.map(item => item.status), ["verified", "verified"]);
+  assert.deepEqual(result.coverage.map(item => item.evidenceDepth), ["multi_researcher", "multi_researcher"]);
+  assert.deepEqual(result.coverage.map(item => item.verifiedSourceCount), [1, 1]);
+  assert.deepEqual(result.coverage.map(item => item.thinEvidence), [true, true]);
+});
+
 test("truncated batch excerpts remain unverified until a full single-message context is opened", async () => {
   const question = "Найди обсуждение ботов. Какие задачи им хотели поручить?";
   const longSource = "Полный исходный текст о создании и настройке помощника. ".repeat(12);
