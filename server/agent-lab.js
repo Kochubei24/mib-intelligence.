@@ -306,6 +306,14 @@ export default defineHandler(async event => {
         agents: error.agentRuns || [],
       });
     }
+    if (error?.code === "AGENT_COORDINATOR_FAILED") {
+      return json(502, {
+        ok: false,
+        error: "multi_agent_coordinator_failed",
+        message: "Исследователи завершили работу, но Координатор не смог собрать итоговый ответ. Проверь статистику ролей и повтори запрос.",
+        agents: error.agentRuns || [],
+      });
+    }
     console.error("[MIB] Agent lab request failed:", error);
     return json(502, {
       ok: false,
