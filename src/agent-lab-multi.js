@@ -427,7 +427,7 @@ function extractAuthorAttributions(text) {
   for (const { regex, order } of patterns) {
     for (const match of String(text || "").matchAll(regex)) {
       checks.push(order === "id-first"
-        ? { messageId: String(match[1]), claimedAuthor: String(match[2]).trim() }
+        ? { messageId: String(match[1]), claimedAuthor: String(match[2]).trim().replace(/[.,;:!?]+$/u, "") }
         : { messageId: String(match[2]), claimedAuthor: String(match[1]).trim() });
     }
   }
