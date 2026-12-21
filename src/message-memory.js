@@ -38,37 +38,28 @@ async function withChatLock(tx, chatId) {
     .bind(String(chatId)).run();
 }
 
-async function markChatPersonalityMemoryPending(tx, chatId, beforeMessageId = null) {
+async function rewindPersonalityMemoryCursor(tx, chatId, beforeMessageId) {
   const chat = await tx.prepare(
     "SELECT chat_type FROM chats WHERE chat_id = ?"
   ).bind(chatId).first();
   if (!["group", "supergroup"].includes(chat?.chat_type)) return;
 
-  if (beforeMessageId == null) {
-    await tx.prepare(
-      "INSERT INTO chat_personality_memory_state (chat_id, needs_processing, updated_at) " +
-      "VALUES (?, TRUE, NOW()) ON CONFLICT(chat_id) DO UPDATE SET " +
-      "needs_processing = TRUE, updated_at = NOW()"
-    ).bind(chatId).run();
-    return;
-  }
-
   await tx.prepare(
     "INSERT INTO chat_personality_memory_state " +
     "(chat_id, last_processed_message_id, needs_processing, updated_at) " +
-    "VALUES (?, NULL, TRUE, NOW()) ON CONFLICT(chat_id) DO UPDATE SET " +
+    "VALUES (?, NULL, FALSE, NOW()) ON CONFLICT(chat_id) DO UPDATE SET " +
     "last_processed_message_id = CASE " +
     "WHEN chat_personality_memory_state.last_processed_message_id IS NULL THEN NULL " +
     "ELSE LEAST(chat_personality_memory_state.last_processed_message_id, ?::bigint - 1) END, " +
-    "needs_processing = TRUE, updated_at = NOW()"
+    "needs_processing = FALSE, next_attempt_at = NULL, updated_at = NOW()"
   ).bind(chatId, beforeMessageId).run();
 }
 
-async function markChatMemoryPending(tx, chatId, { needsRebuild = false } = {}) {
+async function markChatMemoryNeedsManualRebuild(tx, chatId, { needsRebuild = false } = {}) {
   await tx.prepare(
     "INSERT INTO chat_memory_state (chat_id, needs_processing, needs_rebuild, updated_at) " +
-    "VALUES (?, TRUE, ?, NOW()) ON CONFLICT(chat_id) DO UPDATE SET " +
-    "needs_processing = TRUE, needs_rebuild = chat_memory_state.needs_rebuild OR excluded.needs_rebuild, " +
+    "VALUES (?, FALSE, ?, NOW()) ON CONFLICT(chat_id) DO UPDATE SET " +
+    "needs_processing = FALSE, needs_rebuild = chat_memory_state.needs_rebuild OR excluded.needs_rebuild, " +
     "updated_at = NOW()"
   ).bind(chatId, needsRebuild).run();
 }
@@ -131,12 +122,6 @@ async function enforceRetention(tx, chatId, { force = false } = {}) {
   const deleted = await tx.prepare(
     "WITH oldest AS MATERIALIZED (" +
     " SELECT stored.chat_id, stored.message_id FROM messages AS stored WHERE stored.chat_id = ? " +
-    " AND NOT EXISTS (SELECT 1 FROM chat_personality_memory_state AS profile_state " +
-    " WHERE profile_state.chat_id = stored.chat_id AND " +
-    " (profile_state.last_processed_message_id IS NULL OR stored.message_id > profile_state.last_processed_message_id)) " +
-    " AND NOT EXISTS (SELECT 1 FROM chat_memory_state AS thematic_state " +
-    " WHERE thematic_state.chat_id = stored.chat_id AND " +
-    " (thematic_state.last_processed_message_id IS NULL OR stored.message_id > thematic_state.last_processed_message_id)) " +
     " AND NOT EXISTS (SELECT 1 FROM history_analysis_job_messages AS jm " +
     " JOIN history_analysis_jobs AS job ON job.id = jm.job_id " +
     " WHERE jm.chat_id = stored.chat_id AND jm.message_id = stored.message_id AND job.status = 'sending' " +
@@ -166,7 +151,7 @@ async function enforceRetention(tx, chatId, { force = false } = {}) {
   ).bind(chatId).run();
 
   if (Number(deleted?.deleted_count || 0) > 0) {
-    await markChatMemoryPending(tx, chatId, { needsRebuild: true });
+    await markChatMemoryNeedsManualRebuild(tx, chatId, { needsRebuild: true });
   }
   return Number(deleted?.deleted_count || 0);
 }
@@ -182,7 +167,7 @@ async function markEditedSourcesStale(tx, chatId, messageId) {
     "AND reply_source.message_id = source.message_id AND reply_source.reply_to_message_id = ?)))"
   ).bind(chatId, messageId, messageId).run();
   if (changed.meta?.changes) {
-    await markChatMemoryPending(tx, chatId, { needsRebuild: true });
+    await markChatMemoryNeedsManualRebuild(tx, chatId, { needsRebuild: true });
   }
 }
 
@@ -267,10 +252,10 @@ async function removeEditedMessage(db, message) {
 
     await markEditedSourcesStale(tx, message.chat.id, message.message_id);
     await invalidateParticipantProfileEvidence(tx, message.chat.id, message.message_id);
-    await markChatPersonalityMemoryPending(tx, message.chat.id, String(message.message_id));
+    await rewindPersonalityMemoryCursor(tx, message.chat.id, String(message.message_id));
     await tx.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = ?")
       .bind(message.chat.id, message.message_id).run();
-    await markChatMemoryPending(tx, message.chat.id);
+    await markChatMemoryNeedsManualRebuild(tx, message.chat.id, { needsRebuild: true });
     await tx.prepare(
       "DELETE FROM memory_topics AS topic WHERE topic.chat_id = ? " +
       "AND NOT EXISTS (SELECT 1 FROM memory_topic_messages AS source " +
@@ -343,8 +328,8 @@ async function persistMessage(db, input, {
         newKind: contentKind,
       });
       await markEditedSourcesStale(tx, chat.id, messageId);
-      await markChatPersonalityMemoryPending(tx, chat.id, String(messageId));
-      await markChatMemoryPending(tx, chat.id);
+      await rewindPersonalityMemoryCursor(tx, chat.id, String(messageId));
+      await markChatMemoryNeedsManualRebuild(tx, chat.id, { needsRebuild: true });
       return { stored: true, edited: true };
     }
 
@@ -357,14 +342,6 @@ async function persistMessage(db, input, {
 
     // RETURNING makes first-insert detection explicit and keeps duplicate updates idempotent.
     const wasInserted = Boolean(inserted);
-    if (wasInserted && senderType === "user") {
-      // Persist thematic-memory work atomically with the message.
-      await markChatMemoryPending(tx, chat.id);
-    }
-    if (wasInserted) {
-      // Personality memory also sees MIB replies as conversation context.
-      await markChatPersonalityMemoryPending(tx, chat.id);
-    }
     if (wasInserted && senderType === "user" && user?.id != null) {
       await updateParticipantStats(tx, {
         chatId: chat.id, userId: user.id, messageDate: new Date(messageDate), contentKind,
