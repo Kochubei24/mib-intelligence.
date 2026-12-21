@@ -242,11 +242,12 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
       .filter(item => item.matchedCount > 0)
       .every(item => item.returnedMessageIds.length >= item.matchedCount);
     const completedResearchers = researcherResults.filter(item => item.stats.status === "completed");
-    const allCompletedResearchersSearched = completedResearchers.length > 0 &&
+    const allResearchersCompletedAndSearched = completedResearchers.length === researcherResults.length &&
+      completedResearchers.length > 0 &&
       completedResearchers.every(item => attempts.some(attempt => attempt.researcher === item.profile.id));
 
     let status = "not_checked";
-    if (attempts.length && matchedCount === 0 && allCompletedResearchersSearched) status = "no_hits";
+    if (attempts.length && matchedCount === 0 && allResearchersCompletedAndSearched) status = "no_hits";
     else if (verifiedSourceIds.length) status = "verified";
     else if (attempts.length && matchedCount > 0) status = "unverified";
     else if (attempts.length) status = "not_checked";
