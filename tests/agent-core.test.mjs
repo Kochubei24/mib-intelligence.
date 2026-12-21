@@ -125,3 +125,42 @@ test("final agent step keeps function-call history while disabling further tool 
   assert.equal(result.text, "Проверка завершена.");
   assert.equal(result.toolCalls, 1);
 });
+
+test("history research requires an evidence tool before a model answer", async () => {
+  let calls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Кто начал обсуждение?" }],
+    tools: [{ name: "search_messages", description: "Search sources", parameters: { type: "object", properties: {} } }],
+    requireToolCallOnFirstStep: true,
+    maxModelCalls: 3,
+    maxToolCalls: 2,
+    executeTool: async () => ({ messages: [{ message_id: "101", author: "@alice", text: "Я предлагаю обсудить космос." }] }),
+    modelRunner: async (_env, input) => {
+      calls++;
+      if (calls === 1) {
+        assert.equal(input.tool_choice, "required");
+        return toolCall("search_messages", {});
+      }
+      assert.ok(input.messages.some(item => item.role === "tool"));
+      return { choices: [{ message: { content: "Обсуждение начала @alice; исходное сообщение 101." } }] };
+    },
+  });
+  assert.equal(result.text, "Обсуждение начала @alice; исходное сообщение 101.");
+  assert.equal(result.toolCalls, 1);
+});
+
+test("history research fails closed if the model ignores the required evidence tool", async () => {
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Сколько участников?" }],
+      tools: [{ name: "count_people", description: "Count people", parameters: { type: "object", properties: {} } }],
+      requireToolCallOnFirstStep: true,
+      modelRunner: async (_env, input) => {
+        assert.equal(input.tool_choice, "required");
+        return { choices: [{ message: { content: "Думаю, человек шесть." } }] };
+      },
+      executeTool: async () => ({ participant_count: 6 }),
+    }),
+    /did not consult an evidence tool/,
+  );
+});
