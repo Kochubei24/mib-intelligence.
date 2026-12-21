@@ -35,7 +35,7 @@ function normalizeMessageIds(value) {
 
 function normalizeQueries(value) {
   const raw = Array.isArray(value) ? value : [value];
-  const queries = [...new Set(raw.map(item => String(item || "").trim().slice(0, 100)).filter(item => item.length >= 2))].slice(0, 5);
+  const queries = [...new Set(raw.map(item => String(item || "").trim().slice(0, 100)).filter(item => item.length >= 2))].slice(0, 8);
   if (!queries.length) throw new Error("Укажи хотя бы одну поисковую фразу длиной от двух символов.");
   return queries;
 }
@@ -56,7 +56,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       parameters: {
         type: "object",
         properties: {
-          queries: { type: "array", minItems: 1, maxItems: 5, items: { type: "string", minLength: 2, maxLength: 100 }, description: "До пяти коротких буквальных фраз для разных аспектов вопроса; например бот, помощник, API, токены, нейросеть." },
+          queries: { type: "array", minItems: 1, maxItems: 8, items: { type: "string", minLength: 2, maxLength: 100 }, description: "До восьми коротких буквальных фраз для разных аспектов вопроса; например бот, помощник, API, токены, нейросеть." },
           query: { type: "string", minLength: 2, maxLength: 100, description: "Одна поисковая фраза для совместимости с прежними вызовами; предпочитай queries." },
           author: { type: "string", minLength: 2, maxLength: 80, description: "Необязательное имя или username автора." },
           per_side_limit: { type: "integer", minimum: 1, maximum: 2, description: "Сколько старейших и новейших совпадений вернуть для каждой фразы; по умолчанию 2 с каждого края." },
@@ -106,7 +106,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       parameters: {
         type: "object",
         properties: {
-          queries: { type: "array", minItems: 1, maxItems: 5, items: { type: "string", minLength: 2, maxLength: 100 } },
+          queries: { type: "array", minItems: 1, maxItems: 8, items: { type: "string", minLength: 2, maxLength: 100 } },
         },
         required: ["queries"],
         additionalProperties: false,
@@ -141,7 +141,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         parameters: {
           type: "object",
           properties: {
-            queries: { type: "array", minItems: 1, maxItems: 5, items: { type: "string", minLength: 2, maxLength: 100 } },
+            queries: { type: "array", minItems: 1, maxItems: 8, items: { type: "string", minLength: 2, maxLength: 100 } },
             limit: { type: "integer", minimum: 1, maximum: 15 },
           },
           required: ["queries"],
@@ -154,7 +154,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         parameters: {
           type: "object",
           properties: {
-            queries: { type: "array", minItems: 1, maxItems: 5, items: { type: "string", minLength: 2, maxLength: 100 } },
+            queries: { type: "array", minItems: 1, maxItems: 8, items: { type: "string", minLength: 2, maxLength: 100 } },
           },
           required: ["queries"],
           additionalProperties: false,
@@ -224,34 +224,58 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         matched_count: 0,
         returned_message_ids: [],
       }));
-      const messagesById = new Map();
+      const candidatesByQuery = queries.map(() => []);
+      const seenByQuery = queries.map(() => new Set());
       for (const row of result.results || []) {
-        const queryResult = queryResults[Number(row.search_ordinal) - 1];
+        const queryIndex = Number(row.search_ordinal) - 1;
+        const queryResult = queryResults[queryIndex];
         if (!queryResult) continue;
         queryResult.matched_count = Number(row.matched_count || 0);
         const id = String(row.message_id);
-        const existing = messagesById.get(id);
-        if (existing) {
-          if (!existing.matched_queries.includes(row.search_query)) {
-            existing.matched_queries.push(row.search_query);
+        if (seenByQuery[queryIndex].has(id)) continue;
+        seenByQuery[queryIndex].add(id);
+        candidatesByQuery[queryIndex].push(row);
+      }
+
+      // Allocate the shared 35-message budget round-robin. Without this,
+      // the first common phrase could consume the entire result set and leave
+      // later aspects of a compound question invisible.
+      const messagesById = new Map();
+      const cursors = queries.map(() => 0);
+      let hasMoreCandidates = true;
+      while (hasMoreCandidates) {
+        hasMoreCandidates = false;
+        for (let queryIndex = 0; queryIndex < queries.length; queryIndex++) {
+          const candidates = candidatesByQuery[queryIndex];
+          if (cursors[queryIndex] >= candidates.length) continue;
+          hasMoreCandidates = true;
+          const row = candidates[cursors[queryIndex]++];
+          const id = String(row.message_id);
+          const queryResult = queryResults[queryIndex];
+          const existing = messagesById.get(id);
+          if (existing) {
+            if (!existing.matched_queries.includes(row.search_query)) {
+              existing.matched_queries.push(row.search_query);
+            }
+            if (!queryResult.returned_message_ids.includes(id)) {
+              queryResult.returned_message_ids.push(id);
+            }
+            continue;
           }
-          const queryIds = queryResult.returned_message_ids;
-          if (!queryIds.includes(id)) queryIds.push(id);
-          continue;
+          if (messagesById.size >= 35) continue;
+
+          // Keep a short search excerpt; selected IDs can be expanded with a
+          // context tool before an agent treats them as evidence.
+          const message = formatMessage(row, 120);
+          messagesById.set(id, {
+            message_id: message.message_id,
+            author: message.author,
+            text: message.text,
+            reply_to_message_id: message.reply_to_message_id,
+            matched_queries: [row.search_query],
+          });
+          queryResult.returned_message_ids.push(id);
         }
-        // Preserve a bounded amount of source text in the search result. The
-        // model can request a full surrounding context for any selected ID.
-        if (messagesById.size >= 35) continue;
-        const message = formatMessage(row, 120);
-        messagesById.set(id, {
-          message_id: message.message_id,
-          author: message.author,
-          text: message.text,
-          reply_to_message_id: message.reply_to_message_id,
-          matched_queries: [row.search_query],
-        });
-        const queryIds = queryResult.returned_message_ids;
-        if (!queryIds.includes(id)) queryIds.push(id);
       }
       const messages = [...messagesById.values()]
         .sort((left, right) => Number(left.message_id) - Number(right.message_id));
