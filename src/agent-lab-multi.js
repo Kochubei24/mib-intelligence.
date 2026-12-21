@@ -104,6 +104,50 @@ const ASPECT_DEFINITIONS = Object.freeze([
   },
 ]);
 
+const GAP_CLOSURE_TERMS = Object.freeze({
+  tasks: ["шанс выпадения", "summary", "stats", "fix"],
+  constraints: ["только по игре", "токены жжете", "не по назначению"],
+  risks: ["выдумывает", "несет ерунду", "неправильно отвечает", "бред"],
+  costs: ["зарубежной карты", "оплата api", "токены", "доллар"],
+  people: ["предложил", "создал", "разработал", "инициатор"],
+  timeline: ["сначала", "потом", "раньше", "позже"],
+  outcomes: ["тестировать", "выдумывает ерунду", "ошибки", "неправильно отвечает"],
+  alternatives: ["DeepSeek", "GPT Astra", "китаец", "модель"],
+});
+
+function buildGapClosureQueries(aspects, coverage, researcherResults) {
+  const used = new Set(researcherResults.flatMap(item =>
+    item.stats.coverageSearches.map(search => String(search.query || "").trim())
+  ));
+  const chosen = new Set();
+  return aspects.map((aspect, index) => {
+    const ledger = coverage[index];
+    const previous = researcherResults.flatMap(item =>
+      item.stats.coverageSearches
+        .filter(search => search.aspectId === aspect.id && search.query)
+        .map(search => String(search.query).trim())
+    );
+    let candidates;
+    if (aspect.id === "scope") {
+      const isBotTopic = /бот|ии|нейросет|помощник|archero|archero 2/iu.test(aspect.focus);
+      candidates = isBotTopic
+        ? ["Советник", "archero_helper_bot", "помощник"]
+        : [...previous].reverse();
+    } else if (ledger?.requiresFollowUp) {
+      candidates = GAP_CLOSURE_TERMS[aspect.id] || [...previous].reverse();
+    } else {
+      candidates = [...previous].reverse();
+    }
+    const selected = candidates.find(query =>
+      query && query.length >= 2 && !used.has(query) && !chosen.has(query)
+    ) || candidates.find(query => query && query.length >= 2 && !chosen.has(query));
+    const fallback = String(aspect.focus || aspect.label).trim().slice(0, 90);
+    const query = selected || fallback || ("аспект " + (index + 1));
+    chosen.add(query);
+    return query;
+  });
+}
+
 function splitQuestionClauses(question) {
   return String(question || "")
     .split(/(?<=[.!?])\s+|[;\n]+/u)
@@ -266,9 +310,11 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
       status,
       evidenceDepth,
       thinEvidence: verifiedSourceIds.length < 2,
-      requiresFollowUp: verifiedSourceIds.length < 2 ||
-        (!allReturnedMatches && matchedCount > sampledIds.size) ||
-        researchersWithHits.size < 2,
+      requiresFollowUp: status === "verified"
+        ? verifiedSourceIds.length < 2 ||
+          (!allReturnedMatches && matchedCount > sampledIds.size) ||
+          researchersWithHits.size < 2
+        : status === "unverified" || status === "no_hits",
       searchAttempts: attempts.length,
       distinctQueryCount: distinctQueries.size,
       searchedBy: [...new Set(attempts.map(item => item.researcher))],
@@ -556,7 +602,89 @@ export async function runMultiAgentResearch({
 
   const coordinatorStats = createUsageStats("coordinator", "Координатор");
   let attemptedCoordinatorCalls = 0;
-  const coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap);
+  let coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap);
+  const gapClosure = {
+    attempted: false,
+    searchCalls: 0,
+    contextCalls: 0,
+    aspects: coverage.filter(item => item.requiresFollowUp).map(item => item.id),
+    openedSourceIds: [],
+    error: null,
+  };
+
+  const auditor = researcherResults.find(item => item.profile.id === "auditor");
+  if (auditor && coverage.some(item => item.requiresFollowUp) && deadlineAt - Date.now() > 4_000) {
+    const gapQueries = buildGapClosureQueries(aspects, coverage, researcherResults);
+    try {
+      gapClosure.attempted = true;
+      auditor.stats.searchCalls += 1;
+      auditor.stats.toolCalls += 1;
+      auditor.stats.toolsUsed.push("search_chat_messages");
+      gapClosure.searchCalls += 1;
+      const searchResult = await executeTool("search_chat_messages", { queries: gapQueries }, {
+        agent: "auditor",
+        gapClosure: true,
+      });
+      captureToolEvidence(
+        "search_chat_messages",
+        searchResult,
+        auditor.stats,
+        aspects,
+        evidenceById,
+        evidenceAspectMap,
+        { queries: gapQueries },
+      );
+
+      const searchData = searchResult && typeof searchResult === "object" ? searchResult : {};
+      const candidateIds = new Set();
+      for (let index = 0; index < gapQueries.length; index++) {
+        if (!coverage[index]?.requiresFollowUp) continue;
+        for (const id of searchData.query_results?.[index]?.returned_message_ids || []) {
+          candidateIds.add(String(id));
+        }
+      }
+      for (const item of researcherResults) {
+        for (const attempt of item.stats.coverageSearches) {
+          if (!coverage.find(aspect => aspect.id === attempt.aspectId)?.requiresFollowUp) continue;
+          for (const id of attempt.returnedMessageIds || []) {
+            if (!evidenceById.get(String(id))?.verified) candidateIds.add(String(id));
+          }
+        }
+      }
+      const messageIds = [...candidateIds]
+        .filter(id => /^\d{1,20}$/u.test(id) && !evidenceById.get(id)?.verified)
+        .slice(0, 15)
+        .map(Number)
+        .filter(Number.isSafeInteger);
+      if (messageIds.length && deadlineAt - Date.now() > 2_000) {
+        auditor.stats.toolCalls += 1;
+        auditor.stats.toolsUsed.push("get_chat_message_contexts");
+        gapClosure.contextCalls += 1;
+        const contextResult = await executeTool("get_chat_message_contexts", {
+          message_ids: messageIds,
+        }, {
+          agent: "auditor",
+          gapClosure: true,
+        });
+        captureToolEvidence(
+          "get_chat_message_contexts",
+          contextResult,
+          auditor.stats,
+          aspects,
+          evidenceById,
+          evidenceAspectMap,
+          { message_ids: messageIds },
+        );
+        gapClosure.openedSourceIds = (contextResult?.messages || [])
+          .filter(message => message && !message.text_truncated && message.message_id != null)
+          .map(message => String(message.message_id));
+      }
+    } catch (error) {
+      gapClosure.error = safeErrorMessage(error);
+    }
+    coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap);
+  }
+
   const coordinatorInput = [
     "Исходный запрос пользователя:\n" + question,
     "ОБЯЗАТЕЛЬНЫЕ АСПЕКТЫ:\n" + JSON.stringify(aspects),
@@ -642,6 +770,7 @@ export async function runMultiAgentResearch({
     agents: publicAgents,
     tokenUsage,
     coverage,
+    gapClosure,
     sourceDiagnostics,
     citationValidation: {
       checkedSourceCount: citationValidation.checkedSourceCount,
