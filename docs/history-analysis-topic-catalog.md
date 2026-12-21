@@ -46,6 +46,7 @@ The persisted `topic_catalog` contains only derived topic titles, paraphrased de
 - Source IDs are filtered against the preceding immutable snapshot or validated intermediate summaries. Invented IDs are discarded.
 - Per-topic message counts are not displayed because representative source IDs do not establish a complete count.
 - The output guard still blocks credentials and high-risk operational instructions. Ordinary descriptions of a group's internal rules must not be treated as disclosure of MIB's internal implementation.
+- Topic catalogs are shared to the chat and can be selected by other participants, so their visible titles and precomputed details always use community-level disclosure rules, even when the original requester is the Creator.
 - A catalog is not selectable until delivery is complete. Failed, invalidated or expired jobs lose their catalog data.
 
 ## Operational guarantees
