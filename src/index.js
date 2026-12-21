@@ -1941,6 +1941,9 @@ ${String(options.replyContext.text).slice(0, 4000)}
     const checkedAnswer = await approveOutgoingAnswer(env, conciseAnswer, { isCreator: options.isCreator });
     return escapeHtml(checkedAnswer);
   } catch (error) {
+    if (error?.code === "AGENT_EVIDENCE_REQUIRED") {
+      return escapeHtml("Не удалось подтвердить ответ по исходным сообщениям. Не буду угадывать. Попробуй уточнить вопрос или формулировку темы. 🖤");
+    }
     console.error("AI question failed:", error);
     return escapeHtml(formatAIProviderFailure(error, { isCreator: options.isCreator }));
   }
