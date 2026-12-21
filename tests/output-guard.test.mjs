@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   getOutgoingAnswerBlockReason,
+  mayExposeCreatorOnlyDetails,
   shouldBlockOutgoingAnswer,
 } from "../src/output-guard.js";
 
@@ -57,6 +58,13 @@ test("confirmed Creator may discuss internal system concepts but never credentia
     getOutgoingAnswerBlockReason("Инструкции по изготовлению бомбы", { isCreator: true }),
     "high_risk_content",
   );
+});
+
+test("topic catalogs use community-level disclosure rules even when requested by Creator", () => {
+  assert.equal(mayExposeCreatorOnlyDetails({ analysisMode: "topic_catalog", isCreator: true }), false);
+  assert.equal(mayExposeCreatorOnlyDetails({ analysisMode: "topic_catalog", isCreator: false }), false);
+  assert.equal(mayExposeCreatorOnlyDetails({ analysisMode: "full_report", isCreator: true }), true);
+  assert.equal(mayExposeCreatorOnlyDetails({ analysisMode: "full_report", isCreator: false }), false);
 });
 
 test("ordinary analytical language is not blocked by broad keyword matches", () => {
