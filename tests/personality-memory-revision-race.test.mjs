@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { processChatPersonalityMemory } from "../src/personality-memory.js";
 
-test("stale Gemini profile analysis cannot overwrite a Creator edit made while the model is running", {
+test("stale profile analysis from an explicit runner cannot overwrite a Creator edit made while the model is running", {
   skip: !process.env.DATABASE_URL,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: process.env.DATABASE_URL, DB_POOL_MAX: "2" });
@@ -74,7 +74,6 @@ test("stale Gemini profile analysis cannot overwrite a Creator edit made while t
 
     const result = await processChatPersonalityMemory({
       DB: db,
-      GEMINI_API_KEY: "test-gemini-key",
     }, chatId, {
       modelRunner: async (_env, input) => {
         const payload = JSON.parse(input.messages.at(-1).content);

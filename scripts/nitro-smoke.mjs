@@ -56,8 +56,7 @@ try {
 
   const cleanupUrl = "http://127.0.0.1:" + port + "/api/cron/cleanup-history-jobs";
   const recoveryUrl = "http://127.0.0.1:" + port + "/api/cron/recover-history-jobs";
-  const dailyLearningUrl = "http://127.0.0.1:" + port + "/api/cron/daily-learning";
-  for (const [name, url] of [["cleanup", cleanupUrl], ["recovery", recoveryUrl], ["daily-learning", dailyLearningUrl]]) {
+  for (const [name, url] of [["cleanup", cleanupUrl], ["recovery", recoveryUrl]]) {
     const unauthorized = await fetch(url);
     if (unauthorized.status !== 401) {
       throw new Error("Scheduled " + name + " route did not reject unauthenticated requests");
@@ -91,10 +90,8 @@ try {
   const recoveryResult = await authorizedRecovery.json();
   if (
     recoveryResult?.ok !== true ||
-    (!recoveryResult?.quietWindow && (
-      recoveryResult?.recovery?.checked !== 0 ||
-      recoveryResult?.notifications?.claimed !== 0
-    ))
+    recoveryResult?.recovery?.checked !== 0 ||
+    recoveryResult?.notifications?.claimed !== 0
   ) {
     throw new Error("Scheduled recovery route returned unexpected results for an empty database");
   }
@@ -154,17 +151,10 @@ try {
     "023_control_center_security_settings.sql",
     "024_personality_profile_revisions.sql",
     "025_daily_learning.sql",
+    "026_manual_memory_learning.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
-  }
-
-  const dailyLearningSchema = await smokePool.query(
-    "SELECT to_regclass('public.daily_learning_runs') AS runs, " +
-    "to_regclass('public.daily_learning_chat_snapshots') AS snapshots"
-  );
-  if (!dailyLearningSchema.rows[0]?.runs || !dailyLearningSchema.rows[0]?.snapshots) {
-    throw new Error("Daily learning schema was not created by the migration");
   }
 
   const controlSchema = await smokePool.query(
@@ -191,7 +181,7 @@ try {
     throw new Error("Control Center community, journal, command reply, security, and profile revision schema was not fully applied");
   }
 
-  process.stdout.write("Nitro Vercel health, protected daily learning, scheduled maintenance routes, and clean-database migration smoke tests passed.\n");
+  process.stdout.write("Nitro Vercel health, protected maintenance routes, and clean-database migration smoke tests passed.\n");
 } catch (error) {
   process.stderr.write(output.join(""));
   throw error;

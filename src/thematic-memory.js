@@ -1,4 +1,4 @@
-import { extractModelText, runChatModel } from "./ai-runtime.js";
+import { extractModelText } from "./ai-runtime.js";
 
 const BATCH_SIZE = 50;
 const MIN_BATCH_SIZE = 20;
@@ -51,7 +51,7 @@ async function callMemoryModel(env, messages, modelRunner, modelBudget = null) {
     messages,
     max_tokens: 1600,
     temperature: 0.1,
-  }, { stage: "memory", provider: "gemini", timeoutMs });
+  }, { stage: "memory", timeoutMs });
   const text = extractModelText(result);
   if (!text || typeof text !== "string") throw new Error("Thematic memory model returned no text");
   return text.trim();
@@ -357,8 +357,9 @@ function createMemoryModelBudget(options = {}) {
 }
 
 export async function processPendingChatMemories(env, options = {}) {
-  if (!env?.DB || !env.GEMINI_API_KEY) {
-    return { processed: 0, skipped: "not_configured" };
+  if (!env?.DB) return { processed: 0, skipped: "not_configured" };
+  if (typeof options.modelRunner !== "function") {
+    return { processed: 0, skipped: "manual_runner_required" };
   }
   const limit = Math.max(1, Math.min(10, Number(options.limit) || 3));
   const excludeChatId = options.excludeChatId == null ? null : String(options.excludeChatId);
@@ -401,11 +402,10 @@ export async function processPendingChatMemories(env, options = {}) {
 }
 
 export async function processChatMemory(env, chatId, options = {}) {
-  const modelRunner = options.modelRunner || runChatModel;
+  const modelRunner = options.modelRunner;
   const modelBudget = options.modelBudget || createMemoryModelBudget(options);
-  if (!env?.DB || !env.GEMINI_API_KEY) {
-    return { skipped: "not_configured" };
-  }
+  if (!env?.DB) return { skipped: "not_configured" };
+  if (typeof modelRunner !== "function") return { skipped: "manual_runner_required" };
   const authorized = await env.DB.prepare(
     "SELECT chat_id FROM authorized_chats WHERE chat_id = ?"
   ).bind(chatId).first();

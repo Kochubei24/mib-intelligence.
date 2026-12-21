@@ -59,11 +59,6 @@ export default defineConfig({
       method: "GET",
       format: "web",
     },
-    "/api/cron/daily-learning": {
-      handler: "./server/daily-learning.js",
-      method: "GET",
-      format: "web",
-    },
   },
   vercel: {
     functions: {

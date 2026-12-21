@@ -1,4 +1,4 @@
-import { extractModelText, runChatModel } from "./ai-runtime.js";
+import { extractModelText } from "./ai-runtime.js";
 import { enforceMessageRetention } from "./message-memory.js";
 import { appendProfileRevision, summarizeProfileChanges } from "./profile-revisions.js";
 
@@ -286,7 +286,7 @@ async function callPersonalityModel(env, payload, modelRunner, modelBudget) {
     messages: buildPersonalityPrompt(payload),
     max_tokens: 3200,
     temperature: 0.1,
-  }, { stage: "personality_memory", provider: "gemini", timeoutMs });
+  }, { stage: "personality_memory", timeoutMs });
   const text = extractModelText(result);
   if (!text || typeof text !== "string") {
     throw new Error("Personality memory model returned no text");
@@ -514,7 +514,8 @@ function mergeProfileUpdates(previousValue, updates, removals, allowedIds, known
 }
 
 export async function processChatPersonalityMemory(env, chatId, options = {}) {
-  if (!env?.DB || !env.GEMINI_API_KEY) return { skipped: "not_configured" };
+  if (!env?.DB) return { skipped: "not_configured" };
+  if (typeof options.modelRunner !== "function") return { skipped: "manual_runner_required" };
   if (chatId == null) return { skipped: "invalid_chat" };
 
   const chat = await env.DB.prepare(
@@ -527,7 +528,7 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
   }
   if (!chat.authorized_chat_id) return { skipped: "unauthorized_chat" };
 
-  const modelRunner = options.modelRunner || runChatModel;
+  const modelRunner = options.modelRunner;
   const modelBudget = options.modelBudget || createModelBudget(options);
   if (modelBudget.calls >= modelBudget.maxCalls) return { skipped: "model_budget_exhausted" };
 
@@ -548,8 +549,8 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       "SELECT needs_processing, (next_attempt_at IS NULL OR next_attempt_at <= NOW()) AS attempt_due " +
       "FROM chat_personality_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
-    if (!profileState?.needs_processing) return { skipped: "not_pending" };
-    if (!options.scheduledLearning && !profileState.attempt_due) return { skipped: "throttled" };
+    if (!options.manual && !profileState?.needs_processing) return { skipped: "not_pending" };
+    if (!options.manual && !profileState.attempt_due) return { skipped: "throttled" };
 
     const activeRequest = await tx.prepare(
       "SELECT token FROM mib_processing_lock WHERE id = 1 AND lease_until > ?"
@@ -571,10 +572,12 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       "RETURNING processing_token"
     ).bind(token, chatId).first();
     if (!acquired) return null;
-    await tx.prepare(
-      "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() + INTERVAL '" +
-      PROFILE_PROCESS_INTERVAL_MINUTES + " minutes', updated_at = NOW() WHERE chat_id = ?"
-    ).bind(chatId).run();
+    if (!options.manual) {
+      await tx.prepare(
+        "UPDATE chat_personality_memory_state SET next_attempt_at = NOW() + INTERVAL '" +
+        PROFILE_PROCESS_INTERVAL_MINUTES + " minutes', updated_at = NOW() WHERE chat_id = ?"
+      ).bind(chatId).run();
+    }
     return { token: acquired.processing_token, maxMessageId: latest?.max_message_id ?? null };
   });
 
@@ -594,7 +597,7 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
 
     const batch = await readNextProfileBatch(env.DB, chatId, cursor, claim.maxMessageId);
     const rows = batch.results || [];
-    if (!options.scheduledLearning && rows.length > 0 && rows.length < PROFILE_MIN_BATCH_SIZE) {
+    if (!options.manual && !options.scheduledLearning && rows.length > 0 && rows.length < PROFILE_MIN_BATCH_SIZE) {
       const newestMessageAt = new Date(rows[rows.length - 1].message_date).getTime();
       if (Date.now() - newestMessageAt < PROFILE_MAX_BATCH_AGE_MS) {
         shouldRetry = true;
@@ -871,7 +874,10 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
 }
 
 export async function processPendingParticipantProfiles(env, options = {}) {
-  if (!env?.DB || !env.GEMINI_API_KEY) return { processed: 0, skipped: "not_configured" };
+  if (!env?.DB) return { processed: 0, skipped: "not_configured" };
+  if (typeof options.modelRunner !== "function") {
+    return { processed: 0, skipped: "manual_runner_required" };
+  }
   const limit = Math.max(1, Math.min(5, Math.trunc(Number(options.limit)) || 1));
   const excludeChatId = options.excludeChatId == null ? null : String(options.excludeChatId);
   const pending = await env.DB.prepare(

@@ -52,7 +52,7 @@ test("creates GET requests without a request body", () => {
   assert.equal(request.body, null);
 });
 
-test("Vercel cleanup, recovery, and daily learning schedules stay independently budgeted", async () => {
+test("Vercel cleanup and recovery schedules stay independently budgeted; memory learning is not scheduled", async () => {
   const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
   assert.equal(config.schedules["history-artifact-cleanup"].schedule, "0 */6 * * *");
   assert.equal(config.schedules["history-workflow-recovery"].schedule, "*/15 * * * *");
@@ -62,14 +62,9 @@ test("Vercel cleanup, recovery, and daily learning schedules stay independently 
   assert.equal(config.schedules["history-workflow-recovery"].timezone, "Europe/Kyiv");
   assert.equal(config.schedules["history-artifact-cleanup"].requestMethod, "GET");
   assert.equal(config.schedules["history-workflow-recovery"].requestMethod, "GET");
-  assert.equal(config.schedules["daily-learning"].schedule, "15 4 * * *");
-  assert.equal(config.schedules["daily-learning"].path, "/api/cron/daily-learning");
-  assert.equal(config.schedules["daily-learning"].timezone, "Europe/Kyiv");
-  assert.equal(config.schedules["daily-learning"].jitter, 15);
-  assert.equal(config.schedules["daily-learning"].requestMethod, "GET");
   assert.deepEqual(Object.keys(config.schedules).sort(), [
-    "daily-learning",
     "history-artifact-cleanup",
     "history-workflow-recovery",
   ]);
+  assert.equal(config.schedules["daily-learning"], undefined);
 });

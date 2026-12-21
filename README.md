@@ -38,8 +38,8 @@ The standalone, Creator-only browser dashboard is served at `/control`. It is de
 - Browser sessions are stored and revocable in Neon. Every protected API verifies both the signed HttpOnly cookie and its active server-side session record; logout and Creator revocation invalidate the record immediately. Expired and revoked session records are pruned after 30 days by the existing six-hour maintenance job.
 - The bot token and Telegram Login Client Secret stay server-side. The browser receives only a short-lived HttpOnly session cookie.
 - The Communities module reads the live authorized-group list and exposes Creator-only per-group controls.
-- The Users and Personality Memory modules provide a Creator-only participant directory per authorized community and profiles built only from messages received after MIB starts operating there.
-- The Operations and Delivery module reads live incoming-update, history-analysis, and failure-notification queues; it shows state counts, attempts, deadlines, delivery-part progress, personality-memory backlog, and the global processing lock.
+- The Users and Personality Memory modules provide a Creator-only participant directory per authorized community and profiles built only from messages received after MIB starts operating there. Profile and group-memory synthesis is manual and Creator-triggered; Gemini is not used for memory construction.
+- The Operations and Delivery module reads live incoming-update, history-analysis, and failure-notification queues; it shows state counts, attempts, deadlines, delivery-part progress, and the global processing lock. The personality-memory panel identifies its Creator-triggered manual update mode rather than reporting an automatic backlog.
 - The Operations module provides Creator-only retry/cancel actions for blocked Telegram response deliveries. A retry resumes at the first uncheckpointed fragment and requires explicit browser confirmation because Telegram may have accepted an unacknowledged fragment; cancellation discards only the remaining fragments.
 - The «Реплики команд» module lets the Creator preview and edit 105 fixed service replies across `/start`, `/help`, `/whoami`, `/id`, `/authorize`, `/revoke`, `/allow`, `/deny`, `/users`, `/access`, `/block`, `/unblock`, `/blocked`, `/deliveries`, `/delivery_retry`, `/delivery_cancel`, `/chat_migrations`, and `/gemini_status`, plus usage/error replies and fixed report headings/empty states for `/ask`, `/search`, `/stats`, and `/summary`. It also covers generic technical-failure and timeout notices, plus background history-analysis failure notices, deadline handling, editable list rows and Gemini diagnostic detail formats, skill availability messages, history-analysis states, empty-report and malformed-answer messages, and the safety-filter notice (without changing the filter). Dynamic reports and queue contents remain data-driven. Server validation restricts placeholders and Telegram HTML; dynamic values are escaped, defaults remain available, and changes are audited without copying template text into the journal.
 - A PostgreSQL-triggered operational journal records queue transitions, attempts, report-part delivery, and Creator actions without storing message text, request text, Gemini results, Telegram payloads, or raw errors. Journal rows are retained for 180 days and pruned by the existing six-hour cleanup job.
@@ -50,10 +50,10 @@ The standalone, Creator-only browser dashboard is served at `/control`. It is de
 - Available source messages are shown beside profile summaries; evidence removed by normal retention is identified as unavailable rather than fabricated.
 - The Creator can correct or remove individual profile facts and unverified opinions with a required reason. Each change creates a durable profile revision with before/after details; MIB cannot automatically remove a Creator-corrected fact, and stale model work cannot overwrite a newer edit. The latest 50 revisions are retained per participant.
 - Blocking a participant removes their own profile and revision history and purges their authored opinions from other participants' current profiles and retained revision snapshots/summaries.
-- Automatic replies can be paused per group while incoming messages continue to be stored and personality memory continues to learn from newly received messages.
+- Automatic replies can be paused per group while incoming messages continue to be stored. This pause does not trigger or suspend memory synthesis.
 - The Creator can send a manual message as MIB to a selected group even while automatic replies are paused. Manual message attempts are idempotency-protected and the resulting MIB message is saved in conversation history.
 - Control actions are checked on the server, tied to the verified Creator Telegram ID, and recorded in an audit table. Raw manual message text is not copied into the audit log.
-- Personality memory is formed from messages received by MIB after it is operating in the group. Historical archive import is not part of the Control Center.
+- Personality and group memory are refreshed only when the Creator explicitly requests it. The refresh is performed outside MIB's automatic request and maintenance workers; the bot continues storing messages and reading the latest saved memory. Historical archive import is not part of the Control Center.
 
 The current roadmap is documented in [docs/CONTROL-CENTER-ROADMAP.md](docs/CONTROL-CENTER-ROADMAP.md), and the verified Production preparation steps are tracked in [docs/PRODUCTION-RELEASE-CHECKLIST.md](docs/PRODUCTION-RELEASE-CHECKLIST.md). Before enabling browser login, register the Production origin and exact callback URL in the Telegram Login settings through `@BotFather`, then configure `TELEGRAM_LOGIN_CLIENT_ID`, `TELEGRAM_LOGIN_CLIENT_SECRET`, and `TELEGRAM_LOGIN_REDIRECT_URI` as server-only Vercel environment variables. Do not configure these credentials in Git or browser code.
 
@@ -66,7 +66,7 @@ The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the 
 - `nitro.config.ts` — Nitro routes, Vercel preset, and Workflow module registration.
 - `server/webhook.js` — public Nitro-native Telegram webhook and Vercel `waitUntil` integration.
 - `server/cleanup-history-jobs.js` — authenticated six-hour cleanup of expired Workflow artifacts, Telegram response tasks, and old update receipts.
-- `server/recover-history-jobs.js` — authenticated 15-minute recovery of Workflow starts, failure notifications, pending thematic memory, and abandoned Telegram response deliveries.
+- `server/recover-history-jobs.js` — authenticated 15-minute recovery of history-analysis Workflow starts, failure notifications, and abandoned Telegram response deliveries.
 - `api/webhook.js` — legacy Node adapter retained as a fallback for `/api/webhook`.
 - `api/health.js` — health endpoint, including a database connectivity check.
 - `api/control/operations.js` — Creator-only operational queues, event journal, and guarded blocked-delivery controls.
@@ -86,6 +86,12 @@ The locked dependency tree pins minimatch 11.0.18 for all ranges `>=7.0.0` (the 
 - `src/intelligence-core.js` — reasoning and evidence principles.
 - `src/output-guard.js` — outgoing disclosure guard.
 - `scripts/nitro-smoke.mjs` — clean-database Nitro and scheduled-route smoke tests.
+
+## Memory updates
+
+Participant profiles and group-topic summaries are durable records in Neon. Incoming messages are stored normally, but they do not enqueue automatic Gemini memory work. The Creator explicitly requests a refresh in ChatGPT; ChatGPT reviews retained messages from the saved per-community cursors, writes source-linked profile and topic updates to Neon, and advances those cursors only after successful persistence. Gemini remains dedicated to MIB's user-facing conversations and user-initiated analysis commands.
+
+The ordinary 25,000-message retention policy continues independently of memory cursors. A manual refresh can therefore use only messages still retained when it is requested. Existing profiles and topic records are not deleted when automatic learning is disabled.
 
 ## Vercel project configuration
 

@@ -51,7 +51,6 @@ test("security queue health only counts tasks belonging to authorized communitie
             incoming_pending: "2",
             history_pending: "3",
             notifications_pending: "4",
-            personality_pending: "5",
           };
         },
       };
@@ -63,12 +62,11 @@ test("security queue health only counts tasks belonging to authorized communitie
     incomingPending: 2,
     historyPending: 3,
     notificationsPending: 4,
-    personalityPending: 5,
   });
   assert.ok(sql.includes("EXISTS (SELECT 1 FROM authorized_chats AS allowed WHERE allowed.chat_id = task.chat_id)"));
   assert.match(sql, /JOIN authorized_chats AS allowed ON allowed\.chat_id = job\.chat_id/);
-  assert.match(sql, /JOIN authorized_chats AS allowed ON allowed\.chat_id = state\.chat_id/);
-  assert.equal((sql.match(/JOIN authorized_chats AS allowed/g) || []).length, 3);
+  assert.doesNotMatch(sql, /chat_personality_memory_state|personality_pending/);
+  assert.equal((sql.match(/JOIN authorized_chats AS allowed/g) || []).length, 2);
 });
 
 test("Security API enforces Creator sessions, same-origin mutations, safe health output and revocation", {
