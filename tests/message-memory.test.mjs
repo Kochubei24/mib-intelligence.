@@ -689,6 +689,7 @@ test("history report part and durable delivery checkpoint are stored atomically"
     assert.equal(Number(delivery.telegram_message_id), 901);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind("durable-delivery-owner").run();
     await db.close();
   }
 });
