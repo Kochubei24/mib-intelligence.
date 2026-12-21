@@ -393,12 +393,11 @@ function creatorProfileResponse(profileRow, user, evidenceRows, loadedEvidenceId
       revisionHistory: serializeProfileRevisionHistory(revisionRows),
     },
     learning: {
+      mode: "manual",
       lastProcessedMessageId: memoryState?.last_processed_message_id == null
         ? null
         : String(memoryState.last_processed_message_id),
-      needsProcessing: memoryState?.needs_processing === true,
       updatedAt: normalizeTimestamp(memoryState?.updated_at),
-      nextAttemptAt: normalizeTimestamp(memoryState?.next_attempt_at),
     },
   };
 }
@@ -507,8 +506,7 @@ async function getPersonDetail(db, chatId, userId) {
     : [];
 
   const memoryState = await db.prepare(
-    "SELECT last_processed_message_id::text AS last_processed_message_id, " +
-    "needs_processing, updated_at, next_attempt_at " +
+    "SELECT last_processed_message_id::text AS last_processed_message_id, updated_at " +
     "FROM chat_personality_memory_state WHERE chat_id = ?"
   ).bind(chatId).first();
   const revisionRows = await db.prepare(
