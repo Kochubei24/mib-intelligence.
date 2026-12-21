@@ -161,7 +161,7 @@ test("history research fails closed if the model ignores the required evidence t
       },
       executeTool: async () => ({ participant_count: 6 }),
     }),
-    /did not consult an evidence tool/,
+    /could not obtain a successful evidence-tool result/,
   );
 });
 
