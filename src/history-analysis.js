@@ -494,11 +494,14 @@ export function normalizeHistoryTopicCatalog(value, allowedMessageIds, {
     const detail = normalizeTopicDetail(topic?.detail, maxDetailCharacters);
     const normalizedTitle = title.toLocaleLowerCase("ru-RU");
     if (!title || !detail || seen.has(normalizedTitle)) continue;
-    seen.add(normalizedTitle);
     const sourceIds = [...new Set((Array.isArray(topic?.source_ids) ? topic.source_ids : [])
       .map(value => String(value))
       .filter(value => /^\d{1,20}$/.test(value) && allowed.has(value)))]
       .slice(0, maxSourceIdsPerTopic);
+    // A topic without at least one source from the immutable snapshot is not
+    // sufficiently grounded to be shown in the catalog.
+    if (!sourceIds.length) continue;
+    seen.add(normalizedTitle);
     topics.push({
       id: String(topics.length + 1),
       title,
