@@ -331,19 +331,111 @@
     return result.data;
   }
 
+  function buildCommandReplyGroups(replies) {
+    const entries = replies.map(reply => ({
+      reply,
+      tokens: [...new Set(
+        (String(reply.label || "") + " " + String(reply.description || "")).match(/\/[a-z0-9_]+/gi) || []
+      )],
+    }));
+    const parent = entries.map((_, index) => index);
+    const find = index => {
+      if (parent[index] !== index) parent[index] = find(parent[index]);
+      return parent[index];
+    };
+    const unite = (left, right) => {
+      const leftRoot = find(left);
+      const rightRoot = find(right);
+      if (leftRoot !== rightRoot) parent[rightRoot] = leftRoot;
+    };
+    const tokenOwner = new Map();
+
+    entries.forEach((entry, index) => {
+      for (const token of entry.tokens) {
+        const normalized = token.toLowerCase();
+        if (tokenOwner.has(normalized)) unite(index, tokenOwner.get(normalized));
+        else tokenOwner.set(normalized, index);
+      }
+    });
+
+    const groups = new Map();
+    entries.forEach((entry, index) => {
+      const groupKey = entry.tokens.length ? "command-" + find(index) : "general";
+      let group = groups.get(groupKey);
+      if (!group) {
+        group = { tokens: [], replies: [] };
+        groups.set(groupKey, group);
+      }
+      for (const token of entry.tokens) {
+        if (!group.tokens.some(existing => existing.toLowerCase() === token.toLowerCase())) {
+          group.tokens.push(token);
+        }
+      }
+      group.replies.push(entry.reply);
+    });
+    return [...groups.values()].map((group, index) => ({
+      ...group,
+      id: "reply-command-panel-" + index,
+      title: group.tokens.length ? group.tokens.join(" · ") : "Общие реплики",
+    }));
+  }
+
+  function replyCountLabel(count) {
+    const remainder10 = count % 10;
+    const remainder100 = count % 100;
+    const noun = remainder10 === 1 && remainder100 !== 11
+      ? "реплика"
+      : remainder10 >= 2 && remainder10 <= 4 && (remainder100 < 12 || remainder100 > 14)
+        ? "реплики"
+        : "реплик";
+    return count + " " + noun;
+  }
+
+  function renderCommandReplyEditor(reply) {
+    return '<article class="reply-editor-card" data-reply-card="' + escapeHtml(reply.key) + '">' +
+      '<div class="reply-editor-head"><div><div class="section-kicker">REPLY / ' + escapeHtml(reply.key.toUpperCase()) + '</div><h3>' + escapeHtml(reply.label) + '</h3><p>' + escapeHtml(reply.description) + '</p></div><span class="reply-editor-state">' + (reply.isCustomized ? "ИЗМЕНЕНО" : "СТАНДАРТ") + '</span></div>' +
+      '<label class="reply-editor-label" for="reply-template-' + escapeHtml(reply.key) + '">Текст ответа</label>' +
+      '<textarea id="reply-template-' + escapeHtml(reply.key) + '" class="reply-editor-textarea" data-command-template="' + escapeHtml(reply.key) + '" rows="5" maxlength="3500" spellcheck="true">' + escapeHtml(reply.template) + '</textarea>' +
+      '<div class="reply-editor-vars"><b>Переменные:</b> ' + (reply.variables.length ? reply.variables.map(name => '<code>{' + escapeHtml(name) + '}</code>').join(" ") : "нет") + '</div>' +
+      '<div class="reply-preview-wrap"><span class="reply-editor-label">Предпросмотр</span><pre class="reply-preview" data-reply-preview="' + escapeHtml(reply.key) + '">' + escapeHtml(reply.preview) + '</pre></div>' +
+      '<div class="reply-editor-actions"><button class="community-action-button" type="button" data-action="preview-command-reply" data-key="' + escapeHtml(reply.key) + '">Проверить</button><button class="community-action-button is-primary" type="button" data-action="save-command-reply" data-key="' + escapeHtml(reply.key) + '">Сохранить</button></div>' +
+      '<p class="reply-editor-status" data-reply-status="' + escapeHtml(reply.key) + '" aria-live="polite"></p>' +
+    '</article>';
+  }
+
   function renderCommandReplyCards(replies) {
-    return '<section class="reply-editor-intro"><div class="section-kicker">CREATOR / MESSAGE DESIGN</div><h2>Настрой служебные сообщения</h2><p>Изменения влияют только на текст ответа. Команды, права доступа и их поведение остаются неизменными.</p><div class="reply-editor-note">Разрешены Telegram-теги &lt;b&gt;, &lt;i&gt;, &lt;u&gt;, &lt;s&gt;, &lt;code&gt; и &lt;pre&gt;. Значения переменных автоматически экранируются.</div></section>' +
-      '<div class="reply-editor-list">' + replies.map(reply =>
-        '<article class="reply-editor-card" data-reply-card="' + escapeHtml(reply.key) + '">' +
-          '<div class="reply-editor-head"><div><div class="section-kicker">COMMAND / ' + escapeHtml(reply.key.toUpperCase()) + '</div><h3>' + escapeHtml(reply.label) + '</h3><p>' + escapeHtml(reply.description) + '</p></div><span class="reply-editor-state">' + (reply.isCustomized ? "ИЗМЕНЕНО" : "СТАНДАРТ") + '</span></div>' +
-          '<label class="reply-editor-label" for="reply-template-' + escapeHtml(reply.key) + '">Текст ответа</label>' +
-          '<textarea id="reply-template-' + escapeHtml(reply.key) + '" class="reply-editor-textarea" data-command-template="' + escapeHtml(reply.key) + '" rows="5" maxlength="3500" spellcheck="true">' + escapeHtml(reply.template) + '</textarea>' +
-          '<div class="reply-editor-vars"><b>Переменные:</b> ' + (reply.variables.length ? reply.variables.map(name => '<code>{' + escapeHtml(name) + '}</code>').join(" ") : "нет") + '</div>' +
-          '<div class="reply-preview-wrap"><span class="reply-editor-label">Предпросмотр</span><pre class="reply-preview" data-reply-preview="' + escapeHtml(reply.key) + '">' + escapeHtml(reply.preview) + '</pre></div>' +
-          '<div class="reply-editor-actions"><button class="community-action-button" type="button" data-action="preview-command-reply" data-key="' + escapeHtml(reply.key) + '">Проверить</button><button class="community-action-button is-primary" type="button" data-action="save-command-reply" data-key="' + escapeHtml(reply.key) + '">Сохранить</button></div>' +
-          '<p class="reply-editor-status" data-reply-status="' + escapeHtml(reply.key) + '" aria-live="polite"></p>' +
-        '</article>'
-      ).join("") + '</div>';
+    const groups = buildCommandReplyGroups(replies);
+    const intro = '<section class="reply-editor-intro">' +
+      '<div class="section-kicker">CREATOR / MESSAGE DESIGN</div>' +
+      '<h2>Настрой служебные сообщения</h2>' +
+      '<p>Изменения влияют только на текст ответа. Команды, права доступа и их поведение остаются неизменными.</p>' +
+      '<div class="reply-editor-note">Разрешены Telegram-теги &lt;b&gt;, &lt;i&gt;, &lt;u&gt;, &lt;s&gt;, &lt;code&gt; и &lt;pre&gt;. Значения переменных автоматически экранируются.</div>' +
+      '<div class="reply-editor-search"><label for="reply-command-search">БЫСТРЫЙ ПОИСК</label><input id="reply-command-search" type="search" data-reply-search placeholder="Например, /id или /start" autocomplete="off" spellcheck="false" aria-label="Поиск команды или реплики"></div>' +
+      '<p class="reply-editor-search-status" data-reply-search-status aria-live="polite">Разделов: ' + groups.length + '. Выбери команду, чтобы раскрыть её настройки.</p>' +
+      '</section>' +
+      '<section class="reply-command-grid" aria-label="Команды и служебные реплики">' +
+      groups.map(group => {
+        const searchText = [
+          group.title,
+          ...group.tokens,
+          ...group.replies.flatMap(reply => [
+            reply.key, reply.label, reply.description, reply.template,
+          ]),
+        ].join(" ").toLocaleLowerCase("ru");
+        return '<article class="reply-command-item" data-reply-command-item data-search="' + escapeHtml(searchText) + '">' +
+          '<button class="reply-command-button" type="button" data-action="toggle-reply-command" data-panel-id="' + escapeHtml(group.id) + '" aria-expanded="false" aria-controls="' + escapeHtml(group.id) + '">' +
+            '<span class="reply-command-name">' + escapeHtml(group.title) + '</span>' +
+            '<span class="reply-command-meta">' + replyCountLabel(group.replies.length) + '</span>' +
+            '<span class="reply-command-chevron" aria-hidden="true">⌄</span>' +
+          '</button>' +
+          '<section class="reply-command-panel" id="' + escapeHtml(group.id) + '" hidden aria-label="Настройки ' + escapeHtml(group.title) + '">' +
+            '<div class="reply-command-panel-heading"><span class="section-kicker">РЕДАКТИРОВАНИЕ ОТВЕТОВ</span><span>' + replyCountLabel(group.replies.length) + '</span></div>' +
+            '<div class="reply-editor-list">' + group.replies.map(renderCommandReplyEditor).join("") + '</div>' +
+          '</section>' +
+        '</article>';
+      }).join("") +
+      '</section>';
+    return intro;
   }
 
   async function performCommandReplyAction(button, action) {
@@ -1605,6 +1697,25 @@
 
       const actionButton = target.closest("[data-action]");
       const action = actionButton?.dataset.action;
+      if (action === "toggle-reply-command") {
+        const item = actionButton.closest("[data-reply-command-item]");
+        if (!item) return;
+        const wasOpen = item.classList.contains("is-open");
+        pageContent.querySelectorAll(".reply-command-item.is-open").forEach(openItem => {
+          openItem.classList.remove("is-open");
+          const openButton = openItem.querySelector("[data-action='toggle-reply-command']");
+          const openPanel = openButton?.dataset.panelId ? document.getElementById(openButton.dataset.panelId) : null;
+          if (openButton) openButton.setAttribute("aria-expanded", "false");
+          if (openPanel) openPanel.hidden = true;
+        });
+        if (!wasOpen) {
+          item.classList.add("is-open");
+          actionButton.setAttribute("aria-expanded", "true");
+          const panel = actionButton.dataset.panelId ? document.getElementById(actionButton.dataset.panelId) : null;
+          if (panel) panel.hidden = false;
+        }
+        return;
+      }
       if (action === "edit-profile-fact") {
         openProfileFactEditor(actionButton, "edit_fact");
         return;
@@ -1695,6 +1806,32 @@
       void renderPage(section);
       if (window.matchMedia("(max-width:760px)").matches) {
         document.querySelector(".main-content").scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+
+    document.addEventListener("input", event => {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement) || !input.matches("[data-reply-search]")) return;
+      const query = input.value.trim().toLocaleLowerCase("ru");
+      const items = [...pageContent.querySelectorAll("[data-reply-command-item]")];
+      let visible = 0;
+      items.forEach(item => {
+        const matches = !query || (item.dataset.search || "").includes(query);
+        item.hidden = !matches;
+        if (matches) visible += 1;
+        else if (item.classList.contains("is-open")) {
+          item.classList.remove("is-open");
+          const button = item.querySelector("[data-action='toggle-reply-command']");
+          const panel = button?.dataset.panelId ? document.getElementById(button.dataset.panelId) : null;
+          if (button) button.setAttribute("aria-expanded", "false");
+          if (panel) panel.hidden = true;
+        }
+      });
+      const status = pageContent.querySelector("[data-reply-search-status]");
+      if (status) {
+        status.textContent = query
+          ? (visible ? "Найдено разделов: " + visible + "." : "Ничего не найдено. Попробуй другое название или команду.")
+          : "Разделов: " + items.length + ". Выбери команду, чтобы раскрыть её настройки.";
       }
     });
 
