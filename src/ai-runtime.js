@@ -17,6 +17,7 @@ const GEMINI_DIAGNOSTIC_TIMEOUT_MS = 8000;
 function safeProviderMessage(value) {
   return String(value || "Unknown provider error")
     .replace(/Bearer\s+[^\s"'<>]+/gi, "Bearer [REDACTED]")
+    .replace(/(?:api[_-]?key|authorization)\s*[:=]\s*[^\s"'<>]+/gi, "credential=[REDACTED]")
     .replace(/gsk_[A-Za-z0-9_-]+/g, "[REDACTED]")
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED]")
     .replace(/sk-[A-Za-z0-9_-]+/g, "[REDACTED]")
@@ -24,6 +25,71 @@ function safeProviderMessage(value) {
     .slice(0, 240);
 }
 
+function safeProviderResponseBody(value) {
+  const text = String(value || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text ? safeProviderMessage(text) : "";
+}
+
+function parseRetryAfterMs(value) {
+  if (value == null || value === "") return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
+  const timestamp = Date.parse(String(value));
+  return Number.isFinite(timestamp) ? Math.max(0, timestamp - Date.now()) : null;
+}
+
+async function readGeminiErrorResponse(response) {
+  let responseText = "";
+  try {
+    responseText = await response.text();
+  } catch {
+    // Preserve the HTTP status even when the response body cannot be read.
+  }
+
+  let payload = {};
+  let bodyExcerpt = null;
+  if (responseText) {
+    try {
+      const parsed = JSON.parse(responseText);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) payload = parsed;
+      else bodyExcerpt = safeProviderResponseBody(responseText);
+    } catch {
+      bodyExcerpt = safeProviderResponseBody(responseText);
+    }
+  }
+
+  const readHeader = (...names) => {
+    for (const name of names) {
+      const value = response.headers?.get?.(name);
+      if (value) return safeProviderMessage(value).slice(0, 160);
+    }
+    return null;
+  };
+  const requestId = readHeader("x-request-id", "x-goog-request-id", "request-id");
+  const contentType = readHeader("content-type");
+  const retryAfter = readHeader("retry-after");
+  const traceId = readHeader("x-cloud-trace-context");
+  const serverTiming = readHeader("server-timing");
+  const metadata = {
+    ...(contentType ? { contentType } : {}),
+    ...(retryAfter ? { retryAfter } : {}),
+    ...(requestId ? { requestId } : {}),
+    ...(traceId ? { traceId } : {}),
+    ...(serverTiming ? { serverTiming } : {}),
+    ...(bodyExcerpt ? { bodyExcerpt } : {}),
+  };
+
+  return {
+    payload,
+    metadata,
+    retryAfterMs: parseRetryAfterMs(response.headers?.get?.("retry-after")),
+  };
+}
 function classifyProviderFailure(error) {
   const status = Number(error?.status ?? error?.statusCode);
   if (status === 429) return "rate_limited";
@@ -45,6 +111,8 @@ function safeErrorDetails(error) {
     errorType: safeProviderMessage(error?.errorType || ""),
     message: safeProviderMessage(error?.message || error),
     ...(error?.networkDetails ? { networkDetails: error.networkDetails } : {}),
+    ...(error?.providerResponse ? { providerResponse: error.providerResponse } : {}),
+    ...(error?.retryAfterMs != null && Number.isFinite(Number(error.retryAfterMs)) ? { retryAfterMs: Number(error.retryAfterMs) } : {}),
     ...(Number.isFinite(Number(error?.requestDurationMs)) ? { requestDurationMs: Number(error.requestDurationMs) } : {}),
   };
 }
@@ -179,7 +247,8 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   }
 
   const requestDurationMs = Math.max(0, Date.now() - requestStartedAt);
-  const payload = await response.json().catch(() => ({}));
+  const responseData = await readGeminiErrorResponse(response);
+  const { payload, metadata: providerResponse, retryAfterMs } = responseData;
   if (response.ok) {
     const choice = payload?.choices?.[0] || {};
     const content = choice?.message?.content;
@@ -195,7 +264,7 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   }
 
   const providerError = payload?.error || {};
-  const detail = providerError.message || payload?.message || `HTTP ${response.status}`;
+  const detail = providerError.message || payload?.message || providerResponse.bodyExcerpt || `HTTP ${response.status}`;
   const error = new Error(safeProviderMessage(detail));
   error.name = "GeminiInferenceError";
   error.provider = "gemini";
@@ -203,6 +272,8 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   error.requestDurationMs = requestDurationMs;
   error.providerCode = providerError.code ?? null;
   error.errorType = providerError.status ?? providerError.type ?? null;
+  error.providerResponse = providerResponse;
+  if (retryAfterMs != null) error.retryAfterMs = retryAfterMs;
   throw error;
 }
 
@@ -308,6 +379,12 @@ export function formatAIProviderFailure(error, options = {}) {
     (details.providerCode ? ", код провайдера " + details.providerCode : "") +
     (details.errorType ? ", тип " + details.errorType : "") +
     (details.message ? ", сообщение: " + details.message : "") +
+    (details.providerResponse?.bodyExcerpt ? ", тело ответа: " + details.providerResponse.bodyExcerpt : "") +
+    (details.providerResponse?.contentType ? ", content-type: " + details.providerResponse.contentType : "") +
+    (details.providerResponse?.retryAfter ? ", Retry-After: " + details.providerResponse.retryAfter : "") +
+    (details.providerResponse?.requestId ? ", request ID: " + details.providerResponse.requestId : "") +
+    (details.providerResponse?.traceId ? ", trace ID: " + details.providerResponse.traceId : "") +
+    (details.retryAfterMs != null ? ", рекомендованная пауза: " + details.retryAfterMs + " мс" : "") +
     (details.networkDetails ? ", сеть: " + details.networkDetails.causeName + ", " + Number(details.networkDetails.durationMs || 0) + " мс" +
       (details.networkDetails.causeMessage ? ", причина: " + details.networkDetails.causeMessage : "") : "") +
     (error?.zaiError ? "; " + describe("Z.ai", error.zaiError) : "") + ").";
