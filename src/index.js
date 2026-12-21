@@ -21,7 +21,7 @@ import { recoverPendingTelegramDeliveries } from "./telegram-update-recovery.js"
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory } from "./thematic-memory.js";
 import { getParticipantProfileContext } from "./personality-memory.js";
-import { isHistoryAnalysisRequest, parseRequestedMessageCount, parseHistoryTopicSelection, formatHistoryTopicDetail } from "./history-analysis.js";
+import { isHistoryAnalysisRequest, parseRequestedMessageCount, parseHistoryTopicSelection } from "./history-analysis.js";
 import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim, releaseTelegramUpdateClaimForRetry } from "./telegram-update-receipts.js";
 import {
