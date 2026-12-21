@@ -55,8 +55,13 @@ function serializeToolResult(value) {
 }
 
 function assistantMessage(result, calls) {
-  const content = result?.choices?.[0]?.message?.content ??
-    result?.result?.choices?.[0]?.message?.content ?? null;
+  const original = result?.choices?.[0]?.message ?? result?.result?.choices?.[0]?.message;
+  if (original && Array.isArray(original.tool_calls)) {
+    // Keep the provider's complete assistant message, including any Gemini
+    // metadata required to continue a function-calling turn.
+    return { ...original, role: "assistant" };
+  }
+  const content = original?.content ?? null;
   return {
     role: "assistant",
     content: typeof content === "string" && content.trim() ? content : null,
@@ -83,6 +88,7 @@ export async function runAgent({
   maxModelCalls = DEFAULT_MAX_MODEL_CALLS,
   maxToolCalls = DEFAULT_MAX_TOOL_CALLS,
   maxTokens = 700,
+  reasoningEffort = "low",
   deadlineAt = null,
   beforeModelCall = null,
 }) {
@@ -106,8 +112,11 @@ export async function runAgent({
     const canCallTools = modelCall < safeModelLimit - 1 && toolCallsExecuted < safeToolLimit && tools.length > 0;
     const input = {
       messages: history,
-      ...(canCallTools ? { tools, tool_choice: "auto" } : {}),
+      ...(tools.length ? { tools, tool_choice: canCallTools ? "auto" : "none" } : {}),
       max_tokens: maxTokens,
+      reasoning_effort: ["minimal", "low", "medium", "high"].includes(reasoningEffort)
+        ? reasoningEffort
+        : "low",
     };
     if (!canCallTools && modelCall > 0) {
       history.push({
