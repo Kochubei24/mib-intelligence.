@@ -113,6 +113,14 @@ test("unified memory stores only conversational text and captions, with idempote
     const duplicate = await storeIncomingMessage(db, incoming);
     assert.equal(first.stored, true);
     assert.equal(duplicate.duplicate, true);
+    const automaticMemoryQueues = await db.prepare(
+      "SELECT " +
+      "(SELECT COUNT(*)::integer FROM chat_personality_memory_state WHERE chat_id = ?) AS profiles, " +
+      "(SELECT COUNT(*)::integer FROM chat_memory_state WHERE chat_id = ?) AS topics"
+    ).bind(chatId, chatId).first();
+    assert.equal(Number(automaticMemoryQueues.profiles), 0);
+    assert.equal(Number(automaticMemoryQueues.topics), 0);
+
 
     const edited = await storeIncomingMessage(db, {
       ...incoming,
