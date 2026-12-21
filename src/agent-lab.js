@@ -15,8 +15,11 @@ export function agentLabTokenMatches(provided, expected) {
 
 export function extractAgentLabBearerToken(value) {
   if (typeof value !== "string") return "";
-  const match = /^Bearer\\s+(\\S+)$/i.exec(value.trim());
-  return match?.[1] || "";
+  const authorization = value.trim();
+  if (authorization.slice(0, 6).toLowerCase() !== "bearer") return "";
+  const token = authorization.slice(6).trim();
+  if (!token || [...token].some(character => character.trim() === "")) return "";
+  return token;
 }
 
 export function normalizeAgentLabRequest(body) {
