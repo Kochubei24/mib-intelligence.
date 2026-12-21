@@ -303,6 +303,7 @@ test("topic catalog normalization bounds titles, details, topics, and source ref
       { title: " A clear topic title ", detail: "  Short analytical detail.  ", source_ids: ["11", "999", "11"] },
       { title: "a CLEAR topic title", detail: "Duplicate topic.", source_ids: ["12"] },
       { title: "B".repeat(80), detail: "D".repeat(1900), source_ids: ["12"] },
+      { title: "Unverified", detail: "No valid source remains.", source_ids: ["999"] },
     ],
   }, allowed);
   assert.equal(catalog.topics.length, 2);
@@ -313,6 +314,9 @@ test("topic catalog normalization bounds titles, details, topics, and source ref
   assert.equal(Array.from(catalog.topics[1].detail).length, 1200);
   assert.deepEqual(catalog.topics[1].source_ids, ["12"]);
   assert.throws(() => normalizeHistoryTopicCatalog({ topics: [] }, allowed), /no valid topics/);
+  assert.throws(() => normalizeHistoryTopicCatalog({
+    topics: [{ title: "Unverified", detail: "No matching snapshot message.", source_ids: ["999"] }],
+  }, allowed), /no valid topics/);
 });
 
 test("topic analysis chunk output is structured and rejects invented message IDs", async () => {
