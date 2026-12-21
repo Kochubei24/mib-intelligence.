@@ -89,12 +89,25 @@ test("multi-agent research runs two distinct investigators concurrently and coor
 test("multi-agent coordinator marks a failed researcher as incomplete instead of hiding it", async () => {
   let coordinatorInput = "";
   const runAgentFn = async options => {
-    if (options.stage.endsWith("auditor")) throw new Error("Temporary Gemini outage");
+    if (options.stage.endsWith("auditor")) {
+      options.beforeModelCall();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await assert.rejects(
+          options.modelRunner({}, { messages: [] }, { stage: options.stage }),
+          /Temporary Gemini outage/
+        );
+      }
+      throw new Error("Temporary Gemini outage");
+    }
     if (options.stage.endsWith("coordinator")) {
       coordinatorInput = options.messages[1].content;
+      options.beforeModelCall();
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
       return { text: "Частичный ответ; аудит не завершён.", modelCalls: 1, modelRetries: 0 };
     }
-    return { text: "Архивист нашёл ID 101.", modelCalls: 2, modelRetries: 0 };
+    options.beforeModelCall();
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Архивист нашёл ID 101.", modelCalls: 1, modelRetries: 0 };
   };
 
   const result = await runMultiAgentResearch({
@@ -102,15 +115,61 @@ test("multi-agent coordinator marks a failed researcher as incomplete instead of
     chat: {},
     tools,
     executeTool: async () => null,
-    modelRunner: async () => usageResult(),
+    modelRunner: async (_env, _input, options) => {
+      if (options.stage.endsWith("auditor")) {
+        const error = new Error("Temporary Gemini outage");
+        error.status = 503;
+        throw error;
+      }
+      return usageResult();
+    },
     runAgentFn,
   });
 
   assert.match(coordinatorInput, /ОТЧЁТ АУДИТОРА \(failed\)/);
   assert.match(coordinatorInput, /Temporary Gemini outage/);
   assert.equal(result.agents[1].status, "failed");
+  assert.equal(result.agents[1].modelCalls, 1);
+  assert.equal(result.agents[1].providerRequests, 2);
+  assert.equal(result.agents[1].modelRetries, 1);
   assert.equal(result.agents[2].status, "completed");
   assert.match(result.text, /аудит не завершён/);
+});
+
+
+test("multi-agent coordinator failures preserve all role-level call metrics", async () => {
+  let receivedAgentRuns;
+  const runAgentFn = async options => {
+    options.beforeModelCall();
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    if (options.stage.endsWith("coordinator")) {
+      const error = new Error("Coordinator unavailable");
+      error.status = 503;
+      throw error;
+    }
+    return { text: "Evidence report.", modelCalls: 1, modelRetries: 0 };
+  };
+
+  await assert.rejects(
+    runMultiAgentResearch({
+      question: "Что обсуждали?",
+      chat: {},
+      tools,
+      executeTool: async () => null,
+      modelRunner: async () => usageResult(),
+      runAgentFn,
+    }),
+    error => {
+      receivedAgentRuns = error.agentRuns;
+      assert.equal(error.code, "AGENT_COORDINATOR_FAILED");
+      return true;
+    },
+  );
+
+  assert.deepEqual(receivedAgentRuns.map(agent => agent.status), ["completed", "completed", "failed"]);
+  assert.equal(receivedAgentRuns[2].modelCalls, 1);
+  assert.equal(receivedAgentRuns[2].providerRequests, 1);
+  assert.equal(receivedAgentRuns[2].modelRetries, 0);
 });
 
 test("multi-agent research requires search and batch context tools", async () => {
