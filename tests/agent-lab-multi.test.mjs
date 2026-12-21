@@ -99,6 +99,8 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   assert.equal(result.gapClosure.searchCalls, 1);
   assert.equal(result.providerRequests, 3);
   assert.equal(modelRequests, 3);
+  assert.equal(result.completeness.evidenceCompleteAspectCount, 0);
+  assert.deepEqual(result.completeness.evidenceIncompleteAspectIds, ["scope"]);
   assert.equal(result.tokenUsage.totalTokens, 360);
   assert.equal(result.tokenUsage.cachedInputTokens, 30);
   assert.deepEqual(result.agents.map(agent => agent.status), ["completed", "completed", "completed"]);
