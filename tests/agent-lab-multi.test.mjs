@@ -500,7 +500,7 @@ test("gap closure opens sources round-robin so dense early aspects cannot starve
     "4. Игровой бот-помощник и его ограничения.",
     "5. Расходы на Gemini/API и варианты оплаты.",
     "6. Тестирование и качество ответов.",
-  ].join("\\n");
+  ].join("\n");
   const aspects = buildResearchAspects(question);
   const initialQueries = aspects.map((_aspect, index) => "initial aspect " + (index + 1));
   const sourceAspectById = new Map();
@@ -519,7 +519,7 @@ test("gap closure opens sources round-robin so dense early aspects cannot starve
   const runAgentFn = async options => {
     if (options.stage.endsWith("coordinator")) {
       await options.modelRunner({}, { messages: [] }, { stage: options.stage });
-      return { text: aspects.map(aspect => "### [" + aspect.id + "] " + aspect.label + "\\nПроверено.").join("\\n\\n"), modelCalls: 1 };
+      return { text: aspects.map(aspect => "### [" + aspect.id + "] " + aspect.label + "\nПроверено.").join("\n\n"), modelCalls: 1 };
     }
     await options.executeTool("search_chat_messages", { queries: initialQueries }, {});
     await options.modelRunner({}, { messages: [] }, { stage: options.stage });
