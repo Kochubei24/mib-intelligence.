@@ -105,6 +105,8 @@ test("ordinary chat search accepts multiple phrases and remains scoped to the ac
   assert.match(db.calls[0].sql, /m\.message_id < \?/);
   assert.match(db.calls[0].sql, /oldest_rank/);
   assert.match(db.calls[0].sql, /newest_rank/);
+  assert.match(db.calls[0].sql, /matched_count <= 30/);
+  assert.match(db.calls[0].sql, /FLOOR\(\(matched_count \+ 1\)/);
   assert.deepEqual(db.calls[0].params, [["бот", "помощник", "API"], "-100999", 500, 2, 2]);
 });
 
@@ -117,6 +119,12 @@ test("ordinary chat search balances early and recent hits and deduplicates messa
           oldest_rank: 1, newest_rank: 12, message_id: "101",
           message_date: "2026-12-01T10:00:00.000Z", text: "Исходное описание бота",
           sender_type: "user", reply_to_message_id: null, username: "alice",
+        },
+        {
+          search_query: "бот", search_ordinal: 1, matched_count: 12,
+          oldest_rank: 6, newest_rank: 7, message_id: "500",
+          message_date: "2026-12-15T10:00:00.000Z", text: "Центральное обсуждение бота",
+          sender_type: "user", reply_to_message_id: null, username: "carol",
         },
         {
           search_query: "бот", search_ordinal: 1, matched_count: 12,
@@ -158,6 +166,33 @@ test("ordinary chat search balances early and recent hits and deduplicates messa
   assert.deepEqual(result.messages[0].matched_queries, ["бот", "помощник"]);
   assert.equal(result.messages[0].author, "@alice");
   assert.equal(result.messages[0].text, "Исходное описание бота");
+  assert.equal(result.messages[1].text, "Центральное обсуждение бота");
+});
+
+test("ordinary chat search returns every match for a low-frequency exact phrase", async () => {
+  const db = mockDatabase({
+    allResult: {
+      results: [
+        { search_query:"шанс выпадения", search_ordinal:1, matched_count:4, oldest_rank:1, newest_rank:4,
+          message_id:"201", message_date:"2026-12-01T10:00:00.000Z", text:"Запрос про шанс выпадения",
+          sender_type:"user", reply_to_message_id:null, username:"alice" },
+        { search_query:"шанс выпадения", search_ordinal:1, matched_count:4, oldest_rank:2, newest_rank:3,
+          message_id:"202", message_date:"2026-12-02T10:00:00.000Z", text:"Уточнение задачи",
+          sender_type:"user", reply_to_message_id:null, username:"bob" },
+        { search_query:"шанс выпадения", search_ordinal:1, matched_count:4, oldest_rank:3, newest_rank:2,
+          message_id:"203", message_date:"2026-12-03T10:00:00.000Z", text:"Продолжение обсуждения",
+          sender_type:"user", reply_to_message_id:null, username:"carol" },
+        { search_query:"шанс выпадения", search_ordinal:1, matched_count:4, oldest_rank:4, newest_rank:1,
+          message_id:"204", message_date:"2026-12-04T10:00:00.000Z", text:"Последний ответ",
+          sender_type:"user", reply_to_message_id:null, username:"alice" },
+      ],
+    },
+  });
+  const toolset=createChatAgentTools({db,chatId:"-100999",currentMessageId:1000});
+  const result=await toolset.execute("search_chat_messages",{queries:["шанс выпадения"]});
+  assert.equal(result.query_results[0].matched_count,4);
+  assert.deepEqual(result.query_results[0].returned_message_ids,["201","202","203","204"]);
+  assert.deepEqual(result.messages.map(message=>message.message_id),["201","202","203","204"]);
 });
 
 test("selected-topic message context is restricted to the analysis job while ordinary context remains available", async () => {
