@@ -16,7 +16,7 @@ const RESEARCHERS = Object.freeze([
     instructions: [
       "Ты — Архивист MIB. Твоя специализация — восстановить, что именно происходило в обсуждении.",
       "Найди отдельные проекты, идеи, задачи, функции, предложения, авторов, изменения и хронологию. Не объединяй разные системы только из-за похожего названия или общей темы.",
-      "Используй обязательную карту аспектов из системного сообщения. Первым поиском передай до восьми коротких буквальных фраз — ровно по одной на каждый аспект и строго в том же порядке. Не позволяй общему слову вытеснить узкие направления. Изучи matched_count и returned_message_ids отдельно для каждой фразы. Если отдельный аспект не получил совпадений, повтори поиск с другой буквальной формулировкой именно для него.",
+      "Используй обязательную карту аспектов из системного сообщения. Первым поиском передай до восьми коротких буквальных фраз — ровно по одной на каждый аспект и строго в том же порядке. Не позволяй общему слову вытеснить узкие направления. Изучи matched_count и returned_message_ids отдельно для каждой фразы. Если отдельный аспект не получил совпадений, повтори поиск полным массивом фраз в том же порядке, изменив только фразу проблемного аспекта.",
       "Затем одним вызовом get_chat_message_contexts проверь полные тексты до 15 наиболее важных сообщений. Выбирай источники из разных веток, периодов и аспектов запроса. При необходимости используй get_chat_message_context для reply_to и соседнего контекста.",
       "Для каждой находки подготовь компактную запись: вывод; автор; точный ID; короткая дословная цитата; категория (факт, предложение, вопрос, мнение, шутка или предположение).",
       "Отделяй подтверждённые функции от желаемых, планируемых или шуточных. Не называй предложение реализованной функцией без подтверждения.",
@@ -144,10 +144,23 @@ function mergeEvidence(evidenceById, message, verified = false) {
   });
 }
 
-function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenceAspectMap) {
+function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenceAspectMap, args = {}) {
   const value = result && typeof result === "object" ? result : {};
   if (name === "search_chat_messages") {
     const queryResults = Array.isArray(value.query_results) ? value.query_results : [];
+    const requestedQueries = Array.isArray(args.queries) ? args.queries : [];
+    if (requestedQueries.length !== aspects.length || queryResults.length !== aspects.length) {
+      stats.coverageSearches.push({
+        aspectId: null,
+        invalidAspectMapping: true,
+        requestedQueryCount: requestedQueries.length,
+        returnedQueryCount: queryResults.length,
+      });
+      for (const message of Array.isArray(value.messages) ? value.messages : []) {
+        mergeEvidence(evidenceById, message, false);
+      }
+      return;
+    }
     const aspectByQuery = new Map();
     queryResults.forEach((item, index) => {
       const aspect = aspects[index];
@@ -216,11 +229,15 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
   });
 }
 
-function formatVerifiedEvidence(evidenceById) {
-  const messages = [...evidenceById.values()]
+function getCoordinatorEvidenceBank(evidenceById) {
+  return [...evidenceById.values()]
     .filter(message => message.verified)
     .sort((left, right) => Number(left.message_id) - Number(right.message_id))
     .slice(0, 30);
+}
+
+function formatVerifiedEvidence(evidenceById) {
+  const messages = getCoordinatorEvidenceBank(evidenceById);
   if (!messages.length) return "Проверенных исходных сообщений пока нет.";
   return messages.map(message => [
     "ID " + message.message_id,
@@ -235,7 +252,7 @@ function normalizeEvidenceText(value) {
 }
 
 export function validateCoordinatorEvidence(answer, evidenceById) {
-  const verifiedSources = [...evidenceById.values()].filter(message => message.verified);
+  const verifiedSources = getCoordinatorEvidenceBank(evidenceById);
   const verifiedIds = new Set(verifiedSources.map(message => String(message.message_id)));
   const invalidIds = [];
   const invalidQuotes = [];
@@ -364,7 +381,7 @@ export async function runMultiAgentResearch({
       stats.toolCalls += 1;
       stats.toolsUsed.push(String(name));
       const result = await executeTool(name, args, { ...metadata, agent: profile.id });
-      captureToolEvidence(name, result, stats, aspects, evidenceById, evidenceAspectMap);
+      captureToolEvidence(name, result, stats, aspects, evidenceById, evidenceAspectMap, args);
       return result;
     };
 
