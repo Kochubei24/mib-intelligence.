@@ -26,7 +26,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
         text: "Сообщение появилось уже после снимка фоновой индексации.",
       });
       const overlapping = await processChatMemory(
-        { DB: db, GEMINI_API_KEY: "test-key" },
+        { DB: db },
         chatId,
         { modelRunner: fakeModel },
       );
@@ -126,7 +126,8 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
     const editPending = await db.prepare(
       "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
-    assert.equal(editPending.needs_processing, true);
+    assert.equal(editPending.needs_processing, false);
+    assert.equal(editPending.needs_rebuild, true);
 
     const rebuilt = await processChatMemory(
       { DB: db, GEMINI_API_KEY: "test-key" },
@@ -155,7 +156,7 @@ test("thematic memory indexes batches, retrieves linked sources, and rebuilds ed
 });
 
 
-test("persisted messages durably enqueue memory work across multiple chats", {
+test("stored messages do not enqueue memory; an explicit update can drain requested communities", {
   skip: !databaseUrl,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
@@ -188,24 +189,31 @@ test("persisted messages durably enqueue memory work across multiple chats", {
       }
     }
 
-    // Simulate one worker crashing after claim: its pending marker must
-    // survive while the lease expires, so the 30-minute recovery can reclaim it.
-    await db.prepare(
-      "UPDATE chat_memory_state SET processing_token = 'abandoned-memory-worker', " +
-      "processing_until = NOW() - INTERVAL '1 minute', needs_processing = TRUE WHERE chat_id = ?"
-    ).bind(fixtures[0].chatId).run();
-
-    // Simulate a webhook interruption after message persistence but before
-    // its waitUntil callback could start the memory worker.
     for (const fixture of fixtures) {
-      const pending = await db.prepare(
+      const state = await db.prepare(
         "SELECT needs_processing FROM chat_memory_state WHERE chat_id = ?"
       ).bind(fixture.chatId).first();
-      assert.equal(pending.needs_processing, true);
+      assert.equal(state, undefined,
+        "incoming messages must not create an automatic thematic-memory queue");
     }
 
+    const withoutRunner = await processPendingChatMemories({ DB: db }, { limit: 3 });
+    assert.equal(withoutRunner.skipped, "manual_runner_required");
+
+    // A Creator-triggered refresh explicitly claims these two communities.
+    await db.prepare(
+      "INSERT INTO chat_memory_state (chat_id, needs_processing, needs_rebuild) " +
+      "VALUES (?, TRUE, FALSE), (?, TRUE, FALSE)"
+    ).bind(fixtures[0].chatId, fixtures[1].chatId).run();
+
+    // Simulate a worker lease left behind by an interrupted explicit refresh.
+    await db.prepare(
+      "UPDATE chat_memory_state SET processing_token = 'abandoned-memory-worker', " +
+      "processing_until = NOW() - INTERVAL '1 minute' WHERE chat_id = ?"
+    ).bind(fixtures[0].chatId).run();
+
     const recovered = await processPendingChatMemories(
-      { DB: db, GEMINI_API_KEY: "test-key" },
+      { DB: db },
       { limit: 3, modelRunner: fakeModel },
     );
     assert.equal(recovered.processed, 2);
@@ -223,13 +231,13 @@ test("persisted messages durably enqueue memory work across multiple chats", {
     }
   } finally {
     for (const fixture of fixtures) {
+      await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(fixture.chatId).run();
       await db.prepare("DELETE FROM users WHERE user_id = ?").bind(fixture.userId).run();
     }
     await db.close();
   }
 });
-
 
 test("memory workers defer database commits when a MIB request acquires the global slot", {
   skip: !databaseUrl,
@@ -319,7 +327,7 @@ test("thematic memory recovery enforces one shared model-call budget and preserv
   let modelCalls = 0;
   const fakeModel = async (_env, _input, options) => {
     modelCalls++;
-    assert.equal(options.provider, "gemini");
+    assert.equal(options.provider, undefined);
     return { choices: [{ message: { content: "Восстановленная заметка по источникам." } }] };
   };
 
@@ -350,7 +358,8 @@ test("thematic memory recovery enforces one shared model-call budget and preserv
       ).bind(chatId, topic.id, index).run();
     }
     await db.prepare(
-      "UPDATE chat_memory_state SET needs_rebuild = TRUE, needs_processing = TRUE WHERE chat_id = ?"
+      "INSERT INTO chat_memory_state (chat_id, needs_rebuild, needs_processing) VALUES (?, TRUE, TRUE) " +
+      "ON CONFLICT(chat_id) DO UPDATE SET needs_rebuild = TRUE, needs_processing = TRUE"
     ).bind(chatId).run();
 
     const result = await processChatMemory(
