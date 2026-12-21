@@ -67,6 +67,35 @@ test("agent executes a requested tool and supplies its result to the next model 
   assert.equal(modelCalls, 2);
 });
 
+test("agent allows a caller-selected per-model timeout without exceeding the deadline", async () => {
+  let timeoutMs = null;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Research" }],
+    maxModelRequestTimeoutMs: 35_000,
+    deadlineAt: Date.now() + 50_000,
+    modelRunner: async (_env, _input, options) => {
+      timeoutMs = options.timeoutMs;
+      return { choices: [{ message: { content: "Done." } }] };
+    },
+  });
+  assert.equal(result.text, "Done.");
+  assert.equal(timeoutMs, 35_000);
+});
+
+test("agent caps a caller-selected model timeout at the remaining deadline", async () => {
+  let timeoutMs = null;
+  await runAgent({
+    messages: [{ role: "user", content: "Research" }],
+    maxModelRequestTimeoutMs: 35_000,
+    deadlineAt: Date.now() + 7_000,
+    modelRunner: async (_env, _input, options) => {
+      timeoutMs = options.timeoutMs;
+      return { choices: [{ message: { content: "Done." } }] };
+    },
+  });
+  assert.ok(timeoutMs > 0 && timeoutMs <= 7_000);
+});
+
 test("agent supports Responses-style function_call entries", () => {
   assert.deepEqual(extractAgentToolCalls({
     output: [{ type: "function_call", call_id: "c1", name: "lookup", arguments: "{\"id\":1}" }],
