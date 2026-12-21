@@ -424,6 +424,101 @@ test("coverage exposes evidence depth separately from source verification", asyn
   assert.equal(result.sourceDiagnostics.fullyOpenedSourceCount, 2);
 });
 
+test("gap closure searches only thin aspects and maps new sources to their exact aspect IDs", async () => {
+  const question = "Найди создание ботов. Какие задачи им хотели поручить?";
+  const openedIds = [];
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      const input = options.messages[1].content;
+      assert.match(input, /ID 203/);
+      assert.match(input, /ID 204/);
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return {
+        text: "По теме есть несколько источников: ID 203, автор: @alice; по задачам ID 204, автор: @bob.",
+        modelCalls: 1,
+        modelRetries: 0,
+      };
+    }
+    await options.executeTool("search_chat_messages", { queries: ["боты", "задачи"] }, {});
+    await options.executeTool("get_chat_message_contexts", { message_ids: [201, 202] }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Найдены первые источники.", modelCalls: 1, modelRetries: 0 };
+  };
+
+  const result = await runMultiAgentResearch({
+    question,
+    chat: { title: "Arc2" },
+    tools,
+    executeTool: async (name, args) => {
+      if (name === "search_chat_messages") {
+        if (args.queries[0] === "боты") {
+          return {
+            query_results: [
+              { query: "боты", matched_count: 3, returned_message_ids: ["201"] },
+              { query: "задачи", matched_count: 3, returned_message_ids: ["202"] },
+            ],
+            messages: [
+              { message_id: "201", author: "@alice", text: "Обсуждали создание ботов", matched_queries: ["боты"] },
+              { message_id: "202", author: "@bob", text: "Задачи для бота", matched_queries: ["задачи"] },
+            ],
+          };
+        }
+        return {
+          query_results: args.queries.map((query, index) => ({
+            query,
+            matched_count: 1,
+            returned_message_ids: [index === 0 ? "203" : "204"],
+          })),
+          messages: [
+            {
+              message_id: "203",
+              author: "@alice",
+              text: "Обсуждали игрового помощника и его назначение.",
+              matched_queries: [args.queries[0]],
+            },
+            {
+              message_id: "204",
+              author: "@bob",
+              text: "Хотели поручить помощнику расчёт вероятности выпадения предметов.",
+              matched_queries: [args.queries[1]],
+            },
+          ],
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        openedIds.push(...args.message_ids.map(String));
+        return {
+          messages: args.message_ids.map(id => ({
+            message_id: String(id),
+            author: id === 201 || id === 203 ? "@alice" : "@bob",
+            text: id === 203
+              ? "Обсуждали игрового помощника и его назначение."
+              : id === 204
+                ? "Хотели поручить помощнику расчёт вероятности выпадения предметов."
+                : id === 201
+                  ? "Участники обсуждали создание ботов."
+                  : "Участники обсуждали задачи для игрового бота.",
+          })),
+        };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+
+  assert.equal(result.gapClosure.attempted, true);
+  assert.equal(result.gapClosure.searchCalls, 1);
+  assert.equal(result.gapClosure.contextCalls, 1);
+  assert.deepEqual(result.gapClosure.aspects, ["scope", "tasks"]);
+  assert.ok(openedIds.includes("203"));
+  assert.ok(openedIds.includes("204"));
+  assert.deepEqual(result.coverage.map(item => item.verifiedSourceCount), [2, 2]);
+  assert.deepEqual(result.coverage.map(item => item.evidenceDepth), ["multiple_sources", "multiple_sources"]);
+  assert.equal(result.sourceDiagnostics.searchCalls, 3);
+});
+
 test("truncated batch excerpts remain unverified until a full single-message context is opened", async () => {
   const question = "Найди обсуждение ботов. Какие задачи им хотели поручить?";
   const longSource = "Полный исходный текст о создании и настройке помощника. ".repeat(12);
