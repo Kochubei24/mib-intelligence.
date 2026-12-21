@@ -539,8 +539,8 @@ function historyTopicMessages(question, transcript, chunkIndex, chunkCount) {
     {
       role: "user",
       content: "Запрос: " + question +
-        "\\nФрагмент " + (chunkIndex + 1) + " из " + chunkCount +
-        ". Источники идут в хронологическом порядке.\\n\\n" + transcript,
+        "\nФрагмент " + (chunkIndex + 1) + " из " + chunkCount +
+        ". Источники идут в хронологическом порядке.\n\n" + transcript,
     },
   ];
 }
@@ -595,8 +595,8 @@ export async function reduceHistoryTopicSummaryGroup({
       {
         role: "user",
         content: "Запрос: " + question +
-          "\\nУровень объединения: " + level + ", группа " + batchIndex + " из " + batchCount +
-          ".\\n\\nСводки тем:\\n" + JSON.stringify({ topics: parsed.flatMap(item => item.topics || []) }),
+          "\nУровень объединения: " + level + ", группа " + batchIndex + " из " + batchCount +
+          ".\n\nСводки тем:\n" + JSON.stringify({ topics: parsed.flatMap(item => item.topics || []) }),
       },
     ],
     max_tokens: 2200,
@@ -634,8 +634,8 @@ export async function synthesizeHistoryTopicCatalog({
       {
         role: "user",
         content: "Запрос: " + question +
-          "\\nПроанализировано сообщений: " + messageCount +
-          ".\\n\\nСводки всех фрагментов:\\n" + JSON.stringify({ topics: parsed.flatMap(item => item.topics || []) }),
+          "\nПроанализировано сообщений: " + messageCount +
+          ".\n\nСводки всех фрагментов:\n" + JSON.stringify({ topics: parsed.flatMap(item => item.topics || []) }),
       },
     ],
     max_tokens: 5000,
@@ -644,7 +644,7 @@ export async function synthesizeHistoryTopicCatalog({
 }
 
 export function parseHistoryTopicSelection(value) {
-  const match = String(value || "").trim().match(/^(?:тема\\s*)?(\\d{1,2})[.!]?$/iu);
+  const match = String(value || "").trim().match(/^(?:тема\s*)?(\d{1,2})[.!]?$/iu);
   if (!match) return null;
   const number = Number(match[1]);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
@@ -661,7 +661,7 @@ export function formatHistoryTopicCatalog(catalog, messageCount) {
     "",
     "Ответь на это сообщение номером темы — подготовлю подробный разбор.",
   ];
-  return lines.join("\\n");
+  return lines.join("\n");
 }
 
 export function formatHistoryTopicDetail(catalog, topicNumber) {
@@ -672,7 +672,7 @@ export function formatHistoryTopicDetail(catalog, topicNumber) {
     "🖤 <b>Тема " + topicNumber + " из " + topics.length + " — " + escapeHistoryHtml(topic.title) + "</b>",
     "",
     escapeHistoryHtml(topic.detail),
-  ].join("\\n");
+  ].join("\n");
 }
 
 function escapeHistoryHtml(value) {
