@@ -88,6 +88,13 @@ function buildChatTools({ db, chatId, currentMessageId, analysisJobId = null, to
   ];
 
   if (analysisJobId) {
+    // A selected analysis session is a closed snapshot: do not mix in messages
+    // that arrived after the user requested that analysis.
+    for (let index = tools.length - 1; index >= 0; index--) {
+      if (["search_chat_messages", "count_chat_participants"].includes(tools[index].name)) {
+        tools.splice(index, 1);
+      }
+    }
     tools.push(
       {
         name: "get_selected_topic_sources",
