@@ -724,6 +724,7 @@ export async function runMultiAgentResearch({
       stats.status = "failed";
       stats.modelCalls = Number(error?.agentProgress?.modelCallsAttempted ?? attemptedModelCalls);
       stats.modelRetries = Math.max(0, stats.providerRequests - stats.modelCalls);
+      stats.errorCode = String(error?.code || (Number(error?.status) ? "HTTP_" + Number(error.status) : error?.name || "unknown")).slice(0, 80);
       stats.error = safeErrorMessage(error);
       const partialReport = String(error?.agentProgress?.partialAnswer || "").slice(0, 5_000);
       stats.partialOutputCharacters = partialReport.length;
