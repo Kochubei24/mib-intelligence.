@@ -202,9 +202,9 @@ export default defineHandler(async event => {
         timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
       }),
       stage: "agent-lab-" + payload.mode,
-      maxModelCalls: 6,
+      maxModelCalls: 7,
       maxToolCalls: 5,
-      maxTokens: 1_400,
+      maxTokens: 2_400,
       reasoningEffort: payload.mode === "conversation" ? "low" : "medium",
       requireToolCallOnFirstStep: payload.mode === "history" || payload.mode === "topic",
       maxModelRequestTimeoutMs: 35_000,
@@ -236,6 +236,13 @@ export default defineHandler(async event => {
       } : null,
     });
   } catch (error) {
+    if (error?.code === "AGENT_ANSWER_INCOMPLETE") {
+      return json(422, {
+        ok: false,
+        error: "answer_incomplete",
+        message: "Gemini оборвал ответ по лимиту токенов. Не буду выдавать неполный текст за готовый результат.",
+      });
+    }
     if (error?.code === "AGENT_EVIDENCE_REQUIRED") {
       return json(422, {
         ok: false,
