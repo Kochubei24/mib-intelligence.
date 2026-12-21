@@ -75,6 +75,46 @@ test("uses Gemini as the sole inference provider even when a Z.ai key is configu
   }
 });
 
+test("uses the branch-configured Gemini model when supplied", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    return jsonResponse({ choices: [{ message: { content: "Hydrogen answer" } }] });
+  };
+  try {
+    const result = await runChatModel(
+      { GEMINI_API_KEY: "gemini-test-key", GEMINI_MODEL: "gemini-4-hydrogen" },
+      { messages: [{ role: "user", content: "hello" }] },
+      { stage: "model-override-test" },
+    );
+    assert.equal(result.choices[0].message.content, "Hydrogen answer");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.model, "gemini-4-hydrogen");
+    assert.equal(calls[0].url, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("rejects malformed Gemini model override values", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error("Unexpected provider call"); };
+  try {
+    await assert.rejects(
+      () => runChatModel(
+        { GEMINI_API_KEY: "gemini-test-key", GEMINI_MODEL: "openai/gpt-oss-120b" },
+        { messages: [{ role: "user", content: "hello" }] },
+      ),
+      /valid Gemini model ID/,
+    );
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("does not call Z.ai or Cloudflare while Gemini is the v1 inference provider", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];
