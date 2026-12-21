@@ -216,6 +216,41 @@ test("history research cannot answer after every evidence tool execution fails",
   assert.equal(calls, 2);
 });
 
+test("agent continues a final answer when the provider reports finish_reason length", async () => {
+  let calls = 0;
+  const seenHistories = [];
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Summarize with evidence" }],
+    maxModelCalls: 3,
+    modelRunner: async (_env, input) => {
+      calls++;
+      seenHistories.push(input.messages.map(message => ({ role: message.role, content: message.content })));
+      if (calls === 1) {
+        return { choices: [{ finish_reason: "length", message: { content: "Первая часть ответа без завершения" } }] };
+      }
+      return { choices: [{ finish_reason: "stop", message: { content: "Продолжение и полный вывод." } }] };
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.modelCalls, 2);
+  assert.equal(result.text, "Первая часть ответа без завершения\\n\\nПродолжение и полный вывод.");
+  assert.ok(seenHistories[1].some(message => message.role === "assistant" && message.content === "Первая часть ответа без завершения"));
+  assert.ok(seenHistories[1].some(message => message.role === "user" && String(message.content).includes("Продолжи ответ")));
+});
+
+test("agent fails closed instead of returning a truncated final answer when no call budget remains", async () => {
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Summarize" }],
+      maxModelCalls: 1,
+      modelRunner: async () => ({
+        choices: [{ finish_reason: "length", message: { content: "Incomplete answer" } }],
+      }),
+    }),
+    error => error?.code === "AGENT_ANSWER_INCOMPLETE"
+  );
+});
+
 test("agent retries one transient provider 503 and keeps its original deadline", async () => {
   let calls = 0;
   const startedAt = Date.now();
