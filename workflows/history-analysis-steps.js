@@ -473,7 +473,8 @@ export async function prepareHistoryJobDeliveryStep(jobId, executionToken, execu
     if (Number(snapshot?.count || 0) !== Number(job.message_count)) {
       await tx.prepare(
         "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'source_history_changed', " +
-        "result_text = NULL, question = '', send_claimed_at = NULL, updated_at = NOW() WHERE id = ?"
+        "result_text = NULL, question = '', topic_catalog = NULL, topic_catalog_expires_at = NULL, " +
+        "send_claimed_at = NULL, updated_at = NOW() WHERE id = ?"
       ).bind(jobId).run();
       await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
       return { partCount: 0, invalidated: true };
@@ -669,7 +670,8 @@ export async function markHistoryJobFailedStep(jobId, executionToken, executionG
     const failed = await tx.prepare(
       "UPDATE history_analysis_jobs SET status = 'failed', " +
       "error_code = CASE WHEN error_code IS NULL OR error_code = '' THEN 'workflow_failed' ELSE error_code END, " +
-      "result_text = NULL, question = '', send_claimed_at = NULL, updated_at = NOW() " +
+      "result_text = NULL, question = '', topic_catalog = NULL, topic_catalog_expires_at = NULL, " +
+      "send_claimed_at = NULL, updated_at = NOW() " +
       "WHERE id = ? AND processing_lock_token = ? AND execution_generation = ? " +
       "AND status NOT IN ('sent', 'failed') RETURNING id"
     ).bind(jobId, executionToken, Number(executionGeneration)).first();
