@@ -353,14 +353,6 @@ async function readOperationsSnapshot(db, beforeEventId = null) {
       "ORDER BY notice.updated_at DESC, notice.created_at DESC LIMIT 12"
     ).all(),
     db.prepare(
-      "SELECT COUNT(*) FILTER (WHERE state.needs_processing)::text AS pending_communities, " +
-      "COUNT(*) FILTER (WHERE state.needs_processing AND " +
-      "(state.next_attempt_at IS NULL OR state.next_attempt_at <= NOW()))::text AS due_communities, " +
-      "MIN(state.next_attempt_at) FILTER (WHERE state.needs_processing) AS next_attempt_at " +
-      "FROM chat_personality_memory_state AS state " +
-      "JOIN authorized_chats AS allowed ON allowed.chat_id = state.chat_id"
-    ).first(),
-    db.prepare(
       "SELECT (lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint) AS active, " +
       "to_timestamp(lease_until / 1000.0) AS expires_at " +
       "FROM mib_processing_lock WHERE id = 1"
@@ -389,7 +381,6 @@ async function readOperationsSnapshot(db, beforeEventId = null) {
     historyRows,
     notificationCounts,
     notificationRows,
-    memoryState,
     lockState,
     eventRows,
   ] = await Promise.all(queries);
@@ -397,8 +388,6 @@ async function readOperationsSnapshot(db, beforeEventId = null) {
   const incoming = serializeQueueStatusCounts(rowsOf(incomingCounts), INCOMING_STATUSES);
   const history = serializeQueueStatusCounts(rowsOf(historyCounts), HISTORY_STATUSES);
   const notifications = serializeQueueStatusCounts(rowsOf(notificationCounts), NOTIFICATION_STATUSES);
-  const pendingMemory = normalizeCount(memoryState?.pending_communities);
-  const dueMemory = normalizeCount(memoryState?.due_communities);
   const rawEvents = rowsOf(eventRows);
   const hasMoreEvents = rawEvents.length > EVENT_PAGE_SIZE;
   const events = serializeOperationEvents(rawEvents.slice(0, EVENT_PAGE_SIZE));
@@ -409,11 +398,6 @@ async function readOperationsSnapshot(db, beforeEventId = null) {
       incoming,
       history,
       notifications,
-      personalityMemory: {
-        pendingCommunities: pendingMemory,
-        dueCommunities: dueMemory,
-        nextAttemptAt: normalizeTimestamp(memoryState?.next_attempt_at),
-      },
       processingLock: {
         active: lockState?.active === true,
         expiresAt: normalizeTimestamp(lockState?.expires_at),
