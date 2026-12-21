@@ -334,7 +334,7 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
   });
 }
 
-function getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap = null, aspects = [], limit = 30) {
+export function getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap = null, aspects = [], limit = 30) {
   const verified = [...evidenceById.values()]
     .filter(message => message.verified)
     .sort((left, right) => Number(left.message_id) - Number(right.message_id));
