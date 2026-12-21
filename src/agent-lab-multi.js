@@ -1177,11 +1177,7 @@ export async function runMultiAgentResearch({
     text: partialNotice + citationValidation.text,
     researchStatus,
     failedResearchers,
-    completeness: {
-      checkedAspectCount: completeness.checkedAspectCount,
-      totalAspectCount: completeness.totalAspectCount,
-      missingAspectIds: completeness.missingAspectIds,
-    },
+    completeness,
     modelCalls: agents.reduce((sum, item) => sum + item.modelCalls, 0),
     providerRequests: agents.reduce((sum, item) => sum + item.providerRequests, 0),
     toolCalls: agents.reduce((sum, item) => sum + item.toolCalls, 0),
