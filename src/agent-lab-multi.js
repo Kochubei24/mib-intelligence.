@@ -11,6 +11,7 @@ const RESEARCHERS = Object.freeze([
   {
     id: "archivist",
     label: "Архивист",
+    reportLabel: "Архивиста",
     focus: "восстановление содержания, инициатив, задач, функций, участников и хронологии",
     instructions: [
       "Ты — Архивист MIB. Твоя специализация — восстановить, что именно происходило в обсуждении.",
@@ -25,6 +26,7 @@ const RESEARCHERS = Object.freeze([
   {
     id: "auditor",
     label: "Аудитор",
+    reportLabel: "Аудитора",
     focus: "ограничения, сомнения, критика, расходы, противоречия и пропущенные аспекты",
     instructions: [
       "Ты — Аудитор MIB. Ты проводишь независимое исследование, а не проверяешь пересказ Архивиста: его отчёт тебе не предоставлен.",
@@ -180,7 +182,7 @@ export async function runMultiAgentResearch({
   const coordinatorInput = [
     "Исходный запрос пользователя:\n" + question,
     ...researcherResults.map(item => [
-      "ОТЧЁТ " + item.profile.label.toUpperCase() + " (" + item.stats.status + "):",
+      "ОТЧЁТ " + item.profile.reportLabel.toUpperCase() + " (" + item.stats.status + "):",
       item.report || ("Исследователь не завершился: " + (item.stats.error || "причина не указана.")),
     ].join("\n")),
   ].join("\n\n");
