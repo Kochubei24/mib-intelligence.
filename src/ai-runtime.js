@@ -2,6 +2,14 @@ const ZAI_MODEL = "glm-4.7-flash";
 const ZAI_ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
 const ZAI_DIAGNOSTIC_TIMEOUT_MS = 8000;
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+function getGeminiModel(env) {
+  const configured = String(env?.GEMINI_MODEL || GEMINI_MODEL).trim();
+  if (!/^gemini-[a-z0-9.-]{1,64}$/.test(configured)) {
+    throw new Error("GEMINI_MODEL must be a valid Gemini model ID");
+  }
+  return configured;
+}
 const GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const GEMINI_MODELS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai/models";
 const GEMINI_DIAGNOSTIC_TIMEOUT_MS = 8000;
@@ -136,7 +144,8 @@ async function runZaiModel(env, input, stage, timeoutMs = 20000) {
 
 async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
-  const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: input.reasoning_effort || "low" };
+  const model = getGeminiModel(env);
+  const body = { ...input, model, stream: false, reasoning_effort: input.reasoning_effort || "low" };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
   // Gemini 3.5 Flash-Lite is optimized for high-throughput, low-latency work.
   // Use light reasoning for conversational responses and omit legacy sampling controls.
@@ -174,14 +183,14 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   if (response.ok) {
     const choice = payload?.choices?.[0] || {};
     const content = choice?.message?.content;
-    console.info("[MIB AI] Gemini provider used", JSON.stringify({ stage, model: GEMINI_MODEL }));
+    console.info("[MIB AI] Gemini provider used", JSON.stringify({ stage, model }));
     console.info("[MIB AI] Gemini completion metadata", JSON.stringify({
       stage,
       finishReason: choice?.finish_reason || null,
       contentCharacters: typeof content === "string" ? content.length : 0,
       toolCalls: Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls.length : 0,
     }));
-    logUsageMetrics("gemini", stage, GEMINI_MODEL, payload);
+    logUsageMetrics("gemini", stage, model, payload);
     return payload;
   }
 
@@ -250,7 +259,7 @@ export async function runChatModel(env, input, options = {}) {
     return await runGeminiModel(env, normalizedInput, stage, options.timeoutMs ?? 20000);
   } catch (error) {
     console.error("[MIB AI] Gemini inference failed", JSON.stringify({
-      stage, model: GEMINI_MODEL, failure: classifyProviderFailure(error), ...safeErrorDetails(error),
+      stage, model: getGeminiModel(env), failure: classifyProviderFailure(error), ...safeErrorDetails(error),
     }));
     throw error;
   }
@@ -345,6 +354,7 @@ export async function checkZaiConnection(env) {
 }
 
 export async function checkGeminiConnection(env) {
+  const model = getGeminiModel(env);
   if (!env?.GEMINI_API_KEY) {
     return { ok: false, configured: false, message: "GEMINI_API_KEY отсутствует в окружении приложения." };
   }
@@ -371,7 +381,7 @@ export async function checkGeminiConnection(env) {
     return {
       ok: false,
       configured: true,
-      model: GEMINI_MODEL,
+      model,
       apiAccess: diagnosticStageError(error, durationMs),
       generation: { ok: false, skipped: true, reason: "API access check failed" },
     };
@@ -391,7 +401,7 @@ export async function checkGeminiConnection(env) {
     return {
       ok: false,
       configured: true,
-      model: GEMINI_MODEL,
+      model,
       apiAccess: diagnosticStageError(error, apiDurationMs),
       generation: { ok: false, skipped: true, reason: "API access check failed" },
     };
@@ -409,7 +419,7 @@ export async function checkGeminiConnection(env) {
     return {
       ok: true,
       configured: true,
-      model: GEMINI_MODEL,
+      model,
       apiAccess: { ok: true, status: modelsResponse.status, durationMs: apiDurationMs },
       generation: { ok: true, status: 200, durationMs: generationDurationMs },
     };
@@ -418,7 +428,7 @@ export async function checkGeminiConnection(env) {
     return {
       ok: false,
       configured: true,
-      model: GEMINI_MODEL,
+      model,
       apiAccess: { ok: true, status: modelsResponse.status, durationMs: apiDurationMs },
       generation: diagnosticStageError(error, generationDurationMs),
     };
