@@ -1859,14 +1859,14 @@ ${String(options.replyContext.text).slice(0, 4000)}
         options.historyTopicContext
           ? "Выбранная тема " + options.historyTopicContext.topicNumber + " из " + options.historyTopicContext.topicCount +
             ": " + options.historyTopicContext.title +
-            "\\nПредварительное описание каталога (это ориентир, а не доказательство): " + options.historyTopicContext.detail +
-            "\\nИспользуй инструменты выбранной сессии, чтобы самостоятельно проверить все необходимые утверждения. Не смешивай эту сессию с более поздними сообщениями группы."
+            "\nПредварительное описание каталога (это ориентир, а не доказательство): " + options.historyTopicContext.detail +
+            "\nИспользуй инструменты выбранной сессии, чтобы самостоятельно проверить все необходимые утверждения. Не смешивай эту сессию с более поздними сообщениями группы."
           : "",
         topicMemory
-          ? "Дополнительная тематическая память. Её исходные сообщения могут быть за пределами выбранного периода; не используй её как доказательство событий внутри периода:\\n" + topicMemory
+          ? "Дополнительная тематическая память. Её исходные сообщения могут быть за пределами выбранного периода; не используй её как доказательство событий внутри периода:\n" + topicMemory
           : "",
-        transcript ? "Последние сообщения группы:\\n" + transcript : "",
-      ].filter(Boolean).join("\\n\\n") },
+        transcript ? "Последние сообщения группы:\n" + transcript : "",
+      ].filter(Boolean).join("\n\n") },
     ];
     const toolset = options.chatAuthorized
       ? createChatAgentTools({
