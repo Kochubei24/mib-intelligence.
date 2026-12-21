@@ -11,8 +11,8 @@ export function isFullHistoryRequest(question) {
 
 export function parseRequestedMessageCount(question) {
   const value = String(question || "").toLowerCase().replace(/ё/g, "е");
-  const match = value.match(/(?:за\\s+)?последн(?:ие|их)\\s+(\\d{1,9})\\s+сообщени[еяй]*/i) ||
-    value.match(/(\\d{1,9})\\s+последних\\s+сообщени[еяй]*/i);
+  const match = value.match(/(?:за\s+)?последн(?:ие|их)\s+(\d{1,9})\s+сообщени[еяй]*/i) ||
+    value.match(/(\d{1,9})\s+последних\s+сообщени[еяй]*/i);
   if (!match) return null;
   const count = Number(match[1]);
   return Number.isSafeInteger(count) && count > 0 ? count : null;
