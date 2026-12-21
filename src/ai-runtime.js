@@ -193,7 +193,7 @@ function normalizeExternalToolHistory(input) {
   const messages = Array.isArray(input?.messages) ? input.messages : [];
   const toolResults = messages.filter(message => message?.role === "tool" || message?.role === "function");
   if (!toolResults.length) return input;
-  if (Array.isArray(input?.tools) && input.tools.length && input.tool_choice !== "none") return input;
+  if (Array.isArray(input?.tools) && input.tools.length && ["auto", "required"].includes(input.tool_choice)) return input;
   // Preserve the complete Gemini function-call transcript while the agent may
   // still call tools. Once the final step disables tool calls, flatten the
   // completed exchange for a simpler, tools-free final response.
