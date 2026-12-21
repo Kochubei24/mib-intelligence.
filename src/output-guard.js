@@ -10,6 +10,12 @@ export function getOutgoingAnswerBlockReason(candidate, options = {}) {
   return null;
 }
 
+export function mayExposeCreatorOnlyDetails({ analysisMode, isCreator } = {}) {
+  // Topic catalogs are shared to the chat and any participant may select a
+  // precomputed detail, so Creator-only disclosure is never allowed in them.
+  return Boolean(isCreator) && analysisMode !== "topic_catalog";
+}
+
 export function shouldBlockOutgoingAnswer(candidate, options = {}) {
   return getOutgoingAnswerBlockReason(candidate, options) !== null;
 }
