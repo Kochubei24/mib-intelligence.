@@ -1517,3 +1517,66 @@ test("scheduled cleanup removes a delivered failure notice after its retention w
     await db.close();
   }
 });
+
+
+test("count-limited history jobs snapshot exactly the requested latest messages in chronological order", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000788;
+  const userId = 9000000000788;
+  const requestMessageId = 2506;
+  let jobId;
+  let largerJobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Count-limited history snapshot test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'history_count_test', 'Count')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "SELECT ?, message_id, ?, 'user', NOW() - ((2505 - message_id) * INTERVAL '1 minute'), " +
+      "'Message ' || message_id::text, 'text' FROM generate_series(1, 2505) AS seq(message_id)"
+    ).bind(chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId, requesterUserId: userId,
+      question: "Что обсуждали за последние 2000 сообщений?",
+      messageLimit: 2000,
+    });
+    jobId = created.id;
+    const snapshot = await db.prepare(
+      "SELECT message_id, ordinal FROM history_analysis_job_messages WHERE job_id = ? ORDER BY ordinal ASC"
+    ).bind(jobId).all();
+    assert.equal(snapshot.results.length, 2000);
+    assert.equal(Number(snapshot.results[0].message_id), 506);
+    assert.equal(Number(snapshot.results.at(-1).message_id), 2505);
+    assert.equal(Number(snapshot.results[0].ordinal), 1);
+    assert.equal(Number(snapshot.results.at(-1).ordinal), 2000);
+    assert.equal(Number(created.message_count), 2000);
+
+    const larger = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 2507, requesterUserId: userId,
+      question: "Что обсуждали за последние 3000 сообщений?",
+      messageLimit: 3000,
+    });
+    largerJobId = larger.id;
+    const available = await db.prepare(
+      "SELECT COUNT(*)::integer AS count, MIN(message_id) AS first_id, MAX(message_id) AS last_id " +
+      "FROM history_analysis_job_messages WHERE job_id = ?"
+    ).bind(largerJobId).first();
+    assert.equal(Number(available.count), 2505);
+    assert.equal(Number(available.first_id), 1);
+    assert.equal(Number(available.last_id), 2505);
+    assert.equal(Number(larger.message_count), 2505);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});

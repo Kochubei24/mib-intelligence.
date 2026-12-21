@@ -8,6 +8,8 @@ test("only chat-local deterministic operations use keyword routing", () => {
   assert.equal(resolveSkillIntent("Миб, сделай обзор обсуждения"), "community_summary");
   assert.equal(resolveSkillIntent("Миб, к чему мы пришли насчёт дирижаблей?"), "community_history");
   assert.equal(resolveSkillIntent("Миб, проанализируй всю историю чата"), "community_history");
+  assert.equal(resolveSkillIntent("Миб, что было за последние 500 сообщений?"), "community_history");
+  assert.equal(resolveSkillIntent("Миб, что обсуждали за последние 2000 сообщений?"), "community_history");
   assert.equal(resolveSkillIntent("Сделай полный анализ переписки за всё время"), "community_history");
   assert.equal(resolveSkillIntent("Миб, поищи последние новости об ИИ"), "conversation");
   assert.equal(resolveSkillIntent("Миб, а правда, что люди массово возвращают деньги за GTA 6?"), "conversation");

@@ -9,6 +9,19 @@ export function isFullHistoryRequest(question) {
   return /(?:за\s+(?:всю|всю\s+сохраненную|все\s+время|весь\s+период|всю\s+историю)|вс[юяе]й?\s+истори[юяи]\s+(?:чата|переписки|группы)|вс[юяе]й?\s+переписк|полн\w*\s+анализ\w*\s+(?:всей\s+)?(?:истори|переписк)|анализ\w*\s+всей\s+истори|анализ\w*\s+всей\s+переписк|с\s+самого\s+начала|с\s+момента\s+(?:создания|подключения)|все\s+сообщени[яй]\s+(?:чата|группы|переписки)|all\s+(?:chat\s+)?history|entire\s+(?:chat\s+)?history|from\s+the\s+beginning)/i.test(value);
 }
 
+export function parseRequestedMessageCount(question) {
+  const value = String(question || "").toLowerCase().replace(/ё/g, "е");
+  const match = value.match(/(?:за\s+)?последн(?:ие|их)\s+(\d{1,9})\s+сообщени[еяй]*/i) ||
+    value.match(/(\d{1,9})\s+последних\s+сообщени[еяй]*/i);
+  if (!match) return null;
+  const count = Number(match[1]);
+  return Number.isSafeInteger(count) && count > 0 ? count : null;
+}
+
+export function isHistoryAnalysisRequest(question) {
+  return isFullHistoryRequest(question) || parseRequestedMessageCount(question) !== null;
+}
+
 function authorName(row) {
   if (row.sender_type === "bot") return "MIB";
   if (row.username) return "@" + row.username;

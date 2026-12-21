@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeHistoryInChunks, chunkHistoryRows, chunkHistoryRowsWithMetadata, formatHistoryChunkFromRows, summarizeHistoryChunk, reduceHistorySummaryGroup, synthesizeHistorySummaries, isFullHistoryRequest } from "../src/history-analysis.js";
+import { analyzeHistoryInChunks, chunkHistoryRows, chunkHistoryRowsWithMetadata, formatHistoryChunkFromRows, summarizeHistoryChunk, reduceHistorySummaryGroup, synthesizeHistorySummaries, isFullHistoryRequest, isHistoryAnalysisRequest, parseRequestedMessageCount } from "../src/history-analysis.js";
 
 function row(id, text = "Сообщение " + id) {
   return {
@@ -13,6 +13,17 @@ function row(id, text = "Сообщение " + id) {
     text,
   };
 }
+
+test("explicit message-count history requests are parsed without confusing time periods", () => {
+  assert.equal(parseRequestedMessageCount("Что обсуждали за последние 100 сообщений?"), 100);
+  assert.equal(parseRequestedMessageCount("Миб, последние 500 сообщений"), 500);
+  assert.equal(parseRequestedMessageCount("Проанализируй 2000 последних сообщений"), 2000);
+  assert.equal(parseRequestedMessageCount("Что обсуждали за последние 7 дней?"), null);
+  assert.equal(parseRequestedMessageCount("Последние 0 сообщений"), null);
+  assert.equal(isHistoryAnalysisRequest("Что было за последние 500 сообщений?"), true);
+  assert.equal(isHistoryAnalysisRequest("Проанализируй всю историю чата"), true);
+  assert.equal(isHistoryAnalysisRequest("Что происходило за последние 7 дней?"), false);
+});
 
 test("full-history intent is explicit and does not capture ordinary period questions", () => {
   assert.equal(isFullHistoryRequest("Проанализируй всю историю чата"), true);

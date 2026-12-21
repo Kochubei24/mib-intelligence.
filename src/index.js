@@ -19,7 +19,7 @@ import { recoverPendingTelegramDeliveries } from "./telegram-update-recovery.js"
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory } from "./thematic-memory.js";
 import { getParticipantProfileContext } from "./personality-memory.js";
-import { isFullHistoryRequest } from "./history-analysis.js";
+import { isHistoryAnalysisRequest, parseRequestedMessageCount } from "./history-analysis.js";
 import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim, releaseTelegramUpdateClaimForRetry } from "./telegram-update-receipts.js";
 import {
@@ -241,7 +241,7 @@ export default {
           persistHistory: !isBotCommand || command?.name === "search",
           updateId: update.update_id,
           processingDeadlineMs: command?.name === "ask" ||
-            (potentialAddressedQuestion && isFullHistoryRequest(potentialAddressedQuestion))
+            (potentialAddressedQuestion && isHistoryAnalysisRequest(potentialAddressedQuestion))
             ? 5 * 60 * 1000
             : 30 * 1000,
         };
@@ -679,7 +679,7 @@ export default {
           // acknowledge that retry as merely "busy": retry the same job generation
           // until its absolute deadline, then let its durable failure lifecycle win.
           const fullHistoryUpdate = command?.name === "ask" ||
-            Boolean(addressedQuestion && isFullHistoryRequest(addressedQuestion));
+            Boolean(addressedQuestion && isHistoryAnalysisRequest(addressedQuestion));
           if (fullHistoryUpdate) {
             const historyJob = await findHistoryAnalysisJobForRequest(
               env.DB, message.chat.id, message.message_id,
@@ -1726,12 +1726,13 @@ ${String(options.replyContext.text).slice(0, 4000)}
     }
   }
 
-  if (isFullHistoryRequest(question)) {
+  if (isHistoryAnalysisRequest(question)) {
     const job = await createHistoryAnalysisJob(env.DB, {
       chatId,
       requestMessageId: currentMessageId,
       requesterUserId: options.requesterUserId,
       question,
+      messageLimit: parseRequestedMessageCount(question),
       isCreator: options.isCreator,
       processingLockToken: options.processingLockToken,
       telegramUpdateId: options.updateId,
