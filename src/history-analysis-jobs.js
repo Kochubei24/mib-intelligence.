@@ -31,7 +31,11 @@ async function pruneExpiredHistoryAnalysisJobsForChat(tx, chatId, limit = null) 
     "WHERE chat_id = ? AND topic_catalog_expires_at IS NOT NULL AND topic_catalog_expires_at <= NOW()"
   ).bind(chatId).run();
   await tx.prepare(
-    "DELETE FROM history_analysis_topic_selections WHERE chat_id = ? AND expires_at <= NOW()"
+    "DELETE FROM history_analysis_topic_selections AS selection " +
+    "WHERE selection.chat_id = ? AND (selection.expires_at <= NOW() OR NOT EXISTS (" +
+    "SELECT 1 FROM history_analysis_jobs AS job WHERE job.id = selection.job_id " +
+    "AND job.chat_id = selection.chat_id AND job.status = 'sent' " +
+    "AND job.topic_catalog IS NOT NULL AND job.topic_catalog_expires_at > NOW()))"
   ).bind(chatId).run();
   const limitSql = Number.isInteger(limit) && limit > 0 ? " LIMIT ?" : "";
   const staleJobs = await tx.prepare(
