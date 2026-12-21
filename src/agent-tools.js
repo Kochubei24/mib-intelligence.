@@ -6,11 +6,14 @@ function authorName(row) {
 
 function formatMessage(row, maxTextCharacters = 500) {
   const date = row.message_date ? new Date(row.message_date) : null;
+  const originalText = String(row.text || "");
   return {
     message_id: String(row.message_id),
     date: date && !Number.isNaN(date.getTime()) ? date.toISOString() : null,
     author: authorName(row),
-    text: String(row.text || "").slice(0, maxTextCharacters),
+    text: originalText.slice(0, maxTextCharacters),
+    text_length: originalText.length,
+    text_truncated: originalText.length > maxTextCharacters,
     reply_to_message_id: row.reply_to_message_id == null ? null : String(row.reply_to_message_id),
   };
 }
@@ -70,7 +73,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     },
     {
       name: "get_chat_message_contexts",
-      description: "Пакетно получить полные тексты до 15 найденных сообщений из общей истории текущей группы одним вызовом. Используй после широкого поиска, чтобы проверить несколько разных аспектов вопроса без множества отдельных вызовов. Для проверки соседних реплик и цепочек ответов используй get_chat_message_context.",
+      description: "Пакетно получить до 15 найденных сообщений из общей истории текущей группы (до 500 символов на сообщение). Результат помечает text_truncated для длинных сообщений. Чтобы проверить полную исходную реплику длиной до 4096 символов, открой её через get_chat_message_context с before_count=0 и after_count=0.",
       parameters: {
         type: "object",
         properties: {
@@ -372,9 +375,9 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           " ORDER BY m.message_id ASC LIMIT ?"
         ).bind(...makeParams(messageId), afterCount).all(),
       ]);
-      const before = (beforeResult.results || []).reverse().map(formatMessage);
-      const target = (targetResult.results || []).map(formatMessage);
-      const after = (afterResult.results || []).map(formatMessage);
+      const before = (beforeResult.results || []).reverse().map(row => formatMessage(row, 350));
+      const target = (targetResult.results || []).map(row => formatMessage(row, 4096));
+      const after = (afterResult.results || []).map(row => formatMessage(row, 350));
       return { found: target.length > 0, scope: selectedOnly ? "только сохранённый набор ID выбранного анализа" : "общая сохранённая история текущей группы", messages: [...before, ...target, ...after] };
     }
 
