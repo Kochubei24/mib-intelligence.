@@ -236,7 +236,30 @@ test("agent retries one transient provider 503 and keeps its original deadline",
     },
   });
   assert.equal(result.text, "Recovered.");
+  assert.equal(result.modelRetries, 1);
   assert.equal(calls, 2);
+});
+
+test("agent retries up to two transient provider failures when explicitly configured", async () => {
+  let calls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Research" }],
+    maxModelRetries: 2,
+    maxModelRequestTimeoutMs: 35_000,
+    deadlineAt: Date.now() + 10_000,
+    modelRunner: async () => {
+      calls++;
+      if (calls < 3) {
+        const error = new Error("Temporary provider outage");
+        error.status = 503;
+        throw error;
+      }
+      return { choices: [{ message: { content: "Recovered after two retries." } }] };
+    },
+  });
+  assert.equal(result.text, "Recovered after two retries.");
+  assert.equal(result.modelRetries, 2);
+  assert.equal(calls, 3);
 });
 
 test("agent does not retry authentication or malformed-request failures", async () => {
