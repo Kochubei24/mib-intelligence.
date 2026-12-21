@@ -133,17 +133,13 @@ export async function readQueueHealth(db) {
       "(SELECT COUNT(*) FROM history_analysis_job_notifications AS notice " +
       "JOIN history_analysis_jobs AS job ON job.id = notice.job_id " +
       "JOIN authorized_chats AS allowed ON allowed.chat_id = job.chat_id " +
-      "WHERE notice.status IN ('pending','sending'))::text AS notifications_pending, " +
-      "(SELECT COUNT(*) FROM chat_personality_memory_state AS state " +
-      "JOIN authorized_chats AS allowed ON allowed.chat_id = state.chat_id " +
-      "WHERE state.needs_processing = TRUE)::text AS personality_pending"
+      "WHERE notice.status IN ('pending','sending'))::text AS notifications_pending"
     ).first();
     return {
       status: "ok",
       incomingPending: safeCount(row?.incoming_pending),
       historyPending: safeCount(row?.history_pending),
       notificationsPending: safeCount(row?.notifications_pending),
-      personalityPending: safeCount(row?.personality_pending),
     };
   } catch {
     return {
@@ -151,7 +147,6 @@ export async function readQueueHealth(db) {
       incomingPending: null,
       historyPending: null,
       notificationsPending: null,
-      personalityPending: null,
     };
   }
 }
