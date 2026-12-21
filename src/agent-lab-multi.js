@@ -420,8 +420,8 @@ function normalizeAuthor(value) {
 function extractAuthorAttributions(text) {
   const checks = [];
   const patterns = [
-    { regex: /\bID\s*[:#]?\s*(\d{1,20})\b[^.!?\n]{0,100}?\bавтор(?:\s+сообщения)?\s*[:—-]\s*(@[\p{L}\p{N}_.-]+|[\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)/giu, order: "id-first" },
-    { regex: /\bавтор(?:\s+сообщения)?\s*[:—-]\s*(@[\p{L}\p{N}_.-]+|[\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)[^.!?\n]{0,100}?\bID\s*[:#]?\s*(\d{1,20})\b/giu, order: "author-first" },
+    { regex: /\bID\s*[:#]?\s*(\d{1,20})\b[^.!?\n]{0,100}?(?<![\p{L}\p{N}_])автор(?:\s+сообщения)?\s*[:—-]\s*(@[\p{L}\p{N}_.-]+|[\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)/giu, order: "id-first" },
+    { regex: /(?<![\p{L}\p{N}_])автор(?:\s+сообщения)?\s*[:—-]\s*(@[\p{L}\p{N}_.-]+|[\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)[^.!?\n]{0,100}?\bID\s*[:#]?\s*(\d{1,20})\b/giu, order: "author-first" },
     { regex: /(@[\p{L}\p{N}_.-]+)\s*\(\s*ID\s*[:#]?\s*(\d{1,20})\s*\)/giu, order: "author-first" },
   ];
   for (const { regex, order } of patterns) {
@@ -736,6 +736,7 @@ export async function runMultiAgentResearch({
     "Исходный запрос пользователя:\n" + question,
     "ОБЯЗАТЕЛЬНЫЕ АСПЕКТЫ:\n" + JSON.stringify(aspects),
     "ФАКТИЧЕСКИЙ ЖУРНАЛ ПОКРЫТИЯ (вычислен по результатам инструментов):\n" + JSON.stringify(coverage),
+    "АУДИТ ДОПОЛНИТЕЛЬНОГО ПОИСКА: " + JSON.stringify(gapClosure),
     "БАНК ПОЛНОСТЬЮ ОТКРЫТЫХ ИСХОДНЫХ СООБЩЕНИЙ. Цитировать и ссылаться разрешено только на записи отсюда:\n" + formatVerifiedEvidence(evidenceById, evidenceAspectMap, aspects, coordinatorEvidenceBank),
     ...researcherResults.map(item => [
       "ОТЧЁТ " + item.profile.reportLabel.toUpperCase() + " (" + item.stats.status + "):",
