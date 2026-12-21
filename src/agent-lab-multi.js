@@ -134,6 +134,7 @@ export async function runMultiAgentResearch({
 
   const runResearcher = async profile => {
     const stats = createUsageStats(profile.id, profile.label);
+    let attemptedModelCalls = 0;
     const roleExecuteTool = async (name, args, metadata) => {
       stats.toolCalls += 1;
       stats.toolsUsed.push(String(name));
@@ -156,13 +157,16 @@ export async function runMultiAgentResearch({
         deadlineAt,
         maxModelRequestTimeoutMs: 18_000,
         maxModelRetries: 1,
+        beforeModelCall: () => { attemptedModelCalls += 1; },
       });
       stats.status = "completed";
-      stats.modelCalls = Number(result.modelCalls || 0);
-      stats.modelRetries = Number(result.modelRetries || 0);
+      stats.modelCalls = Number(result.modelCalls ?? attemptedModelCalls);
+      stats.modelRetries = Number(result.modelRetries ?? Math.max(0, stats.providerRequests - attemptedModelCalls));
       return { profile, stats, report: String(result.text || "").slice(0, 7_000) };
     } catch (error) {
       stats.status = "failed";
+      stats.modelCalls = attemptedModelCalls;
+      stats.modelRetries = Math.max(0, stats.providerRequests - attemptedModelCalls);
       stats.error = safeErrorMessage(error);
       return { profile, stats, report: "" };
     }
@@ -179,6 +183,7 @@ export async function runMultiAgentResearch({
   }
 
   const coordinatorStats = createUsageStats("coordinator", "Координатор");
+  let attemptedCoordinatorCalls = 0;
   const coordinatorInput = [
     "Исходный запрос пользователя:\n" + question,
     ...researcherResults.map(item => [
@@ -204,11 +209,24 @@ export async function runMultiAgentResearch({
     deadlineAt,
     maxModelRequestTimeoutMs: 18_000,
     maxModelRetries: 1,
+    beforeModelCall: () => { attemptedCoordinatorCalls += 1; },
+  }).catch(error => {
+    coordinatorStats.status = "failed";
+    coordinatorStats.modelCalls = attemptedCoordinatorCalls;
+    coordinatorStats.modelRetries = Math.max(0, coordinatorStats.providerRequests - attemptedCoordinatorCalls);
+    coordinatorStats.error = safeErrorMessage(error);
+    const failure = new Error("The coordinator could not synthesize the completed researcher reports.");
+    failure.code = "AGENT_COORDINATOR_FAILED";
+    failure.agentRuns = [
+      ...researcherResults.map(item => item.stats),
+      coordinatorStats,
+    ];
+    throw failure;
   });
 
   coordinatorStats.status = "completed";
-  coordinatorStats.modelCalls = Number(coordinated.modelCalls || 0);
-  coordinatorStats.modelRetries = Number(coordinated.modelRetries || 0);
+  coordinatorStats.modelCalls = Number(coordinated.modelCalls ?? attemptedCoordinatorCalls);
+  coordinatorStats.modelRetries = Number(coordinated.modelRetries ?? Math.max(0, coordinatorStats.providerRequests - attemptedCoordinatorCalls));
 
   const agents = [
     ...researcherResults.map(item => item.stats),
