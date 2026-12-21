@@ -15,6 +15,7 @@ test("Agent Lab extracts bearer tokens from HTTP authorization headers", () => {
   assert.equal(extractAgentLabBearerToken("bearer secret-token"), "secret-token");
   assert.equal(extractAgentLabBearerToken("  Bearer   secret-token  "), "secret-token");
   assert.equal(extractAgentLabBearerToken("secret-token"), "");
+  assert.equal(extractAgentLabBearerToken("Bearersecret-token"), "");
   assert.equal(extractAgentLabBearerToken("Basic secret-token"), "");
   assert.equal(extractAgentLabBearerToken("Bearer "), "");
   assert.equal(extractAgentLabBearerToken(null), "");
