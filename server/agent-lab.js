@@ -199,15 +199,16 @@ export default defineHandler(async event => {
       executeTool,
       modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
         stage: "agent-lab-" + payload.mode,
-        timeoutMs: Math.max(1, Math.min(20_000, Number(options?.timeoutMs) || 20_000)),
+        timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
       }),
       stage: "agent-lab-" + payload.mode,
-      maxModelCalls: 4,
-      maxToolCalls: 3,
-      maxTokens: 800,
+      maxModelCalls: 6,
+      maxToolCalls: 5,
+      maxTokens: 1_400,
       reasoningEffort: payload.mode === "conversation" ? "low" : "medium",
       requireToolCallOnFirstStep: payload.mode === "history" || payload.mode === "topic",
-      deadlineAt: Date.now() + 45_000,
+      maxModelRequestTimeoutMs: 35_000,
+      deadlineAt: Date.now() + 55_000,
     });
 
     return json(200, {
