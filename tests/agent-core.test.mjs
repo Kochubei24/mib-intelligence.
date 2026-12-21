@@ -447,3 +447,37 @@ test("agent skips a retry when backoff would leave less than one second in the d
     Math.random = originalRandom;
   }
 });
+
+
+test("agent completes a long researcher report with a fifth continuation call", async () => {
+  let calls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Собери полный отчёт по источникам." }],
+    maxModelCalls: 5,
+    maxTokens: 1_600,
+    modelRunner: async () => {
+      calls++;
+      if (calls < 4) {
+        return { choices: [{ message: { content: "Подготовка " + calls } }] };
+      }
+      if (calls === 4) {
+        return {
+          choices: [{
+            finish_reason: "length",
+            message: { content: "Большая часть отчёта, оборванная лимитом." },
+          }],
+        };
+      }
+      return {
+        choices: [{
+          finish_reason: "stop",
+          message: { content: "Завершение отчёта." },
+        }],
+      };
+    },
+  });
+
+  assert.equal(calls, 5);
+  assert.equal(result.modelCalls, 5);
+  assert.equal(result.text, "Большая часть отчёта, оборванная лимитом.\n\nЗавершение отчёта.");
+});
