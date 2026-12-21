@@ -120,6 +120,12 @@
     topic: "Продолжение выбранной темы",
     conversation: "Обычный разговор",
   };
+  const MODE_COPY_LABELS = {
+    history: "Один агент",
+    multi_history: "Два агента",
+    topic: "Продолжение выбранной темы",
+    conversation: "Обычный разговор",
+  };
 
   async function call(payload) {
     const response = await fetch("/api/agent-lab", {
@@ -237,16 +243,16 @@
 
   function buildCopyText(run) {
     const metadata = buildMetaItems(run.metadata || {});
+    const modeLabel = MODE_COPY_LABELS[run.mode] || run.mode || "не указан";
     return [
-      "Режим проверки: " + (MODE_LABELS[run.mode] || run.mode || "не указан"),
+      "Результат: «" + modeLabel + "»",
       "Ответ:",
       run.answer || "Пустой ответ.",
       "",
-      "Метаданные:",
-      metadata.length ? metadata.join("\n") : "Метаданные отсутствуют.",
+      metadata.length ? "Метаданные: " + metadata[0] : "Метаданные: отсутствуют.",
+      ...metadata.slice(1),
     ].join("\n");
   }
-
   async function copyToClipboard(value) {
     if (navigator.clipboard?.writeText && window.isSecureContext) {
       await navigator.clipboard.writeText(value);
