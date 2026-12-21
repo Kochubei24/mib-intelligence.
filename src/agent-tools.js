@@ -10,7 +10,7 @@ function formatMessage(row) {
     message_id: String(row.message_id),
     date: date && !Number.isNaN(date.getTime()) ? date.toISOString() : null,
     author: authorName(row),
-    text: String(row.text || "").slice(0, 900),
+    text: String(row.text || "").slice(0, 500),
     reply_to_message_id: row.reply_to_message_id == null ? null : String(row.reply_to_message_id),
   };
 }
@@ -51,7 +51,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         properties: {
           query: { type: "string", minLength: 2, maxLength: 100, description: "Короткая буквальная фраза или характерные слова из обсуждения." },
           author: { type: "string", minLength: 2, maxLength: 80, description: "Необязательное имя или username автора." },
-          limit: { type: "integer", minimum: 1, maximum: 25, description: "Максимум результатов; по умолчанию 12." },
+          limit: { type: "integer", minimum: 1, maximum: 15, description: "Максимум результатов; по умолчанию 12." },
           before_message_id: { type: "integer", minimum: 1, description: "Необязательная верхняя граница Telegram message_id." },
           after_message_id: { type: "integer", minimum: 1, description: "Необязательная нижняя граница Telegram message_id." },
         },
@@ -108,7 +108,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           type: "object",
           properties: {
             queries: { type: "array", minItems: 1, maxItems: 5, items: { type: "string", minLength: 2, maxLength: 100 } },
-            limit: { type: "integer", minimum: 1, maximum: 30 },
+            limit: { type: "integer", minimum: 1, maximum: 15 },
           },
           required: ["queries"],
           additionalProperties: false,
@@ -159,7 +159,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         params.push(safeMessageId(args.after_message_id));
         where += " AND m.message_id > ?";
       }
-      const rows = await selectRows(where, params, safeLimit(args.limit, 12, 25), "DESC");
+      const rows = await selectRows(where, params, safeLimit(args.limit, 12, 15), "DESC");
       return { query, returned_messages: rows.length, messages: rows };
     }
 
@@ -244,7 +244,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "LEFT JOIN users AS u ON u.user_id = m.user_id " +
         "WHERE jm.job_id = ? AND jm.chat_id = ? AND " + predicate +
         " ORDER BY jm.ordinal ASC LIMIT ?"
-      ).bind(...params, safeLimit(args.limit, 15, 30)).all();
+      ).bind(...params, safeLimit(args.limit, 12, 15)).all();
       const messages = (rows.results || []).map(formatMessage);
       return { queries, returned_messages: messages.length, total_matching_messages: Number(rows.results?.[0]?.total_matches || 0), messages };
     }
