@@ -301,7 +301,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         requested_count: messageIds.length,
         found_count: rows.length,
         missing_message_ids: messageIds.filter(id => !foundIds.has(id)),
-        messages: rows.map(row => formatMessage(row, 350)),
+        messages: rows.map(row => formatMessage(row, 500)),
       };
     }
 
