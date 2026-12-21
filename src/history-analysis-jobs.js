@@ -137,6 +137,7 @@ export async function createHistoryAnalysisJob(db, {
   requestMessageId,
   requesterUserId,
   question,
+  messageLimit = null,
   isCreator = false,
   processingLockToken = null,
   telegramUpdateId = null,
@@ -174,12 +175,24 @@ export async function createHistoryAnalysisJob(db, {
       return { ...(existing || {}), duplicate: true };
     }
 
+    const requestedLimit = Number.isSafeInteger(Number(messageLimit)) && Number(messageLimit) > 0
+      ? Math.trunc(Number(messageLimit))
+      : null;
+    const sourceSelection = requestedLimit == null
+      ? ""
+      : " LIMIT ?";
+    const sourceParams = requestedLimit == null
+      ? [id, chatId, requestMessageId]
+      : [id, chatId, requestMessageId, requestedLimit];
     await tx.prepare(
       "INSERT INTO history_analysis_job_messages (job_id, ordinal, chat_id, message_id) " +
-      "SELECT ?, ROW_NUMBER() OVER (ORDER BY message_date ASC, message_id ASC)::integer, chat_id, message_id " +
-      "FROM messages WHERE chat_id = ? AND message_id < ? " +
-      "ORDER BY message_date ASC, message_id ASC"
-    ).bind(id, chatId, requestMessageId).run();
+      "SELECT ?, ROW_NUMBER() OVER (ORDER BY selected.message_date ASC, selected.message_id ASC)::integer, " +
+      "selected.chat_id, selected.message_id " +
+      "FROM (SELECT chat_id, message_id, message_date FROM messages " +
+      "WHERE chat_id = ? AND message_id < ? " +
+      "ORDER BY message_date DESC, message_id DESC" + sourceSelection + ") AS selected " +
+      "ORDER BY selected.message_date ASC, selected.message_id ASC"
+    ).bind(...sourceParams).run();
 
     const count = await tx.prepare(
       "SELECT COUNT(*)::integer AS message_count FROM history_analysis_job_messages WHERE job_id = ?"
