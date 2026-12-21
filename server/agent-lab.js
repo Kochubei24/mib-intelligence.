@@ -489,6 +489,8 @@ export default defineHandler(async event => {
       tokenUsage: result.tokenUsage || undefined,
       coverage: result.coverage || undefined,
       citationValidation: result.citationValidation || undefined,
+      sourceDiagnostics: result.sourceDiagnostics || undefined,
+      gapClosure: result.gapClosure || undefined,
       group: {
         title: chat.title,
         messageCount: Number(chat.message_count || 0),
