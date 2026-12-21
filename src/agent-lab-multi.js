@@ -1,5 +1,6 @@
 import { runAgent } from "./agent-core.js";
 import { extractUsageMetrics } from "./ai-runtime.js";
+import { hasIncompleteEvidence, summarizeAspectCompleteness } from "./research-completeness.js";
 
 export const MULTI_AGENT_TOOL_NAMES = Object.freeze([
   "search_chat_messages",
@@ -703,9 +704,11 @@ export async function runMultiAgentResearch({
         executeTool: roleExecuteTool,
         modelRunner: createTrackedModelRunner(modelRunner, stats),
         stage: "agent-lab-multi-" + profile.id,
-        maxModelCalls: 4,
+        // Researchers need a continuation turn after a long source-backed report.
+        // The previous four-call ceiling repeatedly failed on finish_reason=length.
+        maxModelCalls: 5,
         maxToolCalls: 4,
-        maxTokens: 1_250,
+        maxTokens: 1_600,
         reasoningEffort: "low",
         requireToolCallOnFirstStep: true,
         deadlineAt,
@@ -1110,24 +1113,47 @@ export async function runMultiAgentResearch({
     available: agents.some(item => item.tokenUsage.available),
   };
 
-  const completeness = ensureAspectCoverage(
+  const sectionCompleteness = ensureAspectCoverage(
     String(coordinated.text || ""),
     aspects,
     coverage,
   );
+  const completeness = summarizeAspectCompleteness({
+    checkedAspectCount: sectionCompleteness.checkedAspectCount,
+    totalAspectCount: sectionCompleteness.totalAspectCount,
+    missingAspectIds: sectionCompleteness.missingAspectIds,
+  }, coverage);
   const citationValidation = validateCoordinatorEvidence(
-    completeness.text,
+    sectionCompleteness.text,
     coordinatorEvidenceById,
     coordinatorEvidenceBank,
   );
   const failedResearchers = researcherResults
     .filter(item => item.stats.status !== "completed")
     .map(item => ({ id: item.profile.id, label: item.profile.label, error: item.stats.error || null }));
-  const researchStatus = failedResearchers.length ? "partial" : "complete";
-  const partialNotice = failedResearchers.length
-    ? "⚠ Частичное исследование: не завершился " +
-      failedResearchers.map(item => item.label).join(", ") +
-      ". Итог использует отчёт завершившегося исследователя и уже открытые источники; отсутствие сведений в непроверенной части не считается доказанным.\n\n"
+  const hasIncompleteAspects = hasIncompleteEvidence(completeness) ||
+    completeness.missingAspectIds.length > 0;
+  const researchStatus = failedResearchers.length || hasIncompleteAspects ? "partial" : "complete";
+  const partialReasons = [];
+  if (failedResearchers.length) {
+    partialReasons.push(
+      "не завершились исследователи: " + failedResearchers.map(item => item.label).join(", ")
+    );
+  }
+  if (completeness.evidenceIncompleteAspectIds.length) {
+    partialReasons.push(
+      "недостаточно проверенных источников по аспектам: " +
+      completeness.evidenceIncompleteAspectIds.join(", ")
+    );
+  }
+  if (completeness.missingAspectIds.length) {
+    partialReasons.push(
+      "нет отдельных разделов по аспектам: " + completeness.missingAspectIds.join(", ")
+    );
+  }
+  const partialNotice = partialReasons.length
+    ? "⚠ Частичное исследование: " + partialReasons.join("; ") +
+      ". Отсутствие сведений в непроверенной части не считается доказанным.\n\n"
     : "";
   const publicAgents = agents.map(({ coverageSearches, ...agent }) => agent);
   const searchedSourceIds = new Set(researcherResults.flatMap(item =>
