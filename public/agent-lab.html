@@ -181,6 +181,8 @@
         (data.citationValidation.invalidAuthors?.length || 0) + " ошибок авторства");
     }
     if (data.sourceDiagnostics) {
+      items.push("Поиск: " + data.sourceDiagnostics.searchCalls + " вызовов · " +
+        data.sourceDiagnostics.searchedPhraseCount + " поисковых фраз");
       items.push("Источники: " + data.sourceDiagnostics.uniqueSearchHitCount + " уникальных попаданий · " +
         data.sourceDiagnostics.fullyOpenedSourceCount + " полностью открыто · " +
         data.sourceDiagnostics.unopenedSourceCount + " не открыто · " +
@@ -188,6 +190,12 @@
         (data.sourceDiagnostics.invalidSearchMappings
           ? " · " + data.sourceDiagnostics.invalidSearchMappings + " поисковых привязок отклонено"
           : ""));
+    }
+    if (data.gapClosure) {
+      items.push("Закрытие пробелов: " + (data.gapClosure.attempted ? "запущено" : "не запускалось") +
+        " · " + data.gapClosure.searchCalls + " доп. поисков · " +
+        data.gapClosure.contextCalls + " доп. открытий");
+    }
     }
     if (data.selectedTopic) items.push("Тема #" + data.selectedTopic.number + ": " + data.selectedTopic.title);
     for (const item of items) {
