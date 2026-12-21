@@ -14,7 +14,7 @@ import {
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { getRecentDialogueContext, hasStoredBotReply, storeIncomingMessage } from "./message-memory.js";
-import { createHistoryAnalysisJob, failHistoryAnalysisStart, findHistoryAnalysisJobForRequest, findHistoryTopicSelectionSession } from "./history-analysis-jobs.js";
+import { createHistoryAnalysisJob, failHistoryAnalysisStart, findHistoryAnalysisJobForRequest, findHistoryTopicSelectionSession, saveHistoryTopicSelection, findActiveHistoryTopicSelectionSession } from "./history-analysis-jobs.js";
 import { recoverPendingHistoryAnalysisWorkflowStarts, startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
 import { processPendingHistoryJobFailureNotifications } from "./history-analysis-notifications.js";
 import { recoverPendingTelegramDeliveries } from "./telegram-update-recovery.js";
@@ -673,9 +673,29 @@ export default {
             requesterUserId: message.from.id,
             replyToMessageId: message.reply_to_message?.message_id ?? null,
           });
+          if (historyTopicSelection) {
+            const saved = await saveHistoryTopicSelection(env.DB, {
+              chatId: message.chat.id,
+              requesterUserId: message.from.id,
+              jobId: historyTopicSelection.id,
+              topicNumber: requestedTopicNumber,
+            });
+            if (saved) {
+              historyTopicSelection.selected_topic_number = requestedTopicNumber;
+            } else {
+              historyTopicSelection = null;
+            }
+          }
+        } else if (potentialAddressedQuestion && !isHistoryAnalysisRequest(potentialAddressedQuestion)) {
+          historyTopicSelection = await findActiveHistoryTopicSelectionSession(env.DB, {
+            chatId: message.chat.id,
+            requesterUserId: message.from.id,
+          });
         }
         const addressedQuestion = isNewMessageUpdate && !command
-          ? (historyTopicSelection ? String(message.text || "").trim() : potentialAddressedQuestion)
+          ? requestedTopicNumber
+            ? (historyTopicSelection ? String(message.text || "").trim() : null)
+            : potentialAddressedQuestion
           : null;
         let ignoredWhileBusy = false;
         if ((command || addressedQuestion) && !processingLockToken) {
