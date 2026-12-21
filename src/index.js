@@ -2039,7 +2039,7 @@ function escapeHtml(value) {
 }
 
 
-async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt, options = {}) {
+export async function sendMessageWithHumanDelay(env, chatId, text, replyToMessageId, receivedAt, options = {}) {
   // Durable history analysis delivers its final report from the Workflow.
   // An empty result means the webhook must complete without a chat message.
   if (text == null || !String(text).trim()) return null;
