@@ -294,3 +294,55 @@ test("coverage ledger is built from aspect search results and fully opened messa
   assert.equal(result.citationValidation.allCitationsVerified, true);
   assert.equal(result.citationValidation.checkedSourceCount, 3);
 });
+
+
+test("coverage refuses to associate query results returned in a different aspect order", async () => {
+  const question = "Найди создание ботов. Какие задачи им хотели поручить? Какие ограничения обсуждали?";
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      const ledger = JSON.parse(options.messages[1].content.match(/ФАКТИЧЕСКИЙ ЖУРНАЛ ПОКРЫТИЯ[^\n]*\n(\[[^\n]+\])/)[1]);
+      assert.deepEqual(ledger.map(item => item.status), ["not_checked", "not_checked", "not_checked"]);
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return { text: "Найдено несколько источников, но покрытие не подтверждено.", modelCalls: 1, modelRetries: 0 };
+    }
+    await options.executeTool("search_chat_messages", {
+      queries: ["боты", "задачи", "ограничения"],
+    }, {});
+    await options.executeTool("get_chat_message_contexts", { message_ids: [101] }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Исследовательский отчёт.", modelCalls: 1, modelRetries: 0 };
+  };
+  const result = await runMultiAgentResearch({
+    question,
+    chat: {},
+    tools,
+    executeTool: async name => {
+      if (name === "search_chat_messages") {
+        return {
+          query_results: ["ограничения", "задачи", "боты"].map(query => ({
+            query,
+            matched_count: 1,
+            returned_message_ids: ["101"],
+          })),
+          messages: [{
+            message_id: "101",
+            author: "@alice",
+            text: "Совпадение по теме ботов",
+            matched_queries: ["боты"],
+          }],
+        };
+      }
+      return {
+        messages: [{
+          message_id: "101",
+          author: "@alice",
+          text: "Полный исходный текст о ботах.",
+        }],
+      };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+  assert.deepEqual(result.coverage.map(item => item.status), ["not_checked", "not_checked", "not_checked"]);
+});
