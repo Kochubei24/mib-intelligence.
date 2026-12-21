@@ -324,3 +324,67 @@ test("ordinary chat search distributes its shared result cap across every query"
   }
   assert.equal(new Set(result.messages.map(item => item.message_id)).size, 35);
 });
+
+
+test("batch context marks clipped source text instead of treating an excerpt as complete", async () => {
+  const longText = "x".repeat(700);
+  const toolset = createChatAgentTools({
+    db: mockDatabase({
+      allResult: {
+        results: [{
+          message_id: "701",
+          message_date: "2026-12-20T10:00:00.000Z",
+          text: longText,
+          sender_type: "user",
+          reply_to_message_id: null,
+          username: "alice",
+        }],
+      },
+    }),
+    chatId: "-100999",
+    currentMessageId: 900,
+  });
+  const result = await toolset.execute("get_chat_message_contexts", { message_ids: [701] });
+  assert.equal(result.messages[0].text.length, 500);
+  assert.equal(result.messages[0].text_length, 700);
+  assert.equal(result.messages[0].text_truncated, true);
+});
+
+test("single-message context opens an untruncated source message up to 4096 characters", async () => {
+  const longText = "Исходный текст. ".repeat(70);
+  const row = {
+    message_id: "702",
+    message_date: "2026-12-20T10:00:00.000Z",
+    text: longText,
+    sender_type: "user",
+    reply_to_message_id: null,
+    username: "alice",
+  };
+  const db = {
+    prepare(sql) {
+      return {
+        bind() {
+          return {
+            all: async () => ({
+              results: sql.includes("m.message_id = ?") ? [row] : [],
+            }),
+          };
+        },
+      };
+    },
+  };
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-100999",
+    currentMessageId: 900,
+  });
+  const result = await toolset.execute("get_chat_message_context", {
+    message_id: 702,
+    before_count: 0,
+    after_count: 0,
+  });
+  assert.equal(result.messages.length, 1);
+  assert.equal(result.messages[0].text, longText);
+  assert.equal(result.messages[0].text_length, longText.length);
+  assert.equal(result.messages[0].text_truncated, false);
+});
