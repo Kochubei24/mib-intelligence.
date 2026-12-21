@@ -101,6 +101,7 @@ export async function runAgent({
   requireToolCallOnFirstStep = false,
   deadlineAt = null,
   maxModelRequestTimeoutMs = 20000,
+  maxModelRetries = 0,
   beforeModelCall = null,
 }) {
   if (typeof modelRunner !== "function") throw new TypeError("Agent requires a modelRunner");
@@ -111,6 +112,7 @@ export async function runAgent({
   const safeModelTimeout = Math.max(1, Math.min(55000,
     Math.trunc(Number(maxModelRequestTimeoutMs)) || 20000
   ));
+  let modelRetriesRemaining = Math.max(0, Math.min(2, Math.trunc(Number(maxModelRetries)) || 0));
   const history = (messages || []).map(message => ({ ...message }));
   const toolNames = new Set(tools.map(tool => String(tool.name)));
   const executedTools = [];
@@ -142,12 +144,36 @@ export async function runAgent({
         content: "Заверши задачу на основании уже полученных данных. Новые инструменты сейчас недоступны. Если доказательств недостаточно, прямо укажи ограничение и не делай неподтверждённых выводов.",
       });
     }
-    const result = await modelRunner(env, input, {
-      stage: stage + (modelCall ? "-step-" + (modelCall + 1) : ""),
-      timeoutMs: remainingMs == null
-        ? safeModelTimeout
-        : Math.max(1, Math.min(safeModelTimeout, remainingMs)),
+    const modelStage = stage + (modelCall ? "-step-" + (modelCall + 1) : "");
+    const initialTimeoutMs = remainingMs == null
+      ? safeModelTimeout
+      : Math.max(1, Math.min(safeModelTimeout, remainingMs));
+    const invokeModel = timeoutMs => modelRunner(env, input, {
+      stage: modelStage,
+      timeoutMs,
     });
+    let result;
+    try {
+      result = await invokeModel(initialTimeoutMs);
+    } catch (error) {
+      const status = Number(error?.status ?? error?.statusCode);
+      const retryable = [408, 429, 500, 502, 503, 504].includes(status) ||
+        error?.networkDetails?.causeName === "TimeoutError" ||
+        error?.name === "GeminiNetworkError" ||
+        error?.name === "ZaiNetworkError";
+      const retryBudgetMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
+      if (!retryable || modelRetriesRemaining <= 0 || retryBudgetMs <= 1_000) {
+        throw error;
+      }
+
+      // Retry only one transient provider/network failure per Agent request.
+      // The retry shares the original absolute deadline and never extends it.
+      modelRetriesRemaining--;
+      await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, retryBudgetMs - 1))));
+      const retryRemainingMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
+      if (retryRemainingMs <= 0) throw error;
+      result = await invokeModel(Math.max(1, Math.min(safeModelTimeout, retryRemainingMs)));
+    }
 
     const calls = readToolCalls(result);
     if (!calls.length) {
