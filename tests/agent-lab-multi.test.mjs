@@ -464,7 +464,7 @@ test("checklist gap closure derives precise conversational aliases from each req
     "4. Игровой бот-помощник и его ограничения.",
     "5. Расходы на Gemini/API и варианты оплаты.",
     "6. Тестирование и качество ответов.",
-  ].join("\\n");
+  ].join("\n");
   const aspects = buildResearchAspects(question);
   const coverage = aspects.map(aspect => ({
     id: aspect.id,
