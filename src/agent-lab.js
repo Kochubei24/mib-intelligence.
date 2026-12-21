@@ -42,7 +42,7 @@ export function normalizeAgentLabRequest(body) {
   }
 
   const mode = String(value.mode || "history").trim();
-  if (!["topics", "conversation", "history", "topic"].includes(mode)) {
+  if (!["topics", "conversation", "history", "multi_history", "topic"].includes(mode)) {
     throw new Error("Неизвестный режим испытания.");
   }
   if (mode === "topics") return { mode };
