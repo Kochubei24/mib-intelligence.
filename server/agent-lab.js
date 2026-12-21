@@ -1,7 +1,7 @@
 import { defineHandler } from "nitro";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { runAgent } from "../src/agent-core.js";
-import { runMultiAgentResearch, buildResearchAspects, validateCoordinatorEvidence } from "../src/agent-lab-multi.js";
+import { runMultiAgentResearch, buildResearchAspects, getCoordinatorEvidenceBank, validateCoordinatorEvidence } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
 import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
@@ -203,7 +203,16 @@ function buildSingleAgentCoverage(metrics, aspects) {
 }
 
 function finalizeSingleAgentTelemetry(result, metrics, aspects) {
-  const validation = validateCoordinatorEvidence(result.text, metrics.evidenceById);
+  const evidenceBank = getCoordinatorEvidenceBank(
+    metrics.evidenceById,
+    metrics.evidenceAspectMap,
+    aspects,
+    30,
+  );
+  const evidenceById = new Map(
+    evidenceBank.map(message => [String(message.message_id), message])
+  );
+  const validation = validateCoordinatorEvidence(result.text, evidenceById, evidenceBank);
   const searchedIds = new Set(metrics.coverageSearches.flatMap(entry => entry.returnedMessageIds));
   const verifiedSearchedIds = [...searchedIds].filter(id => metrics.evidenceById.get(id)?.verified);
   const truncatedSearchedIds = [...searchedIds].filter(id => metrics.evidenceById.get(id)?.text_truncated);
