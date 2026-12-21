@@ -140,6 +140,7 @@ export async function handleAgentLabProbe(request, env) {
       reasoningEffort: "medium",
       requireToolCallOnFirstStep: true,
       maxModelRequestTimeoutMs: 35_000,
+      maxModelRetries: 1,
       deadlineAt: Date.now() + 55_000,
     });
 
