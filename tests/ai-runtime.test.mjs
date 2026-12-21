@@ -398,3 +398,44 @@ test("captures structured Gemini JSON error fields when the provider omits error
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("extracts Gemini provider code and status from an array-wrapped 503 error", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(
+    JSON.stringify([{
+      error: {
+        code: 503,
+        message: "This model is currently experiencing high demand.",
+        status: "UNAVAILABLE",
+      },
+    }]),
+    {
+      status: 503,
+      headers: { "content-type": "application/json; charset=UTF-8" },
+    },
+  );
+  try {
+    let failure;
+    try {
+      await runChatModel(
+        { GEMINI_API_KEY: "gemini-test-key" },
+        { messages: [{ role: "user", content: "hello" }] },
+        { stage: "array-503-test" },
+      );
+    } catch (error) {
+      failure = error;
+    }
+
+    assert.ok(failure);
+    assert.equal(failure.status, 503);
+    assert.equal(failure.providerCode, 503);
+    assert.equal(failure.errorType, "UNAVAILABLE");
+    assert.match(failure.message, /currently experiencing high demand/);
+    assert.doesNotMatch(failure.message, /^\[\s*\{/);
+    assert.match(formatAIProviderFailure(failure, { isCreator: true }), /код провайдера 503/);
+    assert.match(formatAIProviderFailure(failure, { isCreator: true }), /UNAVAILABLE/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
