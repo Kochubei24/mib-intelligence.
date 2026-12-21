@@ -17,6 +17,7 @@ function row(id, text = "Сообщение " + id) {
 test("explicit message-count history requests are parsed without confusing time periods", () => {
   assert.equal(parseRequestedMessageCount("Что обсуждали за последние 100 сообщений?"), 100);
   assert.equal(parseRequestedMessageCount("Миб, последние 500 сообщений"), 500);
+  assert.equal(parseRequestedMessageCount("Что обсуждали за последние 1000 сообщений?"), 1000);
   assert.equal(parseRequestedMessageCount("Проанализируй 2000 последних сообщений"), 2000);
   assert.equal(parseRequestedMessageCount("Что обсуждали за последние 7 дней?"), null);
   assert.equal(parseRequestedMessageCount("Последние 0 сообщений"), null);
