@@ -40,6 +40,7 @@ test("agent executes a requested tool and supplies its result to the next model 
   const result = await runAgent({
     messages: [{ role: "user", content: "Сколько участников?" }],
     tools: [{ name: "count_people", description: "Count people", parameters: { type: "object", properties: {} } }],
+    reasoningEffort: "medium",
     executeTool: async (name, args) => {
       assert.equal(name, "count_people");
       assert.deepEqual(args, {});
@@ -48,8 +49,15 @@ test("agent executes a requested tool and supplies its result to the next model 
     modelRunner: async (_env, input) => {
       modelCalls++;
       seen.push(input.messages.at(-1));
-      if (modelCalls === 1) return toolCall("count_people", {});
+      if (modelCalls === 1) {
+        const response = toolCall("count_people", {});
+        response.choices[0].message.gemini_metadata = { marker: "preserve-me" };
+        return response;
+      }
+      assert.ok(input.messages.some(item => item.role === "assistant" && item.gemini_metadata?.marker === "preserve-me"));
       assert.ok(input.messages.some(item => item.role === "tool" && item.content.includes('"participant_count":4')));
+      assert.equal(input.tool_choice, "none");
+      assert.equal(input.reasoning_effort, "medium");
       return { choices: [{ message: { content: "Участвовали 4 человека." } }] };
     },
   });
