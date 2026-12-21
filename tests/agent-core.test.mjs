@@ -56,7 +56,7 @@ test("agent executes a requested tool and supplies its result to the next model 
       }
       assert.ok(input.messages.some(item => item.role === "assistant" && item.gemini_metadata?.marker === "preserve-me"));
       assert.ok(input.messages.some(item => item.role === "tool" && item.content.includes('"participant_count":4')));
-      assert.equal(input.tool_choice, "none");
+      assert.equal(input.tool_choice, "auto");
       assert.equal(input.reasoning_effort, "medium");
       return { choices: [{ message: { content: "Участвовали 4 человека." } }] };
     },
@@ -102,4 +102,26 @@ test("agent fails closed when the model cannot produce a final answer in its bud
     }),
     /final answer within its execution budget/,
   );
+});
+
+test("final agent step keeps function-call history while disabling further tool calls", async () => {
+  let calls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Сделай проверку" }],
+    tools: [{ name: "lookup", description: "Lookup", parameters: { type: "object", properties: {} } }],
+    maxModelCalls: 2,
+    maxToolCalls: 1,
+    executeTool: async () => ({ found: true }),
+    modelRunner: async (_env, input) => {
+      calls++;
+      if (calls === 1) return toolCall("lookup", {});
+      assert.equal(input.tool_choice, "none");
+      assert.equal(input.tools.length, 1);
+      assert.ok(input.messages.some(item => item.role === "assistant" && item.tool_calls?.length));
+      assert.ok(input.messages.some(item => item.role === "tool"));
+      return { choices: [{ message: { content: "Проверка завершена." } }] };
+    },
+  });
+  assert.equal(result.text, "Проверка завершена.");
+  assert.equal(result.toolCalls, 1);
 });
