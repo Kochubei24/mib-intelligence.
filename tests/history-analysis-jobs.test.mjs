@@ -1024,9 +1024,10 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     ).bind(chatId, userId, chatId, userId).run();
 
     await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_technical'").run();
+    const customNotice = "У".repeat(4000);
     await db.prepare(
       "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('history_failure_technical', ?, 1)"
-    ).bind("Настраиваемое уведомление о сбое анализа.").run();
+    ).bind(customNotice).run();
     const created = await createHistoryAnalysisJob(db, {
       chatId, requestMessageId: 702, requesterUserId: userId, question: "Analyze history",
     });
@@ -1045,7 +1046,11 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     let fetchCount = 0;
     const outboundMessages = [];
     globalThis.fetch = async (_url, init = {}) => {
-      try { outboundMessages.push(JSON.parse(init.body || "{}").text || ""); } catch {}
+      let payload = {};
+      try {
+        payload = JSON.parse(init.body || "{}");
+        outboundMessages.push(payload.text || "");
+      } catch {}
       const thisCall = ++fetchCount;
       if (thisCall === 1) {
         // Simulate a notification send that outlives its ten-minute lease.
@@ -1066,9 +1071,9 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
         json: async () => ({
           ok: true,
           result: {
-            message_id: thisCall === 1 ? 9701 : 9702,
+            message_id: thisCall === 1 ? 9701 : thisCall === 2 ? 9702 : 9703,
             date: Math.floor(Date.now() / 1000),
-            text: "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤",
+            text: payload.text || "",
             chat: { id: chatId, type: "private" },
           },
         }),
@@ -1081,8 +1086,8 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
       { jobId, limit: 1 },
     );
     assert.deepEqual(outcome, { claimed: 1, sent: 0, failed: 1 });
-    assert.ok(outboundMessages.length >= 2);
-    assert.ok(outboundMessages.every(message => message === "Настраиваемое уведомление о сбое анализа."));
+    assert.equal(outboundMessages.length, 3);
+    assert.equal(outboundMessages.slice(1).join(""), customNotice);
 
     const delivered = await db.prepare(
       "SELECT status, attempts, sent_at, telegram_message_id FROM history_analysis_job_notifications WHERE job_id = ?"
@@ -1093,14 +1098,12 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     assert.ok(delivered.sent_at);
     const storedNotice = await db.prepare(
       "SELECT message_id, sender_type, text FROM messages " +
-      "WHERE chat_id = ? AND reply_to_message_id = 702 AND sender_type = 'bot' " +
-      "ORDER BY message_id"
+      "WHERE chat_id = ? AND message_id IN (9702, 9703) ORDER BY message_id"
     ).bind(chatId).all();
-    assert.equal(storedNotice.results.length, 1);
-    assert.equal(Number(storedNotice.results[0].message_id), 9702);
-    assert.equal(storedNotice.results[0].sender_type, "bot");
-    assert.equal(storedNotice.results[0].text,
-      "Не удалось завершить полный анализ истории из-за технического сбоя. Попробуй повторить запрос. 🖤");
+    assert.equal(storedNotice.results.length, 2);
+    assert.deepEqual(storedNotice.results.map(row => Number(row.message_id)), [9702, 9703]);
+    assert.ok(storedNotice.results.every(row => row.sender_type === "bot"));
+    assert.equal(storedNotice.results.map(row => row.text).join(""), customNotice);
     const staleNotice = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 9701"
     ).bind(chatId).first();
