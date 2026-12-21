@@ -372,3 +372,78 @@ test("agent does not retry a transient failure after its absolute deadline", asy
   assert.equal(calls, 0);
 });
 
+
+
+test("agent uses exponential backoff with jitter and honors provider Retry-After", async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalRandom = Math.random;
+  const delays = [];
+  let calls = 0;
+  globalThis.setTimeout = (callback, delay) => {
+    delays.push(delay);
+    queueMicrotask(callback);
+    return 0;
+  };
+  Math.random = () => 0.5;
+  try {
+    const result = await runAgent({
+      messages: [{ role: "user", content: "Research" }],
+      maxModelRetries: 2,
+      maxModelRequestTimeoutMs: 35_000,
+      deadlineAt: Date.now() + 10_000,
+      modelRunner: async () => {
+        calls++;
+        if (calls === 1 || calls === 2) {
+          const error = new Error("Temporary provider outage");
+          error.status = 503;
+          if (calls === 1) error.retryAfterMs = 1_600;
+          throw error;
+        }
+        return { choices: [{ message: { content: "Recovered after backoff." } }] };
+      },
+    });
+
+    assert.equal(result.text, "Recovered after backoff.");
+    assert.equal(result.modelRetries, 2);
+    assert.equal(calls, 3);
+    assert.deepEqual(delays, [1_600, 2_250]);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    Math.random = originalRandom;
+  }
+});
+
+test("agent skips a retry when backoff would leave less than one second in the deadline", async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalRandom = Math.random;
+  const delays = [];
+  let calls = 0;
+  globalThis.setTimeout = (callback, delay) => {
+    delays.push(delay);
+    queueMicrotask(callback);
+    return 0;
+  };
+  Math.random = () => 0.5;
+  try {
+    await assert.rejects(
+      runAgent({
+        messages: [{ role: "user", content: "Research" }],
+        maxModelRetries: 1,
+        maxModelRequestTimeoutMs: 35_000,
+        deadlineAt: Date.now() + 2_000,
+        modelRunner: async () => {
+          calls++;
+          const error = new Error("Temporary provider outage");
+          error.status = 503;
+          throw error;
+        },
+      }),
+      /Temporary provider outage/,
+    );
+    assert.equal(calls, 1);
+    assert.deepEqual(delays, []);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    Math.random = originalRandom;
+  }
+});
