@@ -407,7 +407,7 @@ test("topic catalog and detailed answer use bounded, HTML-escaped text", () => {
   const detail = formatHistoryTopicDetail(catalog, 1);
   assert.match(listing, /Темы последних 500 сообщений/);
   assert.match(listing, /1\. &lt;Планы&gt;/);
-  assert.match(listing, /Напиши номер темы/);
+  assert.match(listing, /Ответь на это сообщение номером темы/);
   assert.match(detail, /&lt;Планы&gt;/);
   assert.match(detail, /Обсуждение &amp; итоги\./);
   assert.equal(formatHistoryTopicDetail(catalog, 2), null);
