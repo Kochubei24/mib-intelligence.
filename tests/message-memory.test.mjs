@@ -241,12 +241,13 @@ test("unified memory stores only conversational text and captions, with idempote
       text: "Long history report part",
       reply_to_message: { message_id: 102 },
     }, {
-      persistHistory: false,
+      persistHistory: true,
       historyDelivery: { jobId: deliveryJob.id, partIndex: 0, partCount: 1, processingLockToken: deliveryToken },
     });
-    assert.equal(asyncReportPart.stored, false);
+    assert.equal(asyncReportPart.stored, true);
     assert.equal(asyncReportPart.deliveryCheckpointed, true);
-    assert.equal(await hasStoredBotReply(db, chatId, 102), false);
+    assert.equal(await hasStoredBotReply(db, chatId, 112), false);
+    assert.equal(await hasStoredBotReply(db, chatId, 102), true);
     const reportCheckpoint = await db.prepare(
       "SELECT part_index, part_count, telegram_message_id FROM history_analysis_job_deliveries WHERE job_id = ?"
     ).bind(deliveryJob.id).first();
@@ -255,7 +256,7 @@ test("unified memory stores only conversational text and captions, with idempote
     assert.equal(Number(reportCheckpoint.telegram_message_id), 112);
     assert.equal(await hasStoredBotReply(db, chatId, 101), true);
     assert.equal(await hasStoredBotReply(db, chatId, 106), false);
-    assert.equal(await hasStoredBotReply(db, chatId, 102), false);
+    assert.equal(await hasStoredBotReply(db, chatId, 102), true);
 
     const rows = await db.prepare(
       "SELECT message_id, sender_type, text, content_kind FROM messages WHERE chat_id = ? ORDER BY message_id"
@@ -266,6 +267,7 @@ test("unified memory stores only conversational text and captions, with idempote
       [107, "user", "/search latest Archero 2 update", "text"],
       [109, "bot", "MIB reply", "text"],
       [111, "bot", "Search result with sources", "text"],
+      [112, "bot", "Long history report part", "text"],
       [118, "user", "/search this request arrived while MIB was busy", "text"],
       [119, "user", "Ordinary message while MIB is busy", "text"],
     ]);
@@ -656,19 +658,24 @@ test("history report part and durable delivery checkpoint are stored atomically"
       "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Durable delivery test')"
     ).bind(chatId).run();
     await db.prepare(
-      "INSERT INTO history_analysis_jobs (id, chat_id, request_message_id, question, status, message_count, delivery_part_count) " +
-      "VALUES (?, ?, 900, '', 'sending', 0, 1)"
-    ).bind(jobId, chatId).run();
+      "INSERT INTO history_analysis_jobs (id, chat_id, request_message_id, question, status, message_count, delivery_part_count, processing_lock_token) " +
+      "VALUES (?, ?, 900, '', 'sending', 0, 1, ?)"
+    ).bind(jobId, chatId, "durable-delivery-owner").run();
+    await db.prepare(
+      "INSERT INTO mib_processing_lock (id, token, lease_until) VALUES (1, ?, ?) " +
+      "ON CONFLICT(id) DO UPDATE SET token = excluded.token, lease_until = excluded.lease_until"
+    ).bind("durable-delivery-owner", Date.now() + 300000).run();
 
     const options = {
       skipHistoryJobInvalidationForJobId: jobId,
       deferRetention: true,
-      historyDelivery: { jobId, partIndex: 0, partCount: 1 },
+      historyDelivery: { jobId, partIndex: 0, partCount: 1, processingLockToken: "durable-delivery-owner" },
     };
     const first = await storeBotMessage(db, sent, options);
     const retry = await storeBotMessage(db, sent, options);
     assert.equal(first.stored, true);
     assert.equal(retry.duplicate, true);
+    assert.equal(first.deliveryCheckpointed, true);
 
     const stored = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 901"
@@ -682,6 +689,7 @@ test("history report part and durable delivery checkpoint are stored atomically"
     assert.equal(Number(delivery.telegram_message_id), 901);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind("durable-delivery-owner").run();
     await db.close();
   }
 });
@@ -773,7 +781,7 @@ test("dialogue context and full-history snapshots exclude messages received afte
 });
 
 
-test("async history delivery checkpoints require the active Workflow lease and do not persist report text", {
+test("async history delivery persists report text atomically and requires the active Workflow lease", {
   skip: !databaseUrl,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
@@ -784,7 +792,8 @@ test("async history delivery checkpoints require the active Workflow lease and d
     chat: { id: chatId, type: "supergroup", title: "Workflow lease checkpoint test" },
     message_id: 9801,
     date: Math.floor(Date.now() / 1000),
-    text: "Private report text must not enter message history",
+    text: "The delivered MIB report must enter message history",
+    reply_to_message: { message_id: 9800 },
   };
   try {
     await initializePostgresDatabase(db);
@@ -802,32 +811,44 @@ test("async history delivery checkpoints require the active Workflow lease and d
     ).bind(token, Date.now() + 300000).run();
 
     const options = {
-      persistHistory: false,
+      persistHistory: true,
+      skipHistoryJobInvalidationForJobId: jobId,
+      deferRetention: true,
       historyDelivery: { jobId, partIndex: 0, partCount: 2, processingLockToken: token },
     };
     const first = await storeBotMessage(db, sent, options);
+    const retry = await storeBotMessage(db, sent, options);
+    assert.equal(first.stored, true);
     assert.equal(first.deliveryCheckpointed, true);
+    assert.equal(retry.duplicate, true);
+    assert.equal(retry.deliveryCheckpointed, true);
 
     const stored = await db.prepare(
-      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = ?"
+      "SELECT sender_type, text, reply_to_message_id FROM messages WHERE chat_id = ? AND message_id = ?"
     ).bind(chatId, sent.message_id).first();
-    assert.equal(Number(stored.count), 0);
+    assert.equal(stored.sender_type, "bot");
+    assert.equal(stored.text, sent.text);
+    assert.equal(Number(stored.reply_to_message_id), 9800);
 
     await db.prepare(
       "UPDATE mib_processing_lock SET lease_until = ? WHERE id = 1 AND token = ?"
     ).bind(Date.now() - 1000, token).run();
     await assert.rejects(
       storeBotMessage(db, { ...sent, message_id: 9802 }, {
-        persistHistory: false,
+        persistHistory: true,
         historyDelivery: { jobId, partIndex: 1, partCount: 2, processingLockToken: token },
       }),
       /lost its global processing lease/,
     );
 
-    const checkpoints = await db.prepare(
+    const checkpointRows = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM history_analysis_job_deliveries WHERE job_id = ?"
     ).bind(jobId).first();
-    assert.equal(Number(checkpoints.count), 1);
+    const uncommittedMessage = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 9802"
+    ).bind(chatId).first();
+    assert.equal(Number(checkpointRows.count), 1);
+    assert.equal(Number(uncommittedMessage.count), 0);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = ?").bind(token).run();

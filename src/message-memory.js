@@ -38,6 +38,28 @@ async function withChatLock(tx, chatId) {
     .bind(String(chatId)).run();
 }
 
+async function assertHistoryDeliveryOwnership(tx, historyDelivery) {
+  if (!historyDelivery) return;
+  const { jobId, processingLockToken } = historyDelivery;
+  if (!processingLockToken) {
+    throw new Error("History delivery checkpoint requires its Workflow lock token");
+  }
+  await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
+  const job = await tx.prepare(
+    "SELECT status, processing_lock_token FROM history_analysis_jobs WHERE id = ?"
+  ).bind(jobId).first();
+  if (job?.status !== "sending" || job.processing_lock_token !== processingLockToken) {
+    throw new Error("History delivery checkpoint no longer belongs to this Workflow");
+  }
+  const active = await tx.prepare(
+    "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? " +
+    "AND lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
+  ).bind(processingLockToken).first();
+  if (!active?.token) {
+    throw new Error("History delivery checkpoint lost its global processing lease");
+  }
+}
+
 async function rewindPersonalityMemoryCursor(tx, chatId, beforeMessageId) {
   const chat = await tx.prepare(
     "SELECT chat_type FROM chats WHERE chat_id = ?"
@@ -279,6 +301,9 @@ async function persistMessage(db, input, {
 
   return db.transaction(async tx => {
     await withChatLock(tx, chat.id);
+    if (historyDelivery && senderType === "bot") {
+      await assertHistoryDeliveryOwnership(tx, historyDelivery);
+    }
     const now = new Date().toISOString();
     await ensureChat(tx, chat, now);
     if (senderType === "user") await ensureUser(tx, user, now);
@@ -302,7 +327,11 @@ async function persistMessage(db, input, {
         );
         if (!checkpointed) throw new Error("Telegram task delivery checkpoint could not be committed with its message");
       }
-      return { stored: false, duplicate: true, deliveryCheckpointed: Boolean(telegramTaskDelivery) };
+      return {
+        stored: false,
+        duplicate: true,
+        deliveryCheckpointed: Boolean(historyDelivery || telegramTaskDelivery),
+      };
     }
 
     if (existing && isEdited) {
@@ -370,7 +399,7 @@ async function persistMessage(db, input, {
     return {
       stored: wasInserted,
       duplicate: !wasInserted,
-      deliveryCheckpointed: Boolean(telegramTaskDelivery),
+      deliveryCheckpointed: Boolean(historyDelivery || telegramTaskDelivery),
     };
   });
 }
@@ -401,20 +430,8 @@ export async function storeBotMessage(db, sentMessage, options = {}) {
     if (options.historyDelivery || options.telegramTaskDelivery) {
       await db.transaction(async tx => {
         if (options.historyDelivery) {
-          const { jobId, partIndex, partCount, processingLockToken } = options.historyDelivery;
-          if (!processingLockToken) throw new Error("History delivery checkpoint requires its Workflow lock token");
-          await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended('mib-global-processing-slot', 0))").run();
-          const job = await tx.prepare(
-            "SELECT status, processing_lock_token FROM history_analysis_jobs WHERE id = ?"
-          ).bind(jobId).first();
-          if (job?.status !== "sending" || job.processing_lock_token !== processingLockToken) {
-            throw new Error("History delivery checkpoint no longer belongs to this Workflow");
-          }
-          const active = await tx.prepare(
-            "SELECT token FROM mib_processing_lock WHERE id = 1 AND token = ? " +
-            "AND lease_until > (EXTRACT(EPOCH FROM NOW()) * 1000)::bigint"
-          ).bind(processingLockToken).first();
-          if (!active?.token) throw new Error("History delivery checkpoint lost its global processing lease");
+          const { jobId, partIndex, partCount } = options.historyDelivery;
+          await assertHistoryDeliveryOwnership(tx, options.historyDelivery);
           await tx.prepare(
             "INSERT INTO history_analysis_job_deliveries " +
             "(job_id, part_index, part_count, telegram_message_id) VALUES (?, ?, ?, ?) " +
