@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { runAgent, extractAgentToolCalls } from "../src/agent-core.js";
+
+function toolCall(name, args, id = "call-1") {
+  return {
+    choices: [{
+      message: {
+        role: "assistant",
+        content: null,
+        tool_calls: [{
+          id,
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        }],
+      },
+    }],
+  };
+}
+
+test("agent returns a plain answer without calling tools", async () => {
+  let calls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Привет" }],
+    modelRunner: async () => {
+      calls++;
+      return { choices: [{ message: { content: "Привет! 🖤" } }] };
+    },
+    tools: [],
+    executeTool: async () => null,
+  });
+  assert.equal(result.text, "Привет! 🖤");
+  assert.equal(result.modelCalls, 1);
+  assert.equal(calls, 1);
+});
+
+test("agent executes a requested tool and supplies its result to the next model call", async () => {
+  const seen = [];
+  let modelCalls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Сколько участников?" }],
+    tools: [{ name: "count_people", description: "Count people", parameters: { type: "object", properties: {} } }],
+    executeTool: async (name, args) => {
+      assert.equal(name, "count_people");
+      assert.deepEqual(args, {});
+      return { participant_count: 4 };
+    },
+    modelRunner: async (_env, input) => {
+      modelCalls++;
+      seen.push(input.messages.at(-1));
+      if (modelCalls === 1) return toolCall("count_people", {});
+      assert.ok(input.messages.some(item => item.role === "tool" && item.content.includes('"participant_count":4')));
+      return { choices: [{ message: { content: "Участвовали 4 человека." } }] };
+    },
+  });
+  assert.equal(result.text, "Участвовали 4 человека.");
+  assert.equal(result.toolCalls, 1);
+  assert.deepEqual(result.toolNames, ["count_people"]);
+  assert.equal(modelCalls, 2);
+});
+
+test("agent supports Responses-style function_call entries", () => {
+  assert.deepEqual(extractAgentToolCalls({
+    output: [{ type: "function_call", call_id: "c1", name: "lookup", arguments: "{\"id\":1}" }],
+  }), [{ id: "c1", name: "lookup", arguments: "{\"id\":1}" }]);
+});
+
+test("invalid arguments are returned to the model as a tool error", async () => {
+  let calls = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Найди это" }],
+    tools: [{ name: "lookup", description: "Lookup", parameters: { type: "object", properties: {} } }],
+    executeTool: async () => { throw new Error("Не хватает обязательного аргумента."); },
+    modelRunner: async (_env, input) => {
+      calls++;
+      if (calls === 1) return toolCall("lookup", {});
+      assert.ok(input.messages.some(item => item.role === "tool" && item.content.includes("Не хватает обязательного аргумента.")));
+      return { choices: [{ message: { content: "Не смог найти, не хватает данных." } }] };
+    },
+  });
+  assert.match(result.text, /не хватает данных/);
+  assert.equal(result.toolCalls, 1);
+});
+
+test("agent fails closed when the model cannot produce a final answer in its budget", async () => {
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Research" }],
+      tools: [{ name: "lookup", description: "Lookup", parameters: { type: "object", properties: {} } }],
+      executeTool: async () => ({ ok: true }),
+      maxModelCalls: 2,
+      maxToolCalls: 2,
+      modelRunner: async () => toolCall("lookup", {}),
+    }),
+    /final answer within its execution budget/,
+  );
+});
