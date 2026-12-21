@@ -251,6 +251,41 @@ test("agent fails closed instead of returning a truncated final answer when no c
   );
 });
 
+
+test("agent failures preserve partial answer and execution progress for researcher takeover", async () => {
+  let calls = 0;
+  let caught = null;
+  try {
+    await runAgent({
+      messages: [{ role: "user", content: "Исследуй и заверши отчёт." }],
+      tools: [{ name: "lookup", description: "Look up evidence", parameters: { type: "object", properties: {} } }],
+      executeTool: async () => ({ evidence: "source-101" }),
+      maxModelCalls: 2,
+      maxToolCalls: 1,
+      modelRunner: async () => {
+        calls++;
+        if (calls === 1) return toolCall("lookup", {});
+        return {
+          choices: [{
+            finish_reason: "length",
+            message: { content: "Частичный финальный вывод исследователя." },
+          }],
+        };
+      },
+    });
+  } catch (error) {
+    caught = error;
+  }
+
+  assert.equal(calls, 2);
+  assert.equal(caught?.code, "AGENT_ANSWER_INCOMPLETE");
+  assert.equal(caught?.agentProgress?.partialAnswer, "Частичный финальный вывод исследователя.");
+  assert.equal(caught?.agentProgress?.modelCallsAttempted, 2);
+  assert.equal(caught?.agentProgress?.toolCallsExecuted, 1);
+  assert.equal(caught?.agentProgress?.successfulToolCalls, 1);
+  assert.deepEqual(caught?.agentProgress?.toolsUsed, ["lookup"]);
+});
+
 test("agent retries one transient provider 503 and keeps its original deadline", async () => {
   let calls = 0;
   const startedAt = Date.now();

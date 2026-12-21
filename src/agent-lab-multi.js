@@ -769,14 +769,14 @@ export async function runMultiAgentResearch({
     },
   };
 
-  const failedResearchers = researcherResults.filter(item => item.stats.status !== "completed");
+  const failedResearcherResults = researcherResults.filter(item => item.stats.status !== "completed");
   const backupResearcher = successfulResearchers[0] || null;
   const initialGapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
 
   // A surviving investigator takes over only the unfinished aspects. The handoff
   // contains the failed role's query ledger, search excerpts, opened sources,
   // and any partial final answer preserved by runAgent.
-  if (failedResearchers.length && backupResearcher && initialGapPlan.length && deadlineAt - Date.now() > 12_000) {
+  if (failedResearcherResults.length && backupResearcher && initialGapPlan.length && deadlineAt - Date.now() > 12_000) {
     const takeover = gapClosure.takeover;
     takeover.attempted = true;
     takeover.status = "running";
@@ -786,7 +786,7 @@ export async function runMultiAgentResearch({
     const beforeToolCalls = backupResearcher.stats.toolCalls;
     let attemptedTakeoverCalls = 0;
 
-    const failedMessageIds = new Set(failedResearchers.flatMap(item =>
+    const failedMessageIds = new Set(failedResearcherResults.flatMap(item =>
       item.stats.coverageSearches.flatMap(search => search.returnedMessageIds || [])
     ));
     const failedCollectedMessages = [...failedMessageIds]
@@ -799,7 +799,8 @@ export async function runMultiAgentResearch({
         date: message.date,
         aspectIds: [...(evidenceAspectMap.get(String(message.message_id)) || [])],
         fullTextVerified: Boolean(message.verified),
-        text: message.text,
+        textTruncatedForHandoff: String(message.text || "").length > 1_400,
+        text: String(message.text || "").slice(0, 1_400),
       }));
     const handoffBundle = {
       originalQuestion: question,
@@ -809,7 +810,7 @@ export async function runMultiAgentResearch({
         suggestedQuery: item.query,
         coverage: coverage.find(entry => entry.id === item.aspectId),
       })),
-      failedResearcherProgress: failedResearchers.map(item => ({
+      failedResearcherProgress: failedResearcherResults.map(item => ({
         researcher: item.profile.id,
         label: item.profile.label,
         error: item.stats.error,
@@ -834,7 +835,8 @@ export async function runMultiAgentResearch({
           "Не повторяй всё исследование. Продолжи только перечисленные unfinishedAspects.",
           "Используй failedResearcherProgress как журнал уже проделанной работы. Учитывай partialFinalText, поисковые фразы, ID и открытые источники.",
           "collectedMessages с fullTextVerified=false — это только поисковые фрагменты и зацепки; не цитируй их, пока не откроешь полное сообщение.",
-          "Полные исходные тексты с fullTextVerified=true можно использовать повторно без лишнего открытия.",
+          "textTruncatedForHandoff=true означает, что переданный фрагмент короче исходного текста. Не выдавай его за полную цитату; оригинал остаётся в общем банке источников.",
+          "Полные исходные тексты с fullTextVerified=true и textTruncatedForHandoff=false можно использовать повторно без лишнего открытия.",
           "Для search_chat_messages передавай queries и aspect_ids одинаковой длины и порядка, чтобы каждый запрос был привязан к нужному аспекту.",
           "Открой полные тексты новых важных совпадений через get_chat_message_contexts. В конце выдай короткое дополнение: что удалось закрыть, какие ID и авторы подтверждают выводы, что осталось непроверенным.",
           "Не утверждай, что исследование завершено, если фактическое покрытие этого не подтверждает. Работай в пределах оставшегося времени и лимита инструментов.",
@@ -843,14 +845,41 @@ export async function runMultiAgentResearch({
       { role: "user", content: JSON.stringify(handoffBundle) },
     ];
 
+    const handoffTools = evidenceTools.map(tool => {
+      if (tool.name !== "search_chat_messages" || !tool.parameters) return tool;
+      const required = Array.isArray(tool.parameters.required) ? tool.parameters.required : [];
+      return {
+        ...tool,
+        parameters: {
+          ...tool.parameters,
+          required: [...new Set([...required, "aspect_ids"])],
+        },
+      };
+    });
     const handoffExecuteTool = async (name, args, metadata) => {
+      let safeArgs = args && typeof args === "object" ? args : {};
+      if (name === "search_chat_messages") {
+        const queries = Array.isArray(safeArgs.queries) ? safeArgs.queries : [];
+        const aspectIds = Array.isArray(safeArgs.aspect_ids) ? safeArgs.aspect_ids.map(String) : [];
+        const validIds = new Set(initialGapPlan.map(item => item.aspectId));
+        const validMapping = queries.length > 0 && queries.length === aspectIds.length &&
+          aspectIds.every(id => validIds.has(id));
+        if (!validMapping) {
+          const queryToAspect = new Map(initialGapPlan.map(item => [normalizeGapQuery(item.query), item.aspectId]));
+          const inferredIds = queries.map(query => queryToAspect.get(normalizeGapQuery(query)) || null);
+          if (!queries.length || inferredIds.some(id => !id)) {
+            throw new Error("Для каждого поискового запроса при передаче эстафеты требуется точный aspect_id.");
+          }
+          safeArgs = { ...safeArgs, aspect_ids: inferredIds };
+        }
+      }
       backupResearcher.stats.toolCalls += 1;
       backupResearcher.stats.toolsUsed.push(String(name));
       if (name === "search_chat_messages") backupResearcher.stats.searchCalls += 1;
-      const result = await executeTool(name, args, {
+      const result = await executeTool(name, safeArgs, {
         ...metadata,
         agent: backupResearcher.profile.id,
-        handoffFrom: failedResearchers.map(item => item.profile.id),
+        handoffFrom: failedResearcherResults.map(item => item.profile.id),
       });
       captureToolEvidence(
         name,
@@ -859,7 +888,7 @@ export async function runMultiAgentResearch({
         aspects,
         evidenceById,
         evidenceAspectMap,
-        args,
+        safeArgs,
       );
       return result;
     };
@@ -868,7 +897,7 @@ export async function runMultiAgentResearch({
       const handoffResult = await runAgentFn({
         env,
         messages: handoffMessages,
-        tools: evidenceTools,
+        tools: handoffTools,
         executeTool: handoffExecuteTool,
         modelRunner: createTrackedModelRunner(modelRunner, backupResearcher.stats),
         stage: "agent-lab-multi-" + backupResearcher.profile.id + "-handoff",
@@ -915,21 +944,26 @@ export async function runMultiAgentResearch({
     takeover.toolCalls = backupResearcher.stats.toolCalls - beforeToolCalls;
     coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap);
     takeover.remainingAspectIds = coverage.filter(item => item.requiresFollowUp).map(item => item.id);
-  } else if (failedResearchers.length) {
+  } else if (failedResearcherResults.length && !initialGapPlan.length) {
+    gapClosure.takeover.status = "not_needed";
+    gapClosure.takeover.remainingAspectIds = [];
+  } else if (failedResearcherResults.length) {
     gapClosure.takeover.status = "skipped";
     gapClosure.takeover.remainingAspectIds = coverage.filter(item => item.requiresFollowUp).map(item => item.id);
-    gapClosure.takeover.error = "Недостаточно времени для передачи эстафеты.";
+    gapClosure.takeover.error = deadlineAt - Date.now() <= 12_000
+      ? "Недостаточно времени для передачи эстафеты."
+      : "Нет доступного резервного исследователя.";
   }
 
   // Keep the deterministic, no-model-call gap closure for normal runs. If a
   // researcher failed and the handoff was skipped, use the surviving role.
-  const gapResearcher = failedResearchers.length
+  const gapResearcher = failedResearcherResults.length
     ? backupResearcher
     : researcherResults.find(item => item.profile.id === "auditor") || backupResearcher;
   const shouldRunDeterministicGapClosure = gapResearcher &&
     coverage.some(item => item.requiresFollowUp) &&
     deadlineAt - Date.now() > 4_000 &&
-    (!failedResearchers.length || !gapClosure.takeover.attempted);
+    (!failedResearcherResults.length || !gapClosure.takeover.attempted);
 
   if (shouldRunDeterministicGapClosure) {
     const gapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);

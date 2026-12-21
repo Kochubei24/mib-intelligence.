@@ -8,7 +8,15 @@ import {
 } from "../src/agent-lab-multi.js";
 
 const tools = [
-  { name: "search_chat_messages", description: "search" },
+  {
+    name: "search_chat_messages",
+    description: "search",
+    parameters: {
+      type: "object",
+      properties: { queries: { type: "array" }, aspect_ids: { type: "array" } },
+      required: ["queries"],
+    },
+  },
   { name: "get_chat_message_contexts", description: "batch context" },
   { name: "get_chat_message_context", description: "single context" },
   { name: "count_chat_participants", description: "count" },
@@ -131,6 +139,7 @@ test("multi-agent coordinator marks a failed researcher as incomplete instead of
       return usageResult();
     },
     runAgentFn,
+    deadlineAt: Date.now() + 3_000,
   });
 
   assert.match(coordinatorInput, /ОТЧЁТ АУДИТОРА \(failed\)/);
@@ -142,11 +151,221 @@ test("multi-agent coordinator marks a failed researcher as incomplete instead of
   assert.equal(result.agents[2].status, "completed");
   assert.equal(result.researchStatus, "partial");
   assert.deepEqual(result.failedResearchers.map(item => item.id), ["auditor"]);
+  assert.equal(result.gapClosure.takeover.status, "skipped");
   assert.deepEqual(result.completeness.missingAspectIds, ["scope"]);
   assert.match(result.text, /Частичное исследование/);
   assert.match(result.text, /аудит не завершён/);
 });
 
+
+
+test("a surviving researcher takes over unfinished aspects with the failed agent's progress and sources", async () => {
+  const question = [
+    "Восстанови две инициативы.",
+    "1. Программа для расчёта шансов выпадения.",
+    "2. Расходы на Gemini API и варианты оплаты.",
+  ].join("\n");
+  let handoffPayload = null;
+  let coordinatorInput = "";
+  let handoffToolsRequiredAspectIds = false;
+
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      coordinatorInput = options.messages[1].content;
+      options.beforeModelCall();
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return {
+        text: [
+          "### requested_1: Программа для расчёта шансов выпадения",
+          "Подтверждён источник ID 101.",
+          "### requested_2: Расходы на Gemini API и варианты оплаты",
+          "Подтверждены источники ID 202 и ID 302.",
+        ].join("\n"),
+        modelCalls: 1,
+        modelRetries: 0,
+      };
+    }
+
+    if (options.stage.endsWith("-handoff")) {
+      handoffPayload = JSON.parse(options.messages[1].content);
+      const searchTool = options.tools.find(tool => tool.name === "search_chat_messages");
+      handoffToolsRequiredAspectIds = searchTool.parameters.required.includes("aspect_ids");
+      options.beforeModelCall();
+      await options.executeTool("search_chat_messages", {
+        queries: ["дополнительная проверка программы", "оплата Gemini"],
+        aspect_ids: ["requested_1", "requested_2"],
+      }, {});
+      await options.executeTool("get_chat_message_contexts", { message_ids: [301, 302] }, {});
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return {
+        text: "Дополнение: переданные пробелы проверены по новым источникам ID 301 и ID 302.",
+        modelCalls: 1,
+        modelRetries: 0,
+      };
+    }
+
+    if (options.stage.endsWith("auditor")) {
+      options.beforeModelCall();
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      await options.executeTool("search_chat_messages", {
+        queries: ["программа для расчёта шансов", "стоимость Gemini API"],
+      }, {});
+      await options.executeTool("get_chat_message_contexts", { message_ids: [202] }, {});
+      const error = new Error("Auditor stopped after collecting evidence");
+      error.agentProgress = {
+        partialAnswer: "Предварительный вывод аудитора: расходы и оплата требуют уточнения.",
+        modelCallsAttempted: 1,
+        toolCallsExecuted: 2,
+        successfulToolCalls: 2,
+        toolsUsed: ["search_chat_messages", "get_chat_message_contexts"],
+      };
+      throw error;
+    }
+
+    options.beforeModelCall();
+    await options.executeTool("search_chat_messages", {
+      queries: ["программа для расчёта шансов", "стоимость Gemini API"],
+    }, {});
+    await options.executeTool("get_chat_message_contexts", { message_ids: [101] }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return {
+      text: "Архивист собрал начальные материалы по обеим инициативам.",
+      modelCalls: 1,
+      modelRetries: 0,
+    };
+  };
+
+  const result = await runMultiAgentResearch({
+    question,
+    chat: { title: "Arc2" },
+    tools,
+    executeTool: async (name, args, metadata = {}) => {
+      if (name === "search_chat_messages") {
+        const aspectIds = args.aspect_ids || ["requested_1", "requested_2"];
+        const isHandoff = Boolean(metadata.handoffFrom);
+        const byAspect = aspectIds.map((aspectId, index) => {
+          const query = args.queries[index];
+          const messageId = isHandoff
+            ? (aspectId === "requested_1" ? "301" : "302")
+            : metadata.agent === "auditor"
+              ? (aspectId === "requested_1" ? "102" : "202")
+              : (aspectId === "requested_1" ? "101" : "201");
+          return { query, matched_count: 1, returned_message_ids: [messageId] };
+        });
+        return {
+          query_results: byAspect,
+          messages: byAspect.map(item => ({
+            message_id: item.returned_message_ids[0],
+            author: "@search",
+            text: "Короткий поисковый фрагмент по запросу " + item.query,
+            matched_queries: [item.query],
+          })),
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        const texts = {
+          "101": "Полный исходный текст о создании программы для расчёта шансов.",
+          "102": "Поиск нашёл раннее сообщение о калькуляторе шансов.",
+          "202": "Полное исходное сообщение о расходах Gemini API и способах оплаты.",
+          "301": "Дополнительное подтверждение разработки программы для расчёта шансов.",
+          "302": "Дополнительное подтверждение оплаты Gemini API.",
+        };
+        const authors = {
+          "101": "@alice", "102": "@carol", "202": "@dave",
+          "301": "@alice", "302": "@bob",
+        };
+        return {
+          messages: args.message_ids.map(id => ({
+            message_id: String(id),
+            author: authors[String(id)] || "@unknown",
+            text: texts[String(id)] || "Полный исходный текст " + id,
+            text_truncated: false,
+          })),
+        };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 30_000,
+  });
+
+  assert.ok(handoffPayload);
+  assert.equal(handoffPayload.failedResearcherProgress[0].researcher, "auditor");
+  assert.match(handoffPayload.failedResearcherProgress[0].partialFinalText, /Предварительный вывод аудитора/);
+  assert.ok(handoffPayload.failedResearcherProgress[0].searches.some(item => item.aspectId === "requested_2"));
+  assert.ok(handoffPayload.collectedMessages.some(item =>
+    item.message_id === "202" && item.fullTextVerified === true
+  ));
+  assert.equal(handoffToolsRequiredAspectIds, true);
+  assert.match(coordinatorInput, /ДОПОЛНЕНИЕ ПО ПЕРЕДАЧЕ ЭСТАФЕТЫ/);
+  assert.match(coordinatorInput, /Дополнительное подтверждение оплаты Gemini API/);
+  assert.equal(result.gapClosure.takeover.status, "completed");
+  assert.equal(result.gapClosure.takeover.assignedTo, "archivist");
+  assert.deepEqual(result.gapClosure.takeover.searchedAspectIds, ["requested_1", "requested_2"]);
+  assert.deepEqual(result.gapClosure.takeover.remainingAspectIds, []);
+  assert.deepEqual(result.coverage.map(item => item.status), ["verified", "verified"]);
+  assert.deepEqual(result.completeness.missingAspectIds, []);
+  assert.equal(result.agents.find(agent => agent.id === "auditor").status, "failed");
+});
+
+test("a failed researcher does not trigger takeover when the completed researcher already closed every aspect", async () => {
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      options.beforeModelCall();
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return { text: "Обсуждение подтверждено источниками ID 101 и ID 102.", modelCalls: 1, modelRetries: 0 };
+    }
+    options.beforeModelCall();
+    await options.executeTool("search_chat_messages", { queries: ["обсуждение"] }, {});
+    if (options.stage.endsWith("auditor")) {
+      await options.executeTool("get_chat_message_contexts", { message_ids: [102] }, {});
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      const error = new Error("Auditor stopped after its source check.");
+      error.agentProgress = { partialAnswer: "Промежуточная заметка.", modelCallsAttempted: 1, toolCallsExecuted: 2 };
+      throw error;
+    }
+    await options.executeTool("get_chat_message_contexts", { message_ids: [101, 102] }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Архивист полностью проверил обе исходные реплики.", modelCalls: 1, modelRetries: 0 };
+  };
+
+  const result = await runMultiAgentResearch({
+    question: "Что обсуждали?",
+    chat: {},
+    tools,
+    executeTool: async (name, args) => {
+      if (name === "search_chat_messages") {
+        return {
+          query_results: [{ query: "обсуждение", matched_count: 2, returned_message_ids: ["101", "102"] }],
+          messages: [
+            { message_id: "101", author: "@alice", text: "Фрагмент первой реплики", matched_queries: ["обсуждение"] },
+            { message_id: "102", author: "@bob", text: "Фрагмент второй реплики", matched_queries: ["обсуждение"] },
+          ],
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        return {
+          messages: args.message_ids.map(id => ({
+            message_id: String(id),
+            author: id === 101 ? "@alice" : "@bob",
+            text: "Полный текст исходного сообщения " + id,
+            text_truncated: false,
+          })),
+        };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 20_000,
+  });
+
+  assert.equal(result.gapClosure.takeover.attempted, false);
+  assert.equal(result.gapClosure.takeover.status, "not_needed");
+  assert.deepEqual(result.gapClosure.takeover.remainingAspectIds, []);
+  assert.equal(result.coverage[0].requiresFollowUp, false);
+});
 
 test("multi-agent coordinator failures preserve all role-level call metrics", async () => {
   let receivedAgentRuns;
@@ -248,6 +467,34 @@ test("aspect completeness adds an explicit gap instead of silently dropping a re
   assert.match(result.text, /### Пункт 2: шуточный клон/);
   assert.match(result.text, /Совпадения найдены, но полные исходные сообщения не были проверены/);
   assert.doesNotMatch(result.text, /\[requested_1\]/);
+});
+
+
+test("aspect completeness accepts plain requested_N headings and label-only headings", () => {
+  const aspects = [
+    { id: "requested_1", label: "Пункт 1: калькулятор шансов" },
+    { id: "requested_2", label: "Пункт 2: расходы на Gemini" },
+    { id: "requested_3", label: "Пункт 3: тестирование качества" },
+  ];
+  const result = ensureAspectCoverage(
+    [
+      "### requested_1: Пункт 1: калькулятор шансов",
+      "ID 47044 подтверждает первую тему.",
+      "### requested_2: Пункт 2: расходы на Gemini",
+      "ID 47552 подтверждает вторую тему.",
+      "### Пункт 3: тестирование качества",
+      "Третий пункт тоже раскрыт.",
+    ].join("\n"),
+    aspects,
+    aspects.map(aspect => ({ id: aspect.id, status: "verified" })),
+  );
+  assert.deepEqual(result.missingAspectIds, []);
+  assert.equal(result.checkedAspectCount, 3);
+  assert.equal(result.totalAspectCount, 3);
+  assert.match(result.text, /^### Пункт 1: калькулятор шансов$/m);
+  assert.match(result.text, /^### Пункт 2: расходы на Gemini$/m);
+  assert.match(result.text, /^### Пункт 3: тестирование качества$/m);
+  assert.doesNotMatch(result.text, /requested_\d/);
 });
 
 test("verified sources for each explicit checklist item are all handed to the coordinator with their aspect labels", async () => {
