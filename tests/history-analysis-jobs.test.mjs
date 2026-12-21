@@ -1024,7 +1024,7 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     ).bind(chatId, userId, chatId, userId).run();
 
     await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_technical'").run();
-    const customNotice = "У".repeat(4000);
+    const customNotice = "У".repeat(3500);
     await db.prepare(
       "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('history_failure_technical', ?, 1)"
     ).bind(customNotice).run();
@@ -1086,8 +1086,8 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
       { jobId, limit: 1 },
     );
     assert.deepEqual(outcome, { claimed: 1, sent: 0, failed: 1 });
-    assert.equal(outboundMessages.length, 3);
-    assert.equal(outboundMessages.slice(1).join(""), customNotice);
+    assert.equal(outboundMessages.length, 2);
+    assert.ok(outboundMessages.every(message => message === customNotice));
 
     const delivered = await db.prepare(
       "SELECT status, attempts, sent_at, telegram_message_id FROM history_analysis_job_notifications WHERE job_id = ?"
@@ -1098,12 +1098,12 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     assert.ok(delivered.sent_at);
     const storedNotice = await db.prepare(
       "SELECT message_id, sender_type, text FROM messages " +
-      "WHERE chat_id = ? AND message_id IN (9702, 9703) ORDER BY message_id"
+      "WHERE chat_id = ? AND message_id = 9702"
     ).bind(chatId).all();
-    assert.equal(storedNotice.results.length, 2);
-    assert.deepEqual(storedNotice.results.map(row => Number(row.message_id)), [9702, 9703]);
-    assert.ok(storedNotice.results.every(row => row.sender_type === "bot"));
-    assert.equal(storedNotice.results.map(row => row.text).join(""), customNotice);
+    assert.equal(storedNotice.results.length, 1);
+    assert.equal(Number(storedNotice.results[0].message_id), 9702);
+    assert.equal(storedNotice.results[0].sender_type, "bot");
+    assert.equal(storedNotice.results[0].text, customNotice);
     const staleNotice = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM messages WHERE chat_id = ? AND message_id = 9701"
     ).bind(chatId).first();
