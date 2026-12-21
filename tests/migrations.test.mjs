@@ -97,6 +97,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
   assert.match(topicCatalogMigration, /ADD COLUMN topic_catalog_expires_at TIMESTAMPTZ/);
   assert.match(topicCatalogMigration, /idx_history_analysis_topic_catalog_sessions/);
   assert.match(topicCatalogMigration, /topic_catalog = NULL/);
+  assert.match(topicCatalogMigration, /send_claimed_at = NULL/);
   const communityCommandsMigration = await readFile(new URL("../migrations/027_per_community_slash_commands.sql", import.meta.url), "utf8");
   assert.match(communityCommandsMigration, /ADD COLUMN IF NOT EXISTS slash_commands_enabled BOOLEAN NOT NULL DEFAULT FALSE/);
   assert.match(communityCommandsMigration, /UPDATE authorized_chats\s+SET slash_commands_enabled = TRUE/);
