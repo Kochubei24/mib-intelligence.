@@ -34,8 +34,9 @@ test("selected-topic toolset cannot search messages outside its analysis snapsho
   assert.ok(names.includes("count_selected_topic_participants"));
   assert.ok(names.includes("get_selected_topic_sources"));
   assert.ok(names.includes("get_chat_message_context"));
-  assert.ok(!names.includes("search_chat_messages"));
-  assert.ok(!names.includes("count_chat_participants"));
+  assert.ok(names.includes("search_chat_messages"));
+  assert.ok(names.includes("count_chat_participants"));
+  assert.ok(names.includes("get_selected_topic_message_context"));
 });
 
 test("selected-topic search binds both the job and chat identifiers", async () => {
@@ -99,4 +100,30 @@ test("ordinary chat search remains scoped to the active group and current messag
   assert.match(db.calls[0].sql, /m\.chat_id = \?/);
   assert.match(db.calls[0].sql, /m\.message_id < \?/);
   assert.deepEqual(db.calls[0].params.slice(0, 3), ["-100999", 500, "план"]);
+});
+
+test("selected-topic message context is restricted to the analysis job while ordinary context remains available", async () => {
+  const db = mockDatabase();
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-100123",
+    currentMessageId: 900,
+    analysisJobId: "job-uuid",
+  });
+  await toolset.execute("get_selected_topic_message_context", {
+    message_id: 101,
+    before_count: 2,
+    after_count: 2,
+  });
+  assert.equal(db.calls.length, 3);
+  assert.ok(db.calls.every(call => call.sql.includes("history_analysis_job_messages")));
+  assert.ok(db.calls.every(call => call.params.includes("job-uuid")));
+  db.calls.length = 0;
+  await toolset.execute("get_chat_message_context", {
+    message_id: 101,
+    before_count: 2,
+    after_count: 2,
+  });
+  assert.equal(db.calls.length, 3);
+  assert.ok(db.calls.every(call => !call.sql.includes("history_analysis_job_messages")));
 });
