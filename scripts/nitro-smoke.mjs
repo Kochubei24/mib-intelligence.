@@ -153,6 +153,7 @@ try {
     "025_daily_learning.sql",
     "026_manual_memory_learning.sql",
     "027_per_community_slash_commands.sql",
+    "028_history_analysis_topic_catalog.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
