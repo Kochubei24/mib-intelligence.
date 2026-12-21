@@ -17,6 +17,11 @@ export default defineConfig({
       handler: "./api/health.js",
       format: "node",
     },
+    "/api/agent-lab": {
+      handler: "./server/agent-lab.js",
+      method: "POST",
+      format: "web",
+    },
     "/api/control/session": {
       handler: "./api/control/session.js",
       format: "node",
@@ -67,6 +72,7 @@ export default defineConfig({
     },
     functionRules: {
       "/api/health": { maxDuration: 30 },
+      "/api/agent-lab": { maxDuration: 60 },
       "/api/control/session": { maxDuration: 10 },
       "/api/control/login": { maxDuration: 10 },
       "/api/control/callback": { maxDuration: 30 },
