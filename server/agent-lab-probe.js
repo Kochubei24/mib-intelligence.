@@ -131,14 +131,15 @@ export async function handleAgentLabProbe(request, env) {
       },
       modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
         stage: "agent-lab-probe-" + test,
-        timeoutMs: Math.min(20_000, Number(options?.timeoutMs) || 20_000),
+        timeoutMs: Math.min(35_000, Number(options?.timeoutMs) || 35_000),
       }),
       stage: "agent-lab-probe-" + test,
-      maxModelCalls: 4,
-      maxToolCalls: 3,
-      maxTokens: 800,
+      maxModelCalls: 6,
+      maxToolCalls: 5,
+      maxTokens: 1_400,
       reasoningEffort: "medium",
       requireToolCallOnFirstStep: true,
+      maxModelRequestTimeoutMs: 35_000,
       deadlineAt: Date.now() + 55_000,
     });
 
