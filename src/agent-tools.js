@@ -237,46 +237,82 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         candidatesByQuery[queryIndex].push(row);
       }
 
-      // Allocate the shared 35-message budget round-robin. Without this,
-      // the first common phrase could consume the entire result set and leave
-      // later aspects of a compound question invisible.
-      const messagesById = new Map();
-      const cursors = queries.map(() => 0);
-      let hasMoreCandidates = true;
-      while (hasMoreCandidates) {
-        hasMoreCandidates = false;
-        for (let queryIndex = 0; queryIndex < queries.length; queryIndex++) {
-          const candidates = candidatesByQuery[queryIndex];
-          if (cursors[queryIndex] >= candidates.length) continue;
-          hasMoreCandidates = true;
-          const row = candidates[cursors[queryIndex]++];
-          const id = String(row.message_id);
-          const queryResult = queryResults[queryIndex];
-          const existing = messagesById.get(id);
-          if (existing) {
-            if (!existing.matched_queries.includes(row.search_query)) {
-              existing.matched_queries.push(row.search_query);
-            }
-            if (!queryResult.returned_message_ids.includes(id)) {
-              queryResult.returned_message_ids.push(id);
-            }
-            continue;
-          }
-          if (messagesById.size >= 35) continue;
-
-          // Keep a short search excerpt; selected IDs can be expanded with a
-          // context tool before an agent treats them as evidence.
-          const message = formatMessage(row, 120);
-          messagesById.set(id, {
-            message_id: message.message_id,
-            author: message.author,
-            text: message.text,
-            reply_to_message_id: message.reply_to_message_id,
-            matched_queries: [row.search_query],
-          });
-          queryResult.returned_message_ids.push(id);
+      // First allocate each phrase a fair share of the common budget, sampling
+      // evenly across its own timeline. A common early phrase must not starve
+      // later aspects, and a low-frequency phrase must not lose its recent hits.
+      const baseBudget = Math.floor(35 / queries.length);
+      const remainderBudget = 35 % queries.length;
+      const sampledCandidatesByQuery = [];
+      const remainingCandidatesByQuery = [];
+      for (let queryIndex = 0; queryIndex < queries.length; queryIndex++) {
+        const candidates = candidatesByQuery[queryIndex];
+        const budget = baseBudget + (queryIndex < remainderBudget ? 1 : 0);
+        if (candidates.length <= budget) {
+          sampledCandidatesByQuery.push(candidates);
+          remainingCandidatesByQuery.push([]);
+          continue;
         }
+
+        const selectedIndexes = new Set();
+        for (let sampleIndex = 0; sampleIndex < budget; sampleIndex++) {
+          const index = budget === 1
+            ? Math.floor((candidates.length - 1) / 2)
+            : Math.round(sampleIndex * (candidates.length - 1) / (budget - 1));
+          selectedIndexes.add(index);
+        }
+        sampledCandidatesByQuery.push(
+          [...selectedIndexes].sort((left, right) => left - right).map(index => candidates[index])
+        );
+        remainingCandidatesByQuery.push(
+          candidates.filter((_candidate, index) => !selectedIndexes.has(index))
+        );
       }
+
+      const messagesById = new Map();
+      const consumeCandidateQueues = queues => {
+        const cursors = queries.map(() => 0);
+        let hasMoreCandidates = true;
+        while (hasMoreCandidates) {
+          hasMoreCandidates = false;
+          for (let queryIndex = 0; queryIndex < queries.length; queryIndex++) {
+            const candidates = queues[queryIndex];
+            if (cursors[queryIndex] >= candidates.length) continue;
+            hasMoreCandidates = true;
+            const row = candidates[cursors[queryIndex]++];
+            const id = String(row.message_id);
+            const queryResult = queryResults[queryIndex];
+            const existing = messagesById.get(id);
+            if (existing) {
+              if (!existing.matched_queries.includes(row.search_query)) {
+                existing.matched_queries.push(row.search_query);
+              }
+              if (!queryResult.returned_message_ids.includes(id)) {
+                queryResult.returned_message_ids.push(id);
+              }
+              continue;
+            }
+            if (messagesById.size >= 35) continue;
+
+            // Keep a short search excerpt; selected IDs can be expanded with a
+            // context tool before an agent treats them as evidence.
+            const message = formatMessage(row, 120);
+            messagesById.set(id, {
+              message_id: message.message_id,
+              author: message.author,
+              text: message.text,
+              reply_to_message_id: message.reply_to_message_id,
+              matched_queries: [row.search_query],
+            });
+            queryResult.returned_message_ids.push(id);
+          }
+        }
+      };
+
+      consumeCandidateQueues(sampledCandidatesByQuery);
+      // Overlapping search phrases may have selected the same message. Use
+      // leftover candidates to fill the unused slots without losing fairness
+      // in the first pass.
+      if (messagesById.size < 35) consumeCandidateQueues(remainingCandidatesByQuery);
       const messages = [...messagesById.values()]
         .sort((left, right) => Number(left.message_id) - Number(right.message_id));
       return {
