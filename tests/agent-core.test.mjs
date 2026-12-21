@@ -233,7 +233,7 @@ test("agent continues a final answer when the provider reports finish_reason len
   });
   assert.equal(calls, 2);
   assert.equal(result.modelCalls, 2);
-  assert.equal(result.text, "Первая часть ответа без завершения\\n\\nПродолжение и полный вывод.");
+  assert.equal(result.text, ["Первая часть ответа без завершения", "Продолжение и полный вывод."].join(String.fromCharCode(10, 10)));
   assert.ok(seenHistories[1].some(message => message.role === "assistant" && message.content === "Первая часть ответа без завершения"));
   assert.ok(seenHistories[1].some(message => message.role === "user" && String(message.content).includes("Продолжи ответ")));
 });
