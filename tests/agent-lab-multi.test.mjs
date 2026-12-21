@@ -418,7 +418,8 @@ test("coverage exposes evidence depth separately from source verification", asyn
   assert.deepEqual(result.coverage.map(item => item.verifiedSourceCount), [1, 1]);
   assert.deepEqual(result.coverage.map(item => item.thinEvidence), [true, true]);
   assert.deepEqual(result.coverage.map(item => item.verifiedByResearchers.length), [2, 2]);
-  assert.equal(result.sourceDiagnostics.searchCalls, 2);
+  assert.equal(result.sourceDiagnostics.searchCalls, 3);
+  assert.equal(result.gapClosure.attempted, true);
   assert.equal(result.sourceDiagnostics.uniqueSearchHitCount, 2);
   assert.equal(result.sourceDiagnostics.fullyOpenedSourceCount, 2);
 });
