@@ -17,14 +17,11 @@ export function hasAdequateSourceSample({
   const matched = Math.max(0, Math.floor(Number(matchedCount) || 0));
   const sampled = Math.max(0, Math.floor(Number(sampledMessageCount) || 0));
   const verified = Math.max(0, Math.floor(Number(verifiedSourceCount) || 0));
-  const samplePoolCount = Math.min(
-    matched > 0 ? matched : sampled,
-    sampled > 0 ? sampled : matched,
-  );
+  const evidencePoolCount = Math.max(matched, sampled);
   // The search tool deliberately samples large result sets. Do not demand
-  // that every matching message be opened; require a representative,
-  // source-verified sample, with a cap for very broad aspects.
-  const requiredSourceCount = Math.min(5, Math.max(2, Math.ceil(samplePoolCount / 2)));
+  // that every matching message be opened; require at least half of the
+  // available sample, with a cap of five verified sources for broad aspects.
+  const requiredSourceCount = Math.min(5, Math.max(2, Math.ceil(evidencePoolCount / 2)));
   return verified >= requiredSourceCount;
 }
 
