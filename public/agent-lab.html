@@ -153,6 +153,23 @@
         items.push(agent.label + ": " + statusLabel + " · " + agent.modelCalls + " вызовов · " + agent.toolCalls + " инструментов" + tokenLabel);
       }
     }
+    if (Array.isArray(data.coverage)) {
+      const labels = {
+        verified: "источники проверены",
+        no_hits: "нет совпадений по запросам",
+        unverified: "совпадения без полной проверки",
+        not_checked: "не исследовано"
+      };
+      for (const aspect of data.coverage) {
+        items.push(aspect.label + ": " + (labels[aspect.status] || aspect.status) +
+          " · " + aspect.maxMatchedCount + " совп. · " + aspect.verifiedSourceIds.length + " источн.");
+      }
+    }
+    if (data.citationValidation) {
+      items.push("Сверка: " + data.citationValidation.checkedSourceCount + " источников · " +
+        data.citationValidation.invalidIds.length + " неподтверждённых ID · " +
+        data.citationValidation.invalidQuoteCount + " неподтверждённых цитат");
+    }
     if (data.selectedTopic) items.push("Тема #" + data.selectedTopic.number + ": " + data.selectedTopic.title);
     for (const item of items) {
       const span = document.createElement("span");
