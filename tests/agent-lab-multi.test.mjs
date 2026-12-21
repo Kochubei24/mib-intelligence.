@@ -519,6 +519,98 @@ test("gap closure searches only thin aspects and maps new sources to their exact
   assert.equal(result.sourceDiagnostics.searchCalls, 3);
 });
 
+test("coordinator source bank reserves evidence for sparse aspects before filling the cap", async () => {
+  const question = "Найди создание ботов. Какие задачи им хотели поручить?";
+  const scopeIds = Array.from({ length: 32 }, (_, index) => String(100 + index));
+  let coordinatorInput = "";
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      coordinatorInput = options.messages[1].content;
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return {
+        text: "По теме и задачам есть проверенные сообщения.",
+        modelCalls: 1,
+        modelRetries: 0,
+      };
+    }
+    await options.executeTool("search_chat_messages", { queries: ["боты", "задачи"] }, {});
+    await options.executeTool("get_chat_message_contexts", {
+      message_ids: scopeIds.slice(0, 15).map(Number),
+    }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Отчёт.", modelCalls: 1, modelRetries: 0 };
+  };
+
+  const result = await runMultiAgentResearch({
+    question,
+    chat: {},
+    tools,
+    executeTool: async (name, args) => {
+      if (name === "search_chat_messages") {
+        if (args.queries[0] === "боты") {
+          const messages = scopeIds.map(id => ({
+            message_id: id,
+            author: "@alice",
+            text: "Обсуждение создания игрового бота " + id,
+            matched_queries: ["боты"],
+          }));
+          messages.push({
+            message_id: "900",
+            author: "@bob",
+            text: "Задачи для бота",
+            matched_queries: ["задачи"],
+          });
+          return {
+            query_results: [
+              { query: "боты", matched_count: 32, returned_message_ids: scopeIds },
+              { query: "задачи", matched_count: 1, returned_message_ids: ["900"] },
+            ],
+            messages,
+          };
+        }
+        assert.deepEqual(args.aspect_ids, ["tasks"]);
+        assert.deepEqual(args.queries, ["программа"]);
+        return {
+          query_results: [{
+            query: "программа",
+            matched_count: 1,
+            returned_message_ids: ["901"],
+          }],
+          messages: [{
+            message_id: "901",
+            author: "@bob",
+            text: "Предложили отдельную программу для расчётов.",
+            matched_queries: ["программа"],
+          }],
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        return {
+          messages: args.message_ids.map(id => ({
+            message_id: String(id),
+            author: id >= 900 ? "@bob" : "@alice",
+            text: id === 900
+              ? "Участники обсуждали задачи для игрового бота."
+              : id === 901
+                ? "Предложили отдельную программу для расчётов."
+                : "Обсуждение создания игрового бота " + id + ".",
+          })),
+        };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+
+  assert.match(coordinatorInput, /ID 900/);
+  assert.match(coordinatorInput, /ID 901/);
+  assert.equal(result.coverage[1].verifiedSourceCount, 2);
+  assert.equal(result.sourceDiagnostics.uniqueSearchHitCount, 34);
+  assert.equal(result.citationValidation.checkedSourceCount, 30);
+});
+
 test("truncated batch excerpts remain unverified until a full single-message context is opened", async () => {
   const question = "Найди обсуждение ботов. Какие задачи им хотели поручить?";
   const longSource = "Полный исходный текст о создании и настройке помощника. ".repeat(12);
