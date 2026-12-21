@@ -519,12 +519,13 @@ test("scheduled history cleanup releases each chat lock before moving to the nex
   assert.deepEqual(result, { chatsProcessed: 2, jobsPruned: 0, morePending: false });
   assert.equal(transactions.length, 2);
   for (const [index, events] of transactions.entries()) {
-    assert.equal(events.length, 4);
+    assert.equal(events.length, 5);
     assert.ok(events[0].sql.includes("hashtextextended(?::text, 0)"));
     assert.equal(events[0].params[0], index === 0 ? "chat-a" : "chat-b");
     assert.match(events[1].sql, /mib-global-processing-slot/);
     assert.match(events[2].sql, /topic_catalog_expires_at <= NOW\(\)/);
-    assert.ok(events[3].sql.includes("SELECT job.id"));
+    assert.match(events[3].sql, /DELETE FROM history_analysis_topic_selections/);
+    assert.ok(events[4].sql.includes("SELECT job.id"));
   }
 });
 
