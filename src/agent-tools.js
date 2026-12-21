@@ -41,7 +41,7 @@ function textPredicates(queries, params) {
   return "(" + clauses.join(" OR ") + ")";
 }
 
-function buildChatTools({ db, chatId, currentMessageId, analysisJobId = null, topicSourceIds = [] }) {
+export function createChatAgentTools({ db, chatId, currentMessageId, analysisJobId = null, topicSourceIds = [] }) {
   const tools = [
     {
       name: "search_chat_messages",
