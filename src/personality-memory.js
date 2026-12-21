@@ -549,7 +549,7 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
       "SELECT needs_processing, (next_attempt_at IS NULL OR next_attempt_at <= NOW()) AS attempt_due " +
       "FROM chat_personality_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
-    if (!profileState?.needs_processing) return { skipped: "not_pending" };
+    if (!options.manual && !profileState?.needs_processing) return { skipped: "not_pending" };
     if (!options.manual && !profileState.attempt_due) return { skipped: "throttled" };
 
     const activeRequest = await tx.prepare(
@@ -597,7 +597,7 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
 
     const batch = await readNextProfileBatch(env.DB, chatId, cursor, claim.maxMessageId);
     const rows = batch.results || [];
-    if (!options.scheduledLearning && rows.length > 0 && rows.length < PROFILE_MIN_BATCH_SIZE) {
+    if (!options.manual && !options.scheduledLearning && rows.length > 0 && rows.length < PROFILE_MIN_BATCH_SIZE) {
       const newestMessageAt = new Date(rows[rows.length - 1].message_date).getTime();
       if (Date.now() - newestMessageAt < PROFILE_MAX_BATCH_AGE_MS) {
         shouldRetry = true;
