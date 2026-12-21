@@ -1,0 +1,54 @@
+import { timingSafeEqual } from "node:crypto";
+
+const MAX_BODY_BYTES = 5_000;
+const MAX_QUESTION_CHARS = 1_500;
+
+export function agentLabTokenMatches(provided, expected) {
+  if (typeof provided !== "string" || typeof expected !== "string" || !provided || !expected) {
+    return false;
+  }
+  const left = Buffer.from(provided, "utf8");
+  const right = Buffer.from(expected, "utf8");
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
+
+export function normalizeAgentLabRequest(body) {
+  let value = body;
+  if (Buffer.isBuffer(value)) value = value.toString("utf8");
+  if (typeof value === "string") {
+    if (Buffer.byteLength(value, "utf8") > MAX_BODY_BYTES) throw new Error("Запрос слишком большой.");
+    try {
+      value = JSON.parse(value);
+    } catch {
+      throw new Error("Ожидается корректный JSON.");
+    }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Ожидается JSON-объект.");
+  }
+  if (Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_BODY_BYTES) {
+    throw new Error("Запрос слишком большой.");
+  }
+
+  const mode = String(value.mode || "history").trim();
+  if (!["topics", "conversation", "history", "topic"].includes(mode)) {
+    throw new Error("Неизвестный режим испытания.");
+  }
+  if (mode === "topics") return { mode };
+
+  const question = String(value.question || "").trim();
+  if (!question) throw new Error("Напиши вопрос для MIB.");
+  if (question.length > MAX_QUESTION_CHARS) {
+    throw new Error("Вопрос слишком длинный. Максимум 1500 символов.");
+  }
+
+  if (mode === "topic") {
+    const topicNumber = Number(value.topicNumber);
+    if (!Number.isSafeInteger(topicNumber) || topicNumber < 1 || topicNumber > 12) {
+      throw new Error("Выбери корректный номер темы.");
+    }
+    return { mode, question, topicNumber };
+  }
+  return { mode, question };
+}
