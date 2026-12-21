@@ -17,7 +17,8 @@ export function extractAgentLabBearerToken(value) {
   if (typeof value !== "string") return "";
   const authorization = value.trim();
   if (authorization.slice(0, 6).toLowerCase() !== "bearer") return "";
-  const token = authorization.slice(6).trim();
+  if (!authorization[6] || authorization[6].trim() !== "") return "";
+  const token = authorization.slice(7).trim();
   if (!token || [...token].some(character => character.trim() === "")) return "";
   return token;
 }
