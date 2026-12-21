@@ -44,6 +44,15 @@ function incompleteAnswerError() {
   return error;
 }
 
+function getRetryDelayMs(error, retryNumber) {
+  const exponentialDelay = Math.min(4_000, 1_000 * (2 ** Math.max(0, retryNumber - 1)));
+  const jitterLimit = Math.min(500, Math.floor(exponentialDelay * 0.25));
+  const jitter = jitterLimit > 0 ? Math.floor(Math.random() * (jitterLimit + 1)) : 0;
+  const retryAfterMs = Number(error?.retryAfterMs);
+  const providerDelay = Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? Math.ceil(retryAfterMs) : 0;
+  return Math.max(exponentialDelay + jitter, providerDelay);
+}
+
 function parseArguments(value) {
   if (typeof value === "string") {
     if (value.length > MAX_ARGUMENT_CHARACTERS) throw new Error("Аргументы инструмента слишком длинные.");
@@ -181,17 +190,19 @@ export async function runAgent({
           error?.name === "GeminiNetworkError" ||
           error?.name === "ZaiNetworkError";
         const retryBudgetMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
-        if (!retryable || modelRetriesRemaining <= 0 || retryBudgetMs <= 1_000) {
+        const retryNumber = modelRetriesUsed + 1;
+        const retryDelayMs = getRetryDelayMs(error, retryNumber);
+        // Keep at least one second for the next provider request. A provider's
+        // Retry-After hint is honored only when it fits inside the original deadline.
+        if (!retryable || modelRetriesRemaining <= 0 || retryBudgetMs <= retryDelayMs + 1_000) {
           throw error;
         }
 
-        // Every retry shares the original absolute deadline and consumes the
-        // one-request retry budget. No retry can extend the caller's deadline.
         modelRetriesRemaining--;
         modelRetriesUsed++;
-        await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(0, retryBudgetMs - 1))));
+        await new Promise(resolve => setTimeout(resolve, retryDelayMs));
         const retryRemainingMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
-        if (retryRemainingMs <= 0) throw error;
+        if (retryRemainingMs <= 1_000) throw error;
         requestTimeoutMs = Math.max(1, Math.min(safeModelTimeout, retryRemainingMs));
       }
     }
