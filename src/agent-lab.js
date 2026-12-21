@@ -13,6 +13,12 @@ export function agentLabTokenMatches(provided, expected) {
   return timingSafeEqual(left, right);
 }
 
+export function extractAgentLabBearerToken(value) {
+  if (typeof value !== "string") return "";
+  const match = /^Bearer\\s+(\\S+)$/i.exec(value.trim());
+  return match?.[1] || "";
+}
+
 export function normalizeAgentLabRequest(body) {
   let value = body;
   if (Buffer.isBuffer(value)) value = value.toString("utf8");
