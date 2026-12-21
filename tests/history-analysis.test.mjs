@@ -402,7 +402,7 @@ test("topic selection accepts only a clear single number", () => {
 
 test("topic catalog and detailed answer use bounded, HTML-escaped text", () => {
   const catalog = normalizeHistoryTopicCatalog({
-    topics: [{ title: "<Планы>", detail: "Контекст обсуждения.\n\nУчастники сравнили варианты.\n  Итог: отложили решение.", source_ids: ["11"] }],
+    topics: [{ title: "<Планы>", detail: "Контекст обсуждения & выбора.\n\nУчастники сравнили варианты.\n  Итог: отложили решение.", source_ids: ["11"] }],
   }, new Set(["11"]));
   const listing = formatHistoryTopicCatalog(catalog, 500);
   const detail = formatHistoryTopicDetail(catalog, 1);
@@ -410,9 +410,8 @@ test("topic catalog and detailed answer use bounded, HTML-escaped text", () => {
   assert.match(listing, /1\. &lt;Планы&gt;/);
   assert.match(listing, /Ответь на это сообщение номером темы/);
   assert.match(detail, /&lt;Планы&gt;/);
-  assert.match(detail, /Контекст обсуждения\./);
-  assert.match(detail, /Участники сравнили варианты\.\\n\\nИтог: отложили решение\./);
-  assert.match(detail, /&amp;/);
+  assert.match(detail, /Контекст обсуждения &amp; выбора\./);
+  assert.ok(detail.includes("Участники сравнили варианты.\n\nИтог: отложили решение."));
   assert.equal(formatHistoryTopicDetail(catalog, 2), null);
   const escapedCatalog = normalizeHistoryTopicCatalog({
     topics: [{ title: "A", detail: "A & B.", source_ids: ["11"] }],
