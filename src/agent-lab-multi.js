@@ -134,7 +134,7 @@ export function buildResearchAspects(question) {
   return aspects.slice(0, 8);
 }
 
-function mergeEvidence(evidenceById, message, verified = false) {
+function mergeEvidence(evidenceById, message, verified = false, researcherId = null) {
   if (!message || message.message_id == null) return;
   const id = String(message.message_id);
   const existing = evidenceById.get(id) || {};
@@ -143,19 +143,20 @@ function mergeEvidence(evidenceById, message, verified = false) {
   const keepExistingFullText = Boolean(existing.verified && incomingTruncated);
   const text = keepExistingFullText ? existing.text : (incomingText || existing.text || "");
   const isVerified = Boolean(existing.verified || (verified && !incomingTruncated));
+  const verifiedBy = new Set(existing.verifiedBy || []);
+  if (isVerified && researcherId) verifiedBy.add(String(researcherId));
   evidenceById.set(id, {
     message_id: id,
     date: message.date || existing.date || null,
     author: message.author || existing.author || "Автор не установлен",
     text,
-    text_length: isVerified
-      ? Number(message.text_length ?? existing.text_length ?? text.length)
-      : Number(message.text_length ?? existing.text_length ?? text.length),
+    text_length: Number(message.text_length ?? existing.text_length ?? text.length),
     text_truncated: !isVerified && incomingTruncated,
     reply_to_message_id: message.reply_to_message_id == null
       ? (existing.reply_to_message_id || null)
       : String(message.reply_to_message_id),
     verified: isVerified,
+    verifiedBy: [...verifiedBy],
   });
 }
 
@@ -212,7 +213,7 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
 
   if (name === "get_chat_message_contexts" || name === "get_chat_message_context") {
     for (const message of Array.isArray(value.messages) ? value.messages : []) {
-      mergeEvidence(evidenceById, message, true);
+      mergeEvidence(evidenceById, message, true, stats.id);
     }
   }
 }
@@ -226,22 +227,56 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
     );
     const matchedCount = attempts.reduce((maximum, item) => Math.max(maximum, item.matchedCount), 0);
     const sampledIds = new Set(attempts.flatMap(item => item.returnedMessageIds));
-    const verifiedSourceIds = [...evidenceById.values()]
-      .filter(message => message.verified && evidenceAspectMap.get(message.message_id)?.has(aspect.id))
+    const verifiedMessages = [...evidenceById.values()].filter(message =>
+      message.verified && evidenceAspectMap.get(message.message_id)?.has(aspect.id)
+    );
+    const verifiedSourceIds = verifiedMessages
       .map(message => message.message_id)
       .sort((left, right) => Number(left) - Number(right));
+    const verifiedResearchers = new Set(verifiedMessages.flatMap(message => message.verifiedBy || []));
+    const researchersWithHits = new Set(attempts
+      .filter(item => item.matchedCount > 0)
+      .map(item => item.researcher));
+    const distinctQueries = new Set(attempts.map(item => item.query).filter(Boolean));
+    const allReturnedMatches = attempts
+      .filter(item => item.matchedCount > 0)
+      .every(item => item.returnedMessageIds.length >= item.matchedCount);
+    const completedResearchers = researcherResults.filter(item => item.stats.status === "completed");
+    const allCompletedResearchersSearched = completedResearchers.length > 0 &&
+      completedResearchers.every(item => attempts.some(attempt => attempt.researcher === item.profile.id));
+
     let status = "not_checked";
-    if (attempts.length && matchedCount === 0) status = "no_hits";
+    if (attempts.length && matchedCount === 0 && allCompletedResearchersSearched) status = "no_hits";
     else if (verifiedSourceIds.length) status = "verified";
     else if (attempts.length && matchedCount > 0) status = "unverified";
+    else if (attempts.length) status = "not_checked";
+
+    const evidenceDepth = verifiedSourceIds.length === 0
+      ? "none"
+      : verifiedSourceIds.length === 1
+        ? "single_source"
+        : verifiedResearchers.size >= 2
+          ? "multi_researcher"
+          : "multiple_sources";
+
     return {
       id: aspect.id,
       label: aspect.label,
       status,
+      evidenceDepth,
+      thinEvidence: verifiedSourceIds.length < 2,
+      requiresFollowUp: verifiedSourceIds.length < 2 ||
+        (!allReturnedMatches && matchedCount > sampledIds.size) ||
+        researchersWithHits.size < 2,
       searchAttempts: attempts.length,
+      distinctQueryCount: distinctQueries.size,
       searchedBy: [...new Set(attempts.map(item => item.researcher))],
+      researchersWithHits: [...researchersWithHits],
+      verifiedByResearchers: [...verifiedResearchers],
       maxMatchedCount: matchedCount,
       sampledMessageCount: sampledIds.size,
+      allReturnedMatches,
+      verifiedSourceCount: verifiedSourceIds.length,
       verifiedSourceIds,
     };
   });
@@ -266,15 +301,66 @@ function formatVerifiedEvidence(evidenceById) {
 }
 
 function normalizeEvidenceText(value) {
-  return String(value || "").toLocaleLowerCase("ru").replace(/\s+/gu, " ").trim();
+  return String(value || "")
+    .toLocaleLowerCase("ru")
+    .replace(/ё/gu, "е")
+    .replace(/[\p{P}\p{S}\s]+/gu, "");
+}
+
+function quoteMatchesSource(quote, sourceText) {
+  const source = normalizeEvidenceText(sourceText);
+  const parts = String(quote || "")
+    .split(/(?:…|\.{3,})/u)
+    .map(normalizeEvidenceText)
+    .filter(part => part.length >= 4);
+  if (!parts.length) return false;
+  if (parts.length === 1) return source.includes(parts[0]);
+  let cursor = 0;
+  for (const part of parts) {
+    const foundAt = source.indexOf(part, cursor);
+    if (foundAt < 0) return false;
+    cursor = foundAt + part.length;
+  }
+  return true;
+}
+
+function normalizeAuthor(value) {
+  return String(value || "")
+    .toLocaleLowerCase("ru")
+    .replace(/ё/gu, "е")
+    .replace(/^@/u, "")
+    .replace(/[\p{P}\p{S}\s]+/gu, "");
+}
+
+function extractAuthorAttributions(text) {
+  const checks = [];
+  const patterns = [
+    { regex: /\bID\s*[:#]?\s*(\d{1,20})\b[^.!?\n]{0,100}?\bавтор(?:\s+сообщения)?\s*[:—-]\s*(@[\p{L}\p{N}_.-]+|[\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)/giu, order: "id-first" },
+    { regex: /\bавтор(?:\s+сообщения)?\s*[:—-]\s*(@[\p{L}\p{N}_.-]+|[\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)[^.!?\n]{0,100}?\bID\s*[:#]?\s*(\d{1,20})\b/giu, order: "author-first" },
+    { regex: /(@[\p{L}\p{N}_.-]+)\s*\(\s*ID\s*[:#]?\s*(\d{1,20})\s*\)/giu, order: "author-first" },
+    { regex: /([\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)\s*\(\s*ID\s*[:#]?\s*(\d{1,20})\s*\)/gu, order: "author-first" },
+  ];
+  for (const { regex, order } of patterns) {
+    for (const match of String(text || "").matchAll(regex)) {
+      checks.push(order === "id-first"
+        ? { messageId: String(match[1]), claimedAuthor: String(match[2]).trim() }
+        : { messageId: String(match[2]), claimedAuthor: String(match[1]).trim() });
+    }
+  }
+  const unique = new Map();
+  for (const check of checks) unique.set(check.messageId + ":" + normalizeAuthor(check.claimedAuthor), check);
+  return [...unique.values()];
 }
 
 export function validateCoordinatorEvidence(answer, evidenceById) {
   const verifiedSources = getCoordinatorEvidenceBank(evidenceById);
-  const verifiedIds = new Set(verifiedSources.map(message => String(message.message_id)));
+  const sourceById = new Map(verifiedSources.map(message => [String(message.message_id), message]));
+  const verifiedIds = new Set(sourceById.keys());
   const invalidIds = [];
   const invalidQuotes = [];
-  let text = String(answer || "").replace(/\bID\s*[:#]?\s*(\d{1,20})\b/giu, (whole, id) => {
+  const invalidAuthors = [];
+  const originalText = String(answer || "");
+  let text = originalText.replace(/\bID\s*[:#]?\s*(\d{1,20})\b/giu, (whole, id) => {
     if (verifiedIds.has(String(id))) return whole;
     invalidIds.push(String(id));
     return "[ID не подтверждён]";
@@ -283,13 +369,31 @@ export function validateCoordinatorEvidence(answer, evidenceById) {
   const quotePattern = /«([^»\n]{5,})»|“([^”\n]{5,})”|"([^"\n]{5,})"/gu;
   text = text.replace(quotePattern, (whole, guillemet, curly, straight) => {
     const quote = guillemet || curly || straight || "";
-    const normalizedQuote = normalizeEvidenceText(quote);
-    const found = verifiedSources.some(message => normalizeEvidenceText(message.text).includes(normalizedQuote));
+    const found = verifiedSources.some(message => quoteMatchesSource(quote, message.text));
     if (found) return whole;
     invalidQuotes.push(quote);
     return "[цитата не подтверждена]";
   });
 
+  for (const attribution of extractAuthorAttributions(originalText)) {
+    const source = sourceById.get(attribution.messageId);
+    if (!source) continue;
+    if (normalizeAuthor(source.author) !== normalizeAuthor(attribution.claimedAuthor)) {
+      invalidAuthors.push({
+        messageId: attribution.messageId,
+        claimedAuthor: attribution.claimedAuthor,
+        sourceAuthor: source.author,
+      });
+    }
+  }
+
+  if (invalidAuthors.length) {
+    const note = invalidAuthors.map(item =>
+      "ID " + item.messageId + ": заявлен автор " + item.claimedAuthor +
+      ", в исходном сообщении указан " + item.sourceAuthor
+    ).join("; ");
+    text += "\n\n[Проверка авторства: " + note + ".]";
+  }
   if (invalidIds.length || invalidQuotes.length) {
     text += "\n\nПримечание: неподтверждённые ссылки или цитаты помечены; они не прошли сверку с открытыми исходными сообщениями.";
   }
@@ -298,7 +402,8 @@ export function validateCoordinatorEvidence(answer, evidenceById) {
     checkedSourceCount: verifiedSources.length,
     invalidIds: [...new Set(invalidIds)],
     invalidQuoteCount: invalidQuotes.length,
-    allCitationsVerified: invalidIds.length === 0 && invalidQuotes.length === 0,
+    invalidAuthors,
+    allCitationsVerified: invalidIds.length === 0 && invalidQuotes.length === 0 && invalidAuthors.length === 0,
   };
 }
 
