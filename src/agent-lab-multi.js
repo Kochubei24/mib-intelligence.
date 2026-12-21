@@ -807,6 +807,8 @@ export async function runMultiAgentResearch({
     searchCalls: researcherResults.reduce((sum, item) => sum + item.stats.searchCalls, 0),
     searchedPhraseCount: researcherResults.reduce((sum, item) =>
       sum + item.stats.coverageSearches.filter(search => search.aspectId).length, 0),
+    invalidSearchMappings: researcherResults.reduce((sum, item) =>
+      sum + item.stats.coverageSearches.filter(search => search.invalidAspectMapping).length, 0),
     uniqueSearchHitCount: searchedSourceIds.size,
     fullyOpenedSourceCount: fullyOpenedSearchedIds.length,
     truncatedSourceCount: truncatedSearchedIds.length,
