@@ -1081,6 +1081,8 @@ export function isTelegramBotCommand(message) {
   const hasCaption = !hasText && typeof message?.caption === "string";
   if (!hasText && !hasCaption) return false;
 
+  const messageText = hasText ? message.text : message.caption;
+  if (!messageText.startsWith("/")) return false;
   const entities = hasText ? message.entities : message.caption_entities;
   return Array.isArray(entities) && entities.some(entity =>
     entity?.type === "bot_command" &&

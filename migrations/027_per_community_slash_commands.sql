@@ -18,5 +18,12 @@ ALTER TABLE control_audit_events
     'community_slash_commands_disabled',
     'manual_message_sent',
     'manual_message_failed',
-    'manual_message_uncertain'
+    'manual_message_uncertain',
+    'telegram_delivery_retried',
+    'telegram_delivery_cancelled',
+    'command_reply_updated',
+    'control_session_revoked',
+    'control_sessions_revoked',
+    'global_setting_updated',
+    'participant_profile_edited'
   ));

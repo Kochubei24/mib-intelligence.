@@ -96,6 +96,17 @@ test("migration runner applies ordered migrations once under a transaction", asy
   assert.match(communityCommandsMigration, /UPDATE authorized_chats\s+SET slash_commands_enabled = TRUE/);
   assert.match(communityCommandsMigration, /community_slash_commands_enabled/);
   assert.match(communityCommandsMigration, /community_slash_commands_disabled/);
+  for (const existingAction of [
+    "telegram_delivery_retried",
+    "telegram_delivery_cancelled",
+    "command_reply_updated",
+    "control_session_revoked",
+    "control_sessions_revoked",
+    "global_setting_updated",
+    "participant_profile_edited",
+  ]) {
+    assert.match(communityCommandsMigration, new RegExp(existingAction));
+  }
 
   assert.ok(statements.includes("BEGIN"));
   assert.ok(statements.includes("COMMIT"));

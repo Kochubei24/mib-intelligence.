@@ -261,7 +261,7 @@
         '</section>' +
         '<div class="community-detail-divider"></div>' +
         '<section class="community-control-section">' +
-          '<div class="section-kicker">MANUAL MESSAGE</div>'
+          '<div class="section-kicker">MANUAL MESSAGE</div>' +
           '<h3>Написать от имени MIB</h3>' +
           '<p>Сообщение будет отправлено в выбранную группу и сохранено в истории. Эта функция доступна даже во время паузы ответов.</p>' +
           '<form id="manual-message-form" class="manual-message-form" data-chat-id="' + escapeHtml(group.chatId) +
