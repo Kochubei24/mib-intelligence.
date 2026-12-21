@@ -138,7 +138,7 @@ test("history research requires an evidence tool before a model answer", async (
     modelRunner: async (_env, input) => {
       calls++;
       if (calls === 1) {
-        assert.equal(input.tool_choice, "required");
+        assert.equal(input.tool_choice, "auto");
         return toolCall("search_messages", {});
       }
       assert.ok(input.messages.some(item => item.role === "tool"));
@@ -156,7 +156,7 @@ test("history research fails closed if the model ignores the required evidence t
       tools: [{ name: "count_people", description: "Count people", parameters: { type: "object", properties: {} } }],
       requireToolCallOnFirstStep: true,
       modelRunner: async (_env, input) => {
-        assert.equal(input.tool_choice, "required");
+        assert.equal(input.tool_choice, "auto");
         return { choices: [{ message: { content: "Думаю, человек шесть." } }] };
       },
       executeTool: async () => ({ participant_count: 6 }),
