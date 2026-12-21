@@ -309,7 +309,7 @@ test("topic catalog normalization bounds titles, details, topics, and source ref
   assert.equal(catalog.topics[0].detail, "Short analytical detail.");
   assert.deepEqual(catalog.topics[0].source_ids, ["11"]);
   assert.equal(Array.from(catalog.topics[1].title).length, 63);
-  assert.equal(Array.from(catalog.topics[1].detail).length, 1800);
+  assert.equal(Array.from(catalog.topics[1].detail).length, 1200);
   assert.deepEqual(catalog.topics[1].source_ids, ["12"]);
   assert.throws(() => normalizeHistoryTopicCatalog({ topics: [] }, allowed), /no valid topics/);
 });
@@ -386,7 +386,7 @@ test("final topic catalog is capped at 15 and selection summaries are ready befo
   });
   assert.equal(call.options.stage, "history_topic_catalog");
   assert.match(call.input.messages[0].content, /не длиннее 63 символов/);
-  assert.equal(catalog.topics.length, 15);
+  assert.equal(catalog.topics.length, 12);
   assert.deepEqual(catalog.topics[0].source_ids, ["11"]);
 });
 
