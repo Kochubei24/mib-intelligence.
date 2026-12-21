@@ -4,7 +4,6 @@ import { runAgent } from "../src/agent-core.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure } from "../src/ai-runtime.js";
 import { agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
-import { handleAgentLabProbe } from "./agent-lab-probe.js";
 
 const JSON_HEADERS = {
   "cache-control": "no-store, max-age=0",
@@ -96,9 +95,6 @@ function makeSystemPrompt(mode, chat, topic) {
 export default defineHandler(async event => {
   const request = event.req;
   const env = process.env;
-  if (request.method === "GET") {
-    return handleAgentLabProbe(request, env);
-  }
   if (request.method !== "POST") {
     return json(405, { ok: false, error: "method_not_allowed" }, { allow: "GET, POST" });
   }
