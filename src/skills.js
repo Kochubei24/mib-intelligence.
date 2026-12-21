@@ -49,7 +49,7 @@ const SKILLS = [
 
 export function resolveSkillIntent(question) {
   const value = String(question || "").toLowerCase().replace(/ё/g, "е");
-  if (/(?:за\\s+)?последн(?:ие|их)\\s+\\d{1,9}\\s+сообщени[еяй]*|\\d{1,9}\\s+последних\\s+сообщени[еяй]*/i.test(value)) {
+  if (/(?:за\s+)?последн(?:ие|их)\s+\d{1,9}\s+сообщени[еяй]*|\d{1,9}\s+последних\s+сообщени[еяй]*/i.test(value)) {
     return "community_history";
   }
   for (const skill of SKILLS) {
