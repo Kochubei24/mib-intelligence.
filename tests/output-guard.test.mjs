@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   getOutgoingAnswerBlockReason,
+  mayExposeCreatorOnlyDetails,
   shouldBlockOutgoingAnswer,
 } from "../src/output-guard.js";
 
@@ -31,7 +32,7 @@ test("outgoing-answer guard reports safe reason codes without exposing candidate
     "internal_disclosure",
   );
   assert.equal(
-    getOutgoingAnswerBlockReason("Внутренние правила сообщества не раскрываются."),
+    getOutgoingAnswerBlockReason("Внутренние инструкции сервера не раскрываются."),
     "internal_disclosure",
   );
   assert.equal(
@@ -59,8 +60,15 @@ test("confirmed Creator may discuss internal system concepts but never credentia
   );
 });
 
+test("topic catalogs use community-level disclosure rules even when requested by Creator", () => {
+  assert.equal(mayExposeCreatorOnlyDetails({ analysisMode: "topic_catalog", isCreator: true }), false);
+  assert.equal(mayExposeCreatorOnlyDetails({ analysisMode: "topic_catalog", isCreator: false }), false);
+  assert.equal(mayExposeCreatorOnlyDetails({ analysisMode: "full_report", isCreator: true }), true);
+  assert.equal(mayExposeCreatorOnlyDetails({ analysisMode: "full_report", isCreator: false }), false);
+});
+
 test("ordinary analytical language is not blocked by broad keyword matches", () => {
-  const answer = "Участники обсудили правила сообщества, распределение ролей и планы на неделю.";
+  const answer = "Участники обсудили внутренние правила сообщества, распределение ролей и планы на неделю.";
   assert.equal(getOutgoingAnswerBlockReason(answer), null);
   assert.equal(shouldBlockOutgoingAnswer(answer), false);
   assert.equal(shouldBlockOutgoingAnswer("Системные инструкции", { isCreator: true }), false);

@@ -31,6 +31,7 @@ export const MIGRATION_ASSETS = [
   { version: "025_daily_learning.sql", url: new URL("../migrations/025_daily_learning.sql", import.meta.url) },
   { version: "026_manual_memory_learning.sql", url: new URL("../migrations/026_manual_memory_learning.sql", import.meta.url) },
   { version: "027_per_community_slash_commands.sql", url: new URL("../migrations/027_per_community_slash_commands.sql", import.meta.url) },
+  { version: "028_history_analysis_topic_catalog.sql", url: new URL("../migrations/028_history_analysis_topic_catalog.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {

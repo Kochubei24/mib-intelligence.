@@ -12,14 +12,14 @@ import {
 import { getSkillDefinition, resolveSkillIntent } from "./skills.js";
 import { diagnoseSearchResults, hasValidSearchCitations, selectTrustedSearchSources } from "./source-quality.js";
 import { getRecentDialogueContext, hasStoredBotReply, storeIncomingMessage } from "./message-memory.js";
-import { createHistoryAnalysisJob, failHistoryAnalysisStart, findHistoryAnalysisJobForRequest } from "./history-analysis-jobs.js";
+import { createHistoryAnalysisJob, failHistoryAnalysisStart, findHistoryAnalysisJobForRequest, findHistoryTopicSelectionSession } from "./history-analysis-jobs.js";
 import { recoverPendingHistoryAnalysisWorkflowStarts, startHistoryAnalysisWorkflow } from "./history-analysis-workflow.js";
 import { processPendingHistoryJobFailureNotifications } from "./history-analysis-notifications.js";
 import { recoverPendingTelegramDeliveries } from "./telegram-update-recovery.js";
 import { sendTelegramMessage } from "./telegram.js";
 import { getRelevantTopicMemory } from "./thematic-memory.js";
 import { getParticipantProfileContext } from "./personality-memory.js";
-import { isHistoryAnalysisRequest, parseRequestedMessageCount } from "./history-analysis.js";
+import { isHistoryAnalysisRequest, parseRequestedMessageCount, parseHistoryTopicSelection, formatHistoryTopicDetail } from "./history-analysis.js";
 import { acquireProcessingLock, adoptHistoryJobProcessingLock, releaseProcessingLock, renewProcessingLock, PROCESSING_LOCK_TTL_MS } from "./processing-lock.js";
 import { claimTelegramUpdate, completeTelegramUpdate, hasTelegramUpdateResponseDelivered, ignoreTelegramUpdate, releaseTelegramUpdateClaim, releaseTelegramUpdateClaimForRetry } from "./telegram-update-receipts.js";
 import {
@@ -661,7 +661,20 @@ export default {
         // Reserve the response slot before persisting an addressed request. This closes
         // the gap in which a memory worker could otherwise snapshot that request as
         // ordinary history before the request acquired the global lock.
-        const addressedQuestion = isNewMessageUpdate && !command ? potentialAddressedQuestion : null;
+        let historyTopicSelection = null;
+        const requestedTopicNumber = isNewMessageUpdate && !command
+          ? parseHistoryTopicSelection(message.text || "")
+          : null;
+        if (requestedTopicNumber) {
+          historyTopicSelection = await findHistoryTopicSelectionSession(env.DB, {
+            chatId: message.chat.id,
+            requesterUserId: message.from.id,
+            replyToMessageId: message.reply_to_message?.message_id ?? null,
+          });
+        }
+        const addressedQuestion = isNewMessageUpdate && !command
+          ? (historyTopicSelection ? String(message.text || "").trim() : potentialAddressedQuestion)
+          : null;
         let ignoredWhileBusy = false;
         if ((command || addressedQuestion) && !processingLockToken) {
           // An incoming addressed request is also a recovery opportunity. This
@@ -830,7 +843,7 @@ export default {
           }
         } else if (!command) {
           const question = addressedQuestion;
-          if (question && env.GEMINI_API_KEY) {
+          if (question && (historyTopicSelection || env.GEMINI_API_KEY)) {
             const intent = resolveSkillIntent(question);
             const report = await executeSkill(env, message.chat.id, message.message_id, question, {
               updateId: update.update_id,
@@ -844,7 +857,9 @@ export default {
               replyContext: message.reply_to_message ? {
                 author: getDisplayName(message.reply_to_message.from),
                 text: message.reply_to_message.text ?? message.reply_to_message.caption ?? "",
+                messageId: message.reply_to_message.message_id,
               } : null,
+              historyTopicSelection,
             });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
@@ -1491,6 +1506,20 @@ function detectQuestionPeriod(question, defaultHours = 6) {
 }
 
 async function executeSkill(env, chatId, currentMessageId, question, options = {}) {
+  const selectedTopicNumber = parseHistoryTopicSelection(question);
+  if (selectedTopicNumber && options.historyTopicSelection) {
+    const storedCatalog = options.historyTopicSelection.topic_catalog;
+    const catalog = typeof storedCatalog === "string"
+      ? JSON.parse(storedCatalog)
+      : storedCatalog;
+    const detail = formatHistoryTopicDetail(catalog, selectedTopicNumber);
+    if (detail) return detail;
+    const topicCount = Array.isArray(catalog?.topics) ? catalog.topics.length : 0;
+    return escapeHtml(topicCount
+      ? "В этой подборке " + topicCount + " тем. Выбери номер от 1 до " + topicCount + "."
+      : "Срок действия этой подборки истёк. Запроси новый анализ истории. 🖤");
+  }
+
   const skill = getSkillDefinition(options.skillId || resolveSkillIntent(question));
   const chatAuthorized = options.chatAuthorized === true;
 
@@ -1524,6 +1553,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
       speakerName: options.speakerName,
       isCreator: options.isCreator,
       replyContext: options.replyContext,
+      historyTopicSelection: options.historyTopicSelection,
       requesterUserId: options.requesterUserId,
       processingLockToken: options.processingLockToken,
       onProcessingLockHandoff: options.onProcessingLockHandoff,
@@ -1733,6 +1763,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
       requesterUserId: options.requesterUserId,
       question,
       messageLimit: parseRequestedMessageCount(question),
+      analysisMode: parseRequestedMessageCount(question) !== null ? "topic_catalog" : "full_report",
       isCreator: options.isCreator,
       processingLockToken: options.processingLockToken,
       telegramUpdateId: options.updateId,

@@ -4,7 +4,7 @@ import { createPostgresDatabase, initializePostgresDatabase } from "../src/postg
 import { claimTelegramUpdate } from "../src/telegram-update-receipts.js";
 import { claimTelegramUpdateTask, failExpiredTelegramUpdateTasks } from "../src/telegram-update-tasks.js";
 import { recoverPendingHistoryAnalysisWorkflowStarts, startHistoryAnalysisWorkflow } from "../src/history-analysis-workflow.js";
-import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
+import { createHistoryAnalysisJob, findHistoryAnalysisJobForRequest, findHistoryTopicSelectionSession, historyAnalysisWorkflowHookToken, pruneExpiredHistoryAnalysisJobs, scheduleHistoryAnalysisWorkflowStartRetry } from "../src/history-analysis-jobs.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { acquireProcessingLock, claimHistoryJobProcessingLock, extendHistoryJobProcessingLockForRetry, getActiveHistoryJobProcessingIdentity, releaseProcessingLock } from "../src/processing-lock.js";
 
@@ -66,6 +66,7 @@ test("Workflow start retries stop at the job's absolute processing deadline", {
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     await db.prepare("DELETE FROM mib_processing_lock WHERE id = 1 AND token = 'workflow-start-deadline-owner'").run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = 50001").run();
     await db.close();
   }
 });
@@ -518,11 +519,12 @@ test("scheduled history cleanup releases each chat lock before moving to the nex
   assert.deepEqual(result, { chatsProcessed: 2, jobsPruned: 0, morePending: false });
   assert.equal(transactions.length, 2);
   for (const [index, events] of transactions.entries()) {
-    assert.equal(events.length, 3);
+    assert.equal(events.length, 4);
     assert.ok(events[0].sql.includes("hashtextextended(?::text, 0)"));
     assert.equal(events[0].params[0], index === 0 ? "chat-a" : "chat-b");
     assert.match(events[1].sql, /mib-global-processing-slot/);
-    assert.ok(events[2].sql.includes("SELECT job.id"));
+    assert.match(events[2].sql, /topic_catalog_expires_at <= NOW\(\)/);
+    assert.ok(events[3].sql.includes("SELECT job.id"));
   }
 });
 
@@ -1577,6 +1579,80 @@ test("count-limited history jobs snapshot exactly the requested latest messages 
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.close();
+  }
+});
+
+
+test("topic catalogs are selectable only after delivery, by their requester or a reply to the exact catalog message", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000888;
+  let jobId;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Topic catalog selection test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (50001, 'topic_catalog_test', 'Topic test')"
+    ).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId,
+      requestMessageId: 888,
+      requesterUserId: 50001,
+      question: "What was discussed in the last 100 messages?",
+      analysisMode: "topic_catalog",
+    });
+    jobId = created.id;
+    assert.equal(created.analysis_mode, "topic_catalog");
+
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'completed', topic_catalog = ?::jsonb, " +
+      "topic_catalog_expires_at = NOW() + INTERVAL '2 hours' WHERE id = ?"
+    ).bind(JSON.stringify({ version: 1, topics: [{ id: "1", title: "Plans", detail: "Detailed interpretation.", source_ids: [] }] }), jobId).run();
+
+    // A catalog is not selectable by reply until Telegram delivery has a durable checkpoint.
+    assert.equal(await findHistoryTopicSelectionSession(db, {
+      chatId, requesterUserId: 50001,
+    }), null);
+
+    await db.prepare(
+      "INSERT INTO history_analysis_job_deliveries (job_id, part_index, part_count, telegram_message_id) " +
+      "VALUES (?, 0, 1, 78888)"
+    ).bind(jobId).run();
+    await db.prepare("UPDATE history_analysis_jobs SET status = 'sent' WHERE id = ?").bind(jobId).run();
+
+    const requesterSession = await findHistoryTopicSelectionSession(db, {
+      chatId, requesterUserId: 50001,
+    });
+    assert.equal(requesterSession.id, jobId);
+    assert.equal(requesterSession.topic_catalog.topics[0].title, "Plans");
+
+    const replySession = await findHistoryTopicSelectionSession(db, {
+      chatId, requesterUserId: 99999, replyToMessageId: 78888,
+    });
+    assert.equal(replySession.id, jobId);
+
+    assert.equal(await findHistoryTopicSelectionSession(db, {
+      chatId, requesterUserId: 99999,
+    }), null);
+    assert.equal(await findHistoryTopicSelectionSession(db, {
+      chatId, requesterUserId: 99999, replyToMessageId: 78889,
+    }), null);
+
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET topic_catalog_expires_at = NOW() - INTERVAL '1 second' WHERE id = ?"
+    ).bind(jobId).run();
+    assert.equal(await findHistoryTopicSelectionSession(db, {
+      chatId, requesterUserId: 50001,
+    }), null);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = 50001").run();
     await db.close();
   }
 });
