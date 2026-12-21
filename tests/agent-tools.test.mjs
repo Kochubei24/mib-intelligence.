@@ -158,7 +158,7 @@ test("ordinary chat search balances early and recent hits and deduplicates messa
   });
 
   assert.deepEqual(result.query_results, [
-    { query: "бот", matched_count: 12, returned_message_ids: ["101", "900"] },
+    { query: "бот", matched_count: 12, returned_message_ids: ["101", "500", "900"] },
     { query: "помощник", matched_count: 3, returned_message_ids: ["101", "500"] },
   ]);
   assert.equal(result.returned_messages, 3);
