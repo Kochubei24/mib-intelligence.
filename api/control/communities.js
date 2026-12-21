@@ -11,6 +11,7 @@ const COMMUNITY_QUERY = `
     authorized.chat_type,
     authorized.authorized_at,
     authorized.responses_paused,
+    authorized.slash_commands_enabled,
     COALESCE(activity.message_count, 0)::text AS message_count,
     COALESCE(activity.participant_count, 0)::text AS participant_count,
     activity.last_message_at
@@ -121,6 +122,7 @@ export function serializeAuthorizedCommunities(rows) {
       chatType,
       authorizedAt: String(row?.authorized_at || ""),
       responsesPaused: row?.responses_paused === true,
+      slashCommandsEnabled: row?.slash_commands_enabled === true,
       messageCount: normalizeCount(row?.message_count),
       participantCount: normalizeCount(row?.participant_count),
       lastMessageAt: normalizeTimestamp(row?.last_message_at),
@@ -194,6 +196,33 @@ async function setCommunityResponsePause(db, actorId, chatId, paused) {
     }
 
     return { responsesPaused: paused, changed: previous !== paused };
+  });
+}
+
+async function setCommunitySlashCommandsEnabled(db, actorId, chatId, enabled) {
+  return db.transaction(async tx => {
+    const current = await tx.prepare(
+      "SELECT slash_commands_enabled FROM authorized_chats WHERE chat_id = ? FOR UPDATE"
+    ).bind(chatId).first();
+    if (!current) return null;
+
+    const previous = current.slash_commands_enabled === true;
+    if (previous !== enabled) {
+      await tx.prepare(
+        "UPDATE authorized_chats SET slash_commands_enabled = ? WHERE chat_id = ?"
+      ).bind(enabled, chatId).run();
+      await tx.prepare(
+        "INSERT INTO control_audit_events (actor_telegram_id, chat_id, action, details) " +
+        "VALUES (?, ?, ?, ?::jsonb)"
+      ).bind(
+        actorId,
+        chatId,
+        enabled ? "community_slash_commands_enabled" : "community_slash_commands_disabled",
+        JSON.stringify({ slashCommandsEnabled: enabled }),
+      ).run();
+    }
+
+    return { slashCommandsEnabled: enabled, changed: previous !== enabled };
   });
 }
 
@@ -494,6 +523,21 @@ export default async function handler(req, res) {
         return;
       }
       const result = await setCommunityResponsePause(db, session.userId, chatId, body.paused);
+      if (!result) {
+        sendJson(res, 404, { ok: false, error: "community_not_found" });
+        return;
+      }
+      sendJson(res, 200, { ok: true, ...result });
+      return;
+    }
+
+    if (body.action === "set_slash_commands_enabled") {
+      const chatId = normalizeControlChatId(body.chatId);
+      if (!chatId || typeof body.enabled !== "boolean") {
+        sendJson(res, 400, { ok: false, error: "invalid_slash_commands_request" });
+        return;
+      }
+      const result = await setCommunitySlashCommandsEnabled(db, session.userId, chatId, body.enabled);
       if (!result) {
         sendJson(res, 404, { ok: false, error: "community_not_found" });
         return;

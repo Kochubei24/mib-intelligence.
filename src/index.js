@@ -236,10 +236,9 @@ export default {
         // Edited messages update stored history but must never execute a command or start a new MIB request.
         const command = isNewMessageUpdate ? parseCommand(message.text || message.caption || "") : null;
         activeCommand = command;
-        const incomingText = String(message.text || message.caption || "").trim();
-        const isSlashCommand = /^\/[a-zA-Z0-9_]+(?:@[a-zA-Z0-9_]+)?(?:\s|$)/.test(incomingText);
+        const isBotCommand = isTelegramBotCommand(message);
         activeResponseOptions = {
-          persistHistory: !isSlashCommand || command?.name === "search",
+          persistHistory: !isBotCommand || command?.name === "search",
           updateId: update.update_id,
           processingDeadlineMs: command?.name === "ask" ||
             (potentialAddressedQuestion && isFullHistoryRequest(potentialAddressedQuestion))
@@ -261,14 +260,26 @@ export default {
           return await acknowledgeUpdate(json({ ok: true, duplicateReply: true }));
         }
 
-        // A Creator-controlled community pause stops fresh automatic replies
-        // without interrupting an already-owned task or losing live conversation.
-        // Messages continue entering ordinary history; memory updates are Creator-triggered.
+        // Community command settings apply only to newly received updates. A task
+        // that already owns this update keeps its original execution path.
+        let communitySettings = null;
         if (isGroup && !existingUpdateTask) {
-          const responseState = await env.DB.prepare(
-            "SELECT responses_paused FROM authorized_chats WHERE chat_id = ?"
+          communitySettings = await env.DB.prepare(
+            "SELECT responses_paused, slash_commands_enabled FROM authorized_chats WHERE chat_id = ?"
           ).bind(message.chat.id).first();
-          if (responseState?.responses_paused === true) {
+
+          // User-facing slash commands can be disabled per community. Administrative
+          // commands stay on their separate Creator-only path and are never filtered here.
+          if (isNewMessageUpdate && shouldIgnoreCommunitySlashCommand(
+            message,
+            command,
+            communitySettings?.slash_commands_enabled === true,
+          )) {
+            await ignoreTelegramUpdate(env.DB, update.update_id);
+            return json({ ok: true, ignored: "community_slash_commands_disabled" });
+          }
+
+          if (communitySettings?.responses_paused === true) {
             if (!creator && await isUserBlocked(env.DB, message.from.id)) {
               return await acknowledgeUpdate(json({ ok: true, responsesPaused: true }));
             }
@@ -1061,6 +1072,28 @@ export function parseCommand(text) {
   const match = text.trim().match(/^\/(start|help|whoami|id|stats|summary|ask|search|authorize|revoke|access|allow|deny|users|block|unblock|blocked|gemini_status|deliveries|delivery_retry|delivery_cancel|chat_migrations)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/is);
   if (!match) return null;
   return { name: match[1].toLowerCase(), args: (match[2] || "").trim() };
+}
+
+const COMMUNITY_ADMINISTRATIVE_COMMANDS = new Set(["authorize", "revoke", "id"]);
+
+export function isTelegramBotCommand(message) {
+  const hasText = typeof message?.text === "string";
+  const hasCaption = !hasText && typeof message?.caption === "string";
+  if (!hasText && !hasCaption) return false;
+
+  const entities = hasText ? message.entities : message.caption_entities;
+  return Array.isArray(entities) && entities.some(entity =>
+    entity?.type === "bot_command" &&
+    entity.offset === 0 &&
+    Number.isSafeInteger(entity.length) &&
+    entity.length > 0
+  );
+}
+
+export function shouldIgnoreCommunitySlashCommand(message, command, slashCommandsEnabled) {
+  return slashCommandsEnabled !== true &&
+    isTelegramBotCommand(message) &&
+    !COMMUNITY_ADMINISTRATIVE_COMMANDS.has(command?.name);
 }
 
 function parsePeriod(args, defaultHours = 24) {

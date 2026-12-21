@@ -15,6 +15,7 @@ test("community serialization preserves Telegram chat IDs and exposes response p
     chat_type: "supergroup",
     authorized_at: "2026-12-20T10:00:00.000Z",
     responses_paused: true,
+    slash_commands_enabled: true,
     message_count: "10000",
     participant_count: "34",
     last_message_at: new Date("2026-12-20T11:30:00.000Z"),
@@ -26,6 +27,7 @@ test("community serialization preserves Telegram chat IDs and exposes response p
     chatType: "supergroup",
     authorizedAt: "2026-12-20T10:00:00.000Z",
     responsesPaused: true,
+    slashCommandsEnabled: true,
     messageCount: "10000",
     participantCount: "34",
     lastMessageAt: "2026-12-20T11:30:00.000Z",
@@ -44,6 +46,7 @@ test("community serialization uses safe defaults and ignores malformed identifie
     chatType: "group",
     authorizedAt: "",
     responsesPaused: false,
+    slashCommandsEnabled: false,
     messageCount: "0",
     participantCount: "0",
     lastMessageAt: null,
@@ -57,6 +60,17 @@ test("community pause defaults to false and only accepts explicit true", () => {
   ]);
   assert.equal(paused.responsesPaused, true);
   assert.equal(active.responsesPaused, false);
+});
+
+test("slash-command setting uses strict boolean values and defaults to disabled", () => {
+  const [enabled, disabled, defaulted] = serializeAuthorizedCommunities([
+    { chat_id: "-2001", chat_type: "supergroup", slash_commands_enabled: true },
+    { chat_id: "-2002", chat_type: "group", slash_commands_enabled: false },
+    { chat_id: "-2003", chat_type: "group", slash_commands_enabled: "true" },
+  ]);
+  assert.equal(enabled.slashCommandsEnabled, true);
+  assert.equal(disabled.slashCommandsEnabled, false);
+  assert.equal(defaulted.slashCommandsEnabled, false);
 });
 
 test("manual message chat IDs are negative signed 64-bit integers", () => {
