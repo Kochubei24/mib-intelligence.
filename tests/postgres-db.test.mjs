@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import pg from "pg";
+
+const { Client } = pg;
 import { createPostgresDatabase, initializePostgresDatabase, toPostgresSql } from "../src/postgres-db.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -211,5 +214,97 @@ test("PostgreSQL statements are bounded by a configurable server-side timeout", 
     );
   } finally {
     await db.close();
+  }
+});
+
+test("PostgreSQL releases a session advisory lock when its owning connection ends", {
+  skip: !databaseUrl,
+}, async () => {
+  const owner = new Client({ connectionString: databaseUrl });
+  const contender = new Client({ connectionString: databaseUrl });
+  const lockKey = "734921806253";
+  let ownerConnected = false;
+  let contenderConnected = false;
+
+  try {
+    await owner.connect();
+    ownerConnected = true;
+    await contender.connect();
+    contenderConnected = true;
+
+    const acquired = await owner.query(
+      "SELECT pg_try_advisory_lock($1::bigint) AS acquired",
+      [lockKey],
+    );
+    assert.equal(acquired.rows[0].acquired, true);
+
+    const blocked = await contender.query(
+      "SELECT pg_try_advisory_lock($1::bigint) AS acquired",
+      [lockKey],
+    );
+    assert.equal(blocked.rows[0].acquired, false);
+
+    await owner.end();
+    ownerConnected = false;
+
+    const recovered = await contender.query(
+      "SELECT pg_try_advisory_lock($1::bigint) AS acquired",
+      [lockKey],
+    );
+    assert.equal(recovered.rows[0].acquired, true);
+    const unlocked = await contender.query(
+      "SELECT pg_advisory_unlock($1::bigint) AS released",
+      [lockKey],
+    );
+    assert.equal(unlocked.rows[0].released, true);
+  } finally {
+    if (ownerConnected) await owner.end().catch(() => {});
+    if (contenderConnected) await contender.end().catch(() => {});
+  }
+});
+
+test("PostgreSQL pool replaces an idle connection terminated by the server", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "1" });
+  const originalConsoleError = console.error;
+  const errorLogs = [];
+  let idleClient = null;
+  let killer = null;
+  console.error = (...args) => errorLogs.push(args.join(" "));
+
+  try {
+    idleClient = await db.pool.connect();
+    const pidResult = await idleClient.query("SELECT pg_backend_pid() AS pid");
+    const backendPid = pidResult.rows[0].pid;
+    idleClient.release();
+    idleClient = null;
+
+    killer = new Client({ connectionString: databaseUrl });
+    await killer.connect();
+    const termination = await killer.query(
+      "SELECT pg_terminate_backend($1) AS terminated",
+      [backendPid],
+    );
+    assert.equal(termination.rows[0].terminated, true);
+    await killer.end();
+    killer = null;
+
+    const errorDeadline = Date.now() + 2_000;
+    while (!errorLogs.length && Date.now() < errorDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(
+      errorLogs.some(message => message.includes("PostgreSQL idle client error")),
+      "the pool should report and remove the failed idle connection",
+    );
+
+    const recovered = await db.pool.query("SELECT 1 AS recovered");
+    assert.equal(recovered.rows[0].recovered, 1);
+  } finally {
+    if (idleClient) idleClient.release(true);
+    if (killer) await killer.end().catch(() => {});
+    await db.close();
+    console.error = originalConsoleError;
   }
 });
