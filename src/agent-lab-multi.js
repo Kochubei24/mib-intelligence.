@@ -174,7 +174,7 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
   const plan = [];
   const maxQueries = 8;
 
-  const pickCandidate = (aspect, candidates) => candidates.find(query => {
+  const pickCandidate = candidates => candidates.find(query => {
     const normalized = normalizeGapQuery(query);
     return normalized.length >= 2 && !used.has(normalized) && !chosen.has(normalized);
   });
@@ -184,13 +184,13 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
     const ledger = coverage[index];
     if (!ledger?.requiresFollowUp) continue;
     const candidates = getGapClosureCandidates(aspect);
-    const selected = pickCandidate(aspect, candidates);
+    const selected = pickCandidate(candidates);
     const fallbackCandidates = [
       String(aspect.focus || "").trim().slice(0, 95),
       String(aspect.label || "").trim().slice(0, 95),
       "обсуждали " + String(aspect.label || "").toLocaleLowerCase("ru").slice(0, 75),
     ];
-    const fallback = selected ? null : pickCandidate(aspect, fallbackCandidates);
+    const fallback = selected ? null : pickCandidate(fallbackCandidates);
     const query = selected || fallback;
     const normalized = normalizeGapQuery(query);
     if (!normalized || chosen.has(normalized)) continue;
@@ -210,7 +210,7 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
     const verifiedSourceCount = Number(ledger.verifiedSourceCount ?? 0);
     const thinSingleHit = matchedCount <= 1 || ledger.evidenceDepth === "single_source" || verifiedSourceCount === 1;
     if (!thinSingleHit) continue;
-    const query = pickCandidate(aspect, getGapClosureCandidates(aspect));
+    const query = pickCandidate(getGapClosureCandidates(aspect));
     const normalized = normalizeGapQuery(query);
     if (!normalized) continue;
     chosen.add(normalized);
