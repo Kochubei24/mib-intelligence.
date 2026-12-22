@@ -514,3 +514,82 @@ test("thematic rebuild transcript preserves the first and last of 200 sampled so
   assert.ok(transcript.includes("Исходное длинное сообщение номер 1."));
   assert.ok(transcript.includes("Исходное длинное сообщение номер 200."));
 });
+
+
+test("thematic rebuild sends a balanced 200-message sample from the entire source timeline", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const chatId = -9000000000098;
+  const userId = 9000000000098;
+  let capturedPrompt = "";
+  let modelCalls = 0;
+  const fakeModel = async (_env, input) => {
+    modelCalls++;
+    capturedPrompt = input.messages.at(-1).content;
+    return {
+      choices: [{ message: { content: "Резюме, проверенное по всей временной шкале." } }],
+    };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Topic timeline sample test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'Topic timeline sample test', ?)"
+    ).bind(chatId, userId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'timeline_member', 'Timeline')"
+    ).bind(userId).run();
+
+    await db.pool.query(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "SELECT $1, n, $2, 'user', TIMESTAMPTZ '2026-01-01 00:00:00+00' + (n * INTERVAL '1 minute'), " +
+      "repeat('Длинный фрагмент обсуждения. ', 35) || ' Источник ' || n, 'text' " +
+      "FROM generate_series(1, 400) AS n",
+      [chatId, userId],
+    );
+
+    const topic = await db.prepare(
+      "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status) " +
+      "VALUES (?, 'long_running_topic', 'Долгая тема', 'Старое резюме', 'stale') RETURNING id"
+    ).bind(chatId).first();
+    await db.prepare(
+      "INSERT INTO memory_topic_messages (chat_id, topic_id, message_id, relevance) " +
+      "SELECT ?, ?, n, 1 FROM generate_series(1, 400) AS n"
+    ).bind(chatId, topic.id).run();
+    await db.prepare(
+      "INSERT INTO chat_memory_state (chat_id, last_processed_message_id, needs_rebuild, needs_processing) " +
+      "VALUES (?, 400, TRUE, TRUE)"
+    ).bind(chatId).run();
+
+    const result = await processChatMemory({ DB: db }, chatId, { modelRunner: fakeModel });
+    const sourceIds = [...capturedPrompt.matchAll(/^\[(\d+);/gmu)].map(match => Number(match[1]));
+
+    assert.equal(modelCalls, 1);
+    assert.equal(result.indexed, 0);
+    assert.equal(sourceIds.length, 200);
+    assert.equal(sourceIds[0], 1);
+    assert.equal(sourceIds.at(-1), 399,
+      "NTILE sampling should represent both the earliest and latest source buckets");
+    assert.ok(sourceIds.every((id, index) => index === 0 || id > sourceIds[index - 1]));
+    assert.ok(capturedPrompt.length <= 50_000 + 100,
+      "the prompt's transcript segment is bounded without dropping sampled timeline rows");
+
+    const updatedTopic = await db.prepare(
+      "SELECT summary, status FROM memory_topics WHERE chat_id = ? AND id = ?"
+    ).bind(chatId, topic.id).first();
+    assert.equal(updatedTopic.status, "active");
+    assert.match(updatedTopic.summary, /всей временной шкале/u);
+  } finally {
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
+    await db.close().catch(() => {});
+  }
+});
