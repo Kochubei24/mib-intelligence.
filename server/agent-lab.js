@@ -8,6 +8,7 @@ import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgent
 import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
 import { createResearchPlan } from "../src/research-planner.js";
 import { createAdaptiveRecoveryPlan, mergeRecoveryQueryPlans } from "../src/research-recovery.js";
+import { buildResearchBenchmarkExport, collectVerifiedBenchmarkSources } from "../src/research-benchmark-export.js";
 
 const JSON_HEADERS = {
   "cache-control": "no-store, max-age=0",
@@ -432,7 +433,13 @@ export async function runSingleAgentGapClosure({
   return gapClosure;
 }
 
-function finalizeSingleAgentTelemetry(result, metrics, aspects, gapClosure = null) {
+function finalizeSingleAgentTelemetry(
+  result,
+  metrics,
+  aspects,
+  gapClosure = null,
+  { question = "", includeBenchmarkEvidence = false } = {},
+) {
   const coverage = buildSingleAgentCoverage(metrics, aspects);
   const evidenceBank = getCoordinatorEvidenceBank(
     metrics.evidenceById,
@@ -516,6 +523,27 @@ function finalizeSingleAgentTelemetry(result, metrics, aspects, gapClosure = nul
       truncatedSourceCount: truncatedSearchedIds.length,
       unopenedSourceCount: Math.max(0, searchedIds.size - verifiedSearchedIds.length),
     },
+    ...(includeBenchmarkEvidence ? {
+      benchmarkExport: buildResearchBenchmarkExport({
+        mode: "history",
+        question,
+        answer: sectionCompleteness.text,
+        result: {
+          researchStatus,
+          coverage,
+          citationValidation: {
+            checkedSourceCount: validation.checkedSourceCount,
+            invalidIds: validation.invalidIds,
+            invalidQuoteCount: validation.invalidQuoteCount,
+            invalidAuthors: validation.invalidAuthors,
+            allCitationsVerified: validation.allCitationsVerified,
+          },
+          claimAudit,
+          taskPlan: metrics.taskPlan,
+        },
+        verifiedSources: collectVerifiedBenchmarkSources(metrics.evidenceById, metrics.evidenceAspectMap),
+      }),
+    } : {}),
   };
 }
 
@@ -761,6 +789,7 @@ export default defineHandler(async event => {
           enableDynamicPlanner: true,
           enableStructuredCoordinator: true,
           enableAdaptiveRecovery: true,
+          includeBenchmarkEvidence: payload.includeBenchmarkEvidence === true,
         });
       } else {
         const trackedExecuteTool = historyMetrics
@@ -806,7 +835,10 @@ export default defineHandler(async event => {
             report: result.text,
             modelRunner: trackedModelRunner,
           });
-          result = finalizeSingleAgentTelemetry(result, historyMetrics, historyAspects, gapClosure);
+          result = finalizeSingleAgentTelemetry(result, historyMetrics, historyAspects, gapClosure, {
+            question: payload.question,
+            includeBenchmarkEvidence: payload.includeBenchmarkEvidence === true,
+          });
         }
       }
 
@@ -858,6 +890,7 @@ export default defineHandler(async event => {
         recoveryPlannerDiagnostics: result.recoveryPlannerDiagnostics || undefined,
         coordinatorOutputDiagnostics: result.coordinatorOutputDiagnostics || undefined,
         criteriaAudit: result.criteriaAudit || undefined,
+        benchmarkExport: result.benchmarkExport || undefined,
         group: {
           title: chat.title,
           messageCount: Number(chat.message_count || 0),
