@@ -406,8 +406,8 @@ test("candidate expected claims must be checked individually and cannot pass ful
   const allExpectedClaimsSupported = {
     complete: true,
     claims: [
-      { claimId: "C1", verdict: "supported" },
-      { claimId: "C2", verdict: "supported" },
+      { claimId: "C1", verdict: "supported", sourceIds: ["101"] },
+      { claimId: "C2", verdict: "supported", sourceIds: ["102"] },
     ],
   };
 
@@ -429,8 +429,33 @@ test("candidate expected claims must be checked individually and cannot pass ful
     expectedClaimAudit: allExpectedClaimsSupported,
   });
   assert.equal(candidateFullyReviewed.expectedClaimsCovered, true);
+  assert.equal(candidateFullyReviewed.expectedClaimSourceValidatedCount, 2);
   assert.equal(candidateFullyReviewed.goldLabelApproved, false);
   assert.equal(candidateFullyReviewed.fullAccuracyPass, false);
+
+  const claimWithoutValidEvidence = scoreResearchBenchmarkCase({
+    benchmarkCase: candidateCase,
+    ...perfectRun,
+    semanticAudit: cleanSemanticAudit,
+    expectedClaimAudit: {
+      complete: true,
+      claims: [
+        { claimId: "C1", verdict: "supported", sourceIds: ["999"] },
+        { claimId: "C2", verdict: "supported", sourceIds: ["102"] },
+      ],
+    },
+  });
+  assert.equal(claimWithoutValidEvidence.expectedClaimSourceIssueCount, 1);
+  assert.equal(claimWithoutValidEvidence.expectedClaimsCovered, false);
+  assert.equal(claimWithoutValidEvidence.fullAccuracyPass, false);
+
+  const candidateWithoutExpectedClaims = scoreResearchBenchmarkCase({
+    benchmarkCase: { ...candidateCase, candidateClaims: [] },
+    ...perfectRun,
+    semanticAudit: cleanSemanticAudit,
+  });
+  assert.equal(candidateWithoutExpectedClaims.goldLabelApproved, false);
+  assert.equal(candidateWithoutExpectedClaims.fullAccuracyPass, false);
 
   const approvedGoldCase = {
     ...candidateCase,
@@ -456,7 +481,7 @@ test("candidate expected claims must be checked individually and cannot pass ful
     semanticAudit: cleanSemanticAudit,
     expectedClaimAudit: {
       complete: true,
-      claims: [{ claimId: "C1", verdict: "supported" }],
+      claims: [{ claimId: "C1", verdict: "supported", sourceIds: ["101"] }],
     },
   });
   assert.equal(partiallyReviewed.expectedClaimMissingCount, 1);
@@ -470,9 +495,9 @@ test("candidate expected claims must be checked individually and cannot pass ful
     expectedClaimAudit: {
       complete: true,
       claims: [
-        { claimId: "C1", verdict: "supported" },
-        { claimId: "C1", verdict: "supported" },
-        { claimId: "C2", verdict: "supported" },
+        { claimId: "C1", verdict: "supported", sourceIds: ["101"] },
+        { claimId: "C1", verdict: "supported", sourceIds: ["101"] },
+        { claimId: "C2", verdict: "supported", sourceIds: ["102"] },
       ],
     },
   });
@@ -508,9 +533,9 @@ test("candidate expected claim thresholds cannot be lowered below the number of 
     expectedClaimAudit: {
       complete: true,
       claims: [
-        { claimId: "C1", verdict: "supported" },
-        { claimId: "C2", verdict: "supported" },
-        { claimId: "C3", verdict: "supported" },
+        { claimId: "C1", verdict: "supported", sourceIds: ["101"] },
+        { claimId: "C2", verdict: "supported", sourceIds: ["102"] },
+        { claimId: "C3", verdict: "supported", sourceIds: ["103"] },
       ],
     },
   });
