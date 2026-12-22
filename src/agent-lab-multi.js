@@ -493,6 +493,8 @@ export function normalizeSearchAspectMapping(args, aspects) {
         reason: "unknown_or_missing_aspect_id",
         queries: [],
         aspectIdsByQuery: new Map(),
+        requestedQueryCount: rawQueries.length,
+        providedAspectIdCount: rawAspectIds.length,
       };
     }
     if (!aspectIdsByQuery.has(query)) {
@@ -508,6 +510,8 @@ export function normalizeSearchAspectMapping(args, aspects) {
     reason: queries.length ? null : "no_valid_queries",
     queries,
     aspectIdsByQuery,
+    requestedQueryCount: rawQueries.length,
+    providedAspectIdCount: rawAspectIds.length,
     requestedQueryCount: rawQueries.length,
     providedAspectIdCount: rawAspectIds.length,
   };
