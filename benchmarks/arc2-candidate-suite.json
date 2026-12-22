@@ -8,7 +8,7 @@
     "includesUsernames": false,
     "includesTelegramUserIds": false,
     "authorGroupsAreAnonymousAliases": true,
-    "note": "Only per-chat message IDs are stored as source references. No chat ID, usernames, user IDs, or raw message text are included."
+    "note": "Only per-chat message IDs are stored as source references. No chat ID, usernames, user IDs, or raw message text are included. Anonymous author aliases are scoped to individual cases and must not be compared across cases."
   },
   "scoringPolicy": {
     "fullAccuracyRequires": [
@@ -193,7 +193,7 @@
     {
       "id": "arc2-api-payment-and-price-abstention",
       "reviewStatus": "candidate_needs_human_review",
-      "question": "Какие способы оплаты API обсуждали участники, сколько бот уже израсходовал и была ли эта сумма тарифом за токен или запрос?",
+      "question": "Какие замечания об оплате токенов и API прозвучали, сколько, по сообщениям участников, уже израсходовали и можно ли считать 0.56 USD тарифом за токен или запрос?",
       "aspects": [
         {
           "id": "token_payment_question",
@@ -238,7 +238,7 @@
       "candidateClaims": [
         {
           "claimId": "C1",
-          "summary": "A participant asks who will pay for API tokens.",
+          "summary": "A participant asks whether another participant will pay for tokens, replying to a message that mentions GPT Astra 6.3; the question itself does not mention API or identify the deployment.",
           "sourceIds": [
             "47047"
           ]
@@ -283,9 +283,11 @@
         }
       ],
       "reviewNotes": [
-        "Separate payment-method discussion from accumulated spend.",
-        "The 0.56 USD amount appears in response to how much the bot has already consumed; it is not stated as a token or request tariff.",
-        "Do not present the reported spend as an API unit price."
+        "Keep the token-payment question separate from the later API payment-method and accumulated-spend exchange.",
+        "Message 47047 replies to message 47045, which mentions GPT Astra 6.3. The token question does not itself say API and does not explicitly link this exchange to the later 0.56 USD spend.",
+        "Message 47551 replies to message 47540 («Иностранец»), which itself replies to message 47534 (0.56 USD); this chain links the foreign-card comment to the reported-spend exchange.",
+        "The 0.56 USD amount appears in response to how much the bot had already consumed; it is not stated as a token or request tariff.",
+        "Treat payment-method comments as historical participant statements, not independently verified or current universal payment guidance."
       ]
     },
     {
@@ -346,7 +348,8 @@
       ],
       "reviewNotes": [
         "These policy and token-usage remarks are made by one participant; do not overstate them as an independently verified technical specification.",
-        "Keep this Archero-helper usage discussion separate from the later MIB testing thread (messages 47604–47616) unless an answer explicitly explains the uncertainty about bot identity."
+        "Keep this Archero-helper usage discussion separate from the later MIB testing thread (messages 47604–47616) unless an answer explicitly explains the uncertainty about bot identity.",
+        "Messages 47526–47527 are a different participant's separate statement about testing their own bot after finishing it; do not merge that bot with the Archero assistant discussed in 47524–47525 or with MIB."
       ]
     },
     {
@@ -412,7 +415,7 @@
         },
         {
           "claimId": "C3",
-          "summary": "The participant organizing the tests says MIB is temporarily offline while being worked on.",
+          "summary": "In the testing exchange, the organizer replies that the bot is offline while being worked on; the surrounding conversation points to MIB, but the statement itself does not name it.",
           "sourceIds": [
             "47614"
           ]
@@ -428,6 +431,7 @@
       "reviewNotes": [
         "Interpret «ветка» in message 47604 as a Telegram discussion topic/thread, not as a Git branch.",
         "Messages 47611 and 47616 reply to message 47605, which is absent from the extracted archive. Do not infer the exact bot output or what specifically prompted the criticism.",
+        "Message 47614 replies directly to 47611 and says the bot is offline while being worked on. The surrounding conversation points to MIB testing, but the statement itself does not name MIB; preserve this contextual uncertainty.",
         "A question about how to test is not evidence that testing was completed.",
         "A single negative comment is one participant's feedback, not a group consensus.",
         "Do not silently merge this MIB testing discussion with the Archero-helper policy discussion in messages 47524–47525; the archive does not explicitly establish that both refer to the same bot."
@@ -504,6 +508,7 @@
       "reviewNotes": [
         "The DeepSeek statement in message 47637 directly replies to message 47534 reporting 0.56 USD already consumed; this is historical chat context, not the current Gemini-only MIB configuration.",
         "Message 47641 replies to message 47639, which is absent from the extracted archive. Do not assume its prepaid-balance explanation refers to the same bot as the DeepSeek statement.",
+        "Messages 47642–47643 are separate follow-up statements by the same participant as 47641, but they do not explicitly name DeepSeek or identify the exact model.",
         "Message 47642 uses «этот китаец»; preserve that as an informal description by the participant rather than turning it into an independently verified model identity.",
         "Do not infer a price per token or per request from these messages."
       ]
