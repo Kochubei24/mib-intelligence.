@@ -1,0 +1,124 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
+import { storeIncomingMessage } from "../src/message-memory.js";
+import { createChatAgentTools } from "../src/agent-tools.js";
+
+const databaseUrl = process.env.DATABASE_URL;
+
+test("group agent retrieves another participant's source-linked profile and filters blocked opinion authors", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const chatId = -9000000000821;
+  const aliceId = 9000000000821;
+  const bobId = 9000000000822;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const chat = { id: chatId, type: "supergroup", title: "Participant profile tool integration test" };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'Participant profile tool integration test', ?)"
+    ).bind(chatId, aliceId).run();
+
+    assert.equal((await storeIncomingMessage(db, {
+      chat,
+      from: { id: aliceId, username: "profile_author_alice", first_name: "Alice" },
+      message_id: 1,
+      date: nowSeconds,
+      text: "Я считаю Боба надёжным партнёром по игре.",
+    })).stored, true);
+    assert.equal((await storeIncomingMessage(db, {
+      chat,
+      from: { id: bobId, username: "profile_subject_bob", first_name: "Bob" },
+      message_id: 2,
+      date: nowSeconds + 1,
+      text: "Мне нравятся стратегические игры и спокойные обсуждения.",
+    })).stored, true);
+    assert.equal((await storeIncomingMessage(db, {
+      chat,
+      from: { id: aliceId, username: "profile_author_alice", first_name: "Alice" },
+      message_id: 3,
+      date: nowSeconds + 2,
+      text: "Позже я добавил ещё один комментарий о Бобе.",
+    })).stored, true);
+
+    const bobProfile = {
+      self_reported: [],
+      interests: [{
+        text: "Интересуется стратегическими играми",
+        confidence: "high",
+        basis: "self_reported",
+        source_message_ids: ["2"],
+      }],
+      communication_style: [],
+      values: [],
+      observed_behaviors: [],
+      personality_traits: [],
+      third_party_opinions: [{
+        text: "Считает Боба надёжным партнёром по игре",
+        by_user_id: String(aliceId),
+        confidence: "unverified",
+        source_message_ids: ["1"],
+      }],
+    };
+    await db.prepare(
+      "INSERT INTO participant_profiles " +
+      "(chat_id, user_id, profile, revision, analyzed_through_message_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?::jsonb, 1, 3, NOW(), NOW())"
+    ).bind(chatId, bobId, JSON.stringify(bobProfile)).run();
+
+    const toolset = createChatAgentTools({ db, chatId, currentMessageId: 4 });
+    const defaultResult = await toolset.execute("get_chat_participant_profile", {
+      participant: "@profile_subject_bob",
+    });
+    assert.equal(defaultResult.found, true);
+    assert.equal(defaultResult.ambiguous, false);
+    assert.equal(defaultResult.participant.username, "@profile_subject_bob");
+    assert.equal(defaultResult.profile_available, true);
+    assert.deepEqual(defaultResult.facts.interests[0].source_message_ids, ["2"]);
+    assert.equal("third_party_opinions" in defaultResult, false);
+    assert.doesNotMatch(JSON.stringify(defaultResult), new RegExp(String(aliceId) + "|" + String(bobId)));
+
+    const withOpinions = await toolset.execute("get_chat_participant_profile", {
+      participant: "Bob",
+      include_third_party_opinions: true,
+    });
+    assert.deepEqual(withOpinions.third_party_opinions, [{
+      text: "Считает Боба надёжным партнёром по игре",
+      author: "@profile_author_alice",
+      status: "unverified_opinion",
+      source_message_count: 1,
+      source_message_ids: ["1"],
+    }]);
+
+    await db.prepare(
+      "INSERT INTO blocked_users (user_id, blocked_by) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING"
+    ).bind(aliceId, bobId).run();
+    const afterBlock = await toolset.execute("get_chat_participant_profile", {
+      participant: "@profile_subject_bob",
+      include_third_party_opinions: true,
+    });
+    assert.deepEqual(afterBlock.third_party_opinions, [],
+      "opinions authored by a blocked participant must not be returned");
+    assert.equal(afterBlock.third_party_opinion_count, 1,
+      "the tool may report that opinions exist without revealing blocked-authored content");
+    const blockedAuthor = await toolset.execute("get_chat_participant_profile", {
+      participant: "@profile_author_alice",
+    });
+    assert.equal(blockedAuthor.found, false,
+      "blocked participants must not be discoverable through the profile tool");
+  } finally {
+    await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
+    await db.close();
+  }
+});
