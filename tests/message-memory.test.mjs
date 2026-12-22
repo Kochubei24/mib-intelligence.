@@ -534,6 +534,29 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "SELECT needs_rebuild FROM chat_memory_state WHERE chat_id = ?"
     ).bind(chatId).first();
     assert.equal(memoryState.needs_rebuild, true);
+
+    // The retained reply remains a valid source, but its deleted parent must
+    // not be reintroduced from an obsolete topic snapshot during rebuilding.
+    await db.prepare(
+      "UPDATE chat_memory_state SET last_processed_message_id = 27000, needs_processing = TRUE " +
+      "WHERE chat_id = ?"
+    ).bind(chatId).run();
+    let rebuildPrompt = "";
+    const rebuilt = await processChatMemory({ DB: db }, chatId, {
+      modelRunner: async (_env, input) => {
+        rebuildPrompt = input.messages.at(-1).content;
+        return { choices: [{ message: { content: "Резюме по сохранившемуся ответу." } }] };
+      },
+    });
+    assert.equal(rebuilt.indexed, 0);
+    assert.match(rebuildPrompt, /Тема: Reply context/u);
+    assert.match(rebuildPrompt, /\[26999; Миб\] seed/u);
+    assert.doesNotMatch(rebuildPrompt, /Parent context/u);
+    const rebuiltTopic = await db.prepare(
+      "SELECT status, summary FROM memory_topics WHERE chat_id = ? AND id = ?"
+    ).bind(chatId, replyTopic.id).first();
+    assert.equal(rebuiltTopic.status, "active");
+    assert.match(rebuiltTopic.summary, /сохранившемуся ответу/u);
   } finally {
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
