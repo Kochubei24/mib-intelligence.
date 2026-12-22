@@ -107,9 +107,9 @@ test("ordinary chat search accepts multiple phrases and remains scoped to the ac
   assert.match(db.calls[0].sql, /unnest\(\?::text\[\]\)/);
   assert.match(db.calls[0].sql, /to_tsvector\('russian'/);
   assert.match(db.calls[0].sql, /to_tsvector\('english'/);
-  assert.match(db.calls[0].sql, /lower\\(m\\.text\\) %>> lower\\(terms\\.query\\)/);
-  assert.match(db.calls[0].sql, /strict_word_similarity\\(lower\\(terms\\.query\\), lower\\(m\\.text\\)\\)/);
-  assert.match(db.calls[0].sql, /char_length\\(terms\\.query\\) >= 4/);
+  assert.ok(db.calls[0].sql.includes("lower(m.text) %>> lower(terms.query)"));
+  assert.ok(db.calls[0].sql.includes("strict_word_similarity(lower(terms.query), lower(m.text))"));
+  assert.ok(db.calls[0].sql.includes("char_length(terms.query) >= 4"));
   assert.match(db.calls[0].sql, /plainto_tsquery\('russian'/);
   assert.match(db.calls[0].sql, /relevance_rank <= 20/);
   assert.match(db.calls[0].sql, /to_tsvector\(\x27english\x27, COALESCE\(m\.text, \x27\x27\)\)\) @@ terms\.normalized_query/);
