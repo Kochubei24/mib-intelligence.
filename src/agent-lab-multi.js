@@ -1264,8 +1264,10 @@ export function buildAspectAnswerFromClaims(aspects = [], coverage = [], claims 
         const clippedNote = originalText.length > excerptLimit
           ? "\n  > [показан фрагмент исходного сообщения]"
           : "";
+        const senderNote = source.sender_type === "bot" ? " · сообщение бота MIB" :
+          source.sender_type === "user" ? " · сообщение участника" : "";
         statements.push(
-          "- **ID " + id + " · автор: " + String(source.author).trim() + "**\n" +
+          "- **ID " + id + " · автор: " + String(source.author).trim() + senderNote + "**\n" +
           excerptLines + clippedNote
         );
         if (statements.length >= sourceLimit) break;
