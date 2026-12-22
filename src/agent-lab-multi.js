@@ -2324,6 +2324,53 @@ export async function runMultiAgentResearch({
     totalAspectCount: finalSectionCompleteness.totalAspectCount,
     missingAspectIds: finalSectionCompleteness.missingAspectIds,
   }, coverage);
+  const semanticVerdictByClaimId = new Map((Array.isArray(semanticAudit.claims) ? semanticAudit.claims : [])
+    .map(claim => [String(claim.claimId ?? claim.claim_id ?? ""), String(claim.verdict || "uncertain")]));
+  const semanticCoverage = aspects.map(aspect => {
+    const aspectClaims = (Array.isArray(claimAudit.claims) ? claimAudit.claims : [])
+      .filter(claim => Array.isArray(claim.aspectIds) && claim.aspectIds.map(String).includes(String(aspect.id)));
+    const reviewed = aspectClaims.map(claim => ({
+      claim,
+      verdict: semanticVerdictByClaimId.get(String(claim.claimId)) || "unreviewed",
+    }));
+    const criteria = coordinatorCriteriaAudit.filter(item => String(item.aspectId) === String(aspect.id));
+    const supportedClaimCount = reviewed.filter(item => item.verdict === "supported").length;
+    const unsupportedClaimCount = reviewed.filter(item => item.verdict === "unsupported").length;
+    const contradictedClaimCount = reviewed.filter(item => item.verdict === "contradicted").length;
+    const uncertainClaimCount = reviewed.filter(item => item.verdict === "uncertain").length;
+    const unreviewedClaimCount = reviewed.filter(item => item.verdict === "unreviewed").length;
+    const supportedCriteriaCount = criteria.filter(item => item.status === "supported").length;
+    const criteriaComplete = criteria.length > 0 && criteria.every(item => item.status === "supported");
+    const claimsComplete = reviewed.length > 0 &&
+      supportedClaimCount === reviewed.length &&
+      unsupportedClaimCount === 0 &&
+      contradictedClaimCount === 0 &&
+      uncertainClaimCount === 0 &&
+      unreviewedClaimCount === 0;
+    const status = claimsComplete && criteriaComplete
+      ? "supported"
+      : contradictedClaimCount > 0 || criteria.some(item => item.status === "conflicting")
+        ? "conflicting"
+        : !reviewed.length
+          ? "no_claims"
+          : "partial";
+    return {
+      aspectId: String(aspect.id),
+      label: aspect.label,
+      claimCount: reviewed.length,
+      reviewedClaimCount: reviewed.length - unreviewedClaimCount,
+      supportedClaimCount,
+      unsupportedClaimCount,
+      contradictedClaimCount,
+      uncertainClaimCount,
+      unreviewedClaimCount,
+      criterionCount: criteria.length,
+      supportedCriteriaCount,
+      unfinishedCriteriaCount: criteria.filter(item => item.status !== "supported").length,
+      status,
+    };
+  });
+  const semanticCompleteAspectCount = semanticCoverage.filter(item => item.status === "supported").length;
 
   const tokenUsage = {
     inputTokens: agents.reduce((sum, item) => sum + item.tokenUsage.inputTokens, 0),
@@ -2340,7 +2387,8 @@ export async function runMultiAgentResearch({
   const hasCitationProblems = !citationValidation.allCitationsVerified;
   const hasUntraceableClaims = claimAudit.unlinkedClaimCount > 0;
   const hasSemanticProblems = semanticAudit.allClaimsSupported !== true ||
-    semanticRedaction.removedClaimCount > 0;
+    semanticRedaction.removedClaimCount > 0 ||
+    semanticCompleteAspectCount !== aspects.length;
   const hasCoordinatorOutputProblems = Boolean(coordinatorOutputDiagnostics && (
     coordinatorOutputDiagnostics.valid !== true ||
     Number(coordinatorOutputDiagnostics.rejectedClaims || 0) > 0 ||
@@ -2396,9 +2444,10 @@ export async function runMultiAgentResearch({
   }
   if (hasSemanticProblems) {
     partialReasons.push(
-      "смысловая проверка не подтвердила все утверждения (" +
+      "смысловая проверка не закрыла все аспекты (" +
+      semanticCompleteAspectCount + "/" + aspects.length + " полностью подтверждено; " +
       Number(semanticAudit.supportedClaimCount || 0) + "/" +
-      Number(semanticAudit.expectedClaimCount || claimAudit.checkedClaimCount || 0) + ")"
+      Number(semanticAudit.expectedClaimCount || claimAudit.checkedClaimCount || 0) + " утверждений подтверждено)"
     );
   }
   if (semanticRedaction.removedClaimCount) {
@@ -2454,6 +2503,8 @@ export async function runMultiAgentResearch({
     agents: publicAgents,
     tokenUsage,
     coverage,
+    semanticCoverage,
+    semanticCompleteAspectCount,
     gapClosure,
     sourceDiagnostics,
     taskPlan: researchPlan,
