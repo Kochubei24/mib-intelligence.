@@ -517,10 +517,16 @@ async function persistMessage(db, input, {
         "UPDATE messages SET edited_at = ?, text = ?, content_kind = ?, " +
         "reply_to_message_id = ?, is_edited = TRUE WHERE chat_id = ? AND message_id = ?"
       ).bind(editedAt || now, text, contentKind, replyToMessageId, chat.id, messageId).run();
-      await syncParticipantInteractionEvent(tx, chat.id, messageId, {
-        replyToUserId: replyToUser?.id ?? null,
-        replyToSenderType,
-      });
+      if (replyToMessageId != null) {
+        await syncParticipantInteractionEvent(tx, chat.id, messageId, {
+          replyToUserId: replyToUser?.id ?? null,
+          replyToSenderType,
+        });
+      } else {
+        await tx.prepare(
+          "DELETE FROM participant_interaction_events WHERE chat_id = ? AND source_message_id = ?"
+        ).bind(chat.id, messageId).run();
+      }
       await invalidateParticipantProfileEvidence(tx, chat.id, messageId, "source_message_edited");
       await adjustContentKindStats(tx, {
         chatId: chat.id,
@@ -544,7 +550,7 @@ async function persistMessage(db, input, {
 
     // RETURNING makes first-insert detection explicit and keeps duplicate updates idempotent.
     const wasInserted = Boolean(inserted);
-    if (wasInserted) {
+    if (wasInserted && replyToMessageId != null) {
       await syncParticipantInteractionEvent(tx, chat.id, messageId, {
         replyToUserId: replyToUser?.id ?? null,
         replyToSenderType,
