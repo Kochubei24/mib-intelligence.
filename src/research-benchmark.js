@@ -181,6 +181,10 @@ export function validateResearchBenchmarkSuite(suite) {
       !Array.isArray(benchmarkCase.expectedSourceKinds)
       ? benchmarkCase.expectedSourceKinds
       : {};
+    if (benchmarkCase.expectedSourceKinds != null &&
+        (typeof benchmarkCase.expectedSourceKinds !== "object" || Array.isArray(benchmarkCase.expectedSourceKinds))) {
+      fail("invalid_expected_source_kinds", `${base}.expectedSourceKinds`);
+    }
     for (const [sourceId, sourceKind] of Object.entries(expectedSourceKinds)) {
       if (!aspectSourceIds.has(String(sourceId))) {
         fail("source_kind_not_required_by_aspect", `${base}.expectedSourceKinds`);
@@ -240,6 +244,13 @@ export function validateResearchBenchmarkSuite(suite) {
 
         if (typeof claim?.summary !== "string" || !claim.summary.trim()) {
           fail("missing_claim_summary", `${claimPath}.summary`);
+        }
+        const allowedClaimTypes = new Set([
+          "fact", "proposal", "question", "opinion", "hypothesis",
+          "joke", "decision", "action", "result", "bot_statement",
+        ]);
+        if (claim?.claimType != null && !allowedClaimTypes.has(String(claim.claimType))) {
+          fail("invalid_claim_type", `${claimPath}.claimType`);
         }
         if (!Array.isArray(claim?.sourceIds) || claim.sourceIds.length === 0) {
           fail("claim_sources_required", `${claimPath}.sourceIds`);
