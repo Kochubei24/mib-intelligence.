@@ -635,20 +635,6 @@ function replaceIncorrectAuthorAttribution(text, attribution, sourceAuthor) {
   for (const pattern of patterns) updated = updated.replace(pattern.regex, pattern.replace);
   return updated;
 }
-export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank = null) {
-  const verifiedSources = evidenceBank || getCoordinatorEvidenceBank(evidenceById);
-  const sourceById = new Map(verifiedSources.map(message => [String(message.message_id), message]));
-  const verifiedIds = new Set(sourceById.keys());
-  const invalidIds = [];
-  const invalidQuotes = [];
-  const invalidAuthors = [];
-  const originalText = String(answer || "");
-  let text = originalText.replace(/\bID\s*[:#]?\s*(\d{1,20})\b/giu, (whole, id) => {
-    if (verifiedIds.has(String(id))) return whole;
-    invalidIds.push(String(id));
-    return "[ID не подтверждён]";
-  });
-
 function getSentenceContext(text, targetOffset) {
   const source = String(text || "");
   const target = Math.max(0, Math.min(source.length, Number(targetOffset) || 0));
@@ -696,6 +682,20 @@ function getSentenceContext(text, targetOffset) {
   }
   return source.slice(start, end).trim();
 }
+
+export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank = null) {
+  const verifiedSources = evidenceBank || getCoordinatorEvidenceBank(evidenceById);
+  const sourceById = new Map(verifiedSources.map(message => [String(message.message_id), message]));
+  const verifiedIds = new Set(sourceById.keys());
+  const invalidIds = [];
+  const invalidQuotes = [];
+  const invalidAuthors = [];
+  const originalText = String(answer || "");
+  let text = originalText.replace(/\bID\s*[:#]?\s*(\d{1,20})\b/giu, (whole, id) => {
+    if (verifiedIds.has(String(id))) return whole;
+    invalidIds.push(String(id));
+    return "[ID не подтверждён]";
+  });
 
   const quotePattern = /«([^»\n]{5,})»|“([^”\n]{5,})”|"([^"\n]{5,})"/gu;
   text = text.replace(quotePattern, (whole, guillemet, curly, straight, offset, fullText) => {
@@ -760,8 +760,8 @@ function splitClaimAuditUnits(answer) {
 
 function isClaimAuditExempt(value) {
   const sentence = String(value || "").trim();
-  if (!sentence || sentence.length < 12 || !/\\p{L}/u.test(sentence)) return true;
-  if (/^(?:⚠|примечание\\b|источники\\b|\\[проверка\\b|\\[id не подтверждён\\])/iu.test(sentence)) return true;
+  if (!sentence || sentence.length < 12 || !/\p{L}/u.test(sentence)) return true;
+  if (/^(?:⚠|примечание\b|источники\b|\[проверка\b|\[id не подтверждён\])/iu.test(sentence)) return true;
   if (/^(?:этот обязательный пункт|это пробел ответа|по проверенным буквальным формулировкам|совпадения найдены, но|вывод пока не подтверждён|исходные сообщения проверены, но|этот пункт не удалось полноценно исследовать|проверь id источников)/iu.test(sentence)) return true;
   if (/(?:не найден(?:о|а|ы)?|не обнаружен(?:о|а|ы)?|не удалось найти|недостаточно данных|не хватает данных|не позволяет сделать вывод|не доказывает|нельзя установить|нельзя заключать|не подтверждено по проверенным формулировкам)/iu.test(sentence)) {
     return true;
