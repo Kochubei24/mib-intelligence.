@@ -48,6 +48,22 @@ test("group agent retrieves another participant's source-linked profile and filt
       date: nowSeconds + 2,
       text: "Позже я добавил ещё один комментарий о Бобе.",
     })).stored, true);
+    assert.equal((await storeIncomingMessage(db, {
+      chat,
+      from: { id: bobId, username: "profile_subject_bob", first_name: "Bob" },
+      message_id: 4,
+      date: nowSeconds + 3,
+      text: "Да, отвечаю на твою идею.",
+      reply_to_message: { message_id: 1 },
+    })).stored, true);
+    assert.equal((await storeIncomingMessage(db, {
+      chat,
+      from: { id: aliceId, username: "profile_author_alice", first_name: "Alice" },
+      message_id: 5,
+      date: nowSeconds + 4,
+      text: "Спасибо, попробуем.",
+      reply_to_message: { message_id: 4 },
+    })).stored, true);
 
     const bobProfile = {
       self_reported: [],
@@ -74,7 +90,7 @@ test("group agent retrieves another participant's source-linked profile and filt
       "VALUES (?, ?, ?::jsonb, 1, 3, NOW(), NOW())"
     ).bind(chatId, bobId, JSON.stringify(bobProfile)).run();
 
-    const toolset = createChatAgentTools({ db, chatId, currentMessageId: 4 });
+    const toolset = createChatAgentTools({ db, chatId, currentMessageId: 6 });
     const defaultResult = await toolset.execute("get_chat_participant_profile", {
       participant: "@profile_subject_bob",
     });
@@ -98,6 +114,24 @@ test("group agent retrieves another participant's source-linked profile and filt
       source_message_ids: ["1"],
     }]);
 
+    const interactions = await toolset.execute("get_chat_pair_interactions", {
+      participant_a: "@profile_author_alice",
+      participant_b: "Bob",
+    });
+    assert.deepEqual(interactions.direct_reply_counts, {
+      a_replied_to_b: 1,
+      b_replied_to_a: 1,
+      total: 2,
+    });
+    assert.equal(interactions.returned_examples, 2);
+    assert.equal(interactions.examples[0].direction, "b_replied_to_a");
+    assert.equal(interactions.examples[0].message.message_id, "4");
+    assert.equal(interactions.examples[0].replied_to.message_id, "1");
+    assert.equal(interactions.examples[1].direction, "a_replied_to_b");
+    assert.equal(interactions.examples[1].message.message_id, "5");
+    assert.equal(interactions.examples[1].replied_to.message_id, "4");
+    assert.match(interactions.interpretation_note, /не доказывает/u);
+
     await db.prepare(
       "INSERT INTO blocked_users (user_id, blocked_by) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING"
     ).bind(aliceId, bobId).run();
@@ -114,6 +148,12 @@ test("group agent retrieves another participant's source-linked profile and filt
     });
     assert.equal(blockedAuthor.found, false,
       "blocked participants must not be discoverable through the profile tool");
+    const blockedPair = await toolset.execute("get_chat_pair_interactions", {
+      participant_a: "@profile_author_alice",
+      participant_b: "Bob",
+    });
+    assert.equal(blockedPair.found, false,
+      "blocked participants must not be included in pair-interaction results");
   } finally {
     await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
     await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
