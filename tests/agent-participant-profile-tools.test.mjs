@@ -107,8 +107,8 @@ test("group agent retrieves another participant's source-linked profile and filt
     });
     assert.deepEqual(afterBlock.third_party_opinions, [],
       "opinions authored by a blocked participant must not be returned");
-    assert.equal(afterBlock.third_party_opinion_count, 1,
-      "the tool may report that opinions exist without revealing blocked-authored content");
+    assert.equal(afterBlock.third_party_opinion_count, 0,
+      "counts must not reveal the existence of blocked-authored opinions");
     const blockedAuthor = await toolset.execute("get_chat_participant_profile", {
       participant: "@profile_author_alice",
     });
