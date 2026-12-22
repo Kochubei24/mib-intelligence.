@@ -444,23 +444,79 @@ function mergeEvidence(evidenceById, message, verified = false, researcherId = n
   });
 }
 
+function normalizeSearchAspectMapping(args, aspects) {
+  const rawQueries = Array.isArray(args.queries)
+    ? args.queries
+    : args.query == null
+      ? []
+      : [args.query];
+  const rawAspectIds = Array.isArray(args.aspect_ids) ? args.aspect_ids : [];
+  if (!rawQueries.length) {
+    return { valid: false, reason: "missing_queries", queries: [], aspectIdsByQuery: new Map() };
+  }
+  if (rawAspectIds.length !== rawQueries.length) {
+    return {
+      valid: false,
+      reason: "aspect_id_count_mismatch",
+      queries: [],
+      aspectIdsByQuery: new Map(),
+    };
+  }
+
+  const knownAspectIds = new Set(aspects.map(aspect => String(aspect.id)));
+  const queries = [];
+  const aspectIdsByQuery = new Map();
+  for (let index = 0; index < rawQueries.length; index++) {
+    // Keep this normalization in lockstep with normalizeQueries() in agent-tools.js:
+    // trim, cap at 100 characters, discard short entries, deduplicate, then cap at 8.
+    const query = String(rawQueries[index] || "").trim().slice(0, 100);
+    if (query.length < 2) continue;
+    const aspectId = String(rawAspectIds[index] || "");
+    if (!knownAspectIds.has(aspectId)) {
+      return {
+        valid: false,
+        reason: "unknown_or_missing_aspect_id",
+        queries: [],
+        aspectIdsByQuery: new Map(),
+      };
+    }
+    if (!aspectIdsByQuery.has(query)) {
+      if (queries.length >= 8) continue;
+      queries.push(query);
+      aspectIdsByQuery.set(query, new Set());
+    }
+    if (aspectIdsByQuery.has(query)) aspectIdsByQuery.get(query).add(aspectId);
+  }
+
+  return {
+    valid: queries.length > 0,
+    reason: queries.length ? null : "no_valid_queries",
+    queries,
+    aspectIdsByQuery,
+  };
+}
+
 function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenceAspectMap, args = {}) {
   const value = result && typeof result === "object" ? result : {};
   if (name === "search_chat_messages") {
     const queryResults = Array.isArray(value.query_results) ? value.query_results : [];
-    const requestedQueries = Array.isArray(args.queries) ? args.queries : [];
-    const requestedAspectIds = Array.isArray(args.aspect_ids) ? args.aspect_ids : aspects.map(aspect => aspect.id);
-    const mappedAspects = requestedAspectIds.map(id => aspects.find(aspect => aspect.id === String(id)));
-    const orderedMappingValid = requestedQueries.length > 0 &&
-      requestedQueries.length === mappedAspects.length &&
-      mappedAspects.every(Boolean) &&
-      queryResults.length === requestedQueries.length &&
-      queryResults.every((item, index) => String(item.query || "") === String(requestedQueries[index] || ""));
+    const mapping = normalizeSearchAspectMapping(args, aspects);
+    const orderedMappingValid = mapping.valid &&
+      queryResults.length === mapping.queries.length &&
+      queryResults.every((item, index) =>
+        String(item.query || "") === String(mapping.queries[index] || "")
+      );
     if (!orderedMappingValid) {
+      const reason = !mapping.valid
+        ? mapping.reason
+        : queryResults.length !== mapping.queries.length
+          ? "normalized_query_count_mismatch"
+          : "normalized_query_order_mismatch";
       stats.coverageSearches.push({
         aspectId: null,
         invalidAspectMapping: true,
-        requestedQueryCount: requestedQueries.length,
+        invalidAspectMappingReason: reason,
+        requestedQueryCount: mapping.queries.length,
         returnedQueryCount: queryResults.length,
       });
       for (const message of Array.isArray(value.messages) ? value.messages : []) {
@@ -468,28 +524,30 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
       }
       return;
     }
-    const aspectByQuery = new Map();
-    queryResults.forEach((item, index) => {
-      const aspect = mappedAspects[index];
-      if (!aspect) return;
-      aspectByQuery.set(String(item.query || ""), aspect.id);
-      stats.coverageSearches.push({
-        aspectId: aspect.id,
-        query: String(item.query || ""),
-        matchedCount: Number(item.matched_count || 0),
-        returnedMessageIds: (item.returned_message_ids || []).map(String),
-      });
-      for (const idValue of item.returned_message_ids || []) {
-        const id = String(idValue);
-        if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
-        evidenceAspectMap.get(id).add(aspect.id);
+
+    for (const item of queryResults) {
+      const query = String(item.query || "");
+      const mappedAspectIds = [...(mapping.aspectIdsByQuery.get(query) || [])];
+      for (const aspectId of mappedAspectIds) {
+        stats.coverageSearches.push({
+          aspectId,
+          query,
+          matchedCount: Number(item.matched_count || 0),
+          returnedMessageIds: (item.returned_message_ids || []).map(String),
+        });
+        for (const idValue of item.returned_message_ids || []) {
+          const id = String(idValue);
+          if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
+          evidenceAspectMap.get(id).add(aspectId);
+        }
       }
-    });
+    }
+
     for (const message of Array.isArray(value.messages) ? value.messages : []) {
       const id = String(message.message_id);
       for (const query of message.matched_queries || []) {
-        const aspectId = aspectByQuery.get(String(query));
-        if (aspectId) {
+        const aspectIds = mapping.aspectIdsByQuery.get(String(query)) || [];
+        for (const aspectId of aspectIds) {
           if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
           evidenceAspectMap.get(id).add(aspectId);
         }
@@ -727,24 +785,45 @@ function aspectHeadingMarker(aspect) {
 }
 
 export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
-  let text = String(answer || "").trim();
+  const lines = String(answer || "").trim().split(/\r?\n/u);
   const missingAspectIds = [];
   const coverageById = new Map(coverage.map(item => [String(item.id), item]));
+  const isHeading = line => /^[ \t]{0,3}#{1,6}[ \t]+\S/u.test(String(line || ""));
+  const isGeneratedPlaceholder = line =>
+    /^(?:этот обязательный пункт|по проверенным буквальным формулировкам|совпадения найдены, но|этот пункт не удалось|исходные сообщения проверены, но|фактические утверждения этого раздела)/iu
+      .test(String(line || "").trim());
+  const hasMeaningfulBody = bodyLines => bodyLines.some(line => {
+    const value = String(line || "").trim();
+    return Boolean(value) && !/^[-|:\s]+$/u.test(value) && !isHeading(value) && !isGeneratedPlaceholder(value);
+  });
 
   for (const aspect of aspects) {
     const marker = aspectHeadingMarker(aspect);
     const normalizedLabel = normalizeEvidenceText(aspect.label);
-    const headings = [...text.matchAll(/^[ \t]{0,3}#{1,6}[ \t]*(.+?)[ \t]*#*[ \t]*$/gmu)]
-      .map(match => String(match[1] || "").trim());
-    const hasIdHeading = marker.test(text);
-    const hasLabelHeading = Boolean(normalizedLabel) && headings.some(heading =>
-      normalizeEvidenceText(heading).startsWith(normalizedLabel)
-    );
-    if (hasIdHeading || hasLabelHeading) continue;
+    let headingIndex = -1;
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      if (!isHeading(line)) continue;
+      const heading = line.match(/^[ \t]{0,3}#{1,6}[ \t]*(.+?)[ \t]*#*[ \t]*$/u)?.[1] || "";
+      if (marker.test(line) || (
+        normalizedLabel && normalizeEvidenceText(heading).startsWith(normalizedLabel)
+      )) {
+        headingIndex = index;
+        break;
+      }
+    }
+
+    const nextHeadingIndex = headingIndex < 0
+      ? -1
+      : lines.findIndex((line, index) => index > headingIndex && isHeading(line));
+    const bodyStart = headingIndex + 1;
+    const bodyEnd = nextHeadingIndex < 0 ? lines.length : nextHeadingIndex;
+    const body = headingIndex < 0 ? [] : lines.slice(bodyStart, bodyEnd);
+    if (headingIndex >= 0 && hasMeaningfulBody(body)) continue;
 
     missingAspectIds.push(aspect.id);
     const ledger = coverageById.get(aspect.id);
-    let note = "Этот обязательный пункт не получил отдельного раздела в итоговом синтезе. Это пробел ответа, а не свидетельство отсутствия обсуждения.";
+    let note = "Этот обязательный пункт не получил подтверждённого содержательного вывода. Это пробел ответа, а не свидетельство отсутствия обсуждения.";
     if (ledger?.status === "no_hits") {
       note = "По проверенным буквальным формулировкам совпадений не найдено. Это не доказывает, что обсуждения не было.";
     } else if (ledger?.status === "unverified") {
@@ -752,16 +831,26 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
     } else if (ledger?.status === "not_checked") {
       note = "Этот пункт не удалось полноценно исследовать. Нельзя заключать, что обсуждение отсутствовало.";
     } else if (ledger?.status === "verified") {
-      note = "Исходные сообщения проверены, но координатор не выделил их в отдельный вывод. Проверь ID источников в диагностике покрытия.";
+      note = "Исходные сообщения открыты, но в итоговом ответе не осталось выводов, прошедших смысловую проверку. Наличие открытых сообщений само по себе не подтверждает вывод.";
     }
-    text += (text ? "\n\n" : "") + "### " + aspect.label + "\n" + note;
+
+    const placeholderAlreadyPresent = body.some(isGeneratedPlaceholder);
+    if (!placeholderAlreadyPresent) {
+      if (headingIndex >= 0) {
+        lines.splice(headingIndex + 1, 0, note, "");
+      } else {
+        if (lines.length && lines[lines.length - 1] !== "") lines.push("");
+        lines.push("### " + aspect.label, note);
+      }
+    }
   }
 
+  let text = lines.join("\n").trim();
   // Strip internal markers in either "### [id] title" or "### id: title".
   for (const aspect of aspects) {
     const id = escapeAspectId(aspect.id);
     const stripMarker = new RegExp(
-    "^([ \t]{0,3}#{1,6}[ \t]*)(?:\\[" + id + "\\]|" + id + ")(?:[ \t]*[:：—–-][ \t]*|[ \t]+)?",
+      "^([ \t]{0,3}#{1,6}[ \t]*)(?:\\[" + id + "\\]|" + id + ")(?:[ \t]*[:：—–-][ \t]*|[ \t]+)?",
       "mu",
     );
     text = text.replace(stripMarker, "$1");
@@ -774,7 +863,6 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
     totalAspectCount: aspects.length,
   };
 }
-
 
 function escapeRegexLiteral(value) {
   const special = new Set([".", "*", "+", "?", "^", "$", "{", "}", "(", ")", "|", "[", "]", "\\"]);
@@ -1796,11 +1884,6 @@ export async function runMultiAgentResearch({
     aspects,
     coverage,
   );
-  const completeness = summarizeAspectCompleteness({
-    checkedAspectCount: sectionCompleteness.checkedAspectCount,
-    totalAspectCount: sectionCompleteness.totalAspectCount,
-    missingAspectIds: sectionCompleteness.missingAspectIds,
-  }, coverage);
   const citationValidation = validateCoordinatorEvidence(
     sectionCompleteness.text,
     coordinatorEvidenceById,
@@ -1834,6 +1917,16 @@ export async function runMultiAgentResearch({
     removedClaimIds: semanticRedaction.removedClaimIds,
     removedClaimCount: semanticRedaction.removedClaimCount,
   };
+  const finalSectionCompleteness = ensureAspectCoverage(
+    semanticRedaction.text,
+    aspects,
+    coverage,
+  );
+  const completeness = summarizeAspectCompleteness({
+    checkedAspectCount: finalSectionCompleteness.checkedAspectCount,
+    totalAspectCount: finalSectionCompleteness.totalAspectCount,
+    missingAspectIds: finalSectionCompleteness.missingAspectIds,
+  }, coverage);
 
   const tokenUsage = {
     inputTokens: agents.reduce((sum, item) => sum + item.tokenUsage.inputTokens, 0),
@@ -1907,6 +2000,16 @@ export async function runMultiAgentResearch({
       sum + item.stats.coverageSearches.filter(search => search.aspectId).length, 0),
     invalidSearchMappings: researcherResults.reduce((sum, item) =>
       sum + item.stats.coverageSearches.filter(search => search.invalidAspectMapping).length, 0),
+    invalidSearchMappingDetails: researcherResults.flatMap(item =>
+      item.stats.coverageSearches
+        .filter(search => search.invalidAspectMapping)
+        .map(search => ({
+          researcher: item.profile.id,
+          reason: search.invalidAspectMappingReason || "unknown",
+          requestedQueryCount: search.requestedQueryCount,
+          returnedQueryCount: search.returnedQueryCount,
+        }))
+    ).slice(0, 10),
     uniqueSearchHitCount: searchedSourceIds.size,
     fullyOpenedSourceCount: fullyOpenedSearchedIds.length,
     truncatedSourceCount: truncatedSearchedIds.length,
@@ -1914,7 +2017,7 @@ export async function runMultiAgentResearch({
   };
   const modelBudget = providerBudget.snapshot();
   return {
-    text: partialNotice + semanticRedaction.text,
+    text: partialNotice + finalSectionCompleteness.text,
     researchStatus,
     failedResearchers,
     completeness,
