@@ -59,7 +59,7 @@ test("single-agent gap closure searches checklist aliases and fairly opens more 
     "1. Программа для расчёта шанса выпадения в Archero.",
     "2. Шуточный дубль или клон Archero.",
     "3. Расходы на Gemini/API и варианты оплаты.",
-  ].join("\n");
+  ].join("\\n");
   const aspects = buildResearchAspects(question);
   const metrics = {
     toolsUsed: [],
@@ -93,31 +93,42 @@ test("single-agent gap closure searches checklist aliases and fairly opens more 
     executeTool: async (name, args) => {
       if (name === "search_chat_messages") {
         searchArgs = args;
+        const phraseIndexByAspect = new Map();
+        const idsByAspect = {
+          requested_1: [["110", "111"]],
+          requested_2: [["210", "211"], ["212", "213"]],
+          requested_3: [["310", "311"], ["312", "313"]],
+        };
+        const queryResults = args.queries.map((query, index) => {
+          const aspectId = args.aspect_ids[index];
+          const phraseIndex = phraseIndexByAspect.get(aspectId) || 0;
+          phraseIndexByAspect.set(aspectId, phraseIndex + 1);
+          const ids = idsByAspect[aspectId][phraseIndex];
+          return { query, matched_count: ids.length, returned_message_ids: ids };
+        });
+        const aspectIndex = { requested_1: 0, requested_2: 1, requested_3: 2 };
         return {
-          query_results: args.queries.map((query, index) => {
-            const ids = [
-              ["110", "111"],
-              ["210", "211"],
-              ["310", "311"],
-            ][index];
-            return { query, matched_count: ids.length, returned_message_ids: ids };
-          }),
-          messages: args.queries.flatMap((query, index) =>
-            [["110", "111"], ["210", "211"], ["310", "311"]][index].map(id => ({
-              message_id: id,
-              author: "@author" + index,
-              text: "Фрагмент по пункту " + (index + 1),
-              matched_queries: [query],
-            }))
-          ),
+          query_results: queryResults,
+          messages: queryResults.flatMap((item, index) => item.returned_message_ids.map(id => ({
+            message_id: id,
+            author: "@author" + aspectIndex[args.aspect_ids[index]],
+            text: "Фрагмент по пункту " + (aspectIndex[args.aspect_ids[index]] + 1),
+            matched_queries: [item.query],
+          }))),
         };
       }
       if (name === "get_chat_message_contexts") {
         openedIds = args.message_ids.map(String);
+        const authorById = {
+          "101": "@author1", "102": "@author2",
+          "110": "@author0", "111": "@author0",
+          "210": "@author1", "211": "@author1", "212": "@author1", "213": "@author1",
+          "310": "@author2", "311": "@author2", "312": "@author2", "313": "@author2",
+        };
         return {
           messages: openedIds.map(id => ({
             message_id: id,
-            author: "@author" + Math.floor(Number(id) / 100 - 1),
+            author: authorById[id] || "@unknown",
             text: "Полный исходный текст сообщения " + id,
             text_truncated: false,
           })),
@@ -130,9 +141,12 @@ test("single-agent gap closure searches checklist aliases and fairly opens more 
   assert.equal(result.attempted, true);
   assert.equal(result.searchCalls, 1);
   assert.equal(result.contextCalls, 1);
-  assert.equal(searchArgs.queries.length, 3);
-  assert.deepEqual(searchArgs.aspect_ids, ["requested_1", "requested_2", "requested_3"]);
-  assert.equal(openedIds.length, 8);
+  assert.equal(searchArgs.queries.length, 5);
+  assert.deepEqual(searchArgs.aspect_ids, [
+    "requested_1", "requested_2", "requested_2", "requested_3", "requested_3",
+  ]);
+  assert.equal(new Set(searchArgs.queries).size, 5);
+  assert.equal(openedIds.length, 12);
   assert.ok(openedIds.includes("210"));
   assert.ok(openedIds.includes("310"));
   assert.ok(result.remainingAspectIds.length < 3);
