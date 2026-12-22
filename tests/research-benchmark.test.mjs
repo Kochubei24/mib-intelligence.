@@ -204,6 +204,35 @@ test("benchmark scorer checks anonymous author groups without storing usernames"
   assert.equal(samePersonAcrossAliases.structuralPass, false);
 });
 
+test("benchmark scorer never serializes raw author identities", () => {
+  const privateCase = {
+    ...benchmarkCase,
+    expectedAuthors: {
+      "101": "@expected-alice",
+      "102": "@expected-bob",
+      "103": "@expected-carol",
+    },
+    expectedAuthorGroups: [
+      { alias: "participant_A", messageIds: ["101"] },
+      { alias: "participant_B", messageIds: ["102", "103"] },
+    ],
+  };
+  const result = scoreResearchBenchmarkCase({
+    benchmarkCase: privateCase,
+    ...perfectRun,
+  });
+
+  assert.deepEqual(result.authorMismatches, [
+    { messageId: "101" },
+    { messageId: "102" },
+    { messageId: "103" },
+  ]);
+  assert.equal(result.authorGroupAccuracyPercent, 100);
+  const serialized = JSON.stringify(result);
+  assert.doesNotMatch(serialized, /alice|bob|carol|mallory|expected-/iu);
+  assert.doesNotMatch(serialized, /actualAuthorKey|actualAuthor|expectedAuthor/iu);
+});
+
 test("Arc2 benchmark candidate manifest is anonymized and clearly marked for human review", async () => {
   const { readFile } = await import("node:fs/promises");
   const { fileURLToPath } = await import("node:url");
