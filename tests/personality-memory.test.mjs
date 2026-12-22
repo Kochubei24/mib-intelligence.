@@ -859,3 +859,84 @@ test("MIB replies provide group context but can never support a participant prof
     await db.close();
   }
 });
+
+
+test("personality memory includes current batch authors and reply targets outside the first 250-person directory page", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const chatId = -90000000001251;
+  const baseUserId = 90000000001250;
+  const now = new Date("2026-12-22T12:00:00.000Z");
+  let capturedPayload = null;
+  const fakeModel = async (_env, input) => {
+    capturedPayload = JSON.parse(input.messages.at(-1).content);
+    return {
+      choices: [{
+        message: {
+          content: JSON.stringify({ profiles: [], third_party_opinions: [] }),
+        },
+      }],
+    };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare(
+      "DELETE FROM users WHERE user_id BETWEEN ? AND ?"
+    ).bind(baseUserId + 1, baseUserId + 251).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Large participant directory test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'Large participant directory test', ?)"
+    ).bind(chatId, baseUserId + 1).run();
+    await db.pool.query(
+      "INSERT INTO users (user_id, username, first_name) " +
+      "SELECT $1 + n, 'directory_' || n, 'Member ' || n FROM generate_series(1, 251) AS n",
+      [baseUserId],
+    );
+    await db.pool.query(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind, reply_to_message_id) " +
+      "SELECT $1, n, $2 + 200 + n - 1, 'user', $3::timestamptz + (n * INTERVAL '1 second'), " +
+      "'Message from a current-batch member ' || n, 'text', CASE WHEN n = 2 THEN 100 ELSE NULL END " +
+      "FROM generate_series(1, 50) AS n " +
+      "UNION ALL " +
+      "SELECT $1, n + 50, $2 + n, 'user', $3::timestamptz + ((n + 50) * INTERVAL '1 second'), " +
+      "'Older directory member ' || n, 'text', NULL FROM generate_series(1, 49) AS n " +
+      "UNION ALL " +
+      "SELECT $1, 100, $2 + 251, 'user', $3::timestamptz + INTERVAL '100 seconds', " +
+      "'Reply parent from participant 251', 'text', NULL " +
+      "UNION ALL " +
+      "SELECT $1, n + 100, $2 + n + 49, 'user', $3::timestamptz + ((n + 100) * INTERVAL '1 second'), " +
+      "'Remaining directory member ' || n, 'text', NULL FROM generate_series(1, 151) AS n",
+      [chatId, baseUserId, now],
+    );
+
+    const result = await processChatPersonalityMemory(
+      { DB: db },
+      chatId,
+      { manual: true, modelRunner: fakeModel },
+    );
+
+    assert.equal(result.processed, 50);
+    assert.equal(capturedPayload.messages.length, 50);
+    assert.equal(capturedPayload.participants.length, 251,
+      "the general 250-person directory cap must not exclude required batch identities");
+    assert.ok(capturedPayload.messages.every(message => message.author !== "UNKNOWN"));
+    const replyMessage = capturedPayload.messages.find(message => message.message_id === "2");
+    assert.equal(replyMessage.author, "P202");
+    assert.equal(replyMessage.reply.author, "P251",
+      "a reply target outside the first 250 users must still receive a stable alias");
+    assert.match(replyMessage.reply.text, /participant 251/u);
+  } finally {
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id BETWEEN ? AND ?")
+      .bind(baseUserId + 1, baseUserId + 251).run().catch(() => {});
+    await db.close().catch(() => {});
+  }
+});
