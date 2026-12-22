@@ -896,22 +896,22 @@ test("personality memory includes current batch authors and reply targets outsid
     ).bind(chatId, baseUserId + 1).run();
     await db.pool.query(
       "INSERT INTO users (user_id, username, first_name) " +
-      "SELECT $1 + n, 'directory_' || n, 'Member ' || n FROM generate_series(1, 251) AS n",
+      "SELECT $1::bigint + n, 'directory_' || n, 'Member ' || n FROM generate_series(1, 251) AS n",
       [baseUserId],
     );
     await db.pool.query(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind, reply_to_message_id) " +
-      "SELECT $1, n, $2 + 200 + n, 'user', $3::timestamptz + (n * INTERVAL '1 second'), " +
+      "SELECT $1, n, $2::bigint + 200 + n, 'user', $3::timestamptz + (n * INTERVAL '1 second'), " +
       "'Message from a current-batch member ' || n, 'text', CASE WHEN n = 2 THEN 100 ELSE NULL END " +
       "FROM generate_series(1, 50) AS n " +
       "UNION ALL " +
-      "SELECT $1, n + 50, $2 + n, 'user', $3::timestamptz + ((n + 50) * INTERVAL '1 second'), " +
+      "SELECT $1, n + 50, $2::bigint + n, 'user', $3::timestamptz + ((n + 50) * INTERVAL '1 second'), " +
       "'Older directory member ' || n, 'text', NULL FROM generate_series(1, 49) AS n " +
       "UNION ALL " +
-      "SELECT $1, 100, $2 + 251, 'user', $3::timestamptz + INTERVAL '100 seconds', " +
+      "SELECT $1, 100, $2::bigint + 251, 'user', $3::timestamptz + INTERVAL '100 seconds', " +
       "'Reply parent from participant 251', 'text', NULL " +
       "UNION ALL " +
-      "SELECT $1, n + 100, $2 + n + 49, 'user', $3::timestamptz + ((n + 100) * INTERVAL '1 second'), " +
+      "SELECT $1, n + 100, $2::bigint + n + 49, 'user', $3::timestamptz + ((n + 100) * INTERVAL '1 second'), " +
       "'Remaining directory member ' || n, 'text', NULL FROM generate_series(1, 151) AS n",
       [chatId, baseUserId, now],
     );
