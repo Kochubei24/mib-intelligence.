@@ -682,6 +682,32 @@ test("checklist gap closure derives precise conversational aliases from each req
   assert.deepEqual(plan.map(item => item.aspectId), aspects.map(aspect => aspect.id));
 });
 
+test("automatic gap closure searches multiple participant phrasings for each thin aspect", () => {
+  const question = "Что участники планировали проверить в отдельной теме для Миба, что сообщил разработчик о его состоянии и какая обратная связь прозвучала?";
+  const aspects = buildResearchAspects(question);
+  assert.deepEqual(aspects.map(aspect => aspect.id), ["scope", "outcomes"]);
+  const coverage = aspects.map(aspect => ({
+    id: aspect.id,
+    requiresFollowUp: true,
+    maxMatchedCount: 1,
+    verifiedSourceCount: 1,
+    evidenceDepth: "single_source",
+  }));
+  const plan = buildGapClosureQueries(aspects, coverage, [{
+    stats: { coverageSearches: [] },
+  }]);
+
+  assert.equal(plan.length, 8);
+  assert.deepEqual(
+    plan.filter(item => item.aspectId === "scope").map(item => item.query),
+    ["Проверка бота", "Миба тестировать", "ветка", "помощник"],
+  );
+  assert.deepEqual(
+    plan.filter(item => item.aspectId === "outcomes").map(item => item.query),
+    ["реалистичность", "работоспособность", "офлайн", "выдумывает"],
+  );
+});
+
 test("gap closure opens sources round-robin so dense early aspects cannot starve later items", async () => {
   const question = [
     "Восстанови по истории отдельные инициативы.",
@@ -1057,6 +1083,9 @@ test("coverage ledger is built from aspect search results and fully opened messa
       };
     }
     assert.match(options.messages[0].content, /для широкого обобщения требуются источники разных участников/);
+    assert.match(options.messages[0].content, /aspect_ids обязателен даже при поиске только одного аспекта/);
+    const searchTool = options.tools.find(tool => tool.name === "search_chat_messages");
+    assert.ok(searchTool.parameters.required.includes("aspect_ids"));
     await options.executeTool("search_chat_messages", {
       queries: ["боты", "задачи", "ограничения"],
     }, {});
