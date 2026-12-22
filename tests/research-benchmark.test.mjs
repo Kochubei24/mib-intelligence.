@@ -304,6 +304,12 @@ test("Arc2 benchmark candidate manifest is anonymized and clearly marked for hum
     assert.ok(benchmarkCase.expectedAuthorGroups.every(group =>
       Array.isArray(group.messageIds) && group.messageIds.length > 0
     ));
+    assert.deepEqual(
+      Object.keys(benchmarkCase.expectedSourceKinds).sort(),
+      [...expectedSourceIds].sort(),
+      "every reviewed archive source has an explicit provenance label",
+    );
+    assert.ok(Object.values(benchmarkCase.expectedSourceKinds).every(kind => kind === "user"));
   }
   assert.doesNotMatch(JSON.stringify(suite), /@(?:CABBA1|mullerproduct|Vlados44|DivineWukong)/iu);
   assert.doesNotMatch(JSON.stringify(suite), /"text"\s*:/u);
@@ -873,6 +879,8 @@ test("universal synthetic benchmark suite covers general task types without clai
     "human_bot_provenance",
     "abstention",
     "entity_disambiguation",
+    "multilingual",
+    "temporal_update",
     "semantic_gap_recovery",
     "calculation",
   ]) assert.ok(scenarioTypes.has(type), "missing scenario type " + type);
