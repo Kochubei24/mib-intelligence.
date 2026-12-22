@@ -162,6 +162,11 @@
     }
     if (data.modelCalls != null) items.push(data.modelCalls + " вызова Gemini");
     if (data.providerRequests != null) items.push(data.providerRequests + " запросов к API");
+    if (data.modelBudget) {
+      items.push("Общий бюджет Gemini: " + data.modelBudget.providerRequests + "/" +
+        data.modelBudget.maxProviderRequests + " запросов · параллельно: " +
+        data.modelBudget.peakConcurrentRequests + "/" + data.modelBudget.maxConcurrentRequests);
+    }
     if (data.toolCalls != null) items.push(data.toolCalls + " инструментов");
     if (data.modelRetries != null && data.modelRetries > 0) items.push(data.modelRetries + " повторов модели");
     if (data.tokenUsage?.available) items.push(data.tokenUsage.totalTokens + " токенов всего (" + data.tokenUsage.inputTokens + " вход / " + data.tokenUsage.outputTokens + " выход)");

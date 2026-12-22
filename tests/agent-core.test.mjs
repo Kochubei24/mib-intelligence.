@@ -413,6 +413,62 @@ test("agent uses exponential backoff with jitter and honors provider Retry-After
   }
 });
 
+test("agent refreshes its absolute deadline after an asynchronous beforeModelCall hook", async () => {
+  let providerCalls = 0;
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Research" }],
+      deadlineAt: Date.now() + 20,
+      beforeModelCall: async () => {
+        await new Promise(resolve => setTimeout(resolve, 35));
+      },
+      modelRunner: async () => {
+        providerCalls += 1;
+        return { choices: [{ message: { content: "Too late" } }] };
+      },
+    }),
+    /Agent task deadline expired/,
+  );
+  assert.equal(providerCalls, 0, "the provider must not be called with a stale pre-hook timeout");
+});
+
+test("agent stops before executing another tool after the absolute deadline expires", async () => {
+  const executed = [];
+  const tools = ["first", "second"].map(name => ({
+    name,
+    description: name,
+    parameters: { type: "object", properties: {} },
+  }));
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Run both tools" }],
+      tools,
+      maxModelCalls: 2,
+      maxToolCalls: 2,
+      deadlineAt: Date.now() + 50,
+      modelRunner: async () => ({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              { id: "one", type: "function", function: { name: "first", arguments: "{}" } },
+              { id: "two", type: "function", function: { name: "second", arguments: "{}" } },
+            ],
+          },
+        }],
+      }),
+      executeTool: async name => {
+        executed.push(name);
+        await new Promise(resolve => setTimeout(resolve, 70));
+        return { ok: true };
+      },
+    }),
+    /Agent task deadline expired/,
+  );
+  assert.deepEqual(executed, ["first"]);
+});
+
 test("agent skips a retry when backoff would leave less than one second in the deadline", async () => {
   const originalSetTimeout = globalThis.setTimeout;
   const originalRandom = Math.random;

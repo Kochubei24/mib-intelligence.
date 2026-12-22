@@ -595,6 +595,7 @@ export default defineHandler(async event => {
       mode: payload.mode,
       modelCalls: result.modelCalls,
       providerRequests: result.providerRequests ?? null,
+      modelBudget: result.modelBudget || undefined,
       toolCalls: result.toolCalls,
       modelRetries: result.modelRetries,
       toolsUsed: result.toolNames,

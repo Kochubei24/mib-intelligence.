@@ -9,6 +9,97 @@ export const MULTI_AGENT_TOOL_NAMES = Object.freeze([
   "get_chat_message_context",
 ]);
 
+export const MULTI_AGENT_MAX_PROVIDER_REQUESTS = 19;
+export const MULTI_AGENT_MAX_CONCURRENT_REQUESTS = 2;
+const MULTI_AGENT_MAX_REQUEST_TIMEOUT_MS = 18_000;
+
+function providerBudgetError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  error.providerRequestStarted = false;
+  return error;
+}
+
+/**
+ * One request-scoped budget shared by every model call in multi-agent research.
+ * The two independent researchers may run concurrently; all later stages share
+ * the same request counter and absolute deadline.
+ */
+export function createMultiAgentProviderBudget({
+  deadlineAt = null,
+  maxProviderRequests = MULTI_AGENT_MAX_PROVIDER_REQUESTS,
+  maxConcurrentRequests = MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
+} = {}) {
+  const safeMaxRequests = Math.max(1, Math.min(
+    MULTI_AGENT_MAX_PROVIDER_REQUESTS,
+    Math.trunc(Number(maxProviderRequests)) || MULTI_AGENT_MAX_PROVIDER_REQUESTS,
+  ));
+  const safeMaxConcurrent = Math.max(1, Math.min(
+    MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
+    Math.trunc(Number(maxConcurrentRequests)) || MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
+  ));
+  const absoluteDeadline = deadlineAt == null ? null : Number(deadlineAt);
+  let providerRequests = 0;
+  let inFlightRequests = 0;
+  let peakConcurrentRequests = 0;
+
+  return {
+    async run(modelRunner, env, input, options = {}) {
+      if (typeof modelRunner !== "function") throw new TypeError("A provider modelRunner is required");
+      const remainingMs = absoluteDeadline == null ? null : absoluteDeadline - Date.now();
+      if (remainingMs != null && remainingMs <= 0) {
+        throw providerBudgetError("AGENT_DEADLINE_EXPIRED", "Agent task deadline expired");
+      }
+      if (providerRequests >= safeMaxRequests) {
+        throw providerBudgetError(
+          "AGENT_PROVIDER_BUDGET_EXCEEDED",
+          "The shared multi-agent provider request budget has been exhausted",
+        );
+      }
+      if (inFlightRequests >= safeMaxConcurrent) {
+        throw providerBudgetError(
+          "AGENT_PROVIDER_CONCURRENCY_LIMIT",
+          "The shared multi-agent concurrency limit has been reached",
+        );
+      }
+
+      const requestedTimeout = Number(options.timeoutMs);
+      const configuredTimeout = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+        ? Math.min(MULTI_AGENT_MAX_REQUEST_TIMEOUT_MS, Math.trunc(requestedTimeout))
+        : MULTI_AGENT_MAX_REQUEST_TIMEOUT_MS;
+      const timeoutMs = remainingMs == null
+        ? configuredTimeout
+        : Math.max(1, Math.min(configuredTimeout, remainingMs));
+
+      providerRequests += 1;
+      inFlightRequests += 1;
+      peakConcurrentRequests = Math.max(peakConcurrentRequests, inFlightRequests);
+      try {
+        return await modelRunner(env, input, { ...options, timeoutMs });
+      } catch (error) {
+        if (error && typeof error === "object") {
+          try { error.providerRequestStarted = true; } catch {}
+        }
+        throw error;
+      } finally {
+        inFlightRequests -= 1;
+      }
+    },
+
+    snapshot() {
+      return {
+        providerRequests,
+        maxProviderRequests: safeMaxRequests,
+        remainingProviderRequests: Math.max(0, safeMaxRequests - providerRequests),
+        inFlightRequests,
+        peakConcurrentRequests,
+        maxConcurrentRequests: safeMaxConcurrent,
+        deadlineConfigured: absoluteDeadline != null,
+      };
+    },
+  };
+}
+
 const RESEARCHERS = Object.freeze([
   {
     id: "archivist",
@@ -1093,10 +1184,16 @@ function addUsage(stats, result) {
 
 function createTrackedModelRunner(modelRunner, stats) {
   return async (env, input, options = {}) => {
-    stats.providerRequests += 1;
-    const result = await modelRunner(env, input, options);
-    addUsage(stats, result);
-    return result;
+    try {
+      const result = await modelRunner(env, input, options);
+      stats.providerRequests += 1;
+      addUsage(stats, result);
+      return result;
+    } catch (error) {
+      // Requests rejected by the shared budget never reached the provider.
+      if (error?.providerRequestStarted !== false) stats.providerRequests += 1;
+      throw error;
+    }
   };
 }
 
@@ -1145,6 +1242,9 @@ export async function runMultiAgentResearch({
 }) {
   if (typeof modelRunner !== "function") throw new TypeError("Multi-agent research requires a modelRunner");
   if (typeof executeTool !== "function") throw new TypeError("Multi-agent research requires an executeTool handler");
+  const providerBudget = createMultiAgentProviderBudget({ deadlineAt });
+  const boundedModelRunner = (modelEnv, input, options = {}) =>
+    providerBudget.run(modelRunner, modelEnv, input, options);
   const aspects = buildResearchAspects(question);
   const evidenceById = new Map();
   const evidenceAspectMap = new Map();
@@ -1173,7 +1273,7 @@ export async function runMultiAgentResearch({
         messages: createResearchMessages(profile, question, chat, aspects),
         tools: evidenceTools,
         executeTool: roleExecuteTool,
-        modelRunner: createTrackedModelRunner(modelRunner, stats),
+        modelRunner: createTrackedModelRunner(boundedModelRunner, stats),
         stage: "agent-lab-multi-" + profile.id,
         // Researchers need a continuation turn after a long source-backed report.
         // The previous four-call ceiling repeatedly failed on finish_reason=length.
@@ -1376,7 +1476,7 @@ export async function runMultiAgentResearch({
         messages: handoffMessages,
         tools: handoffTools,
         executeTool: handoffExecuteTool,
-        modelRunner: createTrackedModelRunner(modelRunner, backupResearcher.stats),
+        modelRunner: createTrackedModelRunner(boundedModelRunner, backupResearcher.stats),
         stage: "agent-lab-multi-" + backupResearcher.profile.id + "-handoff",
         maxModelCalls: 3,
         maxToolCalls: 2,
@@ -1579,7 +1679,7 @@ export async function runMultiAgentResearch({
     ],
     tools: [],
     executeTool: async () => null,
-    modelRunner: createTrackedModelRunner(modelRunner, coordinatorStats),
+    modelRunner: createTrackedModelRunner(boundedModelRunner, coordinatorStats),
     stage: "agent-lab-multi-coordinator",
     maxModelCalls: 2,
     maxToolCalls: 0,
@@ -1638,7 +1738,7 @@ export async function runMultiAgentResearch({
     question,
     claimAudit,
     evidenceBank: coordinatorEvidenceBank,
-    modelRunner,
+    modelRunner: boundedModelRunner,
     auditorStats,
     deadlineAt,
   });
@@ -1730,13 +1830,15 @@ export async function runMultiAgentResearch({
     truncatedSourceCount: truncatedSearchedIds.length,
     unopenedSourceCount: Math.max(0, searchedSourceIds.size - fullyOpenedSearchedIds.length),
   };
+  const modelBudget = providerBudget.snapshot();
   return {
     text: partialNotice + semanticRedaction.text,
     researchStatus,
     failedResearchers,
     completeness,
     modelCalls: agents.reduce((sum, item) => sum + item.modelCalls, 0),
-    providerRequests: agents.reduce((sum, item) => sum + item.providerRequests, 0),
+    providerRequests: modelBudget.providerRequests,
+    modelBudget,
     toolCalls: agents.reduce((sum, item) => sum + item.toolCalls, 0),
     modelRetries: agents.reduce((sum, item) => sum + item.modelRetries, 0),
     toolNames: [...new Set(agents.flatMap(item => item.toolsUsed))],

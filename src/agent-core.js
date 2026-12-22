@@ -144,12 +144,19 @@ export async function runAgent({
   let modelCallsAttempted = 0;
   try {
   for (let modelCall = 0; modelCall < safeModelLimit; modelCall++) {
-    const remainingMs = deadlineAt == null ? null : deadlineAt - Date.now();
-    if (remainingMs != null && remainingMs <= 0) {
+    const remainingBeforeHookMs = deadlineAt == null ? null : deadlineAt - Date.now();
+    if (remainingBeforeHookMs != null && remainingBeforeHookMs <= 0) {
       throw new Error("Agent task deadline expired");
     }
     modelCallsAttempted += 1;
     await beforeModelCall?.({ modelCall, toolCallsExecuted });
+
+    // beforeModelCall may be asynchronous; recalculate the absolute deadline
+    // after it finishes so the model never receives a stale timeout budget.
+    const remainingMs = deadlineAt == null ? null : deadlineAt - Date.now();
+    if (remainingMs != null && remainingMs <= 0) {
+      throw new Error("Agent task deadline expired");
+    }
 
     const canCallTools = modelCall < safeModelLimit - 1 && toolCallsExecuted < safeToolLimit && tools.length > 0;
     const toolChoice = tools.length
@@ -181,7 +188,11 @@ export async function runAgent({
     let requestTimeoutMs = initialTimeoutMs;
     while (true) {
       try {
-        result = await invokeModel(requestTimeoutMs);
+        const modelResult = await invokeModel(requestTimeoutMs);
+        if (deadlineAt != null && deadlineAt - Date.now() <= 0) {
+          throw new Error("Agent task deadline expired");
+        }
+        result = modelResult;
         break;
       } catch (error) {
         const status = Number(error?.status ?? error?.statusCode);
@@ -238,6 +249,9 @@ export async function runAgent({
 
     history.push(assistantMessage(result, calls));
     for (const call of calls) {
+      if (deadlineAt != null && deadlineAt - Date.now() <= 0) {
+        throw new Error("Agent task deadline expired");
+      }
       let content;
       if (!toolNames.has(call.name)) {
         content = serializeToolResult({ ok: false, error: "Этот инструмент недоступен." });

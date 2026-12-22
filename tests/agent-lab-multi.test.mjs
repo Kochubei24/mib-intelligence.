@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   runMultiAgentResearch,
+  createMultiAgentProviderBudget,
+  MULTI_AGENT_MAX_PROVIDER_REQUESTS,
+  MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
   buildResearchAspects,
   buildGapClosureQueries,
   validateCoordinatorEvidence,
@@ -36,6 +39,66 @@ function usageResult() {
     },
   };
 }
+
+test("shared multi-agent provider budget caps total calls, concurrency and per-call timeout", async () => {
+  const deadlineAt = Date.now() + 2_000;
+  const budget = createMultiAgentProviderBudget({ deadlineAt, maxProviderRequests: 3 });
+  let providerCalls = 0;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const runner = async (_env, _input, options) => {
+    providerCalls += 1;
+    assert.ok(options.timeoutMs > 0 && options.timeoutMs <= 18_000);
+    await gate;
+    return usageResult();
+  };
+
+  const first = budget.run(runner, {}, {}, { timeoutMs: 50_000 });
+  const second = budget.run(runner, {}, {}, { timeoutMs: 50_000 });
+  await Promise.resolve();
+  await assert.rejects(
+    budget.run(runner, {}, {}, {}),
+    error => error.code === "AGENT_PROVIDER_CONCURRENCY_LIMIT" &&
+      error.providerRequestStarted === false,
+  );
+  release();
+  await Promise.all([first, second]);
+
+  await budget.run(runner, {}, {}, {});
+  await assert.rejects(
+    budget.run(runner, {}, {}, {}),
+    error => error.code === "AGENT_PROVIDER_BUDGET_EXCEEDED" &&
+      error.providerRequestStarted === false,
+  );
+
+  assert.equal(providerCalls, 3);
+  assert.deepEqual(budget.snapshot(), {
+    providerRequests: 3,
+    maxProviderRequests: 3,
+    remainingProviderRequests: 0,
+    inFlightRequests: 0,
+    peakConcurrentRequests: 2,
+    maxConcurrentRequests: 2,
+    deadlineConfigured: true,
+  });
+  assert.equal(MULTI_AGENT_MAX_PROVIDER_REQUESTS, 19);
+  assert.equal(MULTI_AGENT_MAX_CONCURRENT_REQUESTS, 2);
+});
+
+test("shared multi-agent provider budget rejects work after the absolute deadline", async () => {
+  const budget = createMultiAgentProviderBudget({ deadlineAt: Date.now() - 1 });
+  let providerCalls = 0;
+  await assert.rejects(
+    budget.run(async () => {
+      providerCalls += 1;
+      return usageResult();
+    }, {}, {}, {}),
+    error => error.code === "AGENT_DEADLINE_EXPIRED" &&
+      error.providerRequestStarted === false,
+  );
+  assert.equal(providerCalls, 0);
+  assert.equal(budget.snapshot().providerRequests, 0);
+});
 
 test("multi-agent research runs two distinct investigators concurrently and coordinates their evidence", async () => {
   const stages = [];
@@ -103,6 +166,15 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   assert.equal(result.gapClosure.searchCalls, 1);
   assert.equal(result.providerRequests, 4);
   assert.equal(modelRequests, 4);
+  assert.deepEqual(result.modelBudget, {
+    providerRequests: 4,
+    maxProviderRequests: 19,
+    remainingProviderRequests: 15,
+    inFlightRequests: 0,
+    peakConcurrentRequests: 2,
+    maxConcurrentRequests: 2,
+    deadlineConfigured: true,
+  });
   assert.equal(result.completeness.evidenceCompleteAspectCount, 0);
   assert.deepEqual(result.completeness.evidenceIncompleteAspectIds, ["scope"]);
   assert.equal(result.tokenUsage.totalTokens, 480);
