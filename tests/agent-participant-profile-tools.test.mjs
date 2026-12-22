@@ -146,11 +146,41 @@ test("group agent retrieves another participant's source-linked profile and filt
     assert.equal(interactions.examples[1].message.message_id, "5");
     assert.equal(interactions.examples[1].replied_to.message_id, "4");
     assert.match(interactions.interpretation_note, /не доказывает/u);
+    assert.equal(interactions.examples.every(example => example.message.text_available && example.replied_to.text_available), true);
+    const storedInteractionEvents = await db.prepare(
+      "SELECT source_message_id::text AS source_message_id, target_message_id::text AS target_message_id, " +
+      "actor_user_id::text AS actor_user_id, target_user_id::text AS target_user_id " +
+      "FROM participant_interaction_events WHERE chat_id = ? ORDER BY source_message_id"
+    ).bind(chatId).all();
+    assert.deepEqual(storedInteractionEvents.results, [
+      { source_message_id: "4", target_message_id: "1", actor_user_id: String(bobId), target_user_id: String(aliceId) },
+      { source_message_id: "5", target_message_id: "4", actor_user_id: String(aliceId), target_user_id: String(bobId) },
+    ]);
+
+    // Ordinary message retention may remove the reply text and its parent text,
+    // while the text-free event journal keeps the explicit reply edges.
+    await db.prepare("DELETE FROM messages WHERE chat_id = ? AND user_id = ?")
+      .bind(chatId, bobId).run();
+    const durableInteractions = await toolset.execute("get_chat_pair_interactions", {
+      participant_a: "@profile_author_alice",
+      participant_b: "Bob",
+    });
+    assert.deepEqual(durableInteractions.direct_reply_counts, {
+      a_replied_to_b: 1,
+      b_replied_to_a: 1,
+      total: 2,
+    });
+    assert.equal(durableInteractions.returned_examples, 2);
+    assert.equal(durableInteractions.examples[0].source_message_available, false,
+      "the reply source can be absent while its metadata event remains durable");
+    assert.equal(durableInteractions.examples[0].target_message_available, true);
+    assert.equal(durableInteractions.examples[1].source_message_available, true);
+    assert.equal(durableInteractions.examples[1].target_message_available, false,
+      "a removed reply target must not erase the fact that Telegram recorded a reply to it");
+    assert.equal(durableInteractions.examples[1].replied_to.text, null);
 
     // Ordinary message retention may remove every source row while the
     // durable participant profile must remain independently discoverable.
-    await db.prepare("DELETE FROM messages WHERE chat_id = ? AND user_id = ?")
-      .bind(chatId, bobId).run();
     const unavailableSource = await toolset.execute("get_chat_message_contexts", {
       message_ids: [2],
     });
@@ -170,6 +200,11 @@ test("group agent retrieves another participant's source-linked profile and filt
     await db.prepare(
       "INSERT INTO blocked_users (user_id, blocked_by) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING"
     ).bind(aliceId, bobId).run();
+    const remainingEventsAfterBlock = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(Number(remainingEventsAfterBlock.count), 0,
+      "blocking either participant must purge all durable interaction metadata");
     const afterBlock = await toolset.execute("get_chat_participant_profile", {
       participant: "@profile_subject_bob",
       include_third_party_opinions: true,
