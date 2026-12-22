@@ -618,6 +618,9 @@ test("offline benchmark validation CLI returns a machine-readable successful rep
   const report = JSON.parse(result.stdout);
   assert.equal(report.valid, true);
   assert.equal(report.caseCount, 6);
+  assert.equal(report.candidateCaseCount, 6);
+  assert.equal(report.goldCaseCount, 0);
+  assert.equal(report.allCasesGoldApproved, false);
   assert.deepEqual(report.errors, []);
 });
 
