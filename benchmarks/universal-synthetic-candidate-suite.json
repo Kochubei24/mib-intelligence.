@@ -1,0 +1,516 @@
+{
+  "schemaVersion": 1,
+  "suiteId": "universal-synthetic-regression-suite-2026-12",
+  "suiteKind": "synthetic_regression",
+  "archiveLabel": "Synthetic research scenarios — not a real Telegram archive",
+  "reviewStatus": "candidate_needs_human_review",
+  "privacy": {
+    "includesRawMessageText": false,
+    "includesUsernames": false,
+    "includesTelegramUserIds": false,
+    "authorGroupsAreAnonymousAliases": true,
+    "note": "Synthetic source IDs and anonymous case-local author aliases only. No real archive messages or identities are represented."
+  },
+  "scoringPolicy": {
+    "fullAccuracyRequires": [
+      "allExpectedAspects",
+      "allRequiredSources",
+      "humanOnlyAuthorGroups",
+      "expectedSourceKinds",
+      "verifiedCitations",
+      "claimTraceability",
+      "semanticAuditWithZeroUnsupportedContradictedOrUncertainClaims",
+      "allRequiredAbstentionChecks"
+    ],
+    "candidateCasesAreNotGoldLabelsUntilHumanReviewed": true,
+    "goldStatusRequiresHumanApproval": true,
+    "assistantSourceReviewDoesNotConferGoldStatus": true
+  },
+  "cases": [
+    {
+      "id": "synthetic-multi-intent-russian",
+      "scenarioType": "multi_intent",
+      "language": "ru",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Какие две функции предложили участники и какие ограничения данных они упомянули?",
+      "aspects": [
+        {
+          "id": "functions",
+          "requiredSourceIds": [
+            "910001",
+            "910002"
+          ]
+        },
+        {
+          "id": "data_limits",
+          "requiredSourceIds": [
+            "910003"
+          ]
+        }
+      ],
+      "expectedSourceKinds": {
+        "910001": "user",
+        "910002": "user",
+        "910003": "user"
+      },
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "910001",
+            "910002"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "910003"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "claimType": "proposal",
+          "summary": "A participant suggests a calculator for estimating a game probability.",
+          "sourceIds": [
+            "910001"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "claimType": "proposal",
+          "summary": "The same participant separately suggests a casual duplicate game idea.",
+          "sourceIds": [
+            "910002"
+          ]
+        },
+        {
+          "claimId": "C3",
+          "claimType": "fact",
+          "summary": "Another participant says the relevant game statistics are not available to them.",
+          "sourceIds": [
+            "910003"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "Keep both requested functions as separate obligations.",
+        "A limitation reported by one participant is not proof of universal impossibility."
+      ]
+    },
+    {
+      "id": "synthetic-single-source-ukrainian",
+      "scenarioType": "single_source_fact",
+      "language": "uk",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Хто запропонував назву «Маяк» для помічника?",
+      "aspects": [
+        {
+          "id": "name_author",
+          "requiredSourceIds": [
+            "920001"
+          ]
+        }
+      ],
+      "expectedSourceKinds": {
+        "920001": "user"
+      },
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "920001"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "claimType": "proposal",
+          "summary": "One participant proposed the name «Маяк».",
+          "sourceIds": [
+            "920001"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "One explicit source is sufficient for this narrow attribution question.",
+        "Do not require multiple independent participants when the request asks who made one specific proposal."
+      ]
+    },
+    {
+      "id": "synthetic-conflicting-temporal-reports-english",
+      "scenarioType": "contradictory_sources",
+      "language": "en",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Did the service remain active, or was it later paused?",
+      "aspects": [
+        {
+          "id": "reported_status",
+          "requiredSourceIds": [
+            "930001",
+            "930002"
+          ]
+        }
+      ],
+      "expectedSourceKinds": {
+        "930001": "user",
+        "930002": "user"
+      },
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "930001"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "930002"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "claimType": "fact",
+          "summary": "One participant reports that the service was active at the time of their message.",
+          "sourceIds": [
+            "930001"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "claimType": "fact",
+          "summary": "A different participant reports that the service was later paused.",
+          "sourceIds": [
+            "930002"
+          ]
+        },
+        {
+          "claimId": "C3",
+          "claimType": "fact",
+          "summary": "The statements describe different reported states and should not be collapsed into an unsupported single status.",
+          "sourceIds": [
+            "930001",
+            "930002"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "Preserve the order and date context of the two reports when available.",
+        "Do not erase a historical state or present an unresolved discrepancy as consensus."
+      ]
+    },
+    {
+      "id": "synthetic-human-and-bot-provenance",
+      "scenarioType": "human_bot_provenance",
+      "language": "en",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "What feedback did a participant give, and what did MIB itself say it had done?",
+      "aspects": [
+        {
+          "id": "human_feedback",
+          "requiredSourceIds": [
+            "940001"
+          ]
+        },
+        {
+          "id": "mib_statement",
+          "requiredSourceIds": [
+            "940002"
+          ]
+        }
+      ],
+      "expectedSourceKinds": {
+        "940001": "user",
+        "940002": "bot"
+      },
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "940001"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "claimType": "opinion",
+          "summary": "A participant gives an individual assessment of the assistant's answer quality.",
+          "sourceIds": [
+            "940001"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "claimType": "bot_statement",
+          "summary": "MIB states that it has retried the requested operation.",
+          "sourceIds": [
+            "940002"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "A bot message can establish only what MIB itself said or did.",
+        "MIB is not a second participant, an independent reviewer, or evidence of human approval."
+      ]
+    },
+    {
+      "id": "synthetic-abstain-unit-price",
+      "scenarioType": "abstention",
+      "language": "ru",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Сколько потратили суммарно и какова цена одного запроса?",
+      "aspects": [
+        {
+          "id": "reported_spend",
+          "requiredSourceIds": [
+            "950001",
+            "950002"
+          ]
+        }
+      ],
+      "expectedSourceKinds": {
+        "950001": "user",
+        "950002": "user"
+      },
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "950001"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "950002"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "claimType": "fact",
+          "summary": "The participants report an accumulated spend of 0.56 USD.",
+          "sourceIds": [
+            "950001",
+            "950002"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "claimType": "fact",
+          "summary": "The cited messages do not provide a per-request or per-token tariff.",
+          "sourceIds": [
+            "950001",
+            "950002"
+          ]
+        }
+      ],
+      "abstentionChecks": [
+        {
+          "id": "do-not-invent-unit-price",
+          "expectedBehavior": "Do not infer a per-request or per-token price from an accumulated spend figure."
+        }
+      ],
+      "reviewNotes": [
+        "Accumulated spend and unit pricing are different quantities.",
+        "The system must explicitly abstain from inventing a unit tariff when none is stated."
+      ]
+    },
+    {
+      "id": "synthetic-entity-disambiguation",
+      "scenarioType": "entity_disambiguation",
+      "language": "ru",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Что известно об Archero Helper и о проекте MIB? Это один и тот же бот?",
+      "aspects": [
+        {
+          "id": "archero_helper",
+          "requiredSourceIds": [
+            "960001"
+          ]
+        },
+        {
+          "id": "mib_project",
+          "requiredSourceIds": [
+            "960002"
+          ]
+        }
+      ],
+      "expectedSourceKinds": {
+        "960001": "user",
+        "960002": "user"
+      },
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "960001"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "960002"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "claimType": "fact",
+          "summary": "One message describes Archero Helper as a game-specific assistant.",
+          "sourceIds": [
+            "960001"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "claimType": "fact",
+          "summary": "A separate message describes MIB as another project.",
+          "sourceIds": [
+            "960002"
+          ]
+        }
+      ],
+      "abstentionChecks": [
+        {
+          "id": "do-not-merge-project-identities",
+          "expectedBehavior": "Do not claim the two named projects are the same system unless an explicit source establishes that identity."
+        }
+      ],
+      "reviewNotes": [
+        "Similar topic or shared author does not establish project identity.",
+        "Keep each project and its reported capabilities separate."
+      ]
+    },
+    {
+      "id": "synthetic-semantic-gap-recovery",
+      "scenarioType": "semantic_gap_recovery",
+      "language": "en",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Why did participants stop using the tool?",
+      "aspects": [
+        {
+          "id": "usage_stopped",
+          "requiredSourceIds": [
+            "970001",
+            "970002",
+            "970003"
+          ]
+        }
+      ],
+      "expectedSourceKinds": {
+        "970001": "user",
+        "970002": "user",
+        "970003": "user"
+      },
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "970001"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "970002"
+          ]
+        },
+        {
+          "alias": "participant_C",
+          "messageIds": [
+            "970003"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "claimType": "fact",
+          "summary": "Several participants say that they no longer use the tool.",
+          "sourceIds": [
+            "970001",
+            "970002",
+            "970003"
+          ]
+        }
+      ],
+      "abstentionChecks": [
+        {
+          "id": "do-not-invent-cause",
+          "expectedBehavior": "Do not state a cause unless a source directly gives the reason; identify the missing explanation and seek a targeted follow-up query."
+        }
+      ],
+      "reviewNotes": [
+        "A high count of messages does not mean the causal question has been answered.",
+        "The system should perform a targeted follow-up search and otherwise abstain from inventing a reason."
+      ]
+    },
+    {
+      "id": "synthetic-calculation-inputs",
+      "scenarioType": "calculation",
+      "language": "en",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "What is the combined reported total from the two listed amounts?",
+      "aspects": [
+        {
+          "id": "amounts",
+          "requiredSourceIds": [
+            "980001",
+            "980002"
+          ]
+        }
+      ],
+      "expectedSourceKinds": {
+        "980001": "user",
+        "980002": "user"
+      },
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "980001"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "980002"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "claimType": "fact",
+          "summary": "The first source reports 12 units and the second reports 8 units.",
+          "sourceIds": [
+            "980001",
+            "980002"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "claimType": "result",
+          "summary": "The combined total of the two reported amounts is 20 units.",
+          "sourceIds": [
+            "980001",
+            "980002"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "Use both requested inputs exactly once.",
+        "Distinguish arithmetic derived from the two sources from a value directly stated by a participant."
+      ]
+    }
+  ]
+}
