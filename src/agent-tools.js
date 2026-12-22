@@ -192,12 +192,12 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       parameters: {
         type: "object",
         properties: {
-          queries: { type: "array", minItems: 1, maxItems: 24, items: { type: "string", minLength: 2, maxLength: 100 }, description: "До восьми коротких буквальных фраз для разных аспектов вопроса; например бот, помощник, API, токены, нейросеть." },
+          queries: { type: "array", minItems: 1, maxItems: 24, items: { type: "string", minLength: 2, maxLength: 100 }, description: "До 24 коротких буквальных фраз для разных аспектов вопроса; например бот, помощник, API, токены, нейросеть." },
           aspect_ids: { type: "array", minItems: 1, maxItems: 24, items: { type: "string", minLength: 1, maxLength: 80 }, description: "Необязательные ID аспектов в том же порядке, что и queries. Для точной привязки дополнительного поиска." },
           query: { type: "string", minLength: 2, maxLength: 100, description: "Одна поисковая фраза для совместимости с прежними вызовами; предпочитай queries." },
           author: { type: "string", minLength: 2, maxLength: 80, description: "Необязательное имя или username автора." },
           per_side_limit: { type: "integer", minimum: 1, maximum: 6, description: "Сколько старейших и новейших совпадений вернуть для каждой фразы; по умолчанию 6 с каждого края." },
-          limit: { type: "integer", minimum: 1, maximum: 15, description: "Устаревший лимит; для совместимости ограничивается двумя сообщениями с каждого края." },
+          limit: { type: "integer", minimum: 1, maximum: 15, description: "Устаревший лимит; для совместимости ограничивается шестью сообщениями с каждого края." },
           before_message_id: { type: "integer", minimum: 1, description: "Необязательная верхняя граница Telegram message_id." },
           after_message_id: { type: "integer", minimum: 1, description: "Необязательная нижняя граница Telegram message_id." },
         },
@@ -411,7 +411,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "FROM matching_rows" +
         ") " +
         "SELECT * FROM ranked_matches " +
-        "WHERE matched_count <= 30 OR relevance_rank <= 20 OR oldest_rank <= ? OR newest_rank <= ? " +
+        "WHERE matched_count <= 90 OR relevance_rank <= 60 OR oldest_rank <= ? OR newest_rank <= ? " +
         "OR oldest_rank IN (FLOOR((matched_count + 1)::numeric / 2)::integer, CEIL((matched_count + 1)::numeric / 2)::integer) " +
         "ORDER BY search_ordinal ASC, relevance_rank ASC, message_id ASC"
       ).bind(...params, perSideLimit, perSideLimit).all();
