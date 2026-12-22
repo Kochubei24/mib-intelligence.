@@ -584,21 +584,29 @@ export async function getRelevantTopicMemory(db, chatId, question) {
 
   const query = terms.map(term => term.replace(/[^a-z0-9а-яё_-]/gi, "")).filter(Boolean).join(" OR ");
   const topics = await db.prepare(
-    "SELECT id, title, summary, " +
-    "GREATEST(" +
-    "ts_rank_cd(to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')), websearch_to_tsquery('russian', ?)), " +
-    "ts_rank_cd(to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')), websearch_to_tsquery('simple', ?))" +
-    ") AS rank " +
-    "FROM memory_topics WHERE chat_id = ? AND status = 'active' AND (" +
-    "to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ websearch_to_tsquery('russian', ?) OR " +
-    "to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ websearch_to_tsquery('simple', ?) OR " +
+    "WITH search_terms AS (" +
+    "SELECT websearch_to_tsquery('russian', ?::text) AS russian_query, " +
+    "websearch_to_tsquery('simple', ?::text) AS simple_query) " +
+    "SELECT topic.id, topic.title, topic.summary, GREATEST(" +
+    "ts_rank_cd(to_tsvector('russian', COALESCE(topic.title, '') || ' ' || COALESCE(topic.summary, '')), search_terms.russian_query), " +
+    "ts_rank_cd(to_tsvector('simple', COALESCE(topic.title, '') || ' ' || COALESCE(topic.summary, '')), search_terms.simple_query), " +
+    "COALESCE((SELECT MAX(GREATEST(" +
+    "ts_rank_cd(to_tsvector('russian', source_message.text), search_terms.russian_query), " +
+    "ts_rank_cd(to_tsvector('simple', source_message.text), search_terms.simple_query))) " +
+    "FROM memory_topic_messages AS source_link " +
+    "JOIN messages AS source_message ON source_message.chat_id = source_link.chat_id AND source_message.message_id = source_link.message_id " +
+    "WHERE source_link.chat_id = topic.chat_id AND source_link.topic_id = topic.id), 0)" +
+    ") AS rank FROM memory_topics AS topic CROSS JOIN search_terms " +
+    "WHERE topic.chat_id = ? AND topic.status = 'active' AND (" +
+    "to_tsvector('russian', COALESCE(topic.title, '') || ' ' || COALESCE(topic.summary, '')) @@ search_terms.russian_query OR " +
+    "to_tsvector('simple', COALESCE(topic.title, '') || ' ' || COALESCE(topic.summary, '')) @@ search_terms.simple_query OR " +
     "EXISTS (SELECT 1 FROM memory_topic_messages AS source_link " +
     "JOIN messages AS source_message ON source_message.chat_id = source_link.chat_id AND source_message.message_id = source_link.message_id " +
-    "WHERE source_link.chat_id = memory_topics.chat_id AND source_link.topic_id = memory_topics.id AND (" +
-    "to_tsvector('russian', source_message.text) @@ websearch_to_tsquery('russian', ?) OR " +
-    "to_tsvector('simple', source_message.text) @@ websearch_to_tsquery('simple', ?)))) " +
-    "ORDER BY rank DESC, updated_at DESC LIMIT 5"
-  ).bind(query, query, chatId, query, query, query, query).all();
+    "WHERE source_link.chat_id = topic.chat_id AND source_link.topic_id = topic.id AND (" +
+    "to_tsvector('russian', source_message.text) @@ search_terms.russian_query OR " +
+    "to_tsvector('simple', source_message.text) @@ search_terms.simple_query))) " +
+    "ORDER BY rank DESC, topic.updated_at DESC LIMIT 5"
+  ).bind(query, query, chatId).all();
 
   const sections = [];
   for (const topic of topics.results || []) {
@@ -607,15 +615,23 @@ export async function getRelevantTopicMemory(db, chatId, question) {
       "SELECT m.message_id, m.message_date, m.text, m.sender_type, " +
       "parent.text AS reply_text, u.username, u.first_name, u.last_name, " +
       "ROW_NUMBER() OVER (ORDER BY m.message_date ASC, m.message_id ASC) AS earliest_rank, " +
-      "ROW_NUMBER() OVER (ORDER BY m.message_date DESC, m.message_id DESC) AS latest_rank " +
+      "ROW_NUMBER() OVER (ORDER BY m.message_date DESC, m.message_id DESC) AS latest_rank, " +
+      "GREATEST(" +
+      "ts_rank_cd(to_tsvector('russian', m.text), websearch_to_tsquery('russian', ?)), " +
+      "ts_rank_cd(to_tsvector('simple', m.text), websearch_to_tsquery('simple', ?))" +
+      ") AS relevance " +
       "FROM memory_topic_messages AS link " +
       "JOIN messages AS m ON m.chat_id = link.chat_id AND m.message_id = link.message_id " +
       "LEFT JOIN messages AS parent ON parent.chat_id = m.chat_id AND parent.message_id = m.reply_to_message_id " +
       "LEFT JOIN users AS u ON u.user_id = m.user_id " +
-      "WHERE link.chat_id = ? AND link.topic_id = ?) " +
-      "SELECT * FROM source_rows WHERE earliest_rank <= 10 OR latest_rank <= 10 " +
+      "WHERE link.chat_id = ? AND link.topic_id = ?), ranked_sources AS (" +
+      "SELECT source_rows.*, ROW_NUMBER() OVER (" +
+      "ORDER BY relevance DESC, message_date DESC, message_id DESC) AS relevance_rank " +
+      "FROM source_rows) " +
+      "SELECT * FROM ranked_sources WHERE earliest_rank <= 10 OR latest_rank <= 10 " +
+      "OR (relevance > 0 AND relevance_rank <= 10) " +
       "ORDER BY message_date ASC, message_id ASC"
-    ).bind(chatId, topic.id).all();
+    ).bind(query, query, chatId, topic.id).all();
 
     const sourceLines = (sources.results || []).reverse().map(row => {
       const time = new Date(row.message_date).toISOString().slice(0, 16).replace("T", " ");
