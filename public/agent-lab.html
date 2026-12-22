@@ -357,6 +357,24 @@
         " · " + data.gapClosure.searchCalls + " доп. поисков · " +
         data.gapClosure.contextCalls + " доп. открытий");
     }
+    if (data.gapClosure?.adaptivePlanner) {
+      const adaptive = data.gapClosure.adaptivePlanner;
+      const labels = {
+        planned: "найдены новые формулировки",
+        no_new_queries: "дополнительный поиск не потребовался",
+        fallback_provider_error: "Gemini недоступен · использован резервный поиск",
+        skipped_deadline: "пропущен из-за дедлайна",
+        not_attempted: "не запускался",
+        disabled: "отключён",
+      };
+      items.push("Адаптивный анализ пробелов: " + (labels[adaptive.status] || adaptive.status) +
+        " · " + (adaptive.queryCount || 0) + " новых запросов");
+      for (const query of (adaptive.queries || []).slice(0, 8)) {
+        items.push("Новый поиск [" + query.aspectId + "]: «" + query.query + "»" +
+          (query.rationale ? " · " + query.rationale : ""));
+      }
+      if (adaptive.error) items.push("Адаптивный поиск: " + String(adaptive.error).slice(0, 220));
+    }
     if (data.gapClosure?.takeover) {
       const takeover = data.gapClosure.takeover;
       const takeoverLabels = {
