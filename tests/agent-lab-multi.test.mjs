@@ -11,6 +11,7 @@ import {
   auditClaimTraceability,
   getCoordinatorEvidenceBank,
   ensureAspectCoverage,
+  normalizeSearchAspectMapping,
 } from "../src/agent-lab-multi.js";
 
 const tools = [
@@ -188,6 +189,10 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   assert.notEqual(prompts[0], prompts[1]);
   assert.match(prompts[0], /Архивист/);
   assert.match(prompts[1], /Аудитор/);
+  assert.match(prompts[0], /Лексическое совпадение само по себе не доказывает тематическую относимость/);
+  assert.match(prompts[1], /get_chat_message_context/);
+  assert.match(prompts[0], /сообщения автора с подтверждённой ролью/);
+  assert.match(prompts[2], /не считай комментарий другого участника ответом/);
   assert.doesNotMatch(result.text, /Единый ответ/);
   assert.equal(result.semanticAudit.removedClaimCount, 1);
   assert.equal(result.modelCalls, 4);
@@ -1764,3 +1769,37 @@ test("aspect coverage treats headings emptied by semantic redaction as missing c
   assert.equal((second.text.match(/Исходные сообщения проверены, но в разделе нет вывода/g) || []).length, 1);
 });
 
+
+
+test("multi-agent search aspect mapping reports raw query and aspect ID counts on rejection", async () => {
+  const aspects = [
+    { id: "scope", label: "Основная тема", focus: "Отдельная ветка тестирования" },
+    { id: "outcomes", label: "Результаты", focus: "Состояние и качество работы" },
+  ];
+
+  const partial = normalizeSearchAspectMapping({
+    queries: ["бот", "офлайн", "выдумывает"],
+    aspect_ids: ["outcomes"],
+  }, aspects);
+  assert.equal(partial.valid, false);
+  assert.equal(partial.reason, "aspect_id_count_mismatch");
+  assert.equal(partial.requestedQueryCount, 3);
+  assert.equal(partial.providedAspectIdCount, 1);
+
+  const unknown = normalizeSearchAspectMapping({
+    queries: ["бот", "офлайн"],
+    aspect_ids: ["outcomes", "missing_aspect"],
+  }, aspects);
+  assert.equal(unknown.valid, false);
+  assert.equal(unknown.reason, "unknown_or_missing_aspect_id");
+  assert.equal(unknown.requestedQueryCount, 2);
+  assert.equal(unknown.providedAspectIdCount, 2);
+
+  const normalized = normalizeSearchAspectMapping({
+    queries: [" тест ", "тест", "офлайн"],
+    aspect_ids: ["scope", "outcomes", "outcomes"],
+  }, aspects);
+  assert.equal(normalized.valid, true);
+  assert.deepEqual(normalized.queries, ["тест", "офлайн"]);
+  assert.deepEqual([...normalized.aspectIdsByQuery.get("тест")], ["scope", "outcomes"]);
+});
