@@ -178,6 +178,98 @@ test("ordinary chat search balances early and recent hits and deduplicates messa
   assert.equal(result.messages[1].text, "Центральное обсуждение бота");
 });
 
+test("high-frequency hybrid search preserves top relevance and timeline anchors under the shared 35-hit budget", async () => {
+  const queries = Array.from({ length: 8 }, (_value, index) => "термин" + index);
+  const rows = [];
+  for (let queryIndex = 0; queryIndex < queries.length; queryIndex++) {
+    const base = (queryIndex + 1) * 1000;
+    const top = Array.from({ length: 20 }, (_value, index) => ({
+      search_query: queries[queryIndex],
+      search_ordinal: queryIndex + 1,
+      matched_count: 100,
+      relevance_rank: index + 1,
+      oldest_rank: index + 2,
+      newest_rank: 99 - index,
+      message_id: String(base + index + 10),
+      message_date: "2026-12-01T10:00:00.000Z",
+      text: "Релевантное сообщение " + index,
+      sender_type: "user",
+      reply_to_message_id: null,
+      username: "participant" + queryIndex,
+      match_type: "full_text",
+      relevance_score: 1 - index / 100,
+    }));
+    rows.push(...top, {
+      search_query: queries[queryIndex],
+      search_ordinal: queryIndex + 1,
+      matched_count: 100,
+      relevance_rank: 21,
+      oldest_rank: 1,
+      newest_rank: 100,
+      message_id: String(base + 1),
+      message_date: "2026-11-01T10:00:00.000Z",
+      text: "Самое раннее совпадение",
+      sender_type: "user",
+      reply_to_message_id: null,
+      username: "participant" + queryIndex,
+      match_type: "exact",
+      relevance_score: 0.1,
+    }, {
+      search_query: queries[queryIndex],
+      search_ordinal: queryIndex + 1,
+      matched_count: 100,
+      relevance_rank: 22,
+      oldest_rank: 100,
+      newest_rank: 1,
+      message_id: String(base + 2),
+      message_date: "2026-12-20T10:00:00.000Z",
+      text: "Самое позднее совпадение",
+      sender_type: "user",
+      reply_to_message_id: null,
+      username: "participant" + queryIndex,
+      match_type: "exact",
+      relevance_score: 0.1,
+    }, {
+      search_query: queries[queryIndex],
+      search_ordinal: queryIndex + 1,
+      matched_count: 100,
+      relevance_rank: 23,
+      oldest_rank: 51,
+      newest_rank: 50,
+      message_id: String(base + 3),
+      message_date: "2026-12-10T10:00:00.000Z",
+      text: "Центральное совпадение",
+      sender_type: "user",
+      reply_to_message_id: null,
+      username: "participant" + queryIndex,
+      match_type: "full_text",
+      relevance_score: 0.05,
+    });
+  }
+  const db = mockDatabase({ allResult: { results: rows } });
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-100999",
+    currentMessageId: 999999,
+  });
+  const result = await toolset.execute("search_chat_messages", {
+    queries,
+  });
+
+  assert.equal(result.returned_messages, 35);
+  for (let queryIndex = 0; queryIndex < 3; queryIndex++) {
+    const ids = result.query_results[queryIndex].returned_message_ids;
+    const base = (queryIndex + 1) * 1000;
+    assert.ok(ids.includes(String(base + 10)), "highest relevance candidate is retained");
+    assert.ok(ids.includes(String(base + 11)), "second relevance candidate is retained");
+    assert.ok(ids.includes(String(base + 1)), "oldest timeline anchor is retained");
+    assert.ok(ids.includes(String(base + 2)), "newest timeline anchor is retained");
+    assert.ok(ids.includes(String(base + 3)), "middle timeline anchor is retained");
+  }
+  assert.ok(result.messages.every(message => Array.isArray(message.match_types)));
+  assert.ok(result.messages.some(message => message.match_types.includes("full_text")));
+});
+
 test("ordinary chat search returns every match for a low-frequency exact phrase", async () => {
   const db = mockDatabase({
     allResult: {
