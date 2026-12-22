@@ -546,6 +546,10 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "UPDATE chat_memory_state SET last_processed_message_id = 27000, needs_processing = TRUE " +
       "WHERE chat_id = ?"
     ).bind(chatId).run();
+    const workerAuthorization = await db.prepare(
+      "SELECT chat_id FROM authorized_chats WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.ok(workerAuthorization, "the retention fixture must remain authorized for thematic memory rebuilding");
     let rebuildPrompt = "";
     const memoryModelRunner = async (_env, input) => {
       rebuildPrompt = input.messages.at(-1).content;
