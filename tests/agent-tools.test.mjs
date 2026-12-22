@@ -687,11 +687,16 @@ test("pair interaction lookup returns direct reply counts and sourced examples w
               if (sql.includes("FROM ranked")) return { results: sampleRows };
               return { results: [] };
             },
-            first: async () => ({
-              total_direct_replies: 9,
-              a_replied_to_b: 4,
-              b_replied_to_a: 5,
-            }),
+            first: async () => {
+              if (sql.includes("SELECT started_at::text AS started_at FROM participant_interaction_journal_state")) {
+                return { started_at: "2026-10-01T10:00:00.000Z" };
+              }
+              return {
+                total_direct_replies: 9,
+                a_replied_to_b: 4,
+                b_replied_to_a: 5,
+              };
+            },
           };
         },
       };
@@ -734,11 +739,13 @@ test("pair interaction lookup returns direct reply counts and sourced examples w
   assert.match(result.interpretation_note, /не доказывает/u);
   assert.match(result.scope, /прямые Telegram-ответы/u);
   assert.doesNotMatch(JSON.stringify(result), /user_id|101|102/u);
-  assert.ok(calls.every(call => call.sql.includes("blocked_users")));
+  assert.ok(calls.filter(call =>
+    !call.sql.includes("SELECT started_at::text AS started_at FROM participant_interaction_journal_state")
+  ).every(call => call.sql.includes("blocked_users")));
   assert.ok(calls.every(call => call.params.includes("-100123")));
   assert.equal(calls[2].params[1], 100);
-  assert.ok(calls[4].sql.includes("generate_series(0, 5)"));
-  assert.deepEqual(calls[4].params.slice(0, 5), ["-100123", "-100123", 100, "-100123", 100]);
+  assert.ok(calls[5].sql.includes("generate_series(0, 5)"));
+  assert.deepEqual(calls[5].params.slice(0, 5), ["-100123", "-100123", 100, "-100123", 100]);
 });
 
 test("pair interaction lookup refuses ambiguous identities and does not choose a participant", async () => {
