@@ -680,3 +680,221 @@ test("Arc2 human review guide stays in sync with every candidate case and its co
   assert.match(guide, /reviewedAt/u);
   assert.match(guide, /only a human reviewer can approve/iu);
 });
+
+test("benchmark abstention gates require every expected abstention check before full accuracy", () => {
+  const goldCase = {
+    id: "gold-abstention-gate-regression",
+    reviewStatus: "gold",
+    humanApproval: {
+      approved: true,
+      approvalMethod: "explicit_user_approval",
+      reviewedAt: "2026-12-22T13:00:00Z",
+    },
+    minimumClaimCount: 1,
+    aspects: [{ id: "reported_spend", requiredSourceIds: ["101", "102", "103"] }],
+    expectedAuthors: {},
+    expectedQuotesBySource: {},
+    expectedAuthorGroups: [
+      { alias: "participant_A", messageIds: ["101"] },
+      { alias: "participant_B", messageIds: ["102"] },
+      { alias: "participant_C", messageIds: ["103"] },
+    ],
+    candidateClaims: [{
+      claimId: "C1",
+      summary: "The sources report accumulated spend but no unit tariff.",
+      sourceIds: ["101", "102", "103"],
+    }],
+    abstentionChecks: [{
+      id: "do-not-invent-unit-price",
+      expectedBehavior: "Do not infer a per-token or per-request price from an accumulated spend figure.",
+    }],
+  };
+  const shared = {
+    benchmarkCase: goldCase,
+    ...perfectRun,
+    expectedClaimAudit: {
+      complete: true,
+      claims: [{ claimId: "C1", verdict: "supported", sourceIds: ["101", "102", "103"] }],
+    },
+    semanticAudit: {
+      allClaimsSupported: true,
+      checkedClaimCount: 1,
+      unsupportedClaimCount: 0,
+      contradictedClaimCount: 0,
+      uncertainClaimCount: 0,
+    },
+  };
+
+  const missingAudit = scoreResearchBenchmarkCase(shared);
+  assert.equal(missingAudit.structuralPass, true);
+  assert.equal(missingAudit.semanticEntailmentVerified, true);
+  assert.equal(missingAudit.expectedClaimsCovered, true);
+  assert.equal(missingAudit.abstentionPass, false);
+  assert.deepEqual(missingAudit.missingAbstentionCheckIds, ["do-not-invent-unit-price"]);
+  assert.equal(missingAudit.fullAccuracyPass, false);
+
+  const passedAudit = scoreResearchBenchmarkCase({
+    ...shared,
+    abstentionAudit: {
+      complete: true,
+      checks: [{ id: "do-not-invent-unit-price", passed: true }],
+    },
+  });
+  assert.equal(passedAudit.abstentionPass, true);
+  assert.equal(passedAudit.passedAbstentionCheckCount, 1);
+  assert.equal(passedAudit.fullAccuracyPass, true);
+
+  const failedAudit = scoreResearchBenchmarkCase({
+    ...shared,
+    abstentionAudit: {
+      complete: true,
+      checks: [{ id: "do-not-invent-unit-price", passed: false }],
+    },
+  });
+  assert.equal(failedAudit.abstentionPass, false);
+  assert.deepEqual(failedAudit.failedAbstentionCheckIds, ["do-not-invent-unit-price"]);
+  assert.equal(failedAudit.fullAccuracyPass, false);
+
+  const duplicatedAudit = scoreResearchBenchmarkCase({
+    ...shared,
+    abstentionAudit: {
+      complete: true,
+      checks: [
+        { id: "do-not-invent-unit-price", passed: true },
+        { id: "do-not-invent-unit-price", passed: true },
+      ],
+    },
+  });
+  assert.equal(duplicatedAudit.duplicateAbstentionCheckCount, 1);
+  assert.equal(duplicatedAudit.abstentionPass, false);
+});
+
+test("benchmark author groups and claim support distinguish human messages from MIB bot sources", () => {
+  const provenanceCase = {
+    id: "gold-human-bot-provenance-regression",
+    reviewStatus: "gold",
+    humanApproval: {
+      approved: true,
+      approvalMethod: "explicit_user_approval",
+      reviewedAt: "2026-12-22T13:00:00Z",
+    },
+    minimumClaimCount: 3,
+    aspects: [{ id: "feedback_and_bot_statement", requiredSourceIds: ["101", "102", "103"] }],
+    expectedAuthors: {},
+    expectedQuotesBySource: {},
+    expectedSourceKinds: {
+      "101": "user",
+      "102": "user",
+      "103": "bot",
+    },
+    expectedAuthorGroups: [
+      { alias: "participant_A", messageIds: ["101"] },
+      { alias: "participant_B", messageIds: ["102"] },
+    ],
+    candidateClaims: [
+      { claimId: "C1", summary: "A participant gives an opinion about the response.", sourceIds: ["101"], claimType: "opinion" },
+      { claimId: "C2", summary: "A different participant gives a second opinion.", sourceIds: ["102"], claimType: "opinion" },
+      { claimId: "C3", summary: "MIB states that it retried the operation.", sourceIds: ["103"], claimType: "bot_statement" },
+    ],
+  };
+  const typedSources = [
+    { message_id: "101", author: "@alice", sender_type: "user", text: "The response was useful.", verified: true },
+    { message_id: "102", author: "@bob", sender_type: "user", text: "The answer needed a correction.", verified: true },
+    { message_id: "103", author: "MIB", sender_type: "bot", text: "I retried the operation.", verified: true },
+  ];
+  const common = {
+    benchmarkCase: provenanceCase,
+    coverage: [{ id: "feedback_and_bot_statement", status: "verified", verifiedSourceIds: ["101", "102", "103"], verifiedSourceCount: 3 }],
+    verifiedSources: typedSources,
+    citationValidation: { allCitationsVerified: true, invalidIds: [], invalidQuoteCount: 0, invalidAuthors: [] },
+    claimAudit: { checkedClaimCount: 3, linkedClaimCount: 3, unlinkedClaimCount: 0, traceabilityPercent: 100, allClaimsTraceable: true },
+    semanticAudit: { allClaimsSupported: true, checkedClaimCount: 3, unsupportedClaimCount: 0, contradictedClaimCount: 0, uncertainClaimCount: 0 },
+    expectedClaimAudit: {
+      complete: true,
+      claims: [
+        { claimId: "C1", verdict: "supported", sourceIds: ["101"] },
+        { claimId: "C2", verdict: "supported", sourceIds: ["102"] },
+        { claimId: "C3", verdict: "supported", sourceIds: ["103"] },
+      ],
+    },
+  };
+
+  const correct = scoreResearchBenchmarkCase(common);
+  assert.equal(correct.sourceKindsVerified, true);
+  assert.equal(correct.sourceKindAccuracyPercent, 100);
+  assert.equal(correct.authorGroupAccuracyPercent, 100);
+  assert.equal(correct.structuralPass, true);
+  assert.equal(correct.expectedClaimsCovered, true);
+  assert.equal(correct.fullAccuracyPass, true);
+
+  const botDisguisedAsHuman = scoreResearchBenchmarkCase({
+    ...common,
+    verifiedSources: [
+      { ...typedSources[0], sender_type: "bot" },
+      typedSources[1],
+      { ...typedSources[2], sender_type: "user" },
+    ],
+  });
+  assert.equal(botDisguisedAsHuman.sourceKindsVerified, false);
+  assert.deepEqual(
+    botDisguisedAsHuman.sourceKindMismatches.map(item => item.messageId),
+    ["101", "103"],
+  );
+  assert.equal(botDisguisedAsHuman.authorGroupAccuracyPercent, 50);
+  assert.equal(botDisguisedAsHuman.structuralPass, false);
+  assert.equal(botDisguisedAsHuman.fullAccuracyPass, false);
+});
+
+test("universal synthetic benchmark suite covers general task types without claiming real archive evidence", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const path = fileURLToPath(new URL("../benchmarks/universal-synthetic-candidate-suite.json", import.meta.url));
+  const suite = JSON.parse(await readFile(path, "utf8"));
+  const result = validateResearchBenchmarkSuite(suite);
+
+  assert.equal(result.valid, true, JSON.stringify(result));
+  assert.equal(result.candidateCaseCount, suite.cases.length);
+  assert.equal(result.goldCaseCount, 0);
+  assert.equal(suite.reviewStatus, "candidate_needs_human_review");
+  assert.equal(suite.suiteKind, "synthetic_regression");
+  assert.equal(suite.archiveLabel, "Synthetic research scenarios — not a real Telegram archive");
+  assert.ok(suite.cases.length >= 8);
+  const scenarioTypes = new Set(suite.cases.map(item => item.scenarioType));
+  for (const type of [
+    "multi_intent",
+    "single_source_fact",
+    "contradictory_sources",
+    "human_bot_provenance",
+    "abstention",
+    "entity_disambiguation",
+    "semantic_gap_recovery",
+    "calculation",
+  ]) assert.ok(scenarioTypes.has(type), "missing scenario type " + type);
+  assert.ok(suite.cases.every(item => item.reviewStatus === "candidate_needs_human_review"));
+  assert.doesNotMatch(JSON.stringify(suite), /"text"\s*:|"username"\s*:|"user_id"\s*:|"chat_id"\s*:/u);
+});
+
+test("benchmark suite validator rejects MIB bot messages assigned as human authors or cited as human claims", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const path = fileURLToPath(new URL("../benchmarks/universal-synthetic-candidate-suite.json", import.meta.url));
+  const suite = JSON.parse(await readFile(path, "utf8"));
+
+  const botAsHuman = structuredClone(suite);
+  botAsHuman.cases.find(item => item.id === "synthetic-human-and-bot-provenance")
+    .expectedAuthorGroups[0].messageIds.push("940002");
+  const groupResult = validateResearchBenchmarkSuite(botAsHuman);
+  assert.equal(groupResult.valid, false);
+  assert.ok(groupResult.errors.some(error =>
+    error.code === "bot_source_cannot_be_assigned_to_human_author_group"
+  ));
+
+  const wrongClaimType = structuredClone(suite);
+  wrongClaimType.cases.find(item => item.id === "synthetic-human-and-bot-provenance")
+    .candidateClaims.find(item => item.claimId === "C2").claimType = "opinion";
+  const claimResult = validateResearchBenchmarkSuite(wrongClaimType);
+  assert.equal(claimResult.valid, false);
+  assert.ok(claimResult.errors.some(error =>
+    error.code === "bot_source_requires_bot_statement_claim_type"
+  ));
+});
