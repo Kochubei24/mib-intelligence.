@@ -34,7 +34,9 @@ function aspectMapContains(map, messageId, aspectId) {
 function authorCitation(source) { return "ID " + String(source.message_id) + ", автор: " + String(source.author || "Автор не установлен"); }
 function normalizeClaimSentence(value) {
   const source = cleanText(value, 700).replace(/^[-*+\s]+/u, "").replace(/^["«“]+|["»”]+$/gu, "").trim();
-  if (!source || source.length < 12 || /^#{1,6}\s/u.test(source)) return "";
+  if (!source || source.length < 12 || /^#{1,6}\s/u.test(source) ||
+      /\bID\s*[:#]?\s*\d{1,20}\b/iu.test(source) ||
+      /\bавтор(?:\s+сообщения)?\s*[:—-]/iu.test(source)) return "";
   return (source.match(/^.*?(?:[.!?](?=\s|$)|$)/u)?.[0] || source).trim();
 }
 
@@ -56,9 +58,12 @@ export function renderCoordinatorDraft({responseText, aspects = [], researchPlan
   for (const aspect of aspects) {
     const section = sectionById.get(String(aspect.id)) || {};
     const renderedClaims = [];
+    const seenRawClaimIds = new Set();
     for (const raw of Array.isArray(section.claims) ? section.claims : []) {
       const plainText = normalizeClaimSentence(raw?.text);
       const rawClaimId = cleanText(raw?.claim_id ?? raw?.claimId ?? ("claim_" + (claims.length + 1)), 80);
+      if (rawClaimId && seenRawClaimIds.has(rawClaimId)) { rejectedClaims++; continue; }
+      if (rawClaimId) seenRawClaimIds.add(rawClaimId);
       const ids = Array.isArray(raw?.source_ids) ? raw.source_ids.map(String) : Array.isArray(raw?.sourceIds) ? raw.sourceIds.map(String) : [];
       const validSources = []; const seen = new Set();
       for (const id of ids) {
