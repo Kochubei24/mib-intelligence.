@@ -47,6 +47,12 @@
           "requiredSourceIds": [
             "44885"
           ]
+        },
+        {
+          "id": "name_suggestion",
+          "requiredSourceIds": [
+            "47556"
+          ]
         }
       ],
       "expectedAuthorGroups": [
