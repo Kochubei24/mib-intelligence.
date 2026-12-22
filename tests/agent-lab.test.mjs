@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, getAgentLabToolExecutionHeadroomMs, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { buildResearchAspects } from "../src/agent-lab-multi.js";
 import { runSingleAgentGapClosure } from "../server/agent-lab.js";
 
@@ -39,6 +39,14 @@ test("Agent Lab serializes independent requests with a PostgreSQL advisory lock"
   assert.equal(typeof releaseNextOwner, "function");
   await releaseNextOwner();
   assert.equal(nextOwner.released, 1);
+});
+
+test("Agent Lab SQL headroom follows the configured statement timeout and stays within its request budget", () => {
+  assert.equal(getAgentLabToolExecutionHeadroomMs({}), 20_000);
+  assert.equal(getAgentLabToolExecutionHeadroomMs({ DB_STATEMENT_TIMEOUT_MS: "30000" }), 35_000);
+  assert.equal(getAgentLabToolExecutionHeadroomMs({ DB_STATEMENT_TIMEOUT_MS: "invalid" }), 20_000);
+  assert.equal(getAgentLabToolExecutionHeadroomMs({ DB_STATEMENT_TIMEOUT_MS: "-1" }), 20_000);
+  assert.equal(getAgentLabToolExecutionHeadroomMs({ DB_STATEMENT_TIMEOUT_MS: "90000" }), 50_000);
 });
 
 test("Agent Lab request deadline leaves response and lock-release headroom inside the 60-second Vercel route", () => {
@@ -125,6 +133,34 @@ test("Agent Lab rejects invalid modes, empty and oversized questions, and invali
   assert.throws(() => normalizeAgentLabRequest("not-json"), /корректный JSON/);
 });
 
+
+test("single-agent gap closure reserves enough time for its longest SQL statement", async () => {
+  const aspects = buildResearchAspects("Найди обсуждение игрового помощника и его задач.");
+  const metrics = {
+    toolsUsed: [],
+    searchCalls: 0,
+    invalidSearchMappings: 0,
+    coverageSearches: aspects.map(aspect => ({
+      aspectId: aspect.id,
+      query: aspect.focus.slice(0, 45),
+      matchedCount: 0,
+      returnedMessageIds: [],
+    })),
+    evidenceById: new Map(),
+    evidenceAspectMap: new Map(),
+  };
+  let toolCalls = 0;
+  const result = await runSingleAgentGapClosure({
+    metrics,
+    aspects,
+    deadlineAt: Date.now() + 5_000,
+    minToolExecutionBudgetMs: 10_000,
+    executeTool: async () => { toolCalls += 1; return {}; },
+  });
+  assert.ok(result.aspects.length > 0, "the fixture should contain follow-up aspects");
+  assert.equal(result.attempted, false);
+  assert.equal(toolCalls, 0);
+});
 
 test("single-agent gap closure does not start after the client cancels the request", async () => {
   const controller = new AbortController();

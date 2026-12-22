@@ -437,6 +437,35 @@ test("agent propagates client cancellation to Gemini and never retries an aborte
   assert.equal(capturedSignal, controller.signal);
 });
 
+test("agent closes its tool window when remaining time cannot cover the SQL statement timeout", async () => {
+  const tools = [{ name: "lookup", description: "Lookup", parameters: { type: "object", properties: {} } }];
+  const modelInputs = [];
+  let executedTools = 0;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Find the archived sources." }],
+    tools,
+    maxModelCalls: 3,
+    maxToolCalls: 2,
+    deadlineAt: Date.now() + 5_000,
+    minToolExecutionBudgetMs: 10_000,
+    modelRunner: async (_env, input) => {
+      modelInputs.push({ toolChoice: input.tool_choice });
+      if (modelInputs.length === 1) return toolCall("lookup", {});
+      return { choices: [{ message: { content: "Завершаю по уже полученным данным." } }] };
+    },
+    executeTool: async () => {
+      executedTools += 1;
+      return { found: true };
+    },
+  });
+
+  assert.equal(executedTools, 0);
+  assert.equal(modelInputs.length, 2);
+  assert.equal(modelInputs[0].toolChoice, "auto");
+  assert.equal(modelInputs[1].toolChoice, "none");
+  assert.match(result.text, /Завершаю по уже полученным данным/);
+});
+
 test("agent refreshes its absolute deadline after an asynchronous beforeModelCall hook", async () => {
   let providerCalls = 0;
   await assert.rejects(

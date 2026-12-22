@@ -207,7 +207,14 @@ function buildSingleAgentCoverage(metrics, aspects) {
   });
 }
 
-export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, deadlineAt, signal = null }) {
+export async function runSingleAgentGapClosure({
+  metrics,
+  aspects,
+  executeTool,
+  deadlineAt,
+  signal = null,
+  minToolExecutionBudgetMs = 0,
+}) {
   const assertActive = () => {
     if (signal?.aborted) {
       const error = new Error("Agent request was cancelled by the client");
@@ -216,6 +223,10 @@ export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, 
     }
   };
   assertActive();
+  const safeToolHeadroomMs = Math.max(0, Math.min(
+    50_000,
+    Math.trunc(Number(minToolExecutionBudgetMs)) || 0,
+  ));
   const initialCoverage = buildSingleAgentCoverage(metrics, aspects);
   const gapPlan = buildGapClosureQueries(aspects, initialCoverage, [{ stats: metrics }]);
   const gapClosure = {
@@ -228,7 +239,7 @@ export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, 
     error: null,
   };
 
-  if (!gapPlan.length || deadlineAt - Date.now() <= 2_500) {
+  if (!gapPlan.length || deadlineAt - Date.now() <= Math.max(2_500, safeToolHeadroomMs)) {
     return gapClosure;
   }
 
@@ -287,7 +298,7 @@ export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, 
       limit: 15,
     }).map(Number).filter(Number.isSafeInteger);
 
-    if (messageIds.length && deadlineAt - Date.now() > 1_500) {
+    if (messageIds.length && deadlineAt - Date.now() > Math.max(1_500, safeToolHeadroomMs)) {
       metrics.toolsUsed.push("get_chat_message_contexts");
       assertActive();
       const contextResult = await executeTool("get_chat_message_contexts", {

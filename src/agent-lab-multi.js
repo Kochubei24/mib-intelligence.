@@ -1264,10 +1264,15 @@ export async function runMultiAgentResearch({
   runAgentFn = runAgent,
   deadlineAt = Date.now() + 48_000,
   signal = null,
+  minToolExecutionBudgetMs = 0,
 }) {
   if (typeof modelRunner !== "function") throw new TypeError("Multi-agent research requires a modelRunner");
   if (typeof executeTool !== "function") throw new TypeError("Multi-agent research requires an executeTool handler");
   const providerBudget = createMultiAgentProviderBudget({ deadlineAt, signal });
+  const safeToolExecutionHeadroomMs = Math.max(0, Math.min(
+    50_000,
+    Math.trunc(Number(minToolExecutionBudgetMs)) || 0,
+  ));
   const boundedModelRunner = (modelEnv, input, options = {}) =>
     providerBudget.run(modelRunner, modelEnv, input, options);
   const aspects = buildResearchAspects(question);
@@ -1309,6 +1314,7 @@ export async function runMultiAgentResearch({
         requireToolCallOnFirstStep: true,
         deadlineAt,
         signal,
+        minToolExecutionBudgetMs: safeToolExecutionHeadroomMs,
         maxModelRequestTimeoutMs: 18_000,
         maxModelRetries: 1,
         beforeModelCall: () => { attemptedModelCalls += 1; },
@@ -1378,7 +1384,8 @@ export async function runMultiAgentResearch({
   // A surviving investigator takes over only the unfinished aspects. The handoff
   // contains the failed role's query ledger, search excerpts, opened sources,
   // and any partial final answer preserved by runAgent.
-  if (failedResearcherResults.length && backupResearcher && initialGapPlan.length && deadlineAt - Date.now() > 12_000) {
+  if (failedResearcherResults.length && backupResearcher && initialGapPlan.length &&
+      deadlineAt - Date.now() > Math.max(12_000, safeToolExecutionHeadroomMs)) {
     const takeover = gapClosure.takeover;
     takeover.attempted = true;
     takeover.status = "running";
@@ -1512,6 +1519,7 @@ export async function runMultiAgentResearch({
         requireToolCallOnFirstStep: true,
         deadlineAt,
         signal,
+        minToolExecutionBudgetMs: safeToolExecutionHeadroomMs,
         maxModelRequestTimeoutMs: 12_000,
         maxModelRetries: 0,
         beforeModelCall: () => { attemptedTakeoverCalls += 1; },
@@ -1555,7 +1563,7 @@ export async function runMultiAgentResearch({
   } else if (failedResearcherResults.length) {
     gapClosure.takeover.status = "skipped";
     gapClosure.takeover.remainingAspectIds = coverage.filter(item => item.requiresFollowUp).map(item => item.id);
-    gapClosure.takeover.error = deadlineAt - Date.now() <= 12_000
+    gapClosure.takeover.error = deadlineAt - Date.now() <= Math.max(12_000, safeToolExecutionHeadroomMs)
       ? "Недостаточно времени для передачи эстафеты."
       : "Нет доступного резервного исследователя.";
   }
@@ -1567,7 +1575,7 @@ export async function runMultiAgentResearch({
     : researcherResults.find(item => item.profile.id === "auditor") || backupResearcher;
   const shouldRunDeterministicGapClosure = gapResearcher &&
     coverage.some(item => item.requiresFollowUp) &&
-    deadlineAt - Date.now() > 4_000 &&
+    deadlineAt - Date.now() > Math.max(4_000, safeToolExecutionHeadroomMs) &&
     (!failedResearcherResults.length || !gapClosure.takeover.attempted);
 
   if (shouldRunDeterministicGapClosure) {
@@ -1647,7 +1655,7 @@ export async function runMultiAgentResearch({
       const messageIds = selectedMessageIds
         .map(Number)
         .filter(Number.isSafeInteger);
-      if (messageIds.length && deadlineAt - Date.now() > 2_000) {
+      if (messageIds.length && deadlineAt - Date.now() > Math.max(2_000, safeToolExecutionHeadroomMs)) {
         gapResearcher.stats.toolCalls += 1;
         gapResearcher.stats.toolsUsed.push("get_chat_message_contexts");
         gapClosure.contextCalls += 1;

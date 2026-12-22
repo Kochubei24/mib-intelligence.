@@ -131,6 +131,7 @@ export async function runAgent({
   requireToolCallOnFirstStep = false,
   deadlineAt = null,
   signal = null,
+  minToolExecutionBudgetMs = 0,
   maxModelRequestTimeoutMs = 20000,
   maxModelRetries = 0,
   beforeModelCall = null,
@@ -143,6 +144,10 @@ export async function runAgent({
   const safeModelTimeout = Math.max(1, Math.min(55000,
     Math.trunc(Number(maxModelRequestTimeoutMs)) || 20000
   ));
+  const safeMinToolExecutionBudgetMs = Math.max(0, Math.min(
+    50_000,
+    Math.trunc(Number(minToolExecutionBudgetMs)) || 0,
+  ));
   let modelRetriesRemaining = Math.max(0, Math.min(2, Math.trunc(Number(maxModelRetries)) || 0));
   let modelRetriesUsed = 0;
   const history = (messages || []).map(message => ({ ...message }));
@@ -150,6 +155,7 @@ export async function runAgent({
   const executedTools = [];
   let toolCallsExecuted = 0;
   let successfulToolCalls = 0;
+  let toolExecutionWindowClosed = false;
   const answerParts = [];
 
   let modelCallsAttempted = 0;
@@ -172,7 +178,10 @@ export async function runAgent({
       throw new Error("Agent task deadline expired");
     }
 
-    const canCallTools = modelCall < safeModelLimit - 1 && toolCallsExecuted < safeToolLimit && tools.length > 0;
+    const canCallTools = modelCall < safeModelLimit - 1 &&
+      toolCallsExecuted < safeToolLimit &&
+      !toolExecutionWindowClosed &&
+      tools.length > 0;
     const toolChoice = tools.length
       ? (canCallTools ? "auto" : "none")
       : undefined;
@@ -276,6 +285,14 @@ export async function runAgent({
         content = serializeToolResult({ ok: false, error: "Этот инструмент недоступен." });
       } else if (toolCallsExecuted >= safeToolLimit || modelCall >= safeModelLimit - 1) {
         content = serializeToolResult({ ok: false, error: "Достигнут лимит действий для одного запроса. Сделай вывод только по уже полученным данным." });
+      } else if (safeMinToolExecutionBudgetMs > 0 &&
+          deadlineAt != null &&
+          deadlineAt - Date.now() <= safeMinToolExecutionBudgetMs) {
+        toolExecutionWindowClosed = true;
+        content = serializeToolResult({
+          ok: false,
+          error: "Недостаточно времени для безопасного запуска ещё одного инструмента. Заверши ответ по уже полученным данным.",
+        });
       } else {
         try {
           const args = parseArguments(call.arguments);

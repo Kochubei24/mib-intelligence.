@@ -7,6 +7,15 @@ const AGENT_LAB_BRANCH = "feat/agent-core-preview-lab";
 const AGENT_LAB_EXECUTION_LOCK_KEY = "734921806252";
 export const AGENT_LAB_REQUEST_BUDGET_MS = 50_000;
 
+export function getAgentLabToolExecutionHeadroomMs(env = {}) {
+  const configured = Number(env.DB_STATEMENT_TIMEOUT_MS || 15_000);
+  const statementTimeoutMs = Number.isSafeInteger(configured) && configured > 0
+    ? configured
+    : 15_000;
+  const finalResponseReserveMs = 5_000;
+  return Math.min(AGENT_LAB_REQUEST_BUDGET_MS, statementTimeoutMs + finalResponseReserveMs);
+}
+
 export async function acquireAgentLabExecutionLock(db) {
   if (typeof db?.pool?.connect !== "function") {
     throw new TypeError("Agent Lab requires a PostgreSQL pool for its execution lock");
