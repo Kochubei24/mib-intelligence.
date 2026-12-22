@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "nitro",
+  "framework": null,
   "git": {
     "deploymentEnabled": {
       "main": false,
@@ -29,20 +29,6 @@
       "destination": "/api/health"
     }
   ],
-  "schedules": {
-    "history-artifact-cleanup": {
-      "path": "/api/cron/cleanup-history-jobs",
-      "schedule": "0 */6 * * *",
-      "timezone": "Europe/Kyiv",
-      "requestMethod": "GET"
-    },
-    "history-workflow-recovery": {
-      "path": "/api/cron/recover-history-jobs",
-      "schedule": "*/15 * * * *",
-      "timezone": "Europe/Kyiv",
-      "requestMethod": "GET"
-    }
-  },
   "regions": [
     "fra1"
   ],
@@ -89,5 +75,7 @@
         }
       ]
     }
-  ]
+  ],
+  "buildCommand": "echo MIB Gemini Lab static build",
+  "outputDirectory": "public"
 }
