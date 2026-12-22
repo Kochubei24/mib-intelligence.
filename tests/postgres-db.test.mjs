@@ -181,6 +181,46 @@ test("PostgreSQL adapter initializes the MIB schema and preserves D1 query seman
   }
 });
 
+test("PostgreSQL pool times out queued queries and removes the waiter", {
+  skip: !databaseUrl,
+}, async () => {
+  class ShortQueueTimeoutPool extends pg.Pool {
+    constructor(options) {
+      super({ ...options, connectionTimeoutMillis: 50 });
+    }
+  }
+
+  const db = createPostgresDatabase(
+    { DATABASE_URL: databaseUrl, DB_POOL_MAX: "1" },
+    { PoolClass: ShortQueueTimeoutPool },
+  );
+  let heldClient = null;
+
+  try {
+    heldClient = await db.pool.connect();
+    const queuedQuery = db.prepare("SELECT 42::integer AS value").first();
+    const queueDeadline = Date.now() + 1_000;
+    while (db.pool.waitingCount !== 1 && Date.now() < queueDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
+
+    assert.equal(db.pool.waitingCount, 1, "the query should wait behind the checked-out client");
+    await assert.rejects(
+      queuedQuery,
+      error => /timeout exceeded when trying to connect/u.test(error.message),
+    );
+    assert.equal(db.pool.waitingCount, 0, "a timed-out query must be removed from the queue");
+
+    heldClient.release();
+    heldClient = null;
+    const recovered = await db.prepare("SELECT 42::integer AS value").first();
+    assert.equal(recovered.value, 42, "the pool must remain usable after a waiter times out");
+  } finally {
+    if (heldClient) heldClient.release();
+    await db.close();
+  }
+});
+
 test("translates D1 positional placeholders to PostgreSQL parameters", () => {
   assert.equal(
     toPostgresSql("SELECT * FROM messages WHERE chat_id = ? AND message_id <> ?"),
