@@ -87,6 +87,12 @@ test("personality memory builds durable profiles from group chat and separates t
                   confidence: "high",
                   basis: "self_reported",
                   source_message_ids: ["1", "3", "5"],
+                }, {
+                  // Message 2 belongs to Bob; it must not become Alice's fact.
+                  text: "Сам описывает себя как нетерпеливого",
+                  confidence: "high",
+                  basis: "self_reported",
+                  source_message_ids: ["2"],
                 }],
                 interests: [
                   {
@@ -181,6 +187,13 @@ test("personality memory builds durable profiles from group chat and separates t
               by_participant_key: alice.participant_key,
               text: "Считает его надёжным партнёром по игре",
               source_message_ids: ["11"],
+            }, {
+              // This opinion claims Alice as its author but cites Bob's message.
+              // It must be rejected instead of being attributed to Alice.
+              about_participant_key: bob.participant_key,
+              by_participant_key: alice.participant_key,
+              text: "Считает его безответственным участником",
+              source_message_ids: ["2"],
             }],
           }),
         },
@@ -252,6 +265,10 @@ test("personality memory builds durable profiles from group chat and separates t
     assert.match(alice.profile, /стратегическими играми/);
     assert.match(bob.profile, /надёжным партнёром/);
     const bobProfile = JSON.parse(bob.profile);
+    assert.equal(bobProfile.third_party_opinions.length, 1,
+      "an opinion must be discarded when its cited message belongs to a different author");
+    assert.equal(bobProfile.third_party_opinions[0].text, "Считает его надёжным партнёром по игре");
+    assert.equal(bobProfile.third_party_opinions[0].by_user_id, String(aliceId));
     assert.equal(bobProfile.observed_behaviors.length, 1,
       "a self-description mislabeled as observed behavior must be rejected");
     assert.equal(bobProfile.observed_behaviors[0].confidence, "low");
@@ -262,6 +279,8 @@ test("personality memory builds durable profiles from group chat and separates t
       ["Сам описывает себя как нетерпеливого"],
       "direct self-descriptions belong in the self_reported category");
     const aliceProfile = JSON.parse(alice.profile);
+    assert.doesNotMatch(alice.profile, /Сам описывает себя как нетерпеливого/u,
+      "an author's profile must not accept another participant's source message");
     assert.equal(aliceProfile.personality_traits[0].source_message_ids.length, 3);
     assert.equal(aliceProfile.observed_behaviors.length, 2,
       "same wording with different evidence bases must remain separate facts");
