@@ -2,7 +2,6 @@ import { defineHandler } from "nitro";
 import { runAgent } from "../src/agent-core.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import {
-  extractModelText,
   extractUsageMetrics,
   formatAIProviderFailure,
   runChatModel,
@@ -165,8 +164,8 @@ export default defineHandler(async event => {
         modelCalls: MAX_MODEL_CALLS,
         toolCalls: MAX_TOOL_CALLS,
         outputTokensPerModelCall: MAX_OUTPUT_TOKENS,
-        contextMessages: GEMINI_LAB_MAX_MESSAGES,
-        requestSeconds: Math.round(REQUEST_BUDGET_MS / 1000),
+        contextMessages: GEMINI_LAB_MAX_MESSAGES - 1,
+        requestSeconds: Math.round(REQUEST_BUDGET_MS / 1000),\n        functionMaxDurationSeconds: 180,
         modelTimeoutSeconds: Math.round(MODEL_TIMEOUT_MS / 1000),
       },
       tools: [
