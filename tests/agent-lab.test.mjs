@@ -77,8 +77,8 @@ test("Neon pooled URLs use an owner-token lease instead of a session advisory lo
 });
 
 test("Agent Lab execution lease outlives its hard request limit", () => {
-  assert.equal(AGENT_LAB_EXECUTION_LEASE_MS, 90_000);
-  assert.ok(AGENT_LAB_EXECUTION_LEASE_MS > 60_000);
+  assert.equal(AGENT_LAB_EXECUTION_LEASE_MS, 210_000);
+  assert.ok(AGENT_LAB_EXECUTION_LEASE_MS > 180_000);
   assert.ok(AGENT_LAB_EXECUTION_LEASE_MS > AGENT_LAB_REQUEST_BUDGET_MS);
 });
 
@@ -120,12 +120,12 @@ test("Agent Lab SQL headroom follows the configured statement timeout and stays 
   assert.equal(getAgentLabToolExecutionHeadroomMs({ DB_STATEMENT_TIMEOUT_MS: "30000" }), 35_000);
   assert.equal(getAgentLabToolExecutionHeadroomMs({ DB_STATEMENT_TIMEOUT_MS: "invalid" }), 20_000);
   assert.equal(getAgentLabToolExecutionHeadroomMs({ DB_STATEMENT_TIMEOUT_MS: "-1" }), 20_000);
-  assert.equal(getAgentLabToolExecutionHeadroomMs({ DB_STATEMENT_TIMEOUT_MS: "90000" }), 50_000);
+  assert.equal(getAgentLabToolExecutionHeadroomMs({ DB_STATEMENT_TIMEOUT_MS: "90000" }), 95_000);
 });
 
-test("Agent Lab request deadline leaves response and lock-release headroom inside the 60-second Vercel route", () => {
-  assert.equal(AGENT_LAB_REQUEST_BUDGET_MS, 50_000);
-  assert.ok(AGENT_LAB_REQUEST_BUDGET_MS < 60_000);
+test("Agent Lab request deadline leaves response and lock-release headroom inside the 180-second Vercel route", () => {
+  assert.equal(AGENT_LAB_REQUEST_BUDGET_MS, 150_000);
+  assert.ok(AGENT_LAB_REQUEST_BUDGET_MS < 180_000);
 });
 
 test("Agent Lab compares access tokens without accepting empty values", () => {
