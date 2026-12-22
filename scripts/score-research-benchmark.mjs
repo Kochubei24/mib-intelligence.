@@ -75,8 +75,10 @@ if (!suitePath || !caseId || !packetPath) {
     let review = null;
     if (reviewPath) {
       review = await readJson(reviewPath, "human review");
-      if (String(review?.benchmarkCaseId || "") !== String(caseId)) {
-        throw new Error("Human review file belongs to a different benchmark case.");
+      if (review?.schemaVersion !== 1 ||
+          String(review?.suiteId || "") !== String(suite.suiteId) ||
+          String(review?.benchmarkCaseId || "") !== String(caseId)) {
+        throw new Error("Human review file belongs to a different benchmark suite or case.");
       }
     }
 
