@@ -285,6 +285,8 @@ test("single-agent gap closure adaptively searches for criterion gaps missed by 
       ["104", new Set(["scope"])],
     ]),
   };
+  assert.equal(buildSingleAgentCoverage(metrics, aspects)[0].requiresFollowUp, false,
+    "initial source count and sample size are sufficient even though the reason criterion is unanswered");
   let adaptiveCalls = 0;
   let searchArgs = null;
   const modelRunner = async (_env, input, options) => {
@@ -357,6 +359,8 @@ test("single-agent gap closure adaptively searches for criterion gaps missed by 
   assert.deepEqual(searchArgs.aspect_ids, searchArgs.queries.map(() => "scope"));
   assert.equal(result.adaptivePlanner.status, "planned");
   assert.equal(result.adaptivePlanner.queryCount, 1);
+  assert.equal(result.searchCalls, 1);
+  assert.equal(result.contextCalls, 1);
   assert.ok(result.openedSourceIds.includes("105"));
   assert.ok(metrics.evidenceById.get("105").verified);
   assert.equal(buildSingleAgentCoverage(metrics, aspects)[0].requiresFollowUp, false,
