@@ -569,7 +569,7 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "the shared MIB processing slot should eventually be released: " + JSON.stringify(rebuilt));
     assert.equal(rebuilt.indexed, 0);
     assert.match(rebuildPrompt, /Тема: Reply context/u);
-    assert.match(rebuildPrompt, /\[26999; Миб\] seed/u);
+    assert.match(rebuildPrompt, /\[26999; [^;]+; Миб\] seed/u);
     assert.doesNotMatch(rebuildPrompt, /Parent context/u);
     const rebuiltTopic = await db.prepare(
       "SELECT status, summary FROM memory_topics WHERE chat_id = ? AND id = ?"
