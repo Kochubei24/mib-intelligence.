@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "suiteId": "arc2-two-agent-candidate-suite-2026-12",
+  "suiteId": "arc2-six-case-candidate-suite-2026-12",
   "archiveLabel": "Arc2 test archive",
   "reviewStatus": "candidate_needs_human_review",
   "privacy": {
@@ -19,7 +19,9 @@
       "claimTraceability",
       "semanticAuditWithZeroUnsupportedContradictedOrUncertainClaims"
     ],
-    "candidateCasesAreNotGoldLabelsUntilHumanReviewed": true
+    "candidateCasesAreNotGoldLabelsUntilHumanReviewed": true,
+    "goldStatusRequiresHumanApproval": true,
+    "assistantSourceReviewDoesNotConferGoldStatus": true
   },
   "cases": [
     {
@@ -283,10 +285,16 @@
     {
       "id": "arc2-bot-testing-quality-and-correction",
       "reviewStatus": "candidate_needs_human_review",
-      "question": "Как предлагали проверять качество бота, какие ограничения и проблемы его ответов упоминали и как исправлять ошибки?",
+      "question": "Какие ограничения озвучили для Archero-помощника, как предлагали исправлять ошибки и о чём предупреждали при его использовании?",
       "aspects": [
         {
           "id": "domain_limit",
+          "requiredSourceIds": [
+            "47524"
+          ]
+        },
+        {
+          "id": "correction_process",
           "requiredSourceIds": [
             "47524"
           ]
@@ -296,12 +304,65 @@
           "requiredSourceIds": [
             "47525"
           ]
+        }
+      ],
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "47524",
+            "47525"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "summary": "A participant says the Archero assistant is intended to answer only about the game and use game-specific knowledge.",
+          "sourceIds": [
+            "47524"
+          ]
         },
         {
-          "id": "testing_process",
+          "claimId": "C2",
+          "summary": "The same participant says incorrect answers can be corrected with /fix.",
+          "sourceIds": [
+            "47524"
+          ]
+        },
+        {
+          "claimId": "C3",
+          "summary": "The participant warns that unnecessary bot requests consume tokens.",
+          "sourceIds": [
+            "47525"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "These policy and token-usage remarks are made by one participant; do not overstate them as an independently verified technical specification.",
+        "Keep this Archero-helper usage discussion separate from the later MIB testing thread (messages 47604–47616) unless an answer explicitly explains the uncertainty about bot identity."
+      ]
+    },
+    {
+      "id": "arc2-mib-testing-feedback-and-status",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Что участники планировали проверить в отдельной теме для Миба, что сообщил разработчик о его состоянии и какая обратная связь прозвучала?",
+      "aspects": [
+        {
+          "id": "separate_testing_topic",
           "requiredSourceIds": [
-            "47604",
-            "47611",
+            "47604"
+          ]
+        },
+        {
+          "id": "testing_question",
+          "requiredSourceIds": [
+            "47611"
+          ]
+        },
+        {
+          "id": "development_status",
+          "requiredSourceIds": [
             "47614"
           ]
         },
@@ -316,20 +377,13 @@
         {
           "alias": "participant_A",
           "messageIds": [
-            "47524",
-            "47525"
-          ]
-        },
-        {
-          "alias": "participant_B",
-          "messageIds": [
             "47604",
             "47614",
             "47616"
           ]
         },
         {
-          "alias": "participant_C",
+          "alias": "participant_B",
           "messageIds": [
             "47611"
           ]
@@ -338,61 +392,62 @@
       "candidateClaims": [
         {
           "claimId": "C1",
-          "summary": "A participant says the bot is intended to answer only about the game.",
-          "sourceIds": [
-            "47524"
-          ]
-        },
-        {
-          "claimId": "C2",
-          "summary": "A participant says incorrect answers can be corrected with /fix.",
-          "sourceIds": [
-            "47524"
-          ]
-        },
-        {
-          "claimId": "C3",
-          "summary": "A participant proposes a separate group topic/thread for bot testing to keep the main chat uncluttered.",
+          "summary": "A participant proposes a separate Telegram discussion topic named «Проверка бота» to test MIB without cluttering the main chat.",
           "sourceIds": [
             "47604"
           ]
         },
         {
-          "claimId": "C4",
-          "summary": "Another participant asks how realism and functionality can be tested.",
+          "claimId": "C2",
+          "summary": "Another participant asks how to test the bot's realism and functionality.",
           "sourceIds": [
             "47611"
           ]
         },
         {
-          "claimId": "C5",
-          "summary": "A participant gives negative feedback that the bot invents nonsense.",
+          "claimId": "C3",
+          "summary": "The participant organizing the tests says MIB is temporarily offline while being worked on.",
+          "sourceIds": [
+            "47614"
+          ]
+        },
+        {
+          "claimId": "C4",
+          "summary": "One participant gives negative feedback that the bot invents nonsense; this is an individual opinion, not group consensus.",
           "sourceIds": [
             "47616"
           ]
         }
       ],
       "reviewNotes": [
-        "A question about how to test is not evidence that tests were completed.",
+        "Interpret «ветка» in message 47604 as a Telegram discussion topic/thread, not as a Git branch.",
+        "Messages 47611 and 47616 reply to message 47605, which is absent from the extracted archive. Do not infer the exact bot output or what specifically prompted the criticism.",
+        "A question about how to test is not evidence that testing was completed.",
         "A single negative comment is one participant's feedback, not a group consensus.",
-        "Interpret «ветка» in message 47604 as a Telegram discussion topic/thread, not as a Git branch."
+        "Do not silently merge this MIB testing discussion with the Archero-helper policy discussion in messages 47524–47525; the archive does not explicitly establish that both refer to the same bot."
       ]
     },
     {
       "id": "arc2-provider-and-usage-context",
       "reviewStatus": "candidate_needs_human_review",
-      "question": "Какие сведения участники сообщали о модели тестового бота и расходе средств на запросы?",
+      "question": "Какую модель участник приписал боту в ответ на сообщение о расходах и какие отдельные замечания прозвучали о балансе и расходе запросами?",
       "aspects": [
         {
-          "id": "provider_reference",
+          "id": "reported_spend_context",
           "requiredSourceIds": [
+            "47534",
             "47637"
           ]
         },
         {
-          "id": "balance_and_usage",
+          "id": "prepaid_balance_explanation",
           "requiredSourceIds": [
-            "47641",
+            "47641"
+          ]
+        },
+        {
+          "id": "qualitative_usage_assessment",
+          "requiredSourceIds": [
             "47642",
             "47643"
           ]
@@ -412,26 +467,33 @@
             "47642",
             "47643"
           ]
+        },
+        {
+          "alias": "participant_C",
+          "messageIds": [
+            "47534"
+          ]
         }
       ],
       "candidateClaims": [
         {
           "claimId": "C1",
-          "summary": "A participant says the bot they are discussing works on DeepSeek.",
+          "summary": "In a reply to the message reporting 0.56 USD of consumed spend, a participant says the bot works on DeepSeek.",
           "sourceIds": [
+            "47534",
             "47637"
           ]
         },
         {
           "claimId": "C2",
-          "summary": "Another participant describes requests consuming a prepaid balance.",
+          "summary": "In a separate reply chain, a participant describes a prepaid balance being consumed according to the number of AI requests.",
           "sourceIds": [
             "47641"
           ]
         },
         {
           "claimId": "C3",
-          "summary": "A participant gives a qualitative assessment of the model's consumption and task performance.",
+          "summary": "The same participant qualitatively says the model does not consume much and handles the work reasonably well.",
           "sourceIds": [
             "47642",
             "47643"
@@ -439,9 +501,10 @@
         }
       ],
       "reviewNotes": [
-        "The replies around these messages must be checked before treating all statements as about the same bot deployment.",
-        "Do not transfer a historical provider statement to the current Gemini-only MIB configuration.",
-        "The reply target 47639 for the balance explanation is absent from this extracted archive; do not claim a definite link to the DeepSeek statement without additional context."
+        "The DeepSeek statement in message 47637 directly replies to message 47534 reporting 0.56 USD already consumed; this is historical chat context, not the current Gemini-only MIB configuration.",
+        "Message 47641 replies to message 47639, which is absent from the extracted archive. Do not assume its prepaid-balance explanation refers to the same bot as the DeepSeek statement.",
+        "Message 47642 uses «этот китаец»; preserve that as an informal description by the participant rather than turning it into an independently verified model identity.",
+        "Do not infer a price per token or per request from these messages."
       ]
     }
   ]
