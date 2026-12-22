@@ -763,6 +763,11 @@ test("multi-agent mode can use an adaptive planner and passes its plan to both r
   assert.equal(result.claimAudit.linkedClaimCount, 1);
   assert.equal(result.semanticAudit.allClaimsSupported, true);
   assert.equal(result.criteriaAudit[0].status, "not_checked");
+  assert.equal(result.semanticCoverage.length, 1);
+  assert.equal(result.semanticCoverage[0].status, "partial");
+  assert.equal(result.semanticCoverage[0].supportedClaimCount, 1);
+  assert.equal(result.semanticCoverage[0].supportedCriteriaCount, 0);
+  assert.equal(result.semanticCompleteAspectCount, 0);
   assert.equal(result.taskPlan.aspects[0].id, "aspect_1");
   assert.deepEqual(result.taskPlan.aspects[0].searchTerms, [
     "перестали пользоваться", "не подошло", "отказались",
