@@ -588,41 +588,43 @@ test("a failed researcher does not trigger takeover when the completed researche
   assert.equal(result.coverage[0].requiresFollowUp, false);
 });
 
-test("multi-agent coordinator failures preserve all role-level call metrics", async () => {
-  let receivedAgentRuns;
+test("multi-agent coordinator quota failure returns a verified-source fallback and preserves role metrics", async () => {
+  let receivedCoordinatorOptions;
   const runAgentFn = async options => {
-    options.beforeModelCall();
+    options.beforeModelCall?.();
     await options.modelRunner({}, { messages: [] }, { stage: options.stage });
     if (options.stage.endsWith("coordinator")) {
-      const error = new Error("Coordinator unavailable");
-      error.status = 503;
+      receivedCoordinatorOptions = options;
+      const error = new Error("You exceeded your current quota.");
+      error.status = 429;
+      error.code = "rate_limited";
       throw error;
     }
     return { text: "Evidence report.", modelCalls: 1, modelRetries: 0 };
   };
 
-  await assert.rejects(
-    runMultiAgentResearch({
-      question: "Что обсуждали?",
-      chat: {},
-      tools,
-      executeTool: async () => null,
-      modelRunner: async () => usageResult(),
-      runAgentFn,
-    }),
-    error => {
-      receivedAgentRuns = error.agentRuns;
-      assert.equal(error.code, "AGENT_COORDINATOR_FAILED");
-      return true;
-    },
-  );
+  const result = await runMultiAgentResearch({
+    question: "Что обсуждали?",
+    chat: {},
+    tools,
+    executeTool: async () => null,
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+  });
 
-  assert.deepEqual(receivedAgentRuns.map(agent => agent.status), ["completed", "completed", "failed"]);
-  assert.equal(receivedAgentRuns[2].modelCalls, 1);
-  assert.equal(receivedAgentRuns[2].providerRequests, 1);
-  assert.equal(receivedAgentRuns[2].modelRetries, 0);
+  assert.equal(receivedCoordinatorOptions.maxModelRetries, 0,
+    "a coordinator quota error should not spend another request on a guaranteed retry");
+  assert.equal(result.coordinatorFallbackUsed, true);
+  assert.match(result.text, /Координатор не смог синтезировать отчёты исследователей/u);
+  assert.match(result.text, /исходные сообщения, сгруппированные по обязательным аспектам/u);
+  assert.equal(result.researchStatus, "partial");
+  assert.deepEqual(result.agents.map(agent => agent.status), ["completed", "completed", "failed"]);
+  assert.equal(result.agents[2].modelCalls, 1);
+  assert.equal(result.agents[2].providerRequests, 1);
+  assert.equal(result.agents[2].modelRetries, 0);
+  assert.equal(result.semanticAudit.status, "skipped");
+  assert.equal(result.semanticAudit.auditAttempted, false);
 });
-
 test("multi-agent research requires search and batch context tools", async () => {
   await assert.rejects(
     runMultiAgentResearch({
@@ -1925,6 +1927,45 @@ test("deterministic aspect answer builder keeps only traceable claims and suppor
   assert.doesNotMatch(supportedOnly, /предложил отдельную ветку/);
   assert.match(supportedOnly, /бот выдумывает дичь/);
   assert.match(supportedOnly, /не прошло независимую смысловую проверку/);
+});
+
+test("aspect answer builder falls back to mapped, fully verified source excerpts when claims are untraceable", () => {
+  const aspects = [
+    { id: "scope", label: "Основная тема" },
+    { id: "feedback", label: "Обратная связь" },
+  ];
+  const coverage = [
+    { id: "scope", status: "verified" },
+    { id: "feedback", status: "verified" },
+  ];
+  const evidenceBank = [
+    { message_id: "101", author: "@alice", text: "Создай отдельную ветку для тестирования.", verified: true },
+    { message_id: "102", author: "@bob", text: "Это сообщение не было полностью открыто.", verified: false },
+    { message_id: "103", author: "@carol", text: "Бот иногда выдумывает ответы.", verified: true },
+    { message_id: "104", author: "@dave", text: "Проверенное сообщение, не связанное с аспектами.", verified: true },
+  ];
+  const evidenceAspectMap = new Map([
+    ["101", new Set(["scope"])],
+    ["102", new Set(["scope"])],
+    ["103", new Set(["feedback"])],
+    ["104", new Set()],
+  ]);
+
+  const answer = buildAspectAnswerFromClaims(aspects, coverage, [], {
+    evidenceBank,
+    evidenceAspectMap,
+    fallbackToSources: true,
+    maxEvidencePerAspect: 2,
+  });
+
+  assert.match(answer, /Вывод агента не прошёл проверку привязки/u);
+  assert.match(answer, /ID 101 · автор: @alice/u);
+  assert.match(answer, /Создай отдельную ветку для тестирования/u);
+  assert.match(answer, /ID 103 · автор: @carol/u);
+  assert.match(answer, /Бот иногда выдумывает ответы/u);
+  assert.doesNotMatch(answer, /ID 102/u);
+  assert.doesNotMatch(answer, /ID 104/u);
+  assert.doesNotMatch(answer, /Проверенное сообщение, не связанное с аспектами/u);
 });
 
 test("search tool schema constrains aspect IDs to the current question's exact aspect map", () => {
