@@ -37,10 +37,6 @@ export default defineConfig({
       handler: "./api/control/people.js",
       format: "node",
     },
-    "/api/control/command-replies": {
-      handler: "./api/control/command-replies.js",
-      format: "node",
-    },
     "/api/control/security": {
       handler: "./api/control/security.js",
       format: "node",
