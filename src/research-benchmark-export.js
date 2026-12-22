@@ -74,12 +74,27 @@ export function buildResearchBenchmarkExport({
   }
   const sources = (Array.isArray(verifiedSources) ? verifiedSources : [])
     .filter(source =>
+      /^\d{1,20}$/u.test(String(source?.message_id ?? "")) &&
       source?.verified === true &&
       source?.text_truncated !== true &&
       typeof source?.text === "string" &&
-      source.text.length <= MAX_BENCHMARK_EXPORT_SOURCE_TEXT
+      source.text.trim().length > 0 &&
+      source.text.length <= MAX_BENCHMARK_EXPORT_SOURCE_TEXT &&
+      typeof source?.author === "string" &&
+      source.author.trim().length > 0
     )
-    .slice(0, MAX_BENCHMARK_EXPORT_SOURCES);
+    .slice(0, MAX_BENCHMARK_EXPORT_SOURCES)
+    .map(source => ({
+      message_id: String(source.message_id),
+      author: String(source.author).slice(0, 160),
+      sender_type: source.sender_type === "bot" || source.sender_type === "user"
+        ? source.sender_type
+        : "unknown",
+      date: source.date == null ? null : String(source.date).slice(0, 60),
+      text: String(source.text),
+      verified: true,
+      aspectIds: Array.isArray(source.aspectIds) ? source.aspectIds.map(String) : [],
+    }));
 
   return {
     schemaVersion: RESEARCH_BENCHMARK_EXPORT_SCHEMA_VERSION,
