@@ -1831,6 +1831,15 @@ test("aspect coverage treats headings emptied by semantic redaction as missing c
   const second = ensureAspectCoverage(first.text, aspects, coverage, { requireBody: true });
   assert.deepEqual(second.missingAspectIds, ["scope"]);
   assert.equal((second.text.match(/Исходные сообщения проверены, но в разделе нет вывода/g) || []).length, 1);
+
+  const unchecked = ensureAspectCoverage(
+    "### [scope] Обсуждение\\nЭтот аспект не удалось полноценно исследовать.",
+    aspects,
+    [{ id: "scope", status: "not_checked" }],
+    { requireBody: true },
+  );
+  assert.deepEqual(unchecked.missingAspectIds, ["scope"]);
+  assert.equal(unchecked.checkedAspectCount, 0);
 });
 
 
