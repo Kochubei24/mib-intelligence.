@@ -236,7 +236,7 @@ const GAP_CLOSURE_TERMS = Object.freeze({
   costs: ["зарубежной карты", "криптокарточка", "оплата api", "стоимость токенов", "токены", "доллар"],
   people: ["разработчик", "создатель", "инициатор", "предложил"],
   timeline: ["сначала", "потом", "раньше", "позже"],
-  outcomes: ["тестировать", "работает", "ошибки", "неправильно отвечает"],
+  outcomes: ["реалистичность", "работоспособность", "офлайн", "выдумывает", "дорабатываю", "тестировать", "работает", "ошибки", "неправильно отвечает"],
   alternatives: ["DeepSeek", "альтернатива", "другая модель", "сравнение"],
 });
 
@@ -246,9 +246,11 @@ function normalizeGapQuery(value) {
 
 function getGapClosureCandidates(aspect) {
   const predefined = GAP_CLOSURE_TERMS[aspect.id];
-  if (predefined) return predefined;
-
   const description = normalizeGapQuery([aspect.label, aspect.focus].join(" "));
+  if (aspect.id === "scope" && /(?:тем|ветк|миб|тестир)/u.test(description)) {
+    return [...new Set(["Проверка бота", "Миба тестировать", "ветка", ...(predefined || [])])];
+  }
+  if (predefined) return predefined;
   const rules = [
     {
       pattern: /(?:шанс|выпад|вероятн|дроп|drop)/u,
@@ -319,10 +321,33 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
     plan.push({ aspectId: aspect.id, query });
   }
 
+  // For ordinary natural-language questions, a broad aspect can contain
+  // several distinct conversational subtopics. One lexical probe is not
+  // enough: use the remaining phrases in a round-robin pass so every thin
+  // aspect gets alternate wording before any one aspect consumes the budget.
+  if (!isExplicitChecklist) {
+    let added = true;
+    while (added && plan.length < maxQueries) {
+      added = false;
+      for (let index = 0; index < aspects.length && plan.length < maxQueries; index++) {
+        const aspect = aspects[index];
+        const ledger = coverage[index];
+        if (!ledger?.requiresFollowUp) continue;
+        const aspectQueryCount = plan.filter(item => item.aspectId === aspect.id).length;
+        if (aspectQueryCount >= 4) continue;
+        const query = pickCandidate(getGapClosureCandidates(aspect));
+        const normalized = normalizeGapQuery(query);
+        if (!normalized) continue;
+        chosen.add(normalized);
+        plan.push({ aspectId: aspect.id, query });
+        added = true;
+      }
+    }
+  }
+
   // A single matching source is often an incomplete lexical match, not a
-  // complete account of the discussion. Spend spare slots on a second,
-  // meaningfully different phrase for those thin aspects. The search tool
-  // accepts at most eight phrases in one request, so this adds no extra call.
+  // complete account of the discussion. Preserve an extra probe for thin
+  // checklist aspects, where the user supplied explicit separate obligations.
   for (let index = 0; isExplicitChecklist && index < aspects.length && plan.length < maxQueries; index++) {
     const aspect = aspects[index];
     const ledger = coverage[index];
@@ -1233,6 +1258,7 @@ function createResearchMessages(profile, question, chat, aspects) {
     "Формулируй по одному фактическому выводу на предложение; ID и автора указывай в том же предложении. Не переноси атрибуцию в соседнюю строку и не объединяй действия разных участников.",
     "Обязательная карта аспектов запроса:\n" + aspectChecklist,
     "Для первого поиска используй search_chat_messages и передай по одной короткой буквальной фразе на каждый аспект, строго в указанном порядке. Не заменяй несколько аспектов одним общим словом. Допускается до восьми фраз.",
+    "В каждом поисковом вызове ОБЯЗАТЕЛЬНО передавай параллельные массивы queries и aspect_ids одинаковой длины и порядка. aspect_ids обязателен даже при поиске только одного аспекта; указывай точный ID из карты аспектов для каждой фразы. Не оставляй привязку подразумеваемой.",
     "В query_results каждый результат соответствует фразе с тем же номером. Сверь matched_count отдельно по каждому аспекту. Если аспект не получил совпадений или нашёл слишком мало, сделай дополнительный поиск с альтернативной формулировкой именно для этого аспекта, повторив весь массив запросов в том же порядке и заменив только нужную фразу.",
     "Не считай нулевые совпадения по одной буквальной фразе доказательством отсутствия темы. Пиши «не найдено по проверенным формулировкам».",
     "Если по самостоятельному аспекту найдено только 1–2 сообщения, сделай дополнительный поиск альтернативными разговорными формулировками и синонимами до составления отчёта. Для широкого вывода используй несколько разных сообщений; при единственном источнике прямо назови его единичным свидетельством.",
@@ -1279,7 +1305,19 @@ export async function runMultiAgentResearch({
   const evidenceById = new Map();
   const evidenceAspectMap = new Map();
 
-  const evidenceTools = tools.filter(tool => MULTI_AGENT_TOOL_NAMES.includes(String(tool.name)));
+  const evidenceTools = tools
+    .filter(tool => MULTI_AGENT_TOOL_NAMES.includes(String(tool.name)))
+    .map(tool => {
+      if (tool.name !== "search_chat_messages" || !tool.parameters) return tool;
+      const required = Array.isArray(tool.parameters.required) ? tool.parameters.required : [];
+      return {
+        ...tool,
+        parameters: {
+          ...tool.parameters,
+          required: [...new Set([...required, "aspect_ids"])],
+        },
+      };
+    });
   if (!evidenceTools.some(tool => tool.name === "search_chat_messages") ||
       !evidenceTools.some(tool => tool.name === "get_chat_message_contexts")) {
     throw new Error("Multi-agent research requires search and batch-context tools");
