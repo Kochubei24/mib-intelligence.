@@ -517,9 +517,6 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         const opinions = Array.isArray(rawProfile.third_party_opinions)
           ? rawProfile.third_party_opinions.slice(-5)
           : [];
-        result.third_party_opinion_count = Array.isArray(rawProfile.third_party_opinions)
-          ? rawProfile.third_party_opinions.length
-          : 0;
         const authorIds = [...new Set(opinions
           .map(opinion => String(opinion?.by_user_id || ""))
           .filter(id => /^\d{1,19}$/u.test(id)))];
@@ -545,7 +542,8 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
               : [],
           }];
         });
-        result.opinion_note = "Это только чужие непроверенные мнения с установленным автором, а не факты о человеке. Представляй их как мнения конкретных участников.";
+        result.third_party_opinion_count = result.third_party_opinions.length;
+        result.opinion_note = "Это только чужие непроверенные мнения с установленным автором, а не факты о человеке. Показаны до пяти последних доступных мнений; число отражает только мнения, авторы которых доступны и не заблокированы. Представляй их как мнения конкретных участников.";
       }
       return result;
     }
