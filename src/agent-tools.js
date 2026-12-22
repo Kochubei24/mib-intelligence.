@@ -121,7 +121,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
   const tools = [
     {
       name: "search_chat_messages",
-      description: "Искать в общей сохранённой истории текущей разрешённой группы по нескольким буквальным фразам за один вызов. Если фраза встречается не более 30 раз, возвращает все совпадения; если чаще — ранние, центральные и поздние совпадения. Сообщения идут в хронологическом порядке и содержат короткие фрагменты текста. Для получения полного текста важных совпадений и соседних реплик используй get_chat_message_context.",
+      description: "Искать в общей сохранённой истории текущей разрешённой группы по нескольким фразам за один вызов. Использует точное совпадение и полнотекстовую нормализацию русских/английских словоформ; при частых запросах приоритизирует релевантные совпадения и сохраняет ранние, центральные и поздние точки обсуждения. Поиск всё ещё не является смысловым доказательством: проверяй полный текст и контекст через get_chat_message_contexts и get_chat_message_context.",
       parameters: {
         type: "object",
         properties: {
@@ -299,29 +299,43 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         filters += " AND m.message_id > ?";
       }
 
-      // A literal search used to return only the newest N hits. That hid the
-      // original setup message whenever a topic continued much later. Rank
-      // every phrase from both ends of the timeline, then merge duplicate IDs.
+      // Combine exact lookup with Russian/English full-text normalization.
+      // For frequent phrases, rank by lexical relevance but retain temporal anchors
+      // so the first proposal, middle discussion and latest outcome remain visible.
       const result = await db.prepare(
         "WITH search_terms AS (" +
-        "SELECT query, ordinal FROM unnest(?::text[]) WITH ORDINALITY AS term(query, ordinal)" +
-        "), ranked_matches AS (" +
+        "SELECT query, ordinal, " +
+        "(plainto_tsquery('russian', query) || plainto_tsquery('english', query)) AS normalized_query " +
+        "FROM unnest(?::text[]) WITH ORDINALITY AS term(query, ordinal)" +
+        "), matching_rows AS (" +
         "SELECT terms.query AS search_query, terms.ordinal AS search_ordinal, " +
         "m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
         "u.username, u.first_name, u.last_name, " +
-        "COUNT(*) OVER (PARTITION BY terms.ordinal)::integer AS matched_count, " +
-        "ROW_NUMBER() OVER (PARTITION BY terms.ordinal ORDER BY m.message_id ASC) AS oldest_rank, " +
-        "ROW_NUMBER() OVER (PARTITION BY terms.ordinal ORDER BY m.message_id DESC) AS newest_rank " +
+        "CASE WHEN strpos(lower(m.text), lower(terms.query)) > 0 THEN 'exact' ELSE 'full_text' END AS match_type, " +
+        "(CASE WHEN strpos(lower(m.text), lower(terms.query)) > 0 THEN 1.0 ELSE 0.0 END + " +
+        "ts_rank_cd(search_data.search_vector, terms.normalized_query))::real AS relevance_score " +
         "FROM search_terms AS terms " +
         "JOIN messages AS m ON m.chat_id = ? AND m.message_id < ? AND m.text IS NOT NULL " +
-        "AND strpos(lower(m.text), lower(terms.query)) > 0 " +
         "LEFT JOIN users AS u ON u.user_id = m.user_id " +
+        "CROSS JOIN LATERAL (" +
+        "SELECT (to_tsvector('russian', COALESCE(m.text, '')) || " +
+        "to_tsvector('english', COALESCE(m.text, ''))) AS search_vector" +
+        ") AS search_data " +
         "WHERE 1 = 1" + filters +
+        " AND (strpos(lower(m.text), lower(terms.query)) > 0 " +
+        "OR search_data.search_vector @@ terms.normalized_query)" +
+        "), ranked_matches AS (" +
+        "SELECT matching_rows.*, " +
+        "COUNT(*) OVER (PARTITION BY search_ordinal)::integer AS matched_count, " +
+        "ROW_NUMBER() OVER (PARTITION BY search_ordinal ORDER BY relevance_score DESC, message_id ASC) AS relevance_rank, " +
+        "ROW_NUMBER() OVER (PARTITION BY search_ordinal ORDER BY message_id ASC) AS oldest_rank, " +
+        "ROW_NUMBER() OVER (PARTITION BY search_ordinal ORDER BY message_id DESC) AS newest_rank " +
+        "FROM matching_rows" +
         ") " +
         "SELECT * FROM ranked_matches " +
-        "WHERE matched_count <= 30 OR oldest_rank <= ? OR newest_rank <= ? " +
+        "WHERE matched_count <= 30 OR relevance_rank <= 20 OR oldest_rank <= ? OR newest_rank <= ? " +
         "OR oldest_rank IN (FLOOR((matched_count + 1)::numeric / 2)::integer, CEIL((matched_count + 1)::numeric / 2)::integer) " +
-        "ORDER BY search_ordinal ASC, message_id ASC"
+        "ORDER BY search_ordinal ASC, relevance_rank ASC, message_id ASC"
       ).bind(...params, perSideLimit, perSideLimit).all();
 
       const queryResults = queries.map(query => ({
@@ -391,6 +405,9 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
               if (!existing.matched_queries.includes(row.search_query)) {
                 existing.matched_queries.push(row.search_query);
               }
+              const matchType = String(row.match_type || "exact");
+              if (!existing.match_types.includes(matchType)) existing.match_types.push(matchType);
+              existing.relevance_score = Math.max(Number(existing.relevance_score || 0), Number(row.relevance_score || 0));
               if (!queryResult.returned_message_ids.includes(id)) {
                 queryResult.returned_message_ids.push(id);
               }
@@ -407,6 +424,8 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
               text: message.text,
               reply_to_message_id: message.reply_to_message_id,
               matched_queries: [row.search_query],
+              match_types: [String(row.match_type || "exact")],
+              relevance_score: Number(row.relevance_score || 0),
             });
             queryResult.returned_message_ids.push(id);
           }
