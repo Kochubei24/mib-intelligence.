@@ -51,17 +51,26 @@ function normalizeParticipantSearchTerm(value) {
 
 function profileFactsForAgent(profile, categories) {
   const source = profile && typeof profile === "object" && !Array.isArray(profile) ? profile : {};
-  return Object.fromEntries(categories.map(category => [
+  const counts = Object.fromEntries(categories.map(category => [
     category,
-    (Array.isArray(source[category]) ? source[category] : []).slice(0, 8).map(fact => ({
-      text: String(fact?.text || "").slice(0, 240),
-      confidence: String(fact?.confidence || "low"),
-      basis: String(fact?.basis || "observed_behavior"),
-      source_message_ids: Array.isArray(fact?.source_message_ids)
-        ? [...new Set(fact.source_message_ids.map(String).filter(id => /^\d{1,19}$/u.test(id)))].slice(-20)
-        : [],
-    })),
+    Array.isArray(source[category]) ? source[category].length : 0,
   ]));
+  const facts = Object.fromEntries(categories.map(category => [
+    category,
+    (Array.isArray(source[category]) ? source[category] : []).slice(-4).map(fact => {
+      const sourceIds = Array.isArray(fact?.source_message_ids)
+        ? [...new Set(fact.source_message_ids.map(String).filter(id => /^\d{1,19}$/u.test(id)))]
+        : [];
+      return {
+        text: String(fact?.text || "").slice(0, 180),
+        confidence: String(fact?.confidence || "low"),
+        basis: String(fact?.basis || "observed_behavior"),
+        source_message_count: sourceIds.length,
+        source_message_ids: sourceIds.slice(-3),
+      };
+    }),
+  ]));
+  return { facts, counts };
 }
 
 function textPredicates(queries, params) {
@@ -485,6 +494,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "self_reported", "interests", "communication_style", "values",
         "observed_behaviors", "personality_traits",
       ];
+      const profileFacts = profileFactsForAgent(rawProfile, categories);
       const result = {
         found: true,
         ambiguous: false,
@@ -498,14 +508,18 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         profile_revision: row.revision == null ? null : Number(row.revision),
         profile_updated_at: row.profile_updated_at || null,
         analyzed_through_message_id: row.analyzed_through_message_id || null,
-        facts: profileFactsForAgent(rawProfile, categories),
-        note: "Это сохранённая, пересматриваемая сводка по доступным сообщениям, а не полный архив и не окончательная характеристика человека. У каждого факта есть собственные источники; при необходимости проверь их через get_chat_message_contexts.",
+        facts: profileFacts.facts,
+        fact_counts: profileFacts.counts,
+        note: "Это сохранённая, пересматриваемая сводка по доступным сообщениям, а не полный архив и не окончательная характеристика человека. Возвращены до четырёх последних фактов каждой категории; fact_counts показывает полное число сохранённых фактов. Для каждого примера указаны до трёх исходных message ID; при необходимости проверь их через get_chat_message_contexts.",
       };
 
       if (includeOpinions) {
         const opinions = Array.isArray(rawProfile.third_party_opinions)
-          ? rawProfile.third_party_opinions
+          ? rawProfile.third_party_opinions.slice(-5)
           : [];
+        result.third_party_opinion_count = Array.isArray(rawProfile.third_party_opinions)
+          ? rawProfile.third_party_opinions.length
+          : 0;
         const authorIds = [...new Set(opinions
           .map(opinion => String(opinion?.by_user_id || ""))
           .filter(id => /^\d{1,19}$/u.test(id)))];
@@ -525,8 +539,9 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
             text,
             author: authorName({ ...author, sender_type: "user" }),
             status: "unverified_opinion",
+            source_message_count: Array.isArray(opinion.source_message_ids) ? opinion.source_message_ids.length : 0,
             source_message_ids: Array.isArray(opinion.source_message_ids)
-              ? [...new Set(opinion.source_message_ids.map(String).filter(id => /^\d{1,19}$/u.test(id)))].slice(-20)
+              ? [...new Set(opinion.source_message_ids.map(String).filter(id => /^\d{1,19}$/u.test(id)))].slice(-3)
               : [],
           }];
         });
