@@ -270,17 +270,20 @@ test("single-agent gap closure adaptively searches for criterion gaps missed by 
       aspectId: "scope",
       query: "перестали пользоваться",
       matchedCount: 4,
-      returnedMessageIds: ["101"],
+      returnedMessageIds: ["101", "102", "103", "104"],
     }],
-    evidenceById: new Map([["101", {
-      message_id: "101",
-      author: "@alice",
-      date: "2026-12-01",
-      text: "Мы перестали этим пользоваться.",
-      verified: true,
-      text_truncated: false,
-    }]]),
-    evidenceAspectMap: new Map([["101", new Set(["scope"])]]),
+    evidenceById: new Map([
+      ["101", { message_id: "101", author: "@alice", date: "2026-12-01", text: "Мы перестали этим пользоваться.", verified: true, text_truncated: false }],
+      ["102", { message_id: "102", author: "@bob", date: "2026-12-02", text: "Я тоже перестал пользоваться этим решением.", verified: true, text_truncated: false }],
+      ["103", { message_id: "103", author: "@carol", date: "2026-12-03", text: "Мы больше не используем этот инструмент.", verified: true, text_truncated: false }],
+      ["104", { message_id: "104", author: "@dave", date: "2026-12-04", text: "Сейчас уже не пользуемся.", verified: true, text_truncated: false }],
+    ]),
+    evidenceAspectMap: new Map([
+      ["101", new Set(["scope"])],
+      ["102", new Set(["scope"])],
+      ["103", new Set(["scope"])],
+      ["104", new Set(["scope"])],
+    ]),
   };
   let adaptiveCalls = 0;
   let searchArgs = null;
@@ -316,7 +319,7 @@ test("single-agent gap closure adaptively searches for criterion gaps missed by 
             returned_message_ids: query === "что вызвало прекращение использования" ? ["102"] : [],
           })),
           messages: [{
-            message_id: "102",
+            message_id: "105",
             author: "@bob",
             text: "Мы отказались, потому что на это уходило слишком много времени.",
             matched_queries: ["что вызвало прекращение использования"],
@@ -328,7 +331,7 @@ test("single-agent gap closure adaptively searches for criterion gaps missed by 
           messages: args.message_ids.map(id => ({
             message_id: String(id),
             author: "@bob",
-            date: "2026-12-02",
+            date: "2026-12-05",
             text: "Мы отказались, потому что на это уходило слишком много времени.",
             text_truncated: false,
           })),
@@ -354,8 +357,10 @@ test("single-agent gap closure adaptively searches for criterion gaps missed by 
   assert.deepEqual(searchArgs.aspect_ids, searchArgs.queries.map(() => "scope"));
   assert.equal(result.adaptivePlanner.status, "planned");
   assert.equal(result.adaptivePlanner.queryCount, 1);
-  assert.ok(result.openedSourceIds.includes("102"));
-  assert.ok(metrics.evidenceById.get("102").verified);
+  assert.ok(result.openedSourceIds.includes("105"));
+  assert.ok(metrics.evidenceById.get("105").verified);
+  assert.equal(buildSingleAgentCoverage(metrics, aspects)[0].requiresFollowUp, false,
+    "source counts were already sufficient before adaptive planning");
   assert.equal(metrics.recoveryPlannerModelCalls, 1);
 });
 
