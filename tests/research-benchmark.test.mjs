@@ -654,10 +654,10 @@ test("Arc2 human review guide stays in sync with every candidate case and its co
     const nextStart = sections[index + 1]?.index ?? guide.length;
     const section = guide.slice(start, nextStart);
 
-    assert.match(section, /\\*\\*Question:\\\\*\\*/u);
-    assert.match(section, /\\*\\*Proposed expected answer:\\\\*\\*/u);
-    assert.match(section, /\\*\\*Evidence:\\\\*\\*/u);
-    assert.match(section, /\\*\\*Review caution:\\\\*\\*/u);
+    assert.ok(section.includes("**Question:**"));
+    assert.ok(section.includes("**Proposed expected answer:**"));
+    assert.ok(section.includes("**Evidence:**"));
+    assert.ok(section.includes("**Review caution:**"));
 
     const evidenceLine = section.match(/^\\*\\*Evidence:\\*\\*\\s*(.+)$/mu);
     assert.ok(evidenceLine, `Missing evidence line for ${benchmarkCase.id}`);
