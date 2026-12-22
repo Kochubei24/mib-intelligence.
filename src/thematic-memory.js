@@ -11,12 +11,28 @@ function authorName(row) {
   return [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник";
 }
 
-function transcriptFromRows(rows) {
-  return rows.map(row =>
-    "[" + row.message_id + "; " + authorName(row) + "] " +
-    String(row.text || "").replace(/\s+/g, " ").slice(0, 700) +
-    (row.reply_text ? "\n  Ответ на: " + String(row.reply_text).replace(/\s+/g, " ").slice(0, 500) : "")
-  ).join("\n").slice(0, 50000);
+const MAX_TRANSCRIPT_CHARACTERS = 50_000;
+
+export function transcriptFromRows(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return "";
+  const separators = rows.length - 1;
+  const rowBudget = Math.max(1, Math.floor((MAX_TRANSCRIPT_CHARACTERS - separators) / rows.length));
+
+  return rows.map(row => {
+    const prefix = "[" + String(row.message_id) + "; " +
+      authorName(row).replace(/\s+/g, " ").slice(0, 40) + "] ";
+    const text = String(row.text || "").replace(/\s+/g, " ");
+    const replyText = String(row.reply_text || "").replace(/\s+/g, " ");
+    const replyLabel = replyText ? "\n  Ответ на: " : "";
+    const contentBudget = Math.max(0, rowBudget - prefix.length);
+    const replyBudget = replyText
+      ? Math.min(500, Math.floor(Math.max(0, contentBudget - replyLabel.length) * 0.35))
+      : 0;
+    const textBudget = Math.max(0, contentBudget - (replyText ? replyLabel.length + replyBudget : 0));
+
+    return prefix + text.slice(0, Math.min(700, textBudget)) +
+      (replyText ? replyLabel + replyText.slice(0, replyBudget) : "");
+  }).join("\n");
 }
 
 function parseJsonObject(value) {
