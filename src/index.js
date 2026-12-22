@@ -1722,7 +1722,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
         maxModelCalls: 4,
         maxToolCalls: 3,
         maxTokens: 700,
-        reasoningEffort: "low",
+        reasoningEffort: "high",
       });
       const answer = agentResult.text;
       const webSearch = null;
