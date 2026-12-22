@@ -901,7 +901,7 @@ test("personality memory includes current batch authors and reply targets outsid
     );
     await db.pool.query(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind, reply_to_message_id) " +
-      "SELECT $1, n, $2 + 200 + n - 1, 'user', $3::timestamptz + (n * INTERVAL '1 second'), " +
+      "SELECT $1, n, $2 + 200 + n, 'user', $3::timestamptz + (n * INTERVAL '1 second'), " +
       "'Message from a current-batch member ' || n, 'text', CASE WHEN n = 2 THEN 100 ELSE NULL END " +
       "FROM generate_series(1, 50) AS n " +
       "UNION ALL " +
