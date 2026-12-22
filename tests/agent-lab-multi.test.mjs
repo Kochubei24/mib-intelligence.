@@ -325,7 +325,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
   assert.doesNotMatch(result.text, /MIB описал философскую дискуссию/);
   assert.match(result.text, /Участник предложил создать помощника/);
   assert.equal(result.researchStatus, "partial");
-  assert.match(result.text, /смысловая проверка не подтвердила все утверждения/);
+  assert.match(result.text, /смысловая проверка не закрыла все аспекты/);
   assert.equal(result.agents.find(agent => agent.id === "auditor").modelCalls, 2);
 });
 
