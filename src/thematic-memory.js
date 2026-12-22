@@ -3,6 +3,7 @@ import { extractModelText } from "./ai-runtime.js";
 const BATCH_SIZE = 50;
 const MIN_BATCH_SIZE = 20;
 const TOPIC_REBUILD_SAMPLE_SIZE = 200;
+const MAX_BATCH_TOPIC_SEARCH_TERMS = 100;
 const LEASE_MINUTES = 10;
 
 function authorName(row) {
@@ -230,13 +231,25 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
     reply_to: row.reply_to_message_id == null ? null : Number(row.reply_to_message_id),
     reply_text: row.reply_text ? String(row.reply_text).slice(0, 500) : null,
   }));
-  const batchSearchText = rows
-    .map(row => String(row.text || "").replace(/\s+/g, " ").slice(0, 1200))
-    .join(" ")
-    .slice(0, 8000);
-  const batchSearchTerms = [...new Set(
-    batchSearchText.toLocaleLowerCase("ru-RU").match(/[A-Za-zА-Яа-яЁё0-9]{4,}/g) || []
-  )].filter(term => !["and", "or", "not"].includes(term)).slice(0, 40);
+  const stopWords = new Set([
+    "and", "or", "not", "что", "как", "для", "или", "это", "при", "про", "насчет",
+    "когда", "потом", "этот", "эта", "эти", "того", "тоже", "чтобы", "если", "уже",
+    "then", "than", "when", "what", "where", "with", "that", "this", "from",
+  ]);
+  const termsByMessage = rows.map(row => [
+    ...new Set(String(row.text || "").toLocaleLowerCase("ru-RU").match(/[A-Za-zА-Яа-яЁё0-9]{4,}/g) || []),
+  ].filter(term => !stopWords.has(term)));
+  const batchSearchTerms = [];
+  const seenSearchTerms = new Set();
+  for (let termIndex = 0; termIndex < 12 && batchSearchTerms.length < MAX_BATCH_TOPIC_SEARCH_TERMS; termIndex++) {
+    for (const messageTerms of termsByMessage) {
+      const term = messageTerms[termIndex];
+      if (!term || seenSearchTerms.has(term)) continue;
+      seenSearchTerms.add(term);
+      batchSearchTerms.push(term);
+      if (batchSearchTerms.length >= MAX_BATCH_TOPIC_SEARCH_TERMS) break;
+    }
+  }
   const batchSearchQuery = batchSearchTerms.join(" OR ");
   const relatedTopics = batchSearchQuery
     ? await env.DB.prepare(
