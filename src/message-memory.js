@@ -116,6 +116,7 @@ async function markChatMemoryNeedsManualRebuild(tx, chatId, { needsRebuild = fal
 async function syncParticipantInteractionEvent(tx, chatId, messageId, {
   replyToUserId = null,
   replyToSenderType = null,
+  allowInsert = true,
 } = {}) {
   const source = await tx.prepare(
     "SELECT source.message_id::text AS source_message_id, " +
@@ -175,6 +176,24 @@ async function syncParticipantInteractionEvent(tx, chatId, messageId, {
     await tx.prepare(
       "DELETE FROM participant_interaction_events WHERE chat_id = ? AND source_message_id = ?"
     ).bind(chatId, messageId).run();
+    return false;
+  }
+
+  if (!allowInsert) {
+    // An edit may reconcile an observed edge, but may not resurrect an event
+    // that predates journal activation or was purged by a participant block.
+    const updated = await tx.prepare(
+      "UPDATE participant_interaction_events SET target_message_id = ?, actor_user_id = ?, " +
+      "target_user_id = ?, occurred_at = ?::timestamptz " +
+      "WHERE chat_id = ? AND source_message_id = ? RETURNING source_message_id"
+    ).bind(source.target_message_id, actorUserId, targetUserId, source.occurred_at, chatId, messageId).first();
+    return Boolean(updated?.source_message_id);
+  }
+
+  const journal = await tx.prepare(
+    "SELECT started_at FROM participant_interaction_journal_state WHERE chat_id = ?"
+  ).bind(chatId).first();
+  if (!journal?.started_at || new Date(source.occurred_at).getTime() < new Date(journal.started_at).getTime()) {
     return false;
   }
 
@@ -521,6 +540,7 @@ async function persistMessage(db, input, {
         await syncParticipantInteractionEvent(tx, chat.id, messageId, {
           replyToUserId: replyToUser?.id ?? null,
           replyToSenderType,
+          allowInsert: false,
         });
       } else {
         await tx.prepare(

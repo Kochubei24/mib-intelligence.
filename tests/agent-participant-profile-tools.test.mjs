@@ -392,6 +392,120 @@ test("interaction events use Telegram reply metadata when the parent text is abs
     ).bind(chatId).first();
     assert.equal(Number(afterUnblock.count), 0,
       "unblocking must not recreate deleted interaction records");
+
+    await storeIncomingMessage(db, {
+      chat, from: bob, message_id: 4, date: nowSeconds + 6, edit_date: nowSeconds + 12,
+      text: "Edited after unblock; the purged interaction must stay gone.",
+      reply_to_message: replyToAlice(9004),
+    }, true);
+    const afterUnblockEdit = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events " +
+      "WHERE chat_id = ? AND source_message_id = 4"
+    ).bind(chatId).first();
+    assert.equal(Number(afterUnblockEdit.count), 0,
+      "editing a source message after unblock must not recreate a purged event");
+
+    const legacyDate = nowSeconds - 2 * 86400;
+    await storeIncomingMessage(db, {
+      chat, from: alice, message_id: 6, date: legacyDate,
+      text: "Legacy parent from before the journal was enabled.",
+    });
+    await storeIncomingMessage(db, {
+      chat, from: bob, message_id: 7, date: legacyDate + 1,
+      text: "Legacy reply received after migration; it must not be backfilled.",
+      reply_to_message: { message_id: 6, from: alice },
+    });
+    const legacyEventBeforeEdit = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events " +
+      "WHERE chat_id = ? AND source_message_id = 7"
+    ).bind(chatId).first();
+    assert.equal(Number(legacyEventBeforeEdit.count), 0,
+      "a reply whose original message date predates journal activation must not be recorded");
+    await storeIncomingMessage(db, {
+      chat, from: bob, message_id: 7, date: legacyDate + 1, edit_date: nowSeconds + 20,
+      text: "Legacy reply edited after journal activation.",
+      reply_to_message: { message_id: 6, from: alice },
+    }, true);
+    const legacyEventAfterEdit = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events " +
+      "WHERE chat_id = ? AND source_message_id = 7"
+    ).bind(chatId).first();
+    assert.equal(Number(legacyEventAfterEdit.count), 0,
+      "editing a pre-journal reply must never import it into the durable journal");
+  } finally {
+    await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
+    await db.close();
+  }
+});
+
+test("pair interaction memory reports six observed rolling 30-day windows", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const chatId = -9000000000841;
+  const aliceId = 9000000000841;
+  const bobId = 9000000000842;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const chat = { id: chatId, type: "supergroup", title: "Interaction timeline test" };
+  const alice = { id: aliceId, username: "timeline_alice", first_name: "Alice" };
+  const bob = { id: bobId, username: "timeline_bob", first_name: "Bob" };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'Interaction timeline test', ?)"
+    ).bind(chatId, aliceId).run();
+    await db.prepare(
+      "UPDATE participant_interaction_journal_state " +
+      "SET started_at = NOW() - INTERVAL '220 days' WHERE chat_id = ?"
+    ).bind(chatId).run();
+
+    const events = [
+      { messageId: 50, daysAgo: 225, actor: bob, target: alice, parentId: 9050 },
+      { messageId: 100, daysAgo: 165, actor: alice, target: bob, parentId: 9100 },
+      { messageId: 200, daysAgo: 95, actor: bob, target: alice, parentId: 9200 },
+      { messageId: 300, daysAgo: 42, actor: alice, target: bob, parentId: 9300 },
+      { messageId: 400, daysAgo: 12, actor: bob, target: alice, parentId: 9400 },
+    ];
+    for (const event of events) {
+      const stored = await storeIncomingMessage(db, {
+        chat, from: event.actor, message_id: event.messageId,
+        date: nowSeconds - event.daysAgo * 86400,
+        text: "A direct Telegram reply between the pair.",
+        reply_to_message: { message_id: event.parentId, from: event.target },
+      });
+      assert.equal(stored.stored, true);
+    }
+    await storeIncomingMessage(db, {
+      chat, from: alice, message_id: 500, date: nowSeconds,
+      text: "Current question about the pair.",
+    });
+
+    const toolset = createChatAgentTools({ db, chatId, currentMessageId: 500 });
+    const result = await toolset.execute("get_chat_pair_interactions", {
+      participant_a: "@timeline_alice", participant_b: "@timeline_bob",
+    });
+
+    assert.equal(result.found, true);
+    assert.deepEqual(result.direct_reply_counts, {
+      a_replied_to_b: 2, b_replied_to_a: 2, total: 4,
+    }, "the pre-journal reply must not enter the durable count");
+    assert.equal(result.activity_by_30_day_window.length, 6);
+    assert.deepEqual(result.activity_by_30_day_window.map(window => window.total),
+      [1, 0, 1, 0, 1, 1]);
+    assert.deepEqual(result.activity_by_30_day_window.map(window =>
+      [window.a_replied_to_b, window.b_replied_to_a]),
+      [[1, 0], [0, 0], [0, 1], [0, 0], [1, 0], [0, 1]]);
+    assert.equal(result.activity_by_30_day_window.every(window => window.partial === false), true);
+    assert.ok(result.journal_started_at);
   } finally {
     await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
     await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});

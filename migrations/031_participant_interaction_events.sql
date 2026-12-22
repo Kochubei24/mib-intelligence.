@@ -1,3 +1,36 @@
+-- Each authorized group has an explicit interaction-observation boundary.
+-- Telegram message dates have one-second precision, so boundaries are rounded
+-- down to that same precision. Older periods are outside the journal's coverage.
+CREATE TABLE IF NOT EXISTS participant_interaction_journal_state (
+  chat_id BIGINT PRIMARY KEY REFERENCES authorized_chats(chat_id) ON DELETE CASCADE,
+  started_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO participant_interaction_journal_state (chat_id, started_at)
+SELECT chat_id, date_trunc('second', NOW()) FROM authorized_chats
+ON CONFLICT (chat_id) DO NOTHING;
+
+CREATE OR REPLACE FUNCTION start_participant_interaction_journal_for_authorized_chat()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $
+BEGIN
+  INSERT INTO participant_interaction_journal_state (chat_id, started_at, updated_at)
+  VALUES (NEW.chat_id, date_trunc('second', NEW.authorized_at::timestamptz), NOW())
+  ON CONFLICT (chat_id) DO UPDATE SET
+    started_at = EXCLUDED.started_at,
+    updated_at = NOW();
+  RETURN NEW;
+END;
+$;
+
+DROP TRIGGER IF EXISTS trg_start_participant_interaction_journal ON authorized_chats;
+CREATE TRIGGER trg_start_participant_interaction_journal
+AFTER INSERT ON authorized_chats
+FOR EACH ROW EXECUTE FUNCTION start_participant_interaction_journal_for_authorized_chat();
+
 -- Durable, text-free evidence of explicit user-to-user Telegram replies.
 -- Source message IDs deliberately have no FK to messages: ordinary retention
 -- may remove message text while the observed reply edge remains historically true.

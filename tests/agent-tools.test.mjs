@@ -659,6 +659,16 @@ test("pair interaction lookup returns direct reply counts and sourced examples w
       parent_first_name: "Alice",
     },
   ];
+  const activityRows = [{
+    window_index: 1,
+    period_start: "2026-11-01T10:00:00.000Z",
+    period_end: "2026-12-01T10:00:00.000Z",
+    journal_started_at: "2026-10-01T10:00:00.000Z",
+    partial_window: false,
+    total_direct_replies: 3,
+    a_replied_to_b: 1,
+    b_replied_to_a: 2,
+  }];
   const db = {
     prepare(sql) {
       return {
@@ -673,6 +683,7 @@ test("pair interaction lookup returns direct reply counts and sourced examples w
                   : { user_id: "102", username: "bob", first_name: "Bob", last_name: null, message_count: 17 };
                 return { results: [participant] };
               }
+              if (sql.includes("FROM windows LEFT JOIN interactions")) return { results: activityRows };
               if (sql.includes("FROM ranked")) return { results: sampleRows };
               return { results: [] };
             },
@@ -706,6 +717,16 @@ test("pair interaction lookup returns direct reply counts and sourced examples w
     total: 9,
   });
   assert.equal(result.returned_examples, 2);
+  assert.equal(result.journal_started_at, "2026-10-01T10:00:00.000Z");
+  assert.deepEqual(result.activity_by_30_day_window, [{
+    from: "2026-11-01T10:00:00.000Z",
+    to: "2026-12-01T10:00:00.000Z",
+    partial: false,
+    a_replied_to_b: 1,
+    b_replied_to_a: 2,
+    total: 3,
+  }]);
+  assert.match(result.activity_note, /не считаются нулевыми/u);
   assert.equal(result.examples[0].direction, "a_replied_to_b");
   assert.equal(result.examples[0].message.message_id, "11");
   assert.equal(result.examples[0].replied_to.message_id, "10");
@@ -716,6 +737,8 @@ test("pair interaction lookup returns direct reply counts and sourced examples w
   assert.ok(calls.every(call => call.sql.includes("blocked_users")));
   assert.ok(calls.every(call => call.params.includes("-100123")));
   assert.equal(calls[2].params[1], 100);
+  assert.ok(calls[4].sql.includes("generate_series(0, 5)"));
+  assert.deepEqual(calls[4].params.slice(0, 5), ["-100123", "-100123", 100, "-100123", 100]);
 });
 
 test("pair interaction lookup refuses ambiguous identities and does not choose a participant", async () => {

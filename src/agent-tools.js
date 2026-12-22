@@ -89,10 +89,12 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
     "UNION " +
     "SELECT user_id FROM participant_profiles WHERE chat_id = ? " +
     "AND (analyzed_through_message_id IS NULL OR analyzed_through_message_id < ?) " +
-    "UNION SELECT actor_user_id AS user_id FROM participant_interaction_events " +
-    "WHERE chat_id = ? AND source_message_id < ? " +
-    "UNION SELECT target_user_id AS user_id FROM participant_interaction_events " +
-    "WHERE chat_id = ? AND source_message_id < ?" +
+    "UNION SELECT event.actor_user_id AS user_id FROM participant_interaction_events AS event " +
+    "JOIN participant_interaction_journal_state AS journal ON journal.chat_id = event.chat_id " +
+    "WHERE event.chat_id = ? AND event.source_message_id < ? AND event.occurred_at >= journal.started_at " +
+    "UNION SELECT event.target_user_id AS user_id FROM participant_interaction_events AS event " +
+    "JOIN participant_interaction_journal_state AS journal ON journal.chat_id = event.chat_id " +
+    "WHERE event.chat_id = ? AND event.source_message_id < ? AND event.occurred_at >= journal.started_at" +
     ") " +
     "SELECT u.user_id::text AS user_id, u.username, u.first_name, u.last_name, " +
     "COUNT(DISTINCT m.message_id)::integer AS message_count, MAX(m.message_date)::text AS last_message_at " +
@@ -187,7 +189,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     tools.push(
       {
         name: "get_chat_pair_interactions",
-        description: "Проверить долговременную историю прямых Telegram-ответов между двумя участниками текущей группы. Журнал сохраняет только метаданные reply-связей и переживает обычное удаление исходных сообщений по retention; он не копирует текст переписки и не импортирует связи, возникшие до включения функции. Примеры показывают текст только если исходные сообщения ещё доступны. Это не все формы общения и не доказательство дружбы, близости, конфликта или личных чувств.",
+        description: "Проверить долговременную историю прямых Telegram-ответов между двумя участниками текущей группы. Журнал сохраняет только метаданные reply-связей и переживает обычное удаление исходных сообщений по retention; он не копирует текст переписки и не импортирует связи, возникшие до включения функции. Возвращает точные счётчики и динамику за последние шесть последовательных 30-дневных интервалов; периоды до начала наблюдения не выдаются за нулевую активность, а неполный первый интервал помечается. Примеры показывают текст только если исходные сообщения ещё доступны. Это не все формы общения и не доказательство дружбы, близости, конфликта или личных чувств.",
         parameters: {
           type: "object",
           properties: {
@@ -536,6 +538,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "WHERE event.chat_id = ? AND event.source_message_id < ? " +
         "AND ((event.actor_user_id = ? AND event.target_user_id = ?) " +
         "OR (event.actor_user_id = ? AND event.target_user_id = ?)) " +
+        "AND event.occurred_at >= (SELECT started_at FROM participant_interaction_journal_state WHERE chat_id = event.chat_id) " +
         "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked " +
         "WHERE blocked.user_id IN (event.actor_user_id, event.target_user_id))" +
         ") ";
@@ -604,6 +607,56 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         };
       });
       const total = Number(stats?.total_direct_replies || 0);
+      const activity = await db.prepare(
+        "WITH journal AS (" +
+        "SELECT started_at FROM participant_interaction_journal_state WHERE chat_id = ?" +
+        "), context AS (" +
+        "SELECT COALESCE((SELECT message_date FROM messages WHERE chat_id = ? AND message_id = ?), NOW()) AS as_of" +
+        "), windows AS (" +
+        "SELECT bucket.window_index, " +
+        "context.as_of - ((bucket.window_index + 1) * INTERVAL '30 days') AS nominal_start, " +
+        "context.as_of - (bucket.window_index * INTERVAL '30 days') AS period_end, " +
+        "GREATEST(context.as_of - ((bucket.window_index + 1) * INTERVAL '30 days'), journal.started_at) AS period_start, " +
+        "journal.started_at " +
+        "FROM journal CROSS JOIN context CROSS JOIN generate_series(0, 5) AS bucket(window_index) " +
+        "WHERE context.as_of > journal.started_at " +
+        "AND context.as_of - (bucket.window_index * INTERVAL '30 days') > journal.started_at" +
+        "), interactions AS (" +
+        "SELECT event.actor_user_id, event.target_user_id, event.occurred_at " +
+        "FROM participant_interaction_events AS event " +
+        "WHERE event.chat_id = ? AND event.source_message_id < ? " +
+        "AND ((event.actor_user_id = ? AND event.target_user_id = ?) " +
+        "OR (event.actor_user_id = ? AND event.target_user_id = ?)) " +
+        "AND event.occurred_at >= (SELECT started_at FROM journal) " +
+        "AND event.occurred_at < (SELECT as_of FROM context) " +
+        "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked " +
+        "WHERE blocked.user_id IN (event.actor_user_id, event.target_user_id))" +
+        ") " +
+        "SELECT windows.window_index, windows.period_start::text AS period_start, " +
+        "windows.period_end::text AS period_end, windows.started_at::text AS journal_started_at, " +
+        "(windows.period_start > windows.nominal_start) AS partial_window, " +
+        "COUNT(interactions.occurred_at)::integer AS total_direct_replies, " +
+        "COUNT(*) FILTER (WHERE interactions.actor_user_id = ?)::integer AS a_replied_to_b, " +
+        "COUNT(*) FILTER (WHERE interactions.actor_user_id = ?)::integer AS b_replied_to_a " +
+        "FROM windows LEFT JOIN interactions ON interactions.occurred_at >= windows.period_start " +
+        "AND interactions.occurred_at < windows.period_end " +
+        "GROUP BY windows.window_index, windows.period_start, windows.period_end, windows.started_at, windows.nominal_start " +
+        "ORDER BY windows.window_index DESC"
+      ).bind(
+        chatId, chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER,
+        chatId, messageBoundary, participantIds[0], participantIds[1], participantIds[1], participantIds[0],
+        participantIds[0], participantIds[1],
+      ).all();
+      const activityWindows = (activity.results || []).map(row => ({
+        from: row.period_start,
+        to: row.period_end,
+        partial: row.partial_window === true,
+        a_replied_to_b: Number(row.a_replied_to_b || 0),
+        b_replied_to_a: Number(row.b_replied_to_a || 0),
+        total: Number(row.total_direct_replies || 0),
+      }));
+      const journalStartedAt = activity.results?.[0]?.journal_started_at ?? null;
+
       return {
         found: true,
         participants: {
@@ -623,8 +676,11 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         },
         returned_examples: interactionExamples.length,
         examples: interactionExamples,
-        scope: "Только прямые Telegram-ответы между этими двумя авторами в текущей разрешённой группе, зарегистрированные после включения долговременного журнала взаимодействий. Текст сообщений в журнал не копируется.",
-        interpretation_note: "Журнал хранит только метаданные явных reply-связей и переживает обычное удаление сообщений по retention; тексты примеров доступны лишь пока исходные сообщения остаются в истории. Старые связи до включения журнала не импортируются. Это не охватывает упоминания, обычные сообщения без reply и другие формы общения; нулевой счётчик не доказывает, что люди никогда не общались. Количество ответов само по себе не доказывает дружбу, близость, конфликт, симпатию или личные чувства. Не делай таких выводов без дополнительного прямого контекста.",
+        journal_started_at: journalStartedAt,
+        activity_by_30_day_window: activityWindows,
+        scope: "Только прямые Telegram-ответы между этими двумя авторами в текущей разрешённой группе, зарегистрированные в пределах срока наблюдения этой группы. Текст сообщений в журнал не копируется.",
+        interpretation_note: "Журнал хранит только метаданные явных reply-связей и переживает обычное удаление сообщений по retention; тексты примеров доступны лишь пока исходные сообщения остаются в истории. Старые связи до включения журнала или до авторизации группы не импортируются. Это не охватывает упоминания, обычные сообщения без reply и другие формы общения; нулевой счётчик не доказывает, что люди никогда не общались. Количество ответов само по себе не доказывает дружбу, близость, конфликт, симпатию или личные чувства. Не делай таких выводов без дополнительного прямого контекста.",
+        activity_note: "activity_by_30_day_window содержит точное число зарегистрированных прямых ответов в каждом наблюдаемом 30-дневном интервале. Первый интервал может быть неполным; периоды до journal_started_at отсутствуют и не считаются нулевыми. Счётчики не нормализованы по числу активных дней и не доказывают изменение личного отношения.",
         sample_note: total > interactionExamples.length
           ? "Приведены до пяти ранних и пяти поздних событий; общий счётчик точен для наблюдавшихся и сохранённых метаданных reply-связей."
           : "Показаны все найденные события в пределах долговременного журнала; текст может быть недоступен после retention.",
