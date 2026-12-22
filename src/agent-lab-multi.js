@@ -479,6 +479,9 @@ function mergeEvidence(evidenceById, message, verified = false, researcherId = n
     message_id: id,
     date: message.date || existing.date || null,
     author: message.author || existing.author || "Автор не установлен",
+    sender_type: message.sender_type === "bot" || message.sender_type === "user"
+      ? message.sender_type
+      : (existing.sender_type || "unknown"),
     text,
     text_length: Number(message.text_length ?? existing.text_length ?? text.length),
     text_truncated: !isVerified && incomingTruncated,
@@ -658,9 +661,12 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
     const verifiedSourceIds = verifiedMessages
       .map(message => message.message_id)
       .sort((left, right) => Number(left) - Number(right));
-    const distinctAuthorCount = new Set(verifiedMessages
+    const humanMessages = verifiedMessages.filter(message => message.sender_type !== "bot");
+    const distinctAuthorCount = new Set(humanMessages
       .map(message => normalizeAuthor(message.author))
       .filter(Boolean)).size;
+    const verifiedBotSourceCount = verifiedMessages.filter(message => message.sender_type === "bot").length;
+    const verifiedHumanSourceCount = humanMessages.length;
     const verifiedResearchers = new Set(verifiedMessages.flatMap(message => message.verifiedBy || []));
     const researchersWithHits = new Set(attempts
       .filter(item => item.matchedCount > 0)
@@ -705,6 +711,9 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
       evidenceDepth,
       thinEvidence: verifiedSourceIds.length < 2,
       distinctAuthorCount,
+      distinctHumanAuthorCount: distinctAuthorCount,
+      verifiedHumanSourceCount,
+      verifiedBotSourceCount,
       hasIndependentAuthorSupport: distinctAuthorCount >= 2,
       requiresFollowUp: incompleteResearchers.length > 0 ||
         (status === "verified"
@@ -762,10 +771,12 @@ export function getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap = nul
       const representedAuthors = new Set(
         [...selected]
           .map(id => byId.get(id))
-          .filter(message => message && evidenceAspectMap?.get(String(message.message_id))?.has(aspect.id))
+          .filter(message => message && message.sender_type !== "bot" &&
+            evidenceAspectMap?.get(String(message.message_id))?.has(aspect.id))
           .map(message => normalizeAuthor(message.author))
       );
       const diverse = orderedCandidates.find(item =>
+        item.message.sender_type !== "bot" &&
         !representedAuthors.has(normalizeAuthor(item.message.author))
       );
       const chosen = diverse || orderedCandidates[0];
@@ -794,6 +805,7 @@ function formatVerifiedEvidence(evidenceById, evidenceAspectMap = null, aspects 
     return [
       "ID " + message.message_id,
       "Автор: " + message.author,
+      "Тип отправителя: " + (message.sender_type === "bot" ? "бот MIB" : message.sender_type === "user" ? "участник" : "неизвестен"),
       aspectLabels.length ? "Аспекты: " + aspectLabels.join("; ") : "Аспекты: не сопоставлены",
       message.date ? "Дата: " + message.date : "",
       "Текст: " + message.text,
