@@ -49,6 +49,10 @@ export default defineConfig({
       handler: "./api/control/security.js",
       format: "node",
     },
+    "/api/control/gemini-lab": {
+      handler: "./api/control/gemini-lab.js",
+      format: "node",
+    },
     "/api/cron/cleanup-history-jobs": {
       handler: "./server/cleanup-history-jobs.js",
       method: "GET",
@@ -75,6 +79,7 @@ export default defineConfig({
       "/api/control/operations": { maxDuration: 45 },
       "/api/control/command-replies": { maxDuration: 20 },
       "/api/control/security": { maxDuration: 25 },
+      "/api/control/gemini-lab": { maxDuration: 65 },
     },
   },
 });
