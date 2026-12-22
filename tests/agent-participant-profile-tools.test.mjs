@@ -358,6 +358,20 @@ test("interaction events use Telegram reply metadata when the parent text is abs
       text: "Ответ до блокировки.",
       reply_to_message: replyToAlice(9004),
     });
+    await storeIncomingMessage(db, {
+      chat, from: bob, message_id: 5, date: nowSeconds + 7,
+      text: "Ответ на сообщение MIB не должен считаться взаимодействием двух участников.",
+      reply_to_message: {
+        message_id: 9005,
+        from: { id: 999999999999, is_bot: true, username: "mib_test_bot" },
+      },
+    });
+    const botReplyEvent = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events " +
+      "WHERE chat_id = ? AND source_message_id = 5"
+    ).bind(chatId).first();
+    assert.equal(Number(botReplyEvent.count), 0,
+      "replies to MIB or another bot must not be classified as participant-to-participant interactions");
     const beforeBlock = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM participant_interaction_events WHERE chat_id = ?"
     ).bind(chatId).first();
