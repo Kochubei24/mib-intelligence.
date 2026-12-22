@@ -198,6 +198,52 @@ test("Agent Lab accepts the supported research modes", () => {
   assert.deepEqual(normalizeAgentLabRequest({ mode: "topics" }), { mode: "topics" });
 });
 
+test("Agent Lab benchmark evidence export is explicit and restricted to history research modes", () => {
+  assert.deepEqual(
+    normalizeAgentLabRequest({
+      mode: "history",
+      question: "Какие источники подтверждают ответ?",
+      includeBenchmarkEvidence: true,
+    }),
+    {
+      mode: "history",
+      question: "Какие источники подтверждают ответ?",
+      includeBenchmarkEvidence: true,
+    },
+  );
+  assert.deepEqual(
+    normalizeAgentLabRequest({
+      mode: "multi_history",
+      question: "Исследуй историю",
+      includeBenchmarkEvidence: true,
+    }),
+    {
+      mode: "multi_history",
+      question: "Исследуй историю",
+      includeBenchmarkEvidence: true,
+    },
+  );
+  assert.deepEqual(
+    normalizeAgentLabRequest({
+      mode: "history",
+      question: "Обычный запрос",
+      includeBenchmarkEvidence: false,
+    }),
+    { mode: "history", question: "Обычный запрос" },
+  );
+  assert.throws(() => normalizeAgentLabRequest({
+    mode: "topic",
+    topicNumber: 1,
+    question: "Продолжи тему",
+    includeBenchmarkEvidence: true,
+  }), /только в режимах исследования истории/u);
+  assert.throws(() => normalizeAgentLabRequest({
+    mode: "conversation",
+    question: "Привет",
+    includeBenchmarkEvidence: true,
+  }), /только в режимах исследования истории/u);
+});
+
 test("Agent Lab rejects invalid modes, empty and oversized questions, and invalid topic numbers", () => {
   assert.throws(() => normalizeAgentLabRequest({ mode: "admin", question: "hi" }), /Неизвестный режим/);
   assert.throws(() => normalizeAgentLabRequest({ mode: "history", question: "   " }), /Напиши вопрос/);
