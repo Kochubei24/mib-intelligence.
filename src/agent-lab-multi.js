@@ -113,7 +113,7 @@ const GAP_CLOSURE_TERMS = Object.freeze({
   tasks: ["программа", "скрипт", "расчет", "функция"],
   constraints: ["только по игре", "не по назначению", "ограничение"],
   risks: ["выдумывает", "несет ерунду", "неправильно отвечает", "бред"],
-  costs: ["зарубежной карты", "оплата api", "токены", "доллар"],
+  costs: ["зарубежной карты", "криптокарточка", "оплата api", "стоимость токенов", "токены", "доллар"],
   people: ["разработчик", "создатель", "инициатор", "предложил"],
   timeline: ["сначала", "потом", "раньше", "позже"],
   outcomes: ["тестировать", "работает", "ошибки", "неправильно отвечает"],
@@ -172,30 +172,51 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
   ));
   const chosen = new Set();
   const plan = [];
-  for (let index = 0; index < aspects.length; index++) {
+  const maxQueries = 8;
+
+  const pickCandidate = (aspect, candidates) => candidates.find(query => {
+    const normalized = normalizeGapQuery(query);
+    return normalized.length >= 2 && !used.has(normalized) && !chosen.has(normalized);
+  });
+
+  for (let index = 0; index < aspects.length && plan.length < maxQueries; index++) {
     const aspect = aspects[index];
     const ledger = coverage[index];
     if (!ledger?.requiresFollowUp) continue;
     const candidates = getGapClosureCandidates(aspect);
-    const selected = candidates.find(query => {
-      const normalized = normalizeGapQuery(query);
-      return normalized.length >= 2 && !used.has(normalized) && !chosen.has(normalized);
-    });
+    const selected = pickCandidate(aspect, candidates);
     const fallbackCandidates = [
       String(aspect.focus || "").trim().slice(0, 95),
       String(aspect.label || "").trim().slice(0, 95),
       "обсуждали " + String(aspect.label || "").toLocaleLowerCase("ru").slice(0, 75),
     ];
-    const fallback = fallbackCandidates.find(query => {
-      const normalized = normalizeGapQuery(query);
-      return normalized.length >= 2 && !used.has(normalized) && !chosen.has(normalized);
-    });
+    const fallback = selected ? null : pickCandidate(aspect, fallbackCandidates);
     const query = selected || fallback;
     const normalized = normalizeGapQuery(query);
     if (!normalized || chosen.has(normalized)) continue;
     chosen.add(normalized);
     plan.push({ aspectId: aspect.id, query });
   }
+
+  // A single matching source is often an incomplete lexical match, not a
+  // complete account of the discussion. Spend spare slots on a second,
+  // meaningfully different phrase for those thin aspects. The search tool
+  // accepts at most eight phrases in one request, so this adds no extra call.
+  for (let index = 0; index < aspects.length && plan.length < maxQueries; index++) {
+    const aspect = aspects[index];
+    const ledger = coverage[index];
+    if (!ledger?.requiresFollowUp) continue;
+    const matchedCount = Number(ledger.maxMatchedCount ?? ledger.matchedCount ?? 0);
+    const verifiedSourceCount = Number(ledger.verifiedSourceCount ?? 0);
+    const thinSingleHit = matchedCount <= 1 || ledger.evidenceDepth === "single_source" || verifiedSourceCount === 1;
+    if (!thinSingleHit) continue;
+    const query = pickCandidate(aspect, getGapClosureCandidates(aspect));
+    const normalized = normalizeGapQuery(query);
+    if (!normalized) continue;
+    chosen.add(normalized);
+    plan.push({ aspectId: aspect.id, query });
+  }
+
   return plan;
 }
 
@@ -584,6 +605,25 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
 }
 
 
+function escapeRegexLiteral(value) {
+  return String(value || "").replace(/[.*+?^${}()|[\]\\]/gu, "\\export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank = null) {");
+}
+
+function replaceIncorrectAuthorAttribution(text, attribution, sourceAuthor) {
+  const id = String(attribution.messageId);
+  const claimed = escapeRegexLiteral(attribution.claimedAuthor);
+  let updated = String(text || "");
+  const patterns = [
+    new RegExp(`(\\bID\\s*[:#]?\\s*${id}\\b[^.!?\\n]{0,100}?\\bавтор(?:\\s+сообщения)?\\s*[:—-]\\s*)${claimed}`, "giu"),
+    new RegExp(`(\\bавтор(?:\\s+сообщения)?\\s*[:—-]\\s*)${claimed}([^.!?\\n]{0,100}?\\bID\\s*[:#]?\\s*${id}\\b)`, "giu"),
+    new RegExp(`(${claimed})(\\s*\\(\\s*ID\\s*[:#]?\\s*${id}\\s*\\))`, "giu"),
+  ];
+  for (const pattern of patterns) {
+    updated = updated.replace(pattern, (_match, before, after = "") => before + sourceAuthor + after);
+  }
+  return updated;
+}
+
 export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank = null) {
   const verifiedSources = evidenceBank || getCoordinatorEvidenceBank(evidenceById);
   const sourceById = new Map(verifiedSources.map(message => [String(message.message_id), message]));
@@ -616,6 +656,7 @@ export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank =
         claimedAuthor: attribution.claimedAuthor,
         sourceAuthor: source.author,
       });
+      text = replaceIncorrectAuthorAttribution(text, attribution, source.author);
     }
   }
 
