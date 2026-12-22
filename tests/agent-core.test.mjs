@@ -615,5 +615,5 @@ test("agent honors the doubled 14-call ceiling and 4,800 output-token cap", asyn
   assert.equal(calls, 14);
   assert.equal(result.modelCalls, 14);
   assert.equal(perCallTokenCaps.every(value => value === 4_800), true);
-  assert.equal(result.text.split("\\n\\n").length, 14);
+  assert.equal(result.text.split("\n\n").length, 14);
 });
