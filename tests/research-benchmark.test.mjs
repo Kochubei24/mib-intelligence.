@@ -366,6 +366,140 @@ test("candidate suite validator diagnostics never echo supplied author identity 
   ));
 });
 
+test("candidate expected claims must be checked individually and cannot pass full accuracy before human approval", () => {
+  const candidateCase = {
+    ...benchmarkCase,
+    id: "candidate-claim-coverage",
+    reviewStatus: "candidate_needs_human_review",
+    candidateClaims: [
+      { claimId: "C1", summary: "First expected fact.", sourceIds: ["101"] },
+      { claimId: "C2", summary: "Second expected fact.", sourceIds: ["102", "103"] },
+    ],
+  };
+  const cleanSemanticAudit = {
+    allClaimsSupported: true,
+    checkedClaimCount: 3,
+    unsupportedClaimCount: 0,
+    contradictedClaimCount: 0,
+    uncertainClaimCount: 0,
+  };
+  const allExpectedClaimsSupported = {
+    complete: true,
+    claims: [
+      { claimId: "C1", verdict: "supported" },
+      { claimId: "C2", verdict: "supported" },
+    ],
+  };
+
+  const noExpectedClaimAudit = scoreResearchBenchmarkCase({
+    benchmarkCase: candidateCase,
+    ...perfectRun,
+    semanticAudit: cleanSemanticAudit,
+  });
+  assert.equal(noExpectedClaimAudit.structuralPass, true);
+  assert.equal(noExpectedClaimAudit.minimumClaimCountRequired, 2);
+  assert.equal(noExpectedClaimAudit.expectedClaimsCovered, false);
+  assert.equal(noExpectedClaimAudit.goldLabelApproved, false);
+  assert.equal(noExpectedClaimAudit.fullAccuracyPass, false);
+
+  const candidateFullyReviewed = scoreResearchBenchmarkCase({
+    benchmarkCase: candidateCase,
+    ...perfectRun,
+    semanticAudit: cleanSemanticAudit,
+    expectedClaimAudit: allExpectedClaimsSupported,
+  });
+  assert.equal(candidateFullyReviewed.expectedClaimsCovered, true);
+  assert.equal(candidateFullyReviewed.goldLabelApproved, false);
+  assert.equal(candidateFullyReviewed.fullAccuracyPass, false);
+
+  const approvedGoldCase = {
+    ...candidateCase,
+    reviewStatus: "gold",
+    humanApproval: {
+      approved: true,
+      reviewedAt: "2026-12-22T12:00:00Z",
+    },
+  };
+  const goldScore = scoreResearchBenchmarkCase({
+    benchmarkCase: approvedGoldCase,
+    ...perfectRun,
+    semanticAudit: cleanSemanticAudit,
+    expectedClaimAudit: allExpectedClaimsSupported,
+  });
+  assert.equal(goldScore.expectedClaimsCovered, true);
+  assert.equal(goldScore.goldLabelApproved, true);
+  assert.equal(goldScore.fullAccuracyPass, true);
+
+  const partiallyReviewed = scoreResearchBenchmarkCase({
+    benchmarkCase: approvedGoldCase,
+    ...perfectRun,
+    semanticAudit: cleanSemanticAudit,
+    expectedClaimAudit: {
+      complete: true,
+      claims: [{ claimId: "C1", verdict: "supported" }],
+    },
+  });
+  assert.equal(partiallyReviewed.expectedClaimMissingCount, 1);
+  assert.equal(partiallyReviewed.expectedClaimsCovered, false);
+  assert.equal(partiallyReviewed.fullAccuracyPass, false);
+
+  const duplicatedExpectedClaims = scoreResearchBenchmarkCase({
+    benchmarkCase: approvedGoldCase,
+    ...perfectRun,
+    semanticAudit: cleanSemanticAudit,
+    expectedClaimAudit: {
+      complete: true,
+      claims: [
+        { claimId: "C1", verdict: "supported" },
+        { claimId: "C1", verdict: "supported" },
+        { claimId: "C2", verdict: "supported" },
+      ],
+    },
+  });
+  assert.equal(duplicatedExpectedClaims.expectedClaimDuplicateCount, 1);
+  assert.equal(duplicatedExpectedClaims.expectedClaimsCovered, false);
+  assert.equal(duplicatedExpectedClaims.fullAccuracyPass, false);
+});
+
+test("candidate expected claim thresholds cannot be lowered below the number of expected facts", () => {
+  const expectedClaimsCase = {
+    ...benchmarkCase,
+    minimumClaimCount: 1,
+    candidateClaims: [
+      { claimId: "C1", summary: "First expected fact.", sourceIds: ["101"] },
+      { claimId: "C2", summary: "Second expected fact.", sourceIds: ["102"] },
+      { claimId: "C3", summary: "Third expected fact.", sourceIds: ["103"] },
+    ],
+  };
+  const result = scoreResearchBenchmarkCase({
+    benchmarkCase: expectedClaimsCase,
+    ...perfectRun,
+    claimAudit: {
+      ...perfectRun.claimAudit,
+      checkedClaimCount: 1,
+    },
+    semanticAudit: {
+      allClaimsSupported: true,
+      checkedClaimCount: 1,
+      unsupportedClaimCount: 0,
+      contradictedClaimCount: 0,
+      uncertainClaimCount: 0,
+    },
+    expectedClaimAudit: {
+      complete: true,
+      claims: [
+        { claimId: "C1", verdict: "supported" },
+        { claimId: "C2", verdict: "supported" },
+        { claimId: "C3", verdict: "supported" },
+      ],
+    },
+  });
+  assert.equal(result.minimumClaimCountRequired, 3);
+  assert.equal(result.claimsTraceable, false);
+  assert.equal(result.semanticEntailmentVerified, false);
+  assert.equal(result.fullAccuracyPass, false);
+});
+
 test("benchmark scorer rejects missing benchmark definitions instead of returning a fake score", () => {
   assert.throws(
     () => scoreResearchBenchmarkCase({ benchmarkCase: null }),
