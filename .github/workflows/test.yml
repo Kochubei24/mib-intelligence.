@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/gemini-high-reasoning
   workflow_dispatch:
 
 permissions:
