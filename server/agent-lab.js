@@ -207,7 +207,7 @@ function buildSingleAgentCoverage(metrics, aspects) {
   });
 }
 
-async function runSingleAgentGapClosure({ metrics, aspects, executeTool, deadlineAt }) {
+export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, deadlineAt }) {
   const initialCoverage = buildSingleAgentCoverage(metrics, aspects);
   const gapPlan = buildGapClosureQueries(aspects, initialCoverage, [{ stats: metrics }]);
   const gapClosure = {
