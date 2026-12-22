@@ -352,7 +352,7 @@
         },
         {
           "claimId": "C3",
-          "summary": "A participant proposes a separate bot-testing branch to avoid cluttering the main chat.",
+          "summary": "A participant proposes a separate group topic/thread for bot testing to keep the main chat uncluttered.",
           "sourceIds": [
             "47604"
           ]
@@ -374,7 +374,8 @@
       ],
       "reviewNotes": [
         "A question about how to test is not evidence that tests were completed.",
-        "A single negative comment is one participant's feedback, not a group consensus."
+        "A single negative comment is one participant's feedback, not a group consensus.",
+        "Interpret «ветка» in message 47604 as a Telegram discussion topic/thread, not as a Git branch."
       ]
     },
     {
