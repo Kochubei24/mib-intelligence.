@@ -946,7 +946,9 @@ test("verified sources for each explicit checklist item are all handed to the co
   for (const record of records) assert.ok(coordinatorInput.includes("ID " + record[0]));
   assert.match(coordinatorInput, /Аспекты: \[requested_5\] Пункт 5/);
   assert.equal(result.completeness.totalAspectCount, 6);
-  assert.deepEqual(result.completeness.missingAspectIds, []);
+  assert.deepEqual(result.completeness.missingAspectIds, [
+    "requested_1", "requested_2", "requested_3", "requested_4", "requested_5", "requested_6",
+  ]);
   assert.equal(result.completeness.evidenceCompleteAspectCount, 1);
   assert.deepEqual(result.completeness.evidenceIncompleteAspectIds, [
     "requested_1", "requested_2", "requested_3", "requested_4", "requested_6",
@@ -1752,12 +1754,12 @@ test("multi-agent search mapping follows tool normalization and preserves duplic
 test("aspect coverage treats headings emptied by semantic redaction as missing content", () => {
   const aspects = [{ id: "scope", label: "Обсуждение", focus: "Проверка бота" }];
   const coverage = [{ id: "scope", status: "verified" }];
-  const first = ensureAspectCoverage("### [scope] Обсуждение", aspects, coverage);
+  const first = ensureAspectCoverage("### [scope] Обсуждение", aspects, coverage, { requireBody: true });
 
   assert.deepEqual(first.missingAspectIds, ["scope"]);
   assert.match(first.text, /Исходные сообщения проверены, но в разделе нет вывода/);
 
-  const second = ensureAspectCoverage(first.text, aspects, coverage);
+  const second = ensureAspectCoverage(first.text, aspects, coverage, { requireBody: true });
   assert.deepEqual(second.missingAspectIds, ["scope"]);
   assert.equal((second.text.match(/Исходные сообщения проверены, но в разделе нет вывода/g) || []).length, 1);
 });
