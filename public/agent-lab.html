@@ -282,9 +282,13 @@
         items.push(aspect.label + ": " + (labels[aspect.status] || aspect.status) +
           " · " + (aspect.maxMatchedCount ?? 0) + " совп. · " +
           (aspect.verifiedSourceCount ?? aspect.verifiedSourceIds?.length ?? 0) + " провер. источн." +
-          " · разных участников: " + (aspect.distinctAuthorCount ?? 0) + "" +
+          " · разных участников: " + (aspect.distinctHumanAuthorCount ?? aspect.distinctAuthorCount ?? 0) +
           (aspect.evidenceDepth ? " · " + (depthLabels[aspect.evidenceDepth] || aspect.evidenceDepth) : "") +
           (aspect.requiresFollowUp ? " · нужен доп. поиск" : ""));
+        if (Number(aspect.verifiedBotSourceCount || 0) > 0) {
+          items.push("Отдельно сообщений MIB [" + aspect.id + "]: " + aspect.verifiedBotSourceCount +
+            " · они не учитываются как участники или независимые отзывы.");
+        }
         for (const search of (aspect.searchDetails || []).slice(0, 12)) {
           items.push("Поиск по аспекту «" + aspect.label + "»: «" + search.query + "» · " +
             search.matchedCount + " совп. · ID: " + (search.returnedMessageIds || []).slice(0, 10).join(", ") +
