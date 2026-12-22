@@ -6,7 +6,7 @@ The Agent Lab page has an explicit opt-in control, **«Включить пров
 
 The export contains the exact question and answer, research coverage, citation/claim/semantic diagnostics, and messages that were fully opened and marked verified. Each included source has its message ID, author, `sender_type`, date, text, and mapped aspect IDs.
 
-Search snippets, unverified results and truncated source messages are excluded. The export does not include the Telegram chat ID or Telegram user IDs. It does include source text and author names because quote and author checks require them; treat the packet as private chat data. It is returned only to the protected Agent Lab browser after explicit opt-in. It is not stored by this feature or sent to Telegram or a third-party service.
+Search snippets, unverified results and truncated source messages are excluded. The export schema does not add structured Telegram chat-ID or user-ID fields. Because source text and the answer are preserved for quote and author checks, their contents may themselves mention identifiers or other personal information; treat the packet as private chat data. It is returned only to the protected Agent Lab browser after explicit opt-in. It is not stored by this feature or sent to Telegram or a third-party service.
 
 The export packet is tied to the exact question in the benchmark manifest. Use the same question text; the scorer rejects a packet from a different question.
 
