@@ -208,6 +208,25 @@
           (item.sourceIds?.length ? " · ID: " + item.sourceIds.join(", ") : ""));
       }
     }
+    if (Array.isArray(data.semanticCoverage)) {
+      items.push("Аспекты, прошедшие смысловую проверку: " +
+        (data.semanticCompleteAspectCount ?? data.semanticCoverage.filter(item => item.status === "supported").length) +
+        "/" + data.semanticCoverage.length);
+      const semanticLabels = {
+        supported: "все утверждения и критерии подтверждены",
+        partial: "есть неподтверждённые или непроверенные элементы",
+        conflicting: "есть противоречия",
+        no_claims: "нет проверяемых утверждений",
+      };
+      for (const item of data.semanticCoverage) {
+        items.push("Смысловой охват [" + item.aspectId + "] " + item.label +
+          " · " + (semanticLabels[item.status] || item.status) +
+          " · утверждений: " + item.supportedClaimCount + "/" + item.claimCount +
+          " · критериев: " + item.supportedCriteriaCount + "/" + item.criterionCount +
+          (item.contradictedClaimCount ? " · противоречий: " + item.contradictedClaimCount : "") +
+          (item.uncertainClaimCount ? " · неопределённых: " + item.uncertainClaimCount : ""));
+      }
+    }
     if (data.modelCalls != null) items.push(data.modelCalls + " вызова Gemini");
     if (data.providerRequests != null) items.push(data.providerRequests + " запросов к API");
     if (data.modelBudget) {
@@ -227,7 +246,7 @@
     if (data.completeness) {
       items.push("Отдельные разделы ответа: " + data.completeness.checkedAspectCount + "/" + data.completeness.totalAspectCount);
       if (data.completeness.evidenceCompleteAspectCount != null) {
-        items.push("Достаточно подтверждено источниками: " + data.completeness.evidenceCompleteAspectCount + "/" + data.completeness.totalAspectCount + " аспектов");
+        items.push("Достаточный размер выборки источников: " + data.completeness.evidenceCompleteAspectCount + "/" + data.completeness.totalAspectCount + " аспектов");
       }
       if (Array.isArray(data.completeness.evidenceIncompleteAspectIds) && data.completeness.evidenceIncompleteAspectIds.length) {
         items.push("Требуют дополнительной проверки: " + data.completeness.evidenceIncompleteAspectIds.join(", "));
