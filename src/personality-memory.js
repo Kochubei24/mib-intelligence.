@@ -425,9 +425,14 @@ function profileTopicTerms(value) {
 function profileFactsShareTopic(left, right) {
   const leftTerms = profileTopicTerms(left);
   const rightTerms = profileTopicTerms(right);
+  if (!leftTerms.size || !rightTerms.size) return false;
+  // A short, specific self-report may have only one meaningful topic word
+  // ("prefers coffee" -> "no longer drinks coffee"). In that case one exact
+  // shared topic term is enough; broader statements still require two.
+  const requiredOverlap = Math.min(leftTerms.size, rightTerms.size) === 1 ? 1 : 2;
   let overlap = 0;
   for (const term of leftTerms) {
-    if (rightTerms.has(term) && ++overlap >= 2) return true;
+    if (rightTerms.has(term) && ++overlap >= requiredOverlap) return true;
   }
   return false;
 }
