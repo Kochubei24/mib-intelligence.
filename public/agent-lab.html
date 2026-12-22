@@ -218,6 +218,11 @@
           " · разных участников: " + (aspect.distinctAuthorCount ?? 0) + "" +
           (aspect.evidenceDepth ? " · " + (depthLabels[aspect.evidenceDepth] || aspect.evidenceDepth) : "") +
           (aspect.requiresFollowUp ? " · нужен доп. поиск" : ""));
+        for (const search of (aspect.searchDetails || []).slice(0, 12)) {
+          items.push("Поиск по аспекту «" + aspect.label + "»: «" + search.query + "» · " +
+            search.matchedCount + " совп. · ID: " + (search.returnedMessageIds || []).slice(0, 10).join(", ") +
+            " · открыто: " + (search.verifiedSourceIds || []).slice(0, 10).join(", "));
+        }
       }
     }
     if (data.citationValidation) {
@@ -273,7 +278,7 @@
           : ""));
       if (Array.isArray(data.sourceDiagnostics.invalidSearchMappingDetails)) {
         for (const mapping of data.sourceDiagnostics.invalidSearchMappingDetails) {
-          items.push("Отклонённая привязка поиска (" + (mapping.researcher || "роль") + "): " +
+          items.push("Отклонённая привязка поиска (" + (mapping.researcher || "один агент") + "): " +
             (mapping.reason || "причина не указана") + " · запросов: " +
             mapping.requestedQueryCount + " · результатов: " + mapping.returnedQueryCount);
         }
