@@ -168,6 +168,11 @@ export function normalizeAgentLabRequest(body) {
   }
   if (mode === "topics") return { mode };
 
+  const includeBenchmarkEvidence = value.includeBenchmarkEvidence === true;
+  if (includeBenchmarkEvidence && !["history", "multi_history"].includes(mode)) {
+    throw new Error("Экспорт benchmark-данных доступен только в режимах исследования истории.");
+  }
+
   const question = String(value.question || "").trim();
   if (!question) throw new Error("Напиши вопрос для MIB.");
   if (question.length > MAX_QUESTION_CHARS) {
@@ -181,5 +186,9 @@ export function normalizeAgentLabRequest(body) {
     }
     return { mode, question, topicNumber };
   }
-  return { mode, question };
+  return {
+    mode,
+    question,
+    ...(includeBenchmarkEvidence ? { includeBenchmarkEvidence: true } : {}),
+  };
 }
