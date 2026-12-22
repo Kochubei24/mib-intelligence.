@@ -973,7 +973,7 @@ test("citation validation accepts ellipsis excerpts and checks the cited author 
     }],
   ]);
   const result = validateCoordinatorEvidence(
-    "Подтверждено: ID 101, автор: @bob. Исходный фрагмент: «Советник отвечает только по игре… и сводками чата».",
+    "Подтверждено: ID 101, автор: @bob — «Советник отвечает только по игре… и сводками чата».",
     sources,
   );
   assert.equal(result.invalidIds.length, 0);
