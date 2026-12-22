@@ -37,6 +37,14 @@ export default defineConfig({
       handler: "./api/control/people.js",
       format: "node",
     },
+    "/api/control/operations": {
+      handler: "./api/control/operations.js",
+      format: "node",
+    },
+    "/api/control/command-replies": {
+      handler: "./api/control/command-replies.js",
+      format: "node",
+    },
     "/api/control/security": {
       handler: "./api/control/security.js",
       format: "node",
@@ -67,7 +75,6 @@ export default defineConfig({
       "/api/control/operations": { maxDuration: 45 },
       "/api/control/command-replies": { maxDuration: 20 },
       "/api/control/security": { maxDuration: 25 },
-      "/api/control/gemini-lab": { maxDuration: 65 },
     },
   },
 });
