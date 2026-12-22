@@ -181,6 +181,32 @@ test("ordinary chat search balances early and recent hits and deduplicates messa
   assert.equal(result.messages[1].text, "Центральное обсуждение бота");
 });
 
+test("chat search preserves trusted bot sender type and does not disguise it as a user", async () => {
+  const db = mockDatabase({
+    allResult: {
+      results: [{
+        search_query: "ответ MIB",
+        search_ordinal: 1,
+        matched_count: 1,
+        relevance_rank: 1,
+        oldest_rank: 1,
+        newest_rank: 1,
+        message_id: "701",
+        message_date: "2026-12-21T10:00:00.000Z",
+        text: "Ответ MIB",
+        sender_type: "bot",
+        reply_to_message_id: null,
+        username: null,
+      }],
+    },
+  });
+  const toolset = createChatAgentTools({ db, chatId: "-100999", currentMessageId: 900 });
+  const result = await toolset.execute("search_chat_messages", { queries: ["ответ MIB"] });
+  assert.equal(result.messages.length, 1);
+  assert.equal(result.messages[0].author, "MIB");
+  assert.equal(result.messages[0].sender_type, "bot");
+});
+
 test("high-frequency hybrid search preserves top relevance and timeline anchors under the shared 35-hit budget", async () => {
   const queries = Array.from({ length: 8 }, (_value, index) => "термин" + index);
   const rows = [];
