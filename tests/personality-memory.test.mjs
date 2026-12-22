@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
-import { storeIncomingMessage } from "../src/message-memory.js";
+import { storeBotMessage, storeIncomingMessage } from "../src/message-memory.js";
 import {
   applyFactUpdates,
   getParticipantProfileContext,
@@ -756,6 +756,106 @@ test("personality memory builds durable profiles from group chat and separates t
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(temporalChatId).run().catch(() => {});
     await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
+    await db.close();
+  }
+});
+
+
+test("MIB replies provide group context but can never support a participant profile fact", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000817;
+  const userId = 9000000000817;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+
+    const chat = { id: chatId, type: "supergroup", title: "MIB source attribution test" };
+    const userMessage = {
+      chat,
+      from: { id: userId, username: "profile_source_owner", first_name: "Participant" },
+      message_id: 1,
+      date: nowSeconds,
+      text: "Я предпочитаю спокойные игры и неторопливые обсуждения.",
+    };
+    assert.equal((await storeIncomingMessage(db, userMessage)).stored, true);
+    assert.equal((await storeBotMessage(db, {
+      chat,
+      message_id: 2,
+      date: nowSeconds + 1,
+      text: "Могу предложить шахматы как спокойную игру.",
+    })).stored, true);
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'MIB source attribution test', ?)"
+    ).bind(chatId, userId).run();
+
+    const result = await processChatPersonalityMemory(
+      { DB: db },
+      chatId,
+      {
+        manual: true,
+        modelRunner: async (_env, input) => {
+          const payload = JSON.parse(input.messages.at(-1).content);
+          assert.equal(payload.messages.length, 2);
+          assert.equal(payload.messages[0].author, "P1");
+          assert.equal(payload.messages[1].author, "MIB");
+          assert.equal(payload.messages[1].message_id, "2");
+          return {
+            choices: [{
+              message: {
+                content: JSON.stringify({
+                  profiles: [{
+                    participant_key: "P1",
+                    updates: {
+                      self_reported: [{
+                        text: "Предпочитает спокойные игры",
+                        confidence: "high",
+                        basis: "self_reported",
+                        source_message_ids: ["1"],
+                      }, {
+                        // The wording is based on MIB's reply, not the user's statement.
+                        text: "Предпочитает шахматы",
+                        confidence: "high",
+                        basis: "self_reported",
+                        source_message_ids: ["2"],
+                      }],
+                    },
+                    remove: [],
+                  }],
+                  third_party_opinions: [],
+                }),
+              },
+            }],
+          };
+        },
+      },
+    );
+
+    assert.equal(result.processed, 2);
+    assert.equal(result.profilesUpdated, 1);
+    const stored = await db.prepare(
+      "SELECT profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, userId).first();
+    assert.ok(stored);
+    assert.deepEqual(
+      stored.profile.self_reported.map(item => item.text),
+      ["Предпочитает спокойные игры"],
+      "a bot-authored source ID must be rejected for a human participant profile",
+    );
+    assert.deepEqual(
+      stored.profile.self_reported[0].source_message_ids,
+      ["1"],
+    );
+  } finally {
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
     await db.close();
   }
 });
