@@ -83,12 +83,15 @@ function fallbackAspect(aspect, index) {
   const label = cleanText(aspect?.label || aspect?.title || ("Аспект " + (index + 1)), 110);
   const focus = cleanText(aspect?.focus || label, 220);
   const terms = cleanStringArray(aspect?.searchTerms, MAX_SEARCH_TERMS);
+  const criteria = cleanStringArray(aspect?.acceptanceCriteria, MAX_ACCEPTANCE_CRITERIA, 180);
   return {
     id: String(aspect?.id || ("aspect_" + (index + 1))),
     label,
     focus,
     searchTerms: terms.length ? terms : [focus],
-    acceptanceCriteria: cleanStringArray(aspect?.acceptanceCriteria, MAX_ACCEPTANCE_CRITERIA, 180),
+    acceptanceCriteria: criteria.length ? criteria : [
+      "Подтвердить этот аспект релевантными исходными сообщениями или явно указать, почему ответ не установлен.",
+    ],
   };
 }
 
@@ -163,16 +166,19 @@ export function normalizeResearchPlan(value, {
       ...(original?.searchTerms || []),
       ...modelTerms,
     ])].slice(0, MAX_SEARCH_TERMS);
+    const criteria = cleanStringArray(
+      raw?.acceptance_criteria ?? raw?.acceptanceCriteria,
+      MAX_ACCEPTANCE_CRITERIA,
+      180,
+    );
     return {
       id: original?.id || ("aspect_" + (index + 1)),
       label: original?.label || cleanText(raw?.label || raw?.title || ("Аспект " + (index + 1)), 110),
       focus: focus || original?.focus || "Проверить аспект исходного запроса.",
       searchTerms: terms.length ? terms : [focus || original?.focus || question.slice(0, 100)],
-      acceptanceCriteria: cleanStringArray(
-        raw?.acceptance_criteria ?? raw?.acceptanceCriteria,
-        MAX_ACCEPTANCE_CRITERIA,
-        180,
-      ),
+      acceptanceCriteria: criteria.length ? criteria : [
+        "Подтвердить этот аспект релевантными исходными сообщениями или явно указать, почему ответ не установлен.",
+      ],
     };
   });
 
