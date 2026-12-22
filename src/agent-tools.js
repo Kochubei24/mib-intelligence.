@@ -88,7 +88,11 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
     "AND user_id IS NOT NULL AND message_id < ? " +
     "UNION " +
     "SELECT user_id FROM participant_profiles WHERE chat_id = ? " +
-    "AND (analyzed_through_message_id IS NULL OR analyzed_through_message_id < ?)" +
+    "AND (analyzed_through_message_id IS NULL OR analyzed_through_message_id < ?) " +
+    "UNION SELECT actor_user_id AS user_id FROM participant_interaction_events " +
+    "WHERE chat_id = ? AND source_message_id < ? " +
+    "UNION SELECT target_user_id AS user_id FROM participant_interaction_events " +
+    "WHERE chat_id = ? AND source_message_id < ?" +
     ") " +
     "SELECT u.user_id::text AS user_id, u.username, u.first_name, u.last_name, " +
     "COUNT(DISTINCT m.message_id)::integer AS message_count, MAX(m.message_date)::text AS last_message_at " +
@@ -105,7 +109,7 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
     "COUNT(DISTINCT m.message_id) DESC LIMIT 6"
   ).bind(
     chatId, messageBoundary, chatId, messageBoundary,
-    chatId, messageBoundary,
+    chatId, messageBoundary, chatId, messageBoundary, chatId, messageBoundary,
     searchTerm, searchTerm, searchTerm, searchTerm
   ).all();
   return result.results || [];
@@ -525,16 +529,15 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       const participantIds = [String(participantA.user_id), String(participantB.user_id)];
       const interactionCte =
         "WITH interactions AS (" +
-        "SELECT m.message_id, m.message_date, m.text, m.user_id::text AS replier_user_id, " +
-        "m.reply_to_message_id, parent.message_id AS parent_message_id, " +
-        "parent.message_date AS parent_message_date, parent.text AS parent_text, " +
-        "parent.user_id::text AS parent_user_id " +
-        "FROM messages AS m " +
-        "JOIN messages AS parent ON parent.chat_id = m.chat_id AND parent.message_id = m.reply_to_message_id " +
-        "WHERE m.chat_id = ? AND m.sender_type = 'user' AND parent.sender_type = 'user' " +
-        "AND m.message_id < ? AND parent.message_id < ? AND m.user_id <> parent.user_id " +
-        "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id IN (m.user_id, parent.user_id)) " +
-        "AND ((m.user_id = ? AND parent.user_id = ?) OR (m.user_id = ? AND parent.user_id = ?))" +
+        "SELECT event.source_message_id::text AS message_id, event.occurred_at AS message_date, " +
+        "event.actor_user_id::text AS replier_user_id, event.target_message_id::text AS reply_to_message_id, " +
+        "event.target_message_id::text AS parent_message_id, event.target_user_id::text AS parent_user_id " +
+        "FROM participant_interaction_events AS event " +
+        "WHERE event.chat_id = ? AND event.source_message_id < ? " +
+        "AND ((event.actor_user_id = ? AND event.target_user_id = ?) " +
+        "OR (event.actor_user_id = ? AND event.target_user_id = ?)) " +
+        "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked " +
+        "WHERE blocked.user_id IN (event.actor_user_id, event.target_user_id))" +
         ") ";
       const pairParams = [
         chatId, messageBoundary, messageBoundary,
@@ -555,28 +558,32 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "ROW_NUMBER() OVER (ORDER BY message_date DESC, message_id DESC) AS newest_rank " +
         "FROM interactions" +
         ") " +
-        "SELECT ranked.*, " +
+        "SELECT ranked.*, source.text AS source_text, target.text AS parent_text, " +
+        "target.message_date AS parent_message_date, " +
         "replier.username AS replier_username, replier.first_name AS replier_first_name, replier.last_name AS replier_last_name, " +
         "parent_author.username AS parent_username, parent_author.first_name AS parent_first_name, parent_author.last_name AS parent_last_name " +
         "FROM ranked " +
+        "LEFT JOIN messages AS source ON source.chat_id = ? AND source.message_id::text = ranked.message_id " +
+        "LEFT JOIN messages AS target ON target.chat_id = ? AND target.message_id::text = ranked.parent_message_id " +
         "LEFT JOIN users AS replier ON replier.user_id::text = ranked.replier_user_id " +
         "LEFT JOIN users AS parent_author ON parent_author.user_id::text = ranked.parent_user_id " +
         "WHERE oldest_rank <= 5 OR newest_rank <= 5 " +
         "ORDER BY message_date ASC, message_id ASC"
-      ).bind(...pairParams).all();
-      const interactionExamples = (examples.results || []).map(row => ({
-        direction: String(row.replier_user_id) === participantIds[0] ? "a_replied_to_b" : "b_replied_to_a",
-        message: formatMessage({
+      ).bind(...pairParams, chatId, chatId).all();
+      const interactionExamples = (examples.results || []).map(row => {
+        const message = formatMessage({
           message_id: row.message_id,
           message_date: row.message_date,
-          text: row.text,
+          text: row.source_text,
           sender_type: "user",
           username: row.replier_username,
           first_name: row.replier_first_name,
           last_name: row.replier_last_name,
           reply_to_message_id: row.reply_to_message_id,
-        }, 350),
-        replied_to: formatMessage({
+        }, 350);
+        message.text_available = row.source_text != null;
+        if (!message.text_available) message.text = null;
+        const repliedTo = formatMessage({
           message_id: row.parent_message_id,
           message_date: row.parent_message_date,
           text: row.parent_text,
@@ -584,8 +591,17 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           username: row.parent_username,
           first_name: row.parent_first_name,
           last_name: row.parent_last_name,
-        }, 350),
-      }));
+        }, 350);
+        repliedTo.text_available = row.parent_text != null;
+        if (!repliedTo.text_available) repliedTo.text = null;
+        return {
+          direction: String(row.replier_user_id) === participantIds[0] ? "a_replied_to_b" : "b_replied_to_a",
+          source_message_available: message.text_available,
+          target_message_available: repliedTo.text_available,
+          message,
+          replied_to: repliedTo,
+        };
+      });
       const total = Number(stats?.total_direct_replies || 0);
       return {
         found: true,
@@ -606,11 +622,11 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         },
         returned_examples: interactionExamples.length,
         examples: interactionExamples,
-        scope: "Только прямые Telegram-ответы между этими двумя авторами в сохранённых сообщениях текущей группы до текущего сообщения.",
-        interpretation_note: "Это измерение явных reply-связей среди сообщений, которые ещё доступны в сохранённой истории, а не всех упоминаний или общения. Старые ответы могли быть удалены обычной политикой хранения; нулевое число не доказывает, что люди никогда не общались. Количество ответов само по себе не доказывает дружбу, близость, конфликт, симпатию или личные чувства. Не делай таких выводов без дополнительного прямого контекста.",
+        scope: "Только прямые Telegram-ответы между этими двумя авторами в текущей разрешённой группе, зарегистрированные после включения долговременного журнала взаимодействий. Текст сообщений в журнал не копируется.",
+        interpretation_note: "Журнал хранит только метаданные явных reply-связей и переживает обычное удаление сообщений по retention; тексты примеров доступны лишь пока исходные сообщения остаются в истории. Старые связи до включения журнала не импортируются. Это не охватывает упоминания, обычные сообщения без reply и другие формы общения; нулевой счётчик не доказывает, что люди никогда не общались. Количество ответов само по себе не доказывает дружбу, близость, конфликт, симпатию или личные чувства. Не делай таких выводов без дополнительного прямого контекста.",
         sample_note: total > interactionExamples.length
-          ? "Приведены до пяти ранних и пяти поздних примеров; общее число ответов точное для доступной сохранённой истории."
-          : "Показаны все найденные прямые ответы в пределах доступной сохранённой истории.",
+          ? "Приведены до пяти ранних и пяти поздних событий; общий счётчик точен для наблюдавшихся и сохранённых метаданных reply-связей."
+          : "Показаны все найденные события в пределах долговременного журнала; текст может быть недоступен после retention.",
       };
     }
 
