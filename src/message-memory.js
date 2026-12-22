@@ -320,7 +320,10 @@ async function invalidateParticipantProfileEvidence(tx, chatId, messageId, chang
     // still contains the prior 1..N entries, violating the unique history key.
     const updated = await tx.prepare(
       "UPDATE participant_profiles SET profile = ?::jsonb, " +
-      "revision = ?, updated_at = NOW() WHERE chat_id = ? AND user_id = ? AND revision = ?"
+      "revision = ?, updated_at = NOW(), " +
+      "analyzed_through_message_id = GREATEST(COALESCE(analyzed_through_message_id, 0), " +
+      "COALESCE((SELECT MAX(message_id) FROM messages WHERE chat_id = participant_profiles.chat_id), 0)) " +
+      "WHERE chat_id = ? AND user_id = ? AND revision = ?"
     ).bind(JSON.stringify(next), nextRevision, chatId, row.user_id, actualRevision).run();
     if (Number(updated.meta?.changes || 0) !== 1) {
       throw new Error("Profile changed while its source evidence was being reconciled");
