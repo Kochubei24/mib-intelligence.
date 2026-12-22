@@ -651,6 +651,8 @@ test("multi-agent research requires search and batch context tools", async () =>
 test("multi-agent mode can use an adaptive planner and passes its plan to both researchers", async () => {
   const researcherPrompts = [];
   let plannerCalls = 0;
+  let recoveryPlannerCalls = 0;
+  const recoverySearchQueries = [];
   const aspects = [{
     label: "Причины отказа",
     focus: "Почему участники перестали использовать решение.",
@@ -701,21 +703,43 @@ test("multi-agent mode can use an adaptive planner and passes its plan to both r
     question: "Почему участники перестали использовать решение?",
     chat: { title: "Arc2", message_count: 100, participant_count: 10 },
     tools,
-    executeTool: async name => {
+    executeTool: async (name, args = {}) => {
       if (name === "search_chat_messages") {
+        const queries = Array.isArray(args.queries) ? args.queries : [];
+        recoverySearchQueries.push(...queries);
         return {
-          query_results: [{ query: "перестали пользоваться", matched_count: 1, returned_message_ids: ["101"] }],
-          messages: [{
-            message_id: "101", author: "@alice", text: "Мы перестали этим пользоваться.",
-            matched_queries: ["перестали пользоваться"],
-          }],
+          query_results: queries.map(query => ({
+            query,
+            matched_count: query === "из-за нехватки времени" ? 1 : 1,
+            returned_message_ids: query === "из-за нехватки времени" ? ["102"] : ["101"],
+          })),
+          messages: [
+            {
+              message_id: "101", author: "@alice", text: "Мы перестали этим пользоваться.",
+              matched_queries: ["перестали пользоваться"],
+            },
+            ...(queries.includes("из-за нехватки времени") ? [{
+              message_id: "102", author: "@bob",
+              text: "Мы отказались, потому что на это уходило слишком много времени.",
+              matched_queries: ["из-за нехватки времени"],
+            }] : []),
+          ],
         };
       }
+      const ids = Array.isArray(args.message_ids) ? args.message_ids.map(String) : ["101"];
       return {
-        messages: [{
-          message_id: "101", author: "@alice", text: "Мы перестали этим пользоваться.",
-          text_truncated: false,
-        }],
+        messages: ids.flatMap(id => {
+          if (id === "101") return [{
+            message_id: "101", author: "@alice", text: "Мы перестали этим пользоваться.",
+            text_truncated: false,
+          }];
+          if (id === "102") return [{
+            message_id: "102", author: "@bob",
+            text: "Мы отказались, потому что на это уходило слишком много времени.",
+            text_truncated: false,
+          }];
+          return [];
+        }),
       };
     },
     modelRunner: async (_env, input, options) => {
@@ -731,6 +755,27 @@ test("multi-agent mode can use an adaptive planner and passes its plan to both r
             global_requirements: ["Не домысливать причины."],
             uncertainties_to_report: ["Отмечать отсутствие прямого объяснения."],
           }) } }],
+        };
+      }
+      if (options.stage === "agent-lab-multi-adaptive-gap-planner") {
+        recoveryPlannerCalls += 1;
+        const payload = JSON.parse(input.messages[1].content);
+        assert.equal(payload.aspects[0].acceptance_criteria.length, 1);
+        assert.equal(payload.previous_searches.length, 2);
+        assert.equal(payload.researcher_reports.length, 2);
+        return {
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                queries: [{
+                  aspect_id: "aspect_1",
+                  query: "из-за нехватки времени",
+                  rationale: "В отчётах отмечено отсутствие прямой причины; формулировка проверяет конкретное объяснение.",
+                }],
+              }),
+            },
+          }],
+          usage: { prompt_tokens: 500, completion_tokens: 80, total_tokens: 580 },
         };
       }
       if (String(options.stage || "").includes("semantic-review")) {
@@ -756,9 +801,19 @@ test("multi-agent mode can use an adaptive planner and passes its plan to both r
     deadlineAt: Date.now() + 20_000,
     enableDynamicPlanner: true,
     enableStructuredCoordinator: true,
+    enableAdaptiveRecovery: true,
   });
 
   assert.equal(plannerCalls, 1);
+  assert.equal(recoveryPlannerCalls, 1);
+  assert.ok(recoverySearchQueries.includes("из-за нехватки времени"));
+  assert.ok(result.gapClosure.adaptivePlanner.queries.some(item =>
+    item.aspectId === "aspect_1" && item.query === "из-за нехватки времени"
+  ));
+  assert.ok(result.gapClosure.openedSourceIds.includes("102"));
+  assert.ok(result.coverage[0].verifiedSourceIds.includes("102"));
+  assert.equal(result.agents[1].id, "gap_planner");
+  assert.equal(result.agents[1].planningStatus, "planned");
   assert.equal(result.coordinatorOutputDiagnostics.valid, true);
   assert.equal(result.claimAudit.linkedClaimCount, 1);
   assert.equal(result.semanticAudit.allClaimsSupported, true);
