@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasAdequateSourceSample, hasIncompleteEvidence, summarizeAspectCompleteness } from "../src/research-completeness.js";
+import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
 
 test("separates the presence of answer sections from source-backed evidence completeness", () => {
   const result = summarizeAspectCompleteness(
@@ -79,4 +79,19 @@ test("accepts a bounded representative source sample without requiring every bro
     sampledMessageCount: 3,
     verifiedSourceCount: 2,
   }), true);
+});
+
+
+test("selects sources fairly across aspects and skips already verified or duplicate IDs", () => {
+  const selected = selectFairSourceIds({
+    aspectIds: ["one", "two", "three"],
+    candidateIdsByAspect: new Map([
+      ["one", ["101", "102", "103", "104", "105", "106", "107"]],
+      ["two", ["201", "202"]],
+      ["three", ["301", "302"]],
+    ]),
+    verifiedSourceIds: ["101", "201"],
+    limit: 5,
+  });
+  assert.deepEqual(selected, ["102", "202", "301", "103", "302"]);
 });
