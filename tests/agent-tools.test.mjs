@@ -423,7 +423,7 @@ test("participant memory lookup returns curated facts but withholds third-party 
       text: "Предпочитает спокойные игры",
       confidence: "high",
       basis: "self_reported",
-      source_message_ids: ["101", "102"],
+      source_message_ids: ["101", "102", "103", "104", "105", "106", "107"],
       creator_edit: { by_user_id: "7001", note: "private creator note" },
     }],
     interests: [{ text: "Интересуется стратегическими играми", confidence: "medium", basis: "repeated_pattern", source_message_ids: ["103"] }],
@@ -481,8 +481,10 @@ test("participant memory lookup returns curated facts but withholds third-party 
     text: "Предпочитает спокойные игры",
     confidence: "high",
     basis: "self_reported",
-    source_message_ids: ["101", "102"],
+    source_message_count: 7,
+    source_message_ids: ["105", "106", "107"],
   }]);
+  assert.equal(result.fact_counts.self_reported, 1);
   assert.deepEqual(result.facts.interests[0].source_message_ids, ["103"]);
   assert.equal("third_party_opinions" in result, false);
   assert.doesNotMatch(JSON.stringify(result), /creator note|by_user_id|7001|202/u);
@@ -558,6 +560,7 @@ test("participant memory lookup includes third-party opinions only on explicit r
     text: "Надёжный партнёр по игре",
     author: "@bob",
     status: "unverified_opinion",
+    source_message_count: 1,
     source_message_ids: ["204"],
   }]);
   assert.match(result.opinion_note, /непроверенные/u);
