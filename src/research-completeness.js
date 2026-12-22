@@ -25,6 +25,44 @@ export function hasAdequateSourceSample({
   return verified >= requiredSourceCount;
 }
 
+export function selectFairSourceIds({
+  aspectIds = [],
+  candidateIdsByAspect = {},
+  verifiedSourceIds = [],
+  limit = 15,
+} = {}) {
+  const verified = new Set([...verifiedSourceIds].map(String));
+  const queues = new Map(aspectIds.map(aspectId => {
+    const key = String(aspectId);
+    const values = candidateIdsByAspect instanceof Map
+      ? candidateIdsByAspect.get(key)
+      : candidateIdsByAspect?.[key];
+    return [key, [...new Set((Array.isArray(values) ? values : []).map(String))]];
+  }));
+  const selected = [];
+  const selectedSet = new Set();
+  const maxCount = Math.max(0, Math.min(15, Math.floor(Number(limit) || 0)));
+
+  while (selected.length < maxCount) {
+    let foundCandidate = false;
+    for (const aspectId of aspectIds) {
+      const queue = queues.get(String(aspectId)) || [];
+      while (queue.length) {
+        const id = queue.shift();
+        if (verified.has(id) || selectedSet.has(id)) continue;
+        selectedSet.add(id);
+        selected.push(id);
+        foundCandidate = true;
+        break;
+      }
+      if (selected.length >= maxCount) break;
+    }
+    if (!foundCandidate) break;
+  }
+
+  return selected;
+}
+
 export function hasIncompleteEvidence(completeness) {
   return Array.isArray(completeness?.evidenceIncompleteAspectIds) &&
     completeness.evidenceIncompleteAspectIds.length > 0;
