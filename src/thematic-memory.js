@@ -189,9 +189,9 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
   }
 
   await renewLease(env.DB, chatId, token);
-  const existing = await env.DB.prepare(
+  const recentTopics = await env.DB.prepare(
     "SELECT topic_key, title, summary FROM memory_topics " +
-    "WHERE chat_id = ? AND status = 'active' ORDER BY updated_at DESC LIMIT 25"
+    "WHERE chat_id = ? AND status = 'active' ORDER BY updated_at DESC LIMIT 10"
   ).bind(chatId).all();
 
   const inputMessages = rows.map(row => ({
@@ -201,12 +201,33 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
     reply_to: row.reply_to_message_id == null ? null : Number(row.reply_to_message_id),
     reply_text: row.reply_text ? String(row.reply_text).slice(0, 500) : null,
   }));
+  const batchSearchText = rows
+    .map(row => String(row.text || "").replace(/\\s+/g, " ").slice(0, 1200))
+    .join(" ")
+    .slice(0, 8000);
+  const relatedTopics = batchSearchText.trim()
+    ? await env.DB.prepare(
+      "SELECT topic_key, title, summary, GREATEST(" +
+      "ts_rank_cd(to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')), plainto_tsquery('russian', ?)), " +
+      "ts_rank_cd(to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')), plainto_tsquery('simple', ?))" +
+      ") AS relevance FROM memory_topics " +
+      "WHERE chat_id = ? AND status = 'active' AND (" +
+      "to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ plainto_tsquery('russian', ?) OR " +
+      "to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ plainto_tsquery('simple', ?)) " +
+      "ORDER BY relevance DESC, updated_at DESC LIMIT 30"
+    ).bind(batchSearchText, batchSearchText, chatId, batchSearchText, batchSearchText).all()
+    : { results: [] };
+  const recentTopicKeys = new Set((recentTopics.results || []).map(topic => topic.topic_key));
+  const relatedExistingTopics = (relatedTopics.results || [])
+    .filter(topic => !recentTopicKeys.has(topic.topic_key))
+    .slice(0, 15)
+    .map(({ topic_key, title, summary }) => ({ topic_key, title, summary }));
 
   const system = [
     "Ты — индексатор тематической памяти закрытого сообщества.",
     "Выделяй только содержательные темы: планы, решения, события, вопросы, споры и устойчивые обсуждения.",
     "Не создавай темы для приветствий, шуток и случайных коротких реплик.",
-    "Если новые сообщения относятся к существующей теме, используй её прежний key и обнови summary с учётом прежнего резюме и новых сообщений.",
+    "Если новые сообщения относятся к существующей теме, используй её прежний key и обнови summary с учётом прежнего резюме и новых сообщений. Существующие темы передаются в двух списках: недавно активные и более старые, найденные по текстовой релевантности; обязательно проверяй оба списка перед созданием новой темы. Не создавай дубликат старой темы только потому, что она давно не обновлялась.",
     "Для споров и обсуждений решений включай источники, отражающие разные позиции, ключевые возражения и ответы на них.",
     "Не выдумывай факты и не приписывай сообщениям смысл, которого в них нет.",
     "Идентификаторы выбирай только из переданного пакета сообщений.",
@@ -220,7 +241,8 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
     { role: "system", content: system },
     {
       role: "user",
-      content: "Существующие темы:\n" + JSON.stringify(existing.results || []) +
+      content: "Недавно активные темы:\n" + JSON.stringify(recentTopics.results || []) +
+        "\n\nРанее созданные темы, релевантные новым сообщениям:\n" + JSON.stringify(relatedExistingTopics) +
         "\n\nНовые сообщения:\n" + JSON.stringify(inputMessages),
     },
   ], modelRunner, modelBudget);
