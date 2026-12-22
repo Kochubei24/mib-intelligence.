@@ -830,7 +830,7 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = [], { requ
   const coverageById = new Map(coverage.map(item => [String(item.id), item]));
   const isHeading = line => /^[ \t]{0,3}#{1,6}[ \t]+\S/u.test(String(line || ""));
   const isGeneratedPlaceholder = line =>
-    /^(?:этот обязательный пункт|по проверенным буквальным формулировкам|совпадения найдены, но|этот пункт не удалось|исходные сообщения (?:проверены|открыты), но|источники (?:проверены|открыты), но|в проверенных источниках не сформулировано|фактические утверждения этого раздела)/iu
+    /^(?:этот обязательный пункт|по проверенным буквальным формулировкам|совпадения найдены, но|этот (?:пункт|аспект) не удалось|исходные сообщения (?:проверены|открыты), но|источники (?:проверены|открыты), но|в проверенных источниках не сформулировано|фактические утверждения этого раздела)/iu
       .test(String(line || "").trim());
   const hasMeaningfulBody = bodyLines => bodyLines.some(line => {
     const value = String(line || "").trim();
