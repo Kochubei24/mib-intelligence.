@@ -5,6 +5,7 @@ const MAX_QUESTION_CHARS = 1_500;
 
 const AGENT_LAB_BRANCH = "feat/agent-core-preview-lab";
 const AGENT_LAB_EXECUTION_LOCK_KEY = "734921806252";
+export const AGENT_LAB_REQUEST_BUDGET_MS = 50_000;
 
 export async function acquireAgentLabExecutionLock(db) {
   if (typeof db?.pool?.connect !== "function") {

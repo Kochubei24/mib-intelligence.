@@ -413,6 +413,30 @@ test("agent uses exponential backoff with jitter and honors provider Retry-After
   }
 });
 
+test("agent propagates client cancellation to Gemini and never retries an aborted request", async () => {
+  const controller = new AbortController();
+  let providerCalls = 0;
+  let capturedSignal;
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Research" }],
+      signal: controller.signal,
+      maxModelRetries: 2,
+      modelRunner: async (_env, _input, options) => {
+        providerCalls += 1;
+        capturedSignal = options.signal;
+        controller.abort();
+        const error = new Error("Cancelled provider request");
+        error.status = 503;
+        throw error;
+      },
+    }),
+    error => error.code === "AGENT_REQUEST_ABORTED",
+  );
+  assert.equal(providerCalls, 1);
+  assert.equal(capturedSignal, controller.signal);
+});
+
 test("agent refreshes its absolute deadline after an asynchronous beforeModelCall hook", async () => {
   let providerCalls = 0;
   await assert.rejects(

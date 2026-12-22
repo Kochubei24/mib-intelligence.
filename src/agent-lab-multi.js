@@ -20,6 +20,12 @@ function providerBudgetError(code, message) {
   return error;
 }
 
+function assertResearchRequestActive(signal) {
+  if (signal?.aborted) {
+    throw providerBudgetError("AGENT_REQUEST_ABORTED", "Agent request was cancelled by the client");
+  }
+}
+
 /**
  * One request-scoped budget shared by every model call in multi-agent research.
  * The two independent researchers may run concurrently; all later stages share
@@ -27,6 +33,7 @@ function providerBudgetError(code, message) {
  */
 export function createMultiAgentProviderBudget({
   deadlineAt = null,
+  signal = null,
   maxProviderRequests = MULTI_AGENT_MAX_PROVIDER_REQUESTS,
   maxConcurrentRequests = MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
 } = {}) {
@@ -46,6 +53,8 @@ export function createMultiAgentProviderBudget({
   return {
     async run(modelRunner, env, input, options = {}) {
       if (typeof modelRunner !== "function") throw new TypeError("A provider modelRunner is required");
+      const requestSignal = options.signal || signal;
+      assertResearchRequestActive(requestSignal);
       const remainingMs = absoluteDeadline == null ? null : absoluteDeadline - Date.now();
       if (remainingMs != null && remainingMs <= 0) {
         throw providerBudgetError("AGENT_DEADLINE_EXPIRED", "Agent task deadline expired");
@@ -75,8 +84,23 @@ export function createMultiAgentProviderBudget({
       inFlightRequests += 1;
       peakConcurrentRequests = Math.max(peakConcurrentRequests, inFlightRequests);
       try {
-        return await modelRunner(env, input, { ...options, timeoutMs });
+        const result = await modelRunner(env, input, {
+          ...options,
+          timeoutMs,
+          ...(requestSignal ? { signal: requestSignal } : {}),
+        });
+        if (requestSignal?.aborted) {
+          const error = providerBudgetError("AGENT_REQUEST_ABORTED", "Agent request was cancelled by the client");
+          error.providerRequestStarted = true;
+          throw error;
+        }
+        return result;
       } catch (error) {
+        if (requestSignal?.aborted) {
+          const aborted = providerBudgetError("AGENT_REQUEST_ABORTED", "Agent request was cancelled by the client");
+          aborted.providerRequestStarted = true;
+          throw aborted;
+        }
         if (error && typeof error === "object") {
           try { error.providerRequestStarted = true; } catch {}
         }
@@ -1239,10 +1263,11 @@ export async function runMultiAgentResearch({
   modelRunner,
   runAgentFn = runAgent,
   deadlineAt = Date.now() + 48_000,
+  signal = null,
 }) {
   if (typeof modelRunner !== "function") throw new TypeError("Multi-agent research requires a modelRunner");
   if (typeof executeTool !== "function") throw new TypeError("Multi-agent research requires an executeTool handler");
-  const providerBudget = createMultiAgentProviderBudget({ deadlineAt });
+  const providerBudget = createMultiAgentProviderBudget({ deadlineAt, signal });
   const boundedModelRunner = (modelEnv, input, options = {}) =>
     providerBudget.run(modelRunner, modelEnv, input, options);
   const aspects = buildResearchAspects(question);
@@ -1283,6 +1308,7 @@ export async function runMultiAgentResearch({
         reasoningEffort: "low",
         requireToolCallOnFirstStep: true,
         deadlineAt,
+        signal,
         maxModelRequestTimeoutMs: 18_000,
         maxModelRetries: 1,
         beforeModelCall: () => { attemptedModelCalls += 1; },
@@ -1311,6 +1337,7 @@ export async function runMultiAgentResearch({
 
   // Run both independent investigators concurrently against the same read-only evidence tools.
   const researcherResults = await Promise.all(RESEARCHERS.map(runResearcher));
+  assertResearchRequestActive(signal);
   const successfulResearchers = researcherResults.filter(item => item.stats.status === "completed");
   if (!successfulResearchers.length) {
     const error = new Error("Neither independent researcher completed a source-backed report.");
@@ -1484,6 +1511,7 @@ export async function runMultiAgentResearch({
         reasoningEffort: "low",
         requireToolCallOnFirstStep: true,
         deadlineAt,
+        signal,
         maxModelRequestTimeoutMs: 12_000,
         maxModelRetries: 0,
         beforeModelCall: () => { attemptedTakeoverCalls += 1; },
@@ -1552,10 +1580,12 @@ export async function runMultiAgentResearch({
       gapResearcher.stats.toolCalls += 1;
       gapResearcher.stats.toolsUsed.push("search_chat_messages");
       gapClosure.searchCalls += 1;
+      assertResearchRequestActive(signal);
       const searchResult = await executeTool("search_chat_messages", { queries: gapQueries }, {
         agent: gapResearcher.profile.id,
         gapClosure: true,
       });
+      assertResearchRequestActive(signal);
       captureToolEvidence(
         "search_chat_messages",
         searchResult,
@@ -1621,12 +1651,14 @@ export async function runMultiAgentResearch({
         gapResearcher.stats.toolCalls += 1;
         gapResearcher.stats.toolsUsed.push("get_chat_message_contexts");
         gapClosure.contextCalls += 1;
+        assertResearchRequestActive(signal);
         const contextResult = await executeTool("get_chat_message_contexts", {
           message_ids: messageIds,
         }, {
           agent: gapResearcher.profile.id,
           gapClosure: true,
         });
+        assertResearchRequestActive(signal);
         captureToolEvidence(
           "get_chat_message_contexts",
           contextResult,
@@ -1686,6 +1718,7 @@ export async function runMultiAgentResearch({
     maxTokens: 2_400,
     reasoningEffort: "low",
     deadlineAt,
+    signal,
     maxModelRequestTimeoutMs: 18_000,
     maxModelRetries: 1,
     beforeModelCall: () => { attemptedCoordinatorCalls += 1; },
@@ -1733,6 +1766,7 @@ export async function runMultiAgentResearch({
   );
   const auditorStats = researcherResults.find(item => item.profile.id === "auditor")?.stats ||
     createUsageStats("auditor", "Аудитор");
+  assertResearchRequestActive(signal);
   const semanticAudit = await runFinalSemanticAudit({
     env,
     question,
@@ -1742,6 +1776,7 @@ export async function runMultiAgentResearch({
     auditorStats,
     deadlineAt,
   });
+  assertResearchRequestActive(signal);
   const semanticRedaction = applySemanticAuditVerdicts(
     citationValidation.text,
     claimAudit,

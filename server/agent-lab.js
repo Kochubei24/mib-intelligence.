@@ -4,7 +4,7 @@ import { runAgent } from "../src/agent-core.js";
 import { runMultiAgentResearch, buildResearchAspects, buildGapClosureQueries, getCoordinatorEvidenceBank, validateCoordinatorEvidence, ensureAspectCoverage } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
-import { acquireAgentLabExecutionLock, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
 
 const JSON_HEADERS = {
@@ -207,7 +207,15 @@ function buildSingleAgentCoverage(metrics, aspects) {
   });
 }
 
-export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, deadlineAt }) {
+export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, deadlineAt, signal = null }) {
+  const assertActive = () => {
+    if (signal?.aborted) {
+      const error = new Error("Agent request was cancelled by the client");
+      error.code = "AGENT_REQUEST_ABORTED";
+      throw error;
+    }
+  };
+  assertActive();
   const initialCoverage = buildSingleAgentCoverage(metrics, aspects);
   const gapPlan = buildGapClosureQueries(aspects, initialCoverage, [{ stats: metrics }]);
   const gapClosure = {
@@ -229,13 +237,16 @@ export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, 
     metrics.toolsUsed.push("search_chat_messages");
     const queries = gapPlan.map(item => item.query);
     const aspectIds = gapPlan.map(item => item.aspectId);
+    assertActive();
     const searchResult = await executeTool("search_chat_messages", {
       queries,
       aspect_ids: aspectIds,
     }, {
       agent: "one_agent",
       gapClosure: true,
+      ...(signal ? { signal } : {}),
     });
+    assertActive();
     gapClosure.searchCalls = 1;
     captureSingleAgentToolEvidence(
       metrics,
@@ -278,12 +289,15 @@ export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, 
 
     if (messageIds.length && deadlineAt - Date.now() > 1_500) {
       metrics.toolsUsed.push("get_chat_message_contexts");
+      assertActive();
       const contextResult = await executeTool("get_chat_message_contexts", {
         message_ids: messageIds,
       }, {
         agent: "one_agent",
         gapClosure: true,
+        ...(signal ? { signal } : {}),
       });
+      assertActive();
       gapClosure.contextCalls = 1;
       captureSingleAgentToolEvidence(
         metrics,
@@ -297,6 +311,7 @@ export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, 
         .map(message => String(message.message_id));
     }
   } catch (error) {
+    assertActive();
     gapClosure.error = String(error?.message || "Дополнительная проверка источников не завершилась.")
       .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[скрытый ключ]")
       .slice(0, 180);
@@ -457,10 +472,22 @@ export default defineHandler(async event => {
     return json(400, { ok: false, error: "invalid_request", message: error.message || "Ожидается корректный JSON." });
   }
 
+  const requestSignal = request.signal;
+  const requestDeadlineAt = Date.now() + AGENT_LAB_REQUEST_BUDGET_MS;
+  if (requestSignal?.aborted) {
+    return json(499, { ok: false, error: "request_cancelled" });
+  }
+
   try {
     const db = await getDatabase(env);
+    if (requestSignal?.aborted) {
+      return json(499, { ok: false, error: "request_cancelled" });
+    }
     const chatId = String(env.AGENT_LAB_CHAT_ID);
     const chat = await loadLabChat(db, chatId);
+    if (requestSignal?.aborted) {
+      return json(499, { ok: false, error: "request_cancelled" });
+    }
     if (!chat) return json(404, { ok: false, error: "test_chat_not_found" });
 
     const latestId = BigInt(chat.latest_message_id || "0");
@@ -543,8 +570,10 @@ export default defineHandler(async event => {
           modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
             stage: String(options?.stage || "agent-lab-multi"),
             timeoutMs: Math.max(1, Math.min(18_000, Number(options?.timeoutMs) || 18_000)),
+            signal: options?.signal || requestSignal,
           }),
-          deadlineAt: Date.now() + 48_000,
+          deadlineAt: requestDeadlineAt,
+          signal: requestSignal,
         });
       } else {
         const historyMetrics = payload.mode === "history" ? createSingleAgentTelemetry() : null;
@@ -560,6 +589,7 @@ export default defineHandler(async event => {
         const baseModelRunner = (modelEnv, input, options) => runChatModel(modelEnv, input, {
           stage: String(options?.stage || ("agent-lab-" + payload.mode)),
           timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
+          signal: options?.signal || requestSignal,
         });
         const trackedModelRunner = historyMetrics
           ? async (modelEnv, input, options) => {
@@ -569,7 +599,7 @@ export default defineHandler(async event => {
               return modelResult;
             }
           : baseModelRunner;
-        const historyDeadlineAt = Date.now() + 55_000;
+        const historyDeadlineAt = requestDeadlineAt;
         result = await runAgent({
           env,
           messages: [
@@ -585,6 +615,7 @@ export default defineHandler(async event => {
           maxTokens: 2_400,
           reasoningEffort: "low",
           requireToolCallOnFirstStep: payload.mode === "history" || payload.mode === "topic",
+          signal: requestSignal,
           maxModelRequestTimeoutMs: 35_000,
           maxModelRetries: 2,
           deadlineAt: historyDeadlineAt,
@@ -595,6 +626,7 @@ export default defineHandler(async event => {
             aspects: historyAspects,
             executeTool,
             deadlineAt: historyDeadlineAt,
+            signal: requestSignal,
           });
           result = finalizeSingleAgentTelemetry(result, historyMetrics, historyAspects, gapClosure);
         }
@@ -660,6 +692,9 @@ export default defineHandler(async event => {
       await releaseExecutionLock();
     }
   } catch (error) {
+    if (error?.code === "AGENT_REQUEST_ABORTED" || requestSignal?.aborted) {
+      return json(499, { ok: false, error: "request_cancelled" });
+    }
     if (error?.code === "AGENT_ANSWER_INCOMPLETE") {
       return json(422, {
         ok: false,

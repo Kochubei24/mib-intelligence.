@@ -46,6 +46,37 @@ test("extracts provider token usage and cached-token metrics without storing pro
 });
 
 
+test("passes client cancellation to the Gemini fetch and reports an aborted request", async () => {
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  let fetchSignal;
+  globalThis.fetch = async (_url, init) => {
+    fetchSignal = init.signal;
+    return new Promise((_resolve, reject) => {
+      fetchSignal.addEventListener("abort", () => {
+        reject(fetchSignal.reason || new DOMException("Aborted", "AbortError"));
+      }, { once: true });
+    });
+  };
+  try {
+    const pending = runChatModel(
+      { GEMINI_API_KEY: "gemini-test-key" },
+      { messages: [{ role: "user", content: "hello" }] },
+      { signal: controller.signal, timeoutMs: 5_000 },
+    );
+    await Promise.resolve();
+    assert.ok(fetchSignal);
+    controller.abort();
+    await assert.rejects(
+      pending,
+      error => error.name === "GeminiNetworkError" && error.requestAborted === true,
+    );
+    assert.equal(fetchSignal.aborted, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("uses Gemini as the sole inference provider even when a Z.ai key is configured", async () => {
   const originalFetch = globalThis.fetch;
   const calls = [];

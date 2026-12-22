@@ -71,6 +71,11 @@ test("creates GET requests without a request body", () => {
   assert.equal(request.body, null);
 });
 
+test("Agent Lab route enables Vercel request cancellation and retains a 60-second hard limit", async () => {
+  const source = await readFile(new URL("../nitro.config.ts", import.meta.url), "utf8");
+  assert.match(source, /"\/api\/agent-lab":\s*\{\s*maxDuration:\s*60,\s*supportsCancellation:\s*true\s*\}/u);
+});
+
 test("Vercel cleanup and recovery schedules stay independently budgeted; memory learning is not scheduled", async () => {
   const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
   assert.equal(config.schedules["history-artifact-cleanup"].schedule, "0 */6 * * *");

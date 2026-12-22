@@ -11,6 +11,16 @@ function evidenceRequiredError() {
   return error;
 }
 
+function requestAbortedError() {
+  const error = new Error("Agent request was cancelled by the client");
+  error.code = "AGENT_REQUEST_ABORTED";
+  return error;
+}
+
+function assertRequestActive(signal) {
+  if (signal?.aborted) throw requestAbortedError();
+}
+
 function readToolCalls(result) {
   const direct = result?.tool_calls ??
     result?.choices?.[0]?.message?.tool_calls ??
@@ -120,6 +130,7 @@ export async function runAgent({
   reasoningEffort = "low",
   requireToolCallOnFirstStep = false,
   deadlineAt = null,
+  signal = null,
   maxModelRequestTimeoutMs = 20000,
   maxModelRetries = 0,
   beforeModelCall = null,
@@ -143,13 +154,16 @@ export async function runAgent({
 
   let modelCallsAttempted = 0;
   try {
+  assertRequestActive(signal);
   for (let modelCall = 0; modelCall < safeModelLimit; modelCall++) {
+    assertRequestActive(signal);
     const remainingBeforeHookMs = deadlineAt == null ? null : deadlineAt - Date.now();
     if (remainingBeforeHookMs != null && remainingBeforeHookMs <= 0) {
       throw new Error("Agent task deadline expired");
     }
     modelCallsAttempted += 1;
     await beforeModelCall?.({ modelCall, toolCallsExecuted });
+    assertRequestActive(signal);
 
     // beforeModelCall may be asynchronous; recalculate the absolute deadline
     // after it finishes so the model never receives a stale timeout budget.
@@ -183,18 +197,21 @@ export async function runAgent({
     const invokeModel = timeoutMs => modelRunner(env, input, {
       stage: modelStage,
       timeoutMs,
+      ...(signal ? { signal } : {}),
     });
     let result;
     let requestTimeoutMs = initialTimeoutMs;
     while (true) {
       try {
         const modelResult = await invokeModel(requestTimeoutMs);
+        assertRequestActive(signal);
         if (deadlineAt != null && deadlineAt - Date.now() <= 0) {
           throw new Error("Agent task deadline expired");
         }
         result = modelResult;
         break;
       } catch (error) {
+        assertRequestActive(signal);
         const status = Number(error?.status ?? error?.statusCode);
         const retryable = [408, 429, 500, 502, 503, 504].includes(status) ||
           error?.networkDetails?.causeName === "TimeoutError" ||
@@ -212,6 +229,7 @@ export async function runAgent({
         modelRetriesRemaining--;
         modelRetriesUsed++;
         await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+        assertRequestActive(signal);
         const retryRemainingMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
         if (retryRemainingMs <= 1_000) throw error;
         requestTimeoutMs = Math.max(1, Math.min(safeModelTimeout, retryRemainingMs));
@@ -249,6 +267,7 @@ export async function runAgent({
 
     history.push(assistantMessage(result, calls));
     for (const call of calls) {
+      assertRequestActive(signal);
       if (deadlineAt != null && deadlineAt - Date.now() <= 0) {
         throw new Error("Agent task deadline expired");
       }
@@ -260,12 +279,16 @@ export async function runAgent({
       } else {
         try {
           const args = parseArguments(call.arguments);
-          const value = await executeTool(call.name, args, { env, modelCall, toolCallsExecuted });
+          const value = await executeTool(call.name, args, {
+            env, modelCall, toolCallsExecuted, ...(signal ? { signal } : {}),
+          });
+          assertRequestActive(signal);
           content = serializeToolResult({ ok: true, data: value });
           successfulToolCalls++;
           toolCallsExecuted++;
           executedTools.push(call.name);
         } catch (error) {
+          assertRequestActive(signal);
           content = serializeToolResult({
             ok: false,
             error: String(error?.message || "Не удалось выполнить инструмент").slice(0, 240),

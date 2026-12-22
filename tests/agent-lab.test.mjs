@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireAgentLabExecutionLock, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { buildResearchAspects } from "../src/agent-lab-multi.js";
 import { runSingleAgentGapClosure } from "../server/agent-lab.js";
 
@@ -39,6 +39,11 @@ test("Agent Lab serializes independent requests with a PostgreSQL advisory lock"
   assert.equal(typeof releaseNextOwner, "function");
   await releaseNextOwner();
   assert.equal(nextOwner.released, 1);
+});
+
+test("Agent Lab request deadline leaves response and lock-release headroom inside the 60-second Vercel route", () => {
+  assert.equal(AGENT_LAB_REQUEST_BUDGET_MS, 50_000);
+  assert.ok(AGENT_LAB_REQUEST_BUDGET_MS < 60_000);
 });
 
 test("Agent Lab compares access tokens without accepting empty values", () => {
@@ -120,6 +125,23 @@ test("Agent Lab rejects invalid modes, empty and oversized questions, and invali
   assert.throws(() => normalizeAgentLabRequest("not-json"), /корректный JSON/);
 });
 
+
+test("single-agent gap closure does not start after the client cancels the request", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let toolCalls = 0;
+  await assert.rejects(
+    runSingleAgentGapClosure({
+      metrics: {},
+      aspects: [],
+      executeTool: async () => { toolCalls += 1; return {}; },
+      deadlineAt: Date.now() + 5_000,
+      signal: controller.signal,
+    }),
+    error => error.code === "AGENT_REQUEST_ABORTED",
+  );
+  assert.equal(toolCalls, 0);
+});
 
 test("single-agent gap closure searches checklist aliases and fairly opens more sources", async () => {
   const question = [

@@ -85,6 +85,36 @@ test("shared multi-agent provider budget caps total calls, concurrency and per-c
   assert.equal(MULTI_AGENT_MAX_CONCURRENT_REQUESTS, 2);
 });
 
+test("shared multi-agent provider budget carries client cancellation and rejects later provider calls", async () => {
+  const controller = new AbortController();
+  const budget = createMultiAgentProviderBudget({
+    deadlineAt: Date.now() + 2_000,
+    signal: controller.signal,
+  });
+  let providerCalls = 0;
+  await assert.rejects(
+    budget.run(async (_env, _input, options) => {
+      providerCalls += 1;
+      assert.equal(options.signal, controller.signal);
+      controller.abort();
+      return usageResult();
+    }, {}, {}, {}),
+    error => error.code === "AGENT_REQUEST_ABORTED" &&
+      error.providerRequestStarted === true,
+  );
+  assert.equal(providerCalls, 1);
+  assert.equal(budget.snapshot().inFlightRequests, 0);
+  await assert.rejects(
+    budget.run(async () => {
+      providerCalls += 1;
+      return usageResult();
+    }, {}, {}, {}),
+    error => error.code === "AGENT_REQUEST_ABORTED" &&
+      error.providerRequestStarted === false,
+  );
+  assert.equal(providerCalls, 1);
+});
+
 test("shared multi-agent provider budget rejects work after the absolute deadline", async () => {
   const budget = createMultiAgentProviderBudget({ deadlineAt: Date.now() - 1 });
   let providerCalls = 0;
