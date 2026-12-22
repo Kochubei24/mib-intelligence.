@@ -439,7 +439,8 @@
       ],
       "reviewNotes": [
         "The replies around these messages must be checked before treating all statements as about the same bot deployment.",
-        "Do not transfer a historical provider statement to the current Gemini-only MIB configuration."
+        "Do not transfer a historical provider statement to the current Gemini-only MIB configuration.",
+        "The reply target 47639 for the balance explanation is absent from this extracted archive; do not claim a definite link to the DeepSeek statement without additional context."
       ]
     }
   ]
