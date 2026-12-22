@@ -630,3 +630,53 @@ test("benchmark scorer rejects missing benchmark definitions instead of returnin
     /benchmarkCase\.aspects/,
   );
 });
+
+
+test("Arc2 human review guide stays in sync with every candidate case and its complete evidence set", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const manifestPath = fileURLToPath(new URL("../benchmarks/arc2-candidate-suite.json", import.meta.url));
+  const guidePath = fileURLToPath(new URL("../benchmarks/arc2-review-guide.md", import.meta.url));
+  const suite = JSON.parse(await readFile(manifestPath, "utf8"));
+  const guide = await readFile(guidePath, "utf8");
+  const sections = [...guide.matchAll(/^##\\s+(\\d+)\\.\\s+(.+)$/gmu)];
+
+  assert.equal(
+    sections.length,
+    suite.cases.length,
+    "Every candidate case must have exactly one numbered review-guide section"
+  );
+
+  for (const [index, benchmarkCase] of suite.cases.entries()) {
+    const heading = sections[index];
+    assert.equal(Number(heading[1]), index + 1, "Review-guide section numbering must be contiguous");
+    const start = heading.index + heading[0].length;
+    const nextStart = sections[index + 1]?.index ?? guide.length;
+    const section = guide.slice(start, nextStart);
+
+    assert.match(section, /\\*\\*Question:\\\\*\\*/u);
+    assert.match(section, /\\*\\*Proposed expected answer:\\\\*\\*/u);
+    assert.match(section, /\\*\\*Evidence:\\\\*\\*/u);
+    assert.match(section, /\\*\\*Review caution:\\\\*\\*/u);
+
+    const evidenceLine = section.match(/^\\*\\*Evidence:\\*\\*\\s*(.+)$/mu);
+    assert.ok(evidenceLine, `Missing evidence line for ${benchmarkCase.id}`);
+    const documentedSourceIds = new Set(evidenceLine[1].match(/\\b\\d+\\b/gu) ?? []);
+    const manifestSourceIds = new Set([
+      ...benchmarkCase.aspects.flatMap(aspect => aspect.requiredSourceIds.map(String)),
+      ...benchmarkCase.expectedAuthorGroups.flatMap(group => group.messageIds.map(String)),
+      ...benchmarkCase.candidateClaims.flatMap(claim => claim.sourceIds.map(String)),
+    ]);
+
+    assert.deepEqual(
+      [...documentedSourceIds].sort(),
+      [...manifestSourceIds].sort(),
+      `Review-guide evidence references must exactly match manifest sources for ${benchmarkCase.id}`
+    );
+  }
+
+  assert.match(guide, /candidate_needs_human_review/u);
+  assert.match(guide, /explicit_user_approval/u);
+  assert.match(guide, /reviewedAt/u);
+  assert.match(guide, /only a human reviewer can approve/iu);
+});
