@@ -344,14 +344,23 @@ async function readNextProfileBatch(db, chatId, cursor, maxMessageId) {
   ).bind(chatId, cursor, cursor, maxMessageId, maxMessageId, PROFILE_BATCH_SIZE).all();
 }
 
-async function getParticipantDirectory(db, chatId) {
+async function getParticipantDirectory(db, chatId, requiredUserIds = []) {
+  const requiredIds = [...new Set(requiredUserIds.map(String).filter(id => /^\d{1,19}$/u.test(id)))];
   const result = await db.prepare(
-    "SELECT DISTINCT participant.user_id AS user_id " +
-    "FROM messages AS message JOIN users AS participant ON participant.user_id = message.user_id " +
+    "WITH recent_directory AS (" +
+    "SELECT DISTINCT participant.user_id FROM messages AS message " +
+    "JOIN users AS participant ON participant.user_id = message.user_id " +
     "WHERE message.chat_id = ? AND message.sender_type = 'user' " +
     "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = participant.user_id) " +
-    "ORDER BY participant.user_id LIMIT 250"
-  ).bind(chatId).all();
+    "ORDER BY participant.user_id LIMIT 250" +
+    "), required_directory AS (" +
+    "SELECT participant.user_id FROM users AS participant " +
+    "WHERE participant.user_id = ANY(?::bigint[]) " +
+    "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = participant.user_id)" +
+    "), participant_ids AS (" +
+    "SELECT user_id FROM recent_directory UNION SELECT user_id FROM required_directory" +
+    ") SELECT user_id FROM participant_ids ORDER BY user_id"
+  ).bind(chatId, requiredIds).all();
   return result.results || [];
 }
 
@@ -636,7 +645,11 @@ export async function processChatPersonalityMemory(env, chatId, options = {}) {
     }
 
     await renewSharedMemoryLease(env.DB, chatId, token);
-    const directoryRows = await getParticipantDirectory(env.DB, chatId);
+    const requiredParticipantIds = [...new Set(rows.flatMap(row => [
+      row.sender_type === "user" && row.user_id != null ? String(row.user_id) : null,
+      row.reply_sender_type === "user" && row.reply_user_id != null ? String(row.reply_user_id) : null,
+    ]).filter(Boolean))];
+    const directoryRows = await getParticipantDirectory(env.DB, chatId, requiredParticipantIds);
     const participantIdByKey = new Map();
     const participantKeyById = new Map();
     const participants = directoryRows.map((row, index) => {
