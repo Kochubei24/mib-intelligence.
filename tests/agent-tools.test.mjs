@@ -614,3 +614,128 @@ test("participant profile lookup rejects too-short identity queries", async () =
     /не менее двух символов/u,
   );
 });
+
+
+test("pair interaction lookup returns direct reply counts and sourced examples without assigning a relationship label", async () => {
+  const calls = [];
+  const sampleRows = [
+    {
+      message_id: "11",
+      message_date: "2026-12-20T10:00:00.000Z",
+      text: "Боб, согласен с твоим предложением.",
+      replier_user_id: "101",
+      reply_to_message_id: "10",
+      parent_message_id: "10",
+      parent_message_date: "2026-12-20T09:59:00.000Z",
+      parent_text: "Предлагаю изменить тактику.",
+      parent_user_id: "102",
+      replier_username: "alice",
+      replier_first_name: "Alice",
+      parent_username: "bob",
+      parent_first_name: "Bob",
+    },
+    {
+      message_id: "12",
+      message_date: "2026-12-20T10:05:00.000Z",
+      text: "Да, давай попробуем.",
+      replier_user_id: "102",
+      reply_to_message_id: "11",
+      parent_message_id: "11",
+      parent_message_date: "2026-12-20T10:00:00.000Z",
+      parent_text: "Боб, согласен с твоим предложением.",
+      parent_user_id: "101",
+      replier_username: "bob",
+      replier_first_name: "Bob",
+      parent_username: "alice",
+      parent_first_name: "Alice",
+    },
+  ];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...params) {
+          calls.push({ sql, params });
+          return {
+            all: async () => {
+              if (sql.includes("FROM users AS u")) {
+                const search = params[2];
+                const participant = search === "alice"
+                  ? { user_id: "101", username: "alice", first_name: "Alice", last_name: null, message_count: 20 }
+                  : { user_id: "102", username: "bob", first_name: "Bob", last_name: null, message_count: 17 };
+                return { results: [participant] };
+              }
+              if (sql.includes("FROM ranked")) return { results: sampleRows };
+              return { results: [] };
+            },
+            first: async () => ({
+              total_direct_replies: 9,
+              a_replied_to_b: 4,
+              b_replied_to_a: 5,
+            }),
+          };
+        },
+      };
+    },
+  };
+  const toolset = createChatAgentTools({ db, chatId: "-100123", currentMessageId: 100 });
+  const definition = toolset.tools.find(item => item.name === "get_chat_pair_interactions");
+  assert.ok(definition);
+  assert.deepEqual(definition.parameters.required, ["participant_a", "participant_b"]);
+  const result = await toolset.execute("get_chat_pair_interactions", {
+    participant_a: "@alice",
+    participant_b: "Bob",
+  });
+
+  assert.equal(result.found, true);
+  assert.deepEqual(result.participants, {
+    a: { name: "Alice", username: "@alice" },
+    b: { name: "Bob", username: "@bob" },
+  });
+  assert.deepEqual(result.direct_reply_counts, {
+    a_replied_to_b: 4,
+    b_replied_to_a: 5,
+    total: 9,
+  });
+  assert.equal(result.returned_examples, 2);
+  assert.equal(result.examples[0].direction, "a_replied_to_b");
+  assert.equal(result.examples[0].message.message_id, "11");
+  assert.equal(result.examples[0].replied_to.message_id, "10");
+  assert.equal(result.examples[1].direction, "b_replied_to_a");
+  assert.match(result.interpretation_note, /не доказывает/u);
+  assert.match(result.scope, /прямые Telegram-ответы/u);
+  assert.doesNotMatch(JSON.stringify(result), /user_id|101|102/u);
+  assert.ok(calls.every(call => call.sql.includes("blocked_users")));
+  assert.ok(calls.every(call => call.params.includes("-100123")));
+  assert.equal(calls[2].params[1], 100);
+});
+
+test("pair interaction lookup refuses ambiguous identities and does not choose a participant", async () => {
+  let queryCount = 0;
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...params) {
+          queryCount += 1;
+          return {
+            all: async () => ({
+              results: [
+                { user_id: "101", username: "alice_one", first_name: "Alice", last_name: "One", message_count: 10 },
+                { user_id: "102", username: "alice_two", first_name: "Alice", last_name: "Two", message_count: 8 },
+              ],
+            }),
+          };
+        },
+      };
+    },
+  };
+  const toolset = createChatAgentTools({ db, chatId: "-100123", currentMessageId: 100 });
+  const result = await toolset.execute("get_chat_pair_interactions", {
+    participant_a: "Alice",
+    participant_b: "Bob",
+  });
+  assert.equal(result.found, false);
+  assert.equal(result.ambiguous, true);
+  assert.equal(result.unresolved_participant, "participant_a");
+  assert.equal(result.matches.length, 2);
+  assert.equal(queryCount, 1, "do not resolve the second participant or query interactions until the first is disambiguated");
+});
