@@ -1145,6 +1145,10 @@ export function auditClaimTraceability(answer, evidenceById, evidenceBank = null
 
 export function buildAspectAnswerFromClaims(aspects = [], coverage = [], claims = [], {
   supportedClaimIds = null,
+  evidenceBank = null,
+  evidenceAspectMap = null,
+  fallbackToSources = false,
+  maxEvidencePerAspect = 3,
 } = {}) {
   const coverageById = new Map(coverage.map(item => [String(item.id), item]));
   const supported = supportedClaimIds == null
@@ -1172,6 +1176,43 @@ export function buildAspectAnswerFromClaims(aspects = [], coverage = [], claims 
       if (statements.length >= 5) break;
     }
 
+    let usedSourceFallback = false;
+    if (!statements.length && fallbackToSources) {
+      const sourceLimit = Math.max(1, Math.min(5, Math.trunc(Number(maxEvidencePerAspect)) || 3));
+      const mappedSources = (Array.isArray(evidenceBank) ? evidenceBank : [])
+        .filter(source => {
+          if (!source || source.verified !== true || source.text_truncated || source.message_id == null) return false;
+          const text = String(source.text || "").trim();
+          const author = String(source.author || "").trim();
+          if (!text || !author) return false;
+          const mappedAspects = evidenceAspectMap?.get(String(source.message_id));
+          return mappedAspects instanceof Set
+            ? mappedAspects.has(String(aspect.id))
+            : Array.isArray(mappedAspects) && mappedAspects.map(String).includes(String(aspect.id));
+        });
+      const usedIds = new Set();
+      for (const source of mappedSources) {
+        const id = String(source.message_id);
+        if (usedIds.has(id)) continue;
+        usedIds.add(id);
+        const originalText = String(source.text || "").trim();
+        const excerptLimit = 720;
+        const excerpt = originalText.slice(0, excerptLimit);
+        const excerptLines = excerpt.split(/\r?\n/u)
+          .map(line => "  > " + line)
+          .join("\n");
+        const clippedNote = originalText.length > excerptLimit
+          ? "\n  > [показан фрагмент исходного сообщения]"
+          : "";
+        statements.push(
+          "- **ID " + id + " · автор: " + String(source.author).trim() + "**\n" +
+          excerptLines + clippedNote
+        );
+        if (statements.length >= sourceLimit) break;
+      }
+      usedSourceFallback = statements.length > 0;
+    }
+
     let emptyNote = "В проверенных источниках не сформулировано утверждение с подтверждённой привязкой к этому аспекту.";
     const ledger = coverageById.get(String(aspect.id));
     if (ledger?.status === "no_hits") {
@@ -1185,9 +1226,13 @@ export function buildAspectAnswerFromClaims(aspects = [], coverage = [], claims 
         ? "Исходные сообщения проверены, но ни одно утверждение по этому аспекту не прошло независимую смысловую проверку."
         : "Источники проверены, но агент не сформулировал вывод с точной привязкой к этому аспекту.";
     }
+    const body = statements.length
+      ? (usedSourceFallback
+          ? "Вывод агента не прошёл проверку привязки; ниже приведены проверенные исходные сообщения:\n\n" + statements.join("\n")
+          : statements.join("\n"))
+      : emptyNote;
     sections.push(
-      "### [" + String(aspect.id) + "] " + String(aspect.label || aspect.id) + "\n" +
-      (statements.length ? statements.join("\n") : emptyNote)
+      "### [" + String(aspect.id) + "] " + String(aspect.label || aspect.id) + "\n" + body
     );
   }
   return sections.join("\n\n");
@@ -2027,6 +2072,8 @@ export async function runMultiAgentResearch({
     ].join("\n")),
   ].join("\n\n");
 
+  let coordinatorFallbackUsed = false;
+  let coordinatorFallbackReason = null;
   const coordinated = await runAgentFn({
     env,
     messages: [
@@ -2044,25 +2091,39 @@ export async function runMultiAgentResearch({
     deadlineAt,
     signal,
     maxModelRequestTimeoutMs: 18_000,
-    maxModelRetries: 1,
+    // The researchers already consumed most of the available Gemini budget.
+    // Repeating a coordinator 429 cannot restore quota; fall back to verified excerpts.
+    maxModelRetries: 0,
     beforeModelCall: () => { attemptedCoordinatorCalls += 1; },
   }).catch(error => {
     coordinatorStats.status = "failed";
     coordinatorStats.modelCalls = attemptedCoordinatorCalls;
     coordinatorStats.modelRetries = Math.max(0, coordinatorStats.providerRequests - attemptedCoordinatorCalls);
     coordinatorStats.error = safeErrorMessage(error);
-    const failure = new Error("The coordinator could not synthesize the completed researcher reports.");
-    failure.code = "AGENT_COORDINATOR_FAILED";
-    failure.agentRuns = [
-      ...researcherResults.map(item => item.stats),
-      coordinatorStats,
-    ];
-    throw failure;
+    coordinatorFallbackUsed = true;
+    coordinatorFallbackReason = safeErrorMessage(error);
+    const sourceOnlyAnswer = buildAspectAnswerFromClaims(aspects, coverage, [], {
+      evidenceBank: coordinatorEvidenceBank,
+      evidenceAspectMap,
+      fallbackToSources: true,
+    });
+    return {
+      text: [
+        "⚠ Координатор не смог синтезировать отчёты исследователей (" + coordinatorFallbackReason + ").",
+        "Чтобы не потерять проверенные результаты поиска, ниже приведены исходные сообщения, сгруппированные по обязательным аспектам. Это извлечения из архива, а не аналитический вывод Координатора.",
+        sourceOnlyAnswer,
+      ].join("\n\n"),
+      modelCalls: attemptedCoordinatorCalls,
+      modelRetries: coordinatorStats.modelRetries,
+    };
   });
 
-  coordinatorStats.status = "completed";
-  coordinatorStats.modelCalls = Number(coordinated.modelCalls ?? attemptedCoordinatorCalls);
-  coordinatorStats.modelRetries = Number(coordinated.modelRetries ?? Math.max(0, coordinatorStats.providerRequests - attemptedCoordinatorCalls));
+  if (!coordinatorFallbackUsed) {
+    coordinatorStats.status = "completed";
+    coordinatorStats.modelCalls = Number(coordinated.modelCalls ?? attemptedCoordinatorCalls);
+    coordinatorStats.modelRetries = Number(coordinated.modelRetries ?? Math.max(0, coordinatorStats.providerRequests - attemptedCoordinatorCalls));
+  }
+
 
   const agents = [
     ...researcherResults.map(item => item.stats),
@@ -2078,24 +2139,56 @@ export async function runMultiAgentResearch({
     coordinatorEvidenceById,
     coordinatorEvidenceBank,
   );
-  const claimAudit = auditClaimTraceability(
-    citationValidation.text,
-    coordinatorEvidenceById,
-    coordinatorEvidenceBank,
-    evidenceAspectMap,
-  );
+  const claimAudit = coordinatorFallbackUsed
+    ? {
+        auditType: "source_traceability",
+        checkedClaimCount: 0,
+        linkedClaimCount: 0,
+        unlinkedClaimCount: 0,
+        traceabilityPercent: null,
+        allClaimsTraceable: true,
+        semanticSupportVerified: false,
+        claims: [],
+        unlinkedClaims: [],
+        note: "Coordinator fallback contains verified source excerpts, not synthesized claims.",
+      }
+    : auditClaimTraceability(
+        citationValidation.text,
+        coordinatorEvidenceById,
+        coordinatorEvidenceBank,
+        evidenceAspectMap,
+      );
   const auditorStats = researcherResults.find(item => item.profile.id === "auditor")?.stats ||
     createUsageStats("auditor", "Аудитор");
   assertResearchRequestActive(signal);
-  const semanticAudit = await runFinalSemanticAudit({
-    env,
-    question,
-    claimAudit,
-    evidenceBank: coordinatorEvidenceBank,
-    modelRunner: boundedModelRunner,
-    auditorStats,
-    deadlineAt,
-  });
+  const semanticAudit = coordinatorFallbackUsed
+    ? {
+        status: "skipped",
+        auditAttempted: false,
+        expectedClaimCount: 0,
+        checkedClaimCount: 0,
+        supportedClaimCount: 0,
+        unsupportedClaimCount: 0,
+        contradictedClaimCount: 0,
+        uncertainClaimCount: 0,
+        allClaimsReviewed: false,
+        allClaimsSupported: false,
+        claims: [],
+        missingClaimIds: [],
+        invalidSourceReferenceCount: 0,
+        failedBatchCount: 0,
+        reviewedBatchCount: 0,
+        error: "Смысловая проверка пропущена: Координатор не смог выполнить синтез, а резервный ответ содержит только проверенные исходные сообщения.",
+      }
+    : await runFinalSemanticAudit({
+        env,
+        question,
+        claimAudit,
+        evidenceBank: coordinatorEvidenceBank,
+        modelRunner: boundedModelRunner,
+        auditorStats,
+        deadlineAt,
+      });
   assertResearchRequestActive(signal);
   const semanticRedaction = applySemanticAuditVerdicts(
     citationValidation.text,
@@ -2110,12 +2203,18 @@ export async function runMultiAgentResearch({
   const supportedClaimIds = semanticAudit.claims
     .filter(claim => claim.verdict === "supported")
     .map(claim => String(claim.claimId));
-  const structuredSemanticText = buildAspectAnswerFromClaims(
-    aspects,
-    coverage,
-    claimAudit.claims,
-    { supportedClaimIds },
-  );
+  const structuredSemanticText = coordinatorFallbackUsed
+    ? buildAspectAnswerFromClaims(aspects, coverage, [], {
+        evidenceBank: coordinatorEvidenceBank,
+        evidenceAspectMap,
+        fallbackToSources: true,
+      })
+    : buildAspectAnswerFromClaims(
+        aspects,
+        coverage,
+        claimAudit.claims,
+        { supportedClaimIds },
+      );
   const finalSectionCompleteness = ensureAspectCoverage(
     structuredSemanticText,
     aspects,
@@ -2150,6 +2249,12 @@ export async function runMultiAgentResearch({
   if (failedResearchers.length) {
     partialReasons.push(
       "не завершились исследователи: " + failedResearchers.map(item => item.label).join(", ")
+    );
+  }
+  if (coordinatorFallbackUsed) {
+    partialReasons.push(
+      "Координатор не завершил синтез; показаны проверенные исходные сообщения без аналитического объединения" +
+      (coordinatorFallbackReason ? " (" + coordinatorFallbackReason + ")" : "")
     );
   }
   if (completeness.evidenceIncompleteAspectIds.length) {
@@ -2235,6 +2340,8 @@ export async function runMultiAgentResearch({
     sourceDiagnostics,
     claimAudit,
     semanticAudit: publicSemanticAudit,
+    coordinatorFallbackUsed,
+    coordinatorFallbackReason: coordinatorFallbackReason || null,
     citationValidation: {
       checkedSourceCount: citationValidation.checkedSourceCount,
       invalidIds: citationValidation.invalidIds,
