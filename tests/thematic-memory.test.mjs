@@ -646,3 +646,84 @@ test("topic retrieval includes the matching middle source alongside earliest and
     await db.close().catch(() => {});
   }
 });
+
+
+test("thematic indexing matches an older topic through source messages when its summary lacks the new terms", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const chatId = -9000000000100;
+  const userId = 9000000000100;
+  let capturedPrompt = "";
+  const fakeModel = async (_env, input) => {
+    capturedPrompt = input.messages.at(-1).content;
+    return {
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            topics: [{
+              key: "airship_planning",
+              title: "Планирование запуска",
+              summary: "Позднее обсуждение продолжило старую тему.",
+              message_ids: [101, 102, 103],
+            }],
+          }),
+        },
+      }],
+    };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Older source match test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'Older source match test', ?)"
+    ).bind(chatId, userId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'source_match_member', 'Source')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 1, ?, 'user', TIMESTAMPTZ '2026-01-01 00:00:00+00', " +
+      "'В архивном обсуждении участники согласовали запуск дирижабля в пятницу.', 'text')"
+    ).bind(chatId, userId).run();
+    const oldTopic = await db.prepare(
+      "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status, updated_at) " +
+      "VALUES (?, 'airship_planning', 'Старое организационное обсуждение', " +
+      "'Архивная заметка без подробностей и ключевых терминов.', 'active', NOW() - INTERVAL '100 days') " +
+      "RETURNING id"
+    ).bind(chatId).first();
+    await db.prepare(
+      "INSERT INTO memory_topic_messages (chat_id, topic_id, message_id, relevance) VALUES (?, ?, 1, 1)"
+    ).bind(chatId, oldTopic.id).run();
+
+    await db.pool.query(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "SELECT $1, 100 + n, $2, 'user', TIMESTAMPTZ '2026-12-01 00:00:00+00' + (n * INTERVAL '1 minute'), " +
+      "CASE WHEN n <= 3 THEN 'Возвращаемся к запуску дирижабля и обсуждаем пятницу.' " +
+      "ELSE 'Обычное сообщение новой части разговора номер ' || n END, 'text' " +
+      "FROM generate_series(1, 20) AS n",
+      [chatId, userId],
+    );
+    await db.prepare(
+      "INSERT INTO chat_memory_state (chat_id, last_processed_message_id, needs_processing) " +
+      "VALUES (?, 1, TRUE)"
+    ).bind(chatId).run();
+
+    const result = await processChatMemory({ DB: db }, chatId, { modelRunner: fakeModel });
+    assert.equal(result.indexed, 20);
+    assert.match(capturedPrompt, /airship_planning/u);
+    assert.match(capturedPrompt, /Старое организационное обсуждение/u);
+    assert.match(capturedPrompt, /Архивная заметка без подробностей/u);
+  } finally {
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
+    await db.close().catch(() => {});
+  }
+});
