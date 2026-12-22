@@ -40,3 +40,10 @@ DROP TRIGGER IF EXISTS trg_purge_blocked_participant_interaction_events ON block
 CREATE TRIGGER trg_purge_blocked_participant_interaction_events
 AFTER INSERT OR UPDATE ON blocked_users
 FOR EACH ROW EXECUTE FUNCTION purge_blocked_participant_interaction_events();
+
+-- Apply the same exclusion to any blocks that existed before this migration.
+DELETE FROM participant_interaction_events AS event
+WHERE EXISTS (
+  SELECT 1 FROM blocked_users AS blocked
+  WHERE blocked.user_id IN (event.actor_user_id, event.target_user_id)
+);
