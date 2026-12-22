@@ -146,20 +146,26 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         additionalProperties: false,
       },
     },
-    {
-      name: "get_chat_participant_profile",
-      description: "Прочитать сохранённую память о конкретном участнике текущей разрешённой группы. Используй, когда собеседник спрашивает, что MIB помнит или знает о другом участнике. Ищи по username или имени; если совпадений несколько, не выбирай сам — верни неоднозначность и попроси уточнение. Профиль содержит пересматриваемые самоописания и наблюдения, а не окончательную истину. Чужие мнения запрашивай только если вопрос прямо касается того, что другие говорят об этом человеке; они всегда помечаются как непроверенные и снабжаются автором.",
-      parameters: {
-        type: "object",
-        properties: {
-          participant: { type: "string", minLength: 2, maxLength: 80, description: "Username (можно с @) или имя участника, найденное в текущей группе." },
-          include_third_party_opinions: { type: "boolean", description: "Установи true только когда собеседник прямо спрашивает о чужих мнениях или о том, что другие участники говорят об этом человеке." },
-        },
-        required: ["participant"],
-        additionalProperties: false,
-      },
-    },
+
   ];
+
+  if (!analysisJobId) {
+    tools.push(
+      {
+        name: "get_chat_participant_profile",
+        description: "Прочитать сохранённую память о конкретном участнике текущей разрешённой группы. Используй, когда собеседник спрашивает, что MIB помнит или знает о другом участнике. Ищи по username или имени; если совпадений несколько, не выбирай сам — верни неоднозначность и попроси уточнение. Профиль содержит пересматриваемые самоописания и наблюдения, а не окончательную истину. Чужие мнения запрашивай только если вопрос прямо касается того, что другие говорят об этом человеке; они всегда помечаются как непроверенные и снабжаются автором.",
+        parameters: {
+          type: "object",
+          properties: {
+            participant: { type: "string", minLength: 2, maxLength: 80, description: "Username (можно с @) или имя участника, найденное в текущей группе." },
+            include_third_party_opinions: { type: "boolean", description: "Установи true только когда собеседник прямо спрашивает о чужих мнениях или о том, что другие участники говорят об этом человеке." },
+          },
+          required: ["participant"],
+          additionalProperties: false,
+        },
+      }
+    );
+  }
 
   if (analysisJobId) {
     tools.push(
