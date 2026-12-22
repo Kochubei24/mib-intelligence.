@@ -471,6 +471,10 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
     await db.prepare(
       "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Retention integration test')"
     ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'Retention integration test', ?)"
+    ).bind(chatId, Math.abs(chatId)).run();
     await db.pool.query(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
       "SELECT $1, n, NULL, 'bot', NOW() - (($2 - n) * INTERVAL '1 second'), 'seed', 'text' " +
@@ -569,6 +573,7 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
     assert.equal(rebuiltTopic.status, "active");
     assert.match(rebuiltTopic.summary, /сохранившемуся ответу/u);
   } finally {
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.close();
   }
