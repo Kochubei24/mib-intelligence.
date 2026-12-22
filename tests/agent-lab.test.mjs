@@ -596,3 +596,33 @@ test("single-agent mapping diagnostics preserve raw query and aspect ID counts",
   assert.equal(metrics.coverageSearches.length, 0);
   assert.equal(metrics.evidenceById.size, 3);
 });
+
+test("single-agent coverage never counts MIB as an independent human author", () => {
+  const aspects = [{ id: "feedback", label: "Отзывы участников", focus: "Мнения о качестве." }];
+  const metrics = {
+    coverageSearches: [{
+      aspectId: "feedback",
+      query: "качество",
+      matchedCount: 3,
+      returnedMessageIds: ["801", "802", "803"],
+    }],
+    evidenceById: new Map([
+      ["801", { message_id: "801", author: "@alice", sender_type: "user", text: "Работает хорошо.", verified: true }],
+      ["802", { message_id: "802", author: "@bob", sender_type: "user", text: "Мне тоже нравится.", verified: true }],
+      ["803", { message_id: "803", author: "MIB", sender_type: "bot", text: "Я помог участникам.", verified: true }],
+    ]),
+    evidenceAspectMap: new Map([
+      ["801", new Set(["feedback"])],
+      ["802", new Set(["feedback"])],
+      ["803", new Set(["feedback"])],
+    ]),
+  };
+  const coverage = buildSingleAgentCoverage(metrics, aspects)[0];
+  assert.equal(coverage.verifiedSourceCount, 3);
+  assert.equal(coverage.verifiedHumanSourceCount, 2);
+  assert.equal(coverage.verifiedBotSourceCount, 1);
+  assert.equal(coverage.distinctAuthorCount, 2);
+  assert.equal(coverage.distinctHumanAuthorCount, 2);
+  assert.equal(coverage.hasIndependentAuthorSupport, true);
+});
+
