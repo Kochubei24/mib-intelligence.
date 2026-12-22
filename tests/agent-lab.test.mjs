@@ -95,7 +95,7 @@ test("single-agent gap closure searches checklist aliases and fairly opens more 
         searchArgs = args;
         const phraseIndexByAspect = new Map();
         const idsByAspect = {
-          requested_1: [["110", "111"]],
+          requested_1: [["110", "111"], ["112", "113"]],
           requested_2: [["210", "211"], ["212", "213"]],
           requested_3: [["310", "311"], ["312", "313"]],
         };
@@ -121,7 +121,7 @@ test("single-agent gap closure searches checklist aliases and fairly opens more 
         openedIds = args.message_ids.map(String);
         const authorById = {
           "101": "@author1", "102": "@author2",
-          "110": "@author0", "111": "@author0",
+          "110": "@author0", "111": "@author0", "112": "@author0", "113": "@author0",
           "210": "@author1", "211": "@author1", "212": "@author1", "213": "@author1",
           "310": "@author2", "311": "@author2", "312": "@author2", "313": "@author2",
         };
@@ -141,12 +141,12 @@ test("single-agent gap closure searches checklist aliases and fairly opens more 
   assert.equal(result.attempted, true);
   assert.equal(result.searchCalls, 1);
   assert.equal(result.contextCalls, 1);
-  assert.equal(searchArgs.queries.length, 5);
+  assert.equal(searchArgs.queries.length, 6);
   assert.deepEqual(searchArgs.aspect_ids, [
-    "requested_1", "requested_2", "requested_2", "requested_3", "requested_3",
+    "requested_1", "requested_1", "requested_2", "requested_2", "requested_3", "requested_3",
   ]);
-  assert.equal(new Set(searchArgs.queries).size, 5);
-  assert.equal(openedIds.length, 12);
+  assert.equal(new Set(searchArgs.queries).size, 6);
+  assert.equal(openedIds.length, 14);
   assert.ok(openedIds.includes("210"));
   assert.ok(openedIds.includes("310"));
   assert.ok(result.remainingAspectIds.length < 3);
