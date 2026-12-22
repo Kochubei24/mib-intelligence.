@@ -202,6 +202,9 @@ export function validateResearchBenchmarkSuite(suite) {
     for (const id of aspectSourceIds) {
       if (!claimedSourceIds.has(id)) fail("required_source_missing_from_claims", `${base}.candidateClaims`);
     }
+    for (const id of aspectSourceIds) {
+      if (!groupSourceOwners.has(id)) fail("required_source_missing_author_group", `${base}.expectedAuthorGroups`);
+    }
     for (const id of groupSourceOwners.keys()) {
       if (!claimedSourceIds.has(id)) fail("author_source_missing_from_claims", `${base}.candidateClaims`);
     }
