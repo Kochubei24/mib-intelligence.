@@ -141,10 +141,10 @@ test("Telegram group migration cascades all dependent state and resumes a blocke
     assert.deepEqual(migratedRevision, { chat_id: newId, revision: 1 },
       "profile revision history must follow the migrated chat ID");
     const migratedLearningSnapshot = await db.prepare(
-      "SELECT chat_id::text AS chat_id, max_message_id FROM daily_learning_chat_snapshots " +
+      "SELECT chat_id::text AS chat_id, max_message_id::text AS max_message_id FROM daily_learning_chat_snapshots " +
       "WHERE learning_date = ?::date"
     ).bind(learningDate).first();
-    assert.deepEqual(migratedLearningSnapshot, { chat_id: newId, max_message_id: 101 },
+    assert.deepEqual(migratedLearningSnapshot, { chat_id: newId, max_message_id: "101" },
       "daily-learning snapshots must follow the migrated authorized chat ID");
     for (const table of [
       "messages", "chat_daily_stats", "user_daily_stats", "memory_topics", "memory_topic_messages",
