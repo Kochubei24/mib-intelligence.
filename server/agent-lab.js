@@ -7,6 +7,7 @@ import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../s
 import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
 import { createResearchPlan } from "../src/research-planner.js";
+import { createAdaptiveRecoveryPlan, mergeRecoveryQueryPlans } from "../src/research-recovery.js";
 
 const JSON_HEADERS = {
   "cache-control": "no-store, max-age=0",
@@ -53,6 +54,8 @@ function createSingleAgentTelemetry() {
     providerRequests: 0,
     plannerModelCalls: 0,
     plannerDiagnostics: null,
+    recoveryPlannerModelCalls: 0,
+    recoveryPlannerDiagnostics: null,
     searchCalls: 0,
     toolsUsed: [],
     tokenUsage: {
@@ -240,6 +243,12 @@ export async function runSingleAgentGapClosure({
   deadlineAt,
   signal = null,
   minToolExecutionBudgetMs = 0,
+  enableAdaptiveRecovery = false,
+  env = {},
+  question = "",
+  researchPlan = null,
+  report = "",
+  modelRunner = null,
 }) {
   const assertActive = () => {
     if (signal?.aborted) {
@@ -254,12 +263,65 @@ export async function runSingleAgentGapClosure({
     Math.trunc(Number(minToolExecutionBudgetMs)) || 0,
   ));
   const initialCoverage = buildSingleAgentCoverage(metrics, aspects);
-  const gapPlan = buildGapClosureQueries(aspects, initialCoverage, [{ stats: metrics }]);
+  let adaptiveGapPlan = [];
+  const beforeRecoveryProviderRequests = Number(metrics.providerRequests || 0);
+  let adaptiveRecoveryDiagnostics = {
+    status: enableAdaptiveRecovery ? "not_attempted" : "disabled",
+    attempted: false,
+    providerRequests: 0,
+    queryCount: 0,
+    error: null,
+  };
+  if (enableAdaptiveRecovery && typeof modelRunner === "function" &&
+      deadlineAt - Date.now() > Math.max(4_000, safeToolHeadroomMs)) {
+    const recovery = await createAdaptiveRecoveryPlan({
+      env,
+      question,
+      researchPlan,
+      aspects,
+      coverage: initialCoverage,
+      researcherResults: [{
+        profile: { id: "one_agent" },
+        stats: { id: "one_agent", status: "completed", coverageSearches: metrics.coverageSearches },
+        report: String(report || ""),
+      }],
+      evidenceById: metrics.evidenceById,
+      evidenceAspectMap: metrics.evidenceAspectMap,
+      modelRunner,
+      deadlineAt,
+      signal,
+      stage: "agent-lab-history-adaptive-gap-planner",
+    });
+    assertActive();
+    adaptiveGapPlan = recovery.queries;
+    adaptiveRecoveryDiagnostics = {
+      ...recovery.diagnostics,
+      providerRequests: Math.max(0, Number(metrics.providerRequests || 0) - beforeRecoveryProviderRequests),
+      queryCount: adaptiveGapPlan.length,
+    };
+    metrics.recoveryPlannerModelCalls = adaptiveRecoveryDiagnostics.providerRequests;
+    metrics.recoveryPlannerDiagnostics = adaptiveRecoveryDiagnostics;
+  } else if (enableAdaptiveRecovery) {
+    adaptiveRecoveryDiagnostics.status = "skipped_deadline";
+    adaptiveRecoveryDiagnostics.error = typeof modelRunner !== "function"
+      ? "Модель для адаптивного планирования недоступна."
+      : "Недостаточно времени для адаптивного планирования дополнительного поиска.";
+  }
+  const deterministicGapPlan = buildGapClosureQueries(aspects, initialCoverage, [{ stats: metrics }]);
+  const gapPlan = mergeRecoveryQueryPlans(aspects, adaptiveGapPlan, deterministicGapPlan);
   const gapClosure = {
     attempted: false,
     searchCalls: 0,
     contextCalls: 0,
     aspects: [...new Set(gapPlan.map(item => item.aspectId))],
+    adaptivePlanner: {
+      status: adaptiveRecoveryDiagnostics.status,
+      attempted: Boolean(adaptiveRecoveryDiagnostics.attempted),
+      providerRequests: Number(adaptiveRecoveryDiagnostics.providerRequests || 0),
+      queryCount: adaptiveGapPlan.length,
+      queries: adaptiveGapPlan,
+      error: adaptiveRecoveryDiagnostics.error || null,
+    },
     openedSourceIds: [],
     remainingAspectIds: initialCoverage.filter(item => item.requiresFollowUp).map(item => item.id),
     error: null,
@@ -410,9 +472,12 @@ function finalizeSingleAgentTelemetry(result, metrics, aspects, gapClosure = nul
     : "complete";
   return {
     ...result,
-    modelCalls: Number(result.modelCalls || 0) + Number(metrics.plannerModelCalls || 0),
+    modelCalls: Number(result.modelCalls || 0) +
+      Number(metrics.plannerModelCalls || 0) +
+      Number(metrics.recoveryPlannerModelCalls || 0),
     taskPlan: metrics.taskPlan || undefined,
     plannerDiagnostics: metrics.plannerDiagnostics || undefined,
+    recoveryPlannerDiagnostics: metrics.recoveryPlannerDiagnostics || undefined,
     text: sectionCompleteness.text,
     researchStatus,
     completeness,
@@ -724,6 +789,12 @@ export default defineHandler(async event => {
             executeTool,
             deadlineAt: historyDeadlineAt,
             signal: requestSignal,
+            enableAdaptiveRecovery: true,
+            env,
+            question: payload.question,
+            researchPlan: historyPlan,
+            report: result.text,
+            modelRunner: trackedModelRunner,
           });
           result = finalizeSingleAgentTelemetry(result, historyMetrics, historyAspects, gapClosure);
         }
@@ -774,6 +845,7 @@ export default defineHandler(async event => {
         gapClosure: result.gapClosure || undefined,
         taskPlan: result.taskPlan || undefined,
         plannerDiagnostics: result.plannerDiagnostics || undefined,
+        recoveryPlannerDiagnostics: result.recoveryPlannerDiagnostics || undefined,
         coordinatorOutputDiagnostics: result.coordinatorOutputDiagnostics || undefined,
         criteriaAudit: result.criteriaAudit || undefined,
         group: {
