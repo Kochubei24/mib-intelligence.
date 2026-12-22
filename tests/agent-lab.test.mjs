@@ -253,6 +253,112 @@ test("single-agent gap closure does not start after the client cancels the reque
   assert.equal(toolCalls, 0);
 });
 
+test("single-agent gap closure adaptively searches for criterion gaps missed by source-count checks", async () => {
+  const aspects = [{
+    id: "scope",
+    label: "Причина отказа",
+    focus: "Почему участники перестали пользоваться решением?",
+    searchTerms: ["перестали пользоваться"],
+    acceptanceCriteria: ["Найти прямое объяснение причины прекращения использования."],
+  }];
+  const metrics = {
+    toolsUsed: [],
+    searchCalls: 0,
+    providerRequests: 0,
+    tokenUsage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedInputTokens: 0, available: false },
+    coverageSearches: [{
+      aspectId: "scope",
+      query: "перестали пользоваться",
+      matchedCount: 4,
+      returnedMessageIds: ["101"],
+    }],
+    evidenceById: new Map([["101", {
+      message_id: "101",
+      author: "@alice",
+      date: "2026-12-01",
+      text: "Мы перестали этим пользоваться.",
+      verified: true,
+      text_truncated: false,
+    }]]),
+    evidenceAspectMap: new Map([["101", new Set(["scope"])]]),
+  };
+  let adaptiveCalls = 0;
+  let searchArgs = null;
+  const modelRunner = async (_env, input, options) => {
+    assert.equal(options.stage, "agent-lab-history-adaptive-gap-planner");
+    adaptiveCalls += 1;
+    metrics.providerRequests += 1;
+    return {
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            queries: [{
+              aspect_id: "scope",
+              query: "что вызвало прекращение использования",
+              rationale: "Первый источник подтверждает прекращение использования, но не указывает причину.",
+            }],
+          }),
+        },
+      }],
+      usage: { prompt_tokens: 450, completion_tokens: 70, total_tokens: 520 },
+    };
+  };
+  const result = await runSingleAgentGapClosure({
+    metrics,
+    aspects,
+    executeTool: async (name, args) => {
+      if (name === "search_chat_messages") {
+        searchArgs = args;
+        return {
+          query_results: args.queries.map(query => ({
+            query,
+            matched_count: query === "что вызвало прекращение использования" ? 1 : 0,
+            returned_message_ids: query === "что вызвало прекращение использования" ? ["102"] : [],
+          })),
+          messages: [{
+            message_id: "102",
+            author: "@bob",
+            text: "Мы отказались, потому что на это уходило слишком много времени.",
+            matched_queries: ["что вызвало прекращение использования"],
+          }],
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        return {
+          messages: args.message_ids.map(id => ({
+            message_id: String(id),
+            author: "@bob",
+            date: "2026-12-02",
+            text: "Мы отказались, потому что на это уходило слишком много времени.",
+            text_truncated: false,
+          })),
+        };
+      }
+      return { messages: [] };
+    },
+    deadlineAt: Date.now() + 15_000,
+    enableAdaptiveRecovery: true,
+    env: {},
+    question: "Почему участники перестали пользоваться решением?",
+    researchPlan: {
+      responseLanguage: "ru",
+      goal: "Найти причину отказа.",
+      aspects,
+    },
+    report: "Источник подтверждает прекращение использования, но причина в найденных репликах не установлена.",
+    modelRunner,
+  });
+
+  assert.equal(adaptiveCalls, 1);
+  assert.ok(searchArgs.queries.includes("что вызвало прекращение использования"));
+  assert.deepEqual(searchArgs.aspect_ids, searchArgs.queries.map(() => "scope"));
+  assert.equal(result.adaptivePlanner.status, "planned");
+  assert.equal(result.adaptivePlanner.queryCount, 1);
+  assert.ok(result.openedSourceIds.includes("102"));
+  assert.ok(metrics.evidenceById.get("102").verified);
+  assert.equal(metrics.recoveryPlannerModelCalls, 1);
+});
+
 test("single-agent gap closure searches checklist aliases and fairly opens more sources", async () => {
   const question = [
     "Восстанови инициативы.",
