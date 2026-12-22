@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreResearchBenchmarkCase } from "../src/research-benchmark.js";
+import {
+  scoreResearchBenchmarkCase,
+  validateResearchBenchmarkSuite,
+} from "../src/research-benchmark.js";
 
 const benchmarkCase = {
   id: "synthetic-two-aspect-regression",
@@ -286,6 +289,81 @@ test("Arc2 benchmark candidate manifest is anonymized and clearly marked for hum
   assert.doesNotMatch(JSON.stringify(suite), /"text"\s*:/u);
   assert.doesNotMatch(JSON.stringify(suite), /"chat_id"\s*:/u);
   assert.doesNotMatch(JSON.stringify(suite), /"user_id"\s*:/u);
+});
+
+test("candidate suite validator accepts the six-case source-reviewed manifest without granting gold status", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const path = fileURLToPath(new URL("../benchmarks/arc2-candidate-suite.json", import.meta.url));
+  const suite = JSON.parse(await readFile(path, "utf8"));
+  const result = validateResearchBenchmarkSuite(suite);
+
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.caseCount, 6);
+  assert.equal(result.expectedClaimCount, suite.cases.reduce(
+    (total, benchmarkCase) => total + benchmarkCase.candidateClaims.length, 0
+  ));
+  assert.ok(result.expectedAspectCount > 0);
+  assert.ok(result.expectedSourceReferenceCount > 0);
+  assert.equal(suite.reviewStatus, "candidate_needs_human_review");
+  assert.ok(suite.cases.every(item => item.reviewStatus === "candidate_needs_human_review"));
+});
+
+test("candidate suite validator fails closed on gold promotion, privacy, duplicate aliases, and source gaps", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const path = fileURLToPath(new URL("../benchmarks/arc2-candidate-suite.json", import.meta.url));
+  const source = JSON.parse(await readFile(path, "utf8"));
+
+  const promoted = structuredClone(source);
+  promoted.cases[0].reviewStatus = "gold";
+  const promotedResult = validateResearchBenchmarkSuite(promoted);
+  assert.equal(promotedResult.valid, false);
+  assert.ok(promotedResult.errors.some(error => error.code === "human_review_required"));
+
+  const exposed = structuredClone(source);
+  exposed.privacy.includesRawMessageText = true;
+  const exposedResult = validateResearchBenchmarkSuite(exposed);
+  assert.equal(exposedResult.valid, false);
+  assert.ok(exposedResult.errors.some(error => error.code === "privacy_flag_must_be_false"));
+
+  const conflictingAliases = structuredClone(source);
+  conflictingAliases.cases[0].expectedAuthorGroups[1].messageIds.push("44885");
+  const aliasResult = validateResearchBenchmarkSuite(conflictingAliases);
+  assert.equal(aliasResult.valid, false);
+  assert.ok(aliasResult.errors.some(error => error.code === "source_assigned_to_multiple_aliases"));
+
+  const missingClaimSource = structuredClone(source);
+  missingClaimSource.cases[0].candidateClaims[0].sourceIds = ["999999"];
+  const sourceResult = validateResearchBenchmarkSuite(missingClaimSource);
+  assert.equal(sourceResult.valid, false);
+  assert.ok(sourceResult.errors.some(error => error.code === "claim_source_not_required_by_aspect"));
+  assert.ok(sourceResult.errors.some(error => error.code === "required_source_missing_from_claims"));
+
+  const duplicateCase = structuredClone(source);
+  duplicateCase.cases[1].id = duplicateCase.cases[0].id;
+  const duplicateResult = validateResearchBenchmarkSuite(duplicateCase);
+  assert.equal(duplicateResult.valid, false);
+  assert.ok(duplicateResult.errors.some(error => error.code === "duplicate_case_id"));
+});
+
+test("candidate suite validator diagnostics never echo supplied author identity or raw source text", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const path = fileURLToPath(new URL("../benchmarks/arc2-candidate-suite.json", import.meta.url));
+  const suite = JSON.parse(await readFile(path, "utf8"));
+  suite.cases[0].expectedAuthorGroups[0].alias = "@private-username";
+  suite.cases[0].candidateClaims[0].summary = "private raw source message text";
+  suite.cases[0].candidateClaims[0].sourceIds = ["not-a-message-id"];
+
+  const result = validateResearchBenchmarkSuite(suite);
+  const serialized = JSON.stringify(result);
+  assert.equal(result.valid, false);
+  assert.doesNotMatch(serialized, /private-username|private raw source message text/iu);
+  assert.ok(result.errors.every(error =>
+    Object.keys(error).every(key => ["code", "path"].includes(key))
+  ));
 });
 
 test("benchmark scorer rejects missing benchmark definitions instead of returning a fake score", () => {
