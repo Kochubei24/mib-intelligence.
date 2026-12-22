@@ -157,6 +157,7 @@ try {
     "029_history_analysis_topic_selections.sql",
     "030_profile_evidence_reconciliation.sql",
     "031_participant_interaction_events.sql",
+    "032_chat_scoped_memory_migration_cascades.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
@@ -171,6 +172,20 @@ try {
   if (!profileRevisionDefinition.includes("source_message_edited") ||
       !profileRevisionDefinition.includes("source_message_removed")) {
     throw new Error("Nitro preview did not install profile evidence revision sources");
+  }
+
+  const chatMigrationConstraints = await smokePool.query(
+    "SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint " +
+    "WHERE conname IN ('participant_profile_revisions_chat_id_fkey', 'daily_learning_chat_snapshots_chat_id_fkey')"
+  );
+  const chatMigrationDefinitions = new Map(
+    chatMigrationConstraints.rows.map(row => [row.conname, row.definition || ""])
+  );
+  if (
+    !String(chatMigrationDefinitions.get("participant_profile_revisions_chat_id_fkey") || "").includes("ON UPDATE CASCADE") ||
+    !String(chatMigrationDefinitions.get("daily_learning_chat_snapshots_chat_id_fkey") || "").includes("ON UPDATE CASCADE")
+  ) {
+    throw new Error("Nitro preview did not install chat-ID cascades for all later-added memory tables");
   }
 
   const controlSchema = await smokePool.query(
