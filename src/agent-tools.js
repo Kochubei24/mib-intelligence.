@@ -607,6 +607,9 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         };
       });
       const total = Number(stats?.total_direct_replies || 0);
+      const journalState = await db.prepare(
+        "SELECT started_at::text AS started_at FROM participant_interaction_journal_state WHERE chat_id = ?"
+      ).bind(chatId).first();
       const activity = await db.prepare(
         "WITH journal AS (" +
         "SELECT started_at FROM participant_interaction_journal_state WHERE chat_id = ?" +
@@ -655,7 +658,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         b_replied_to_a: Number(row.b_replied_to_a || 0),
         total: Number(row.total_direct_replies || 0),
       }));
-      const journalStartedAt = activity.results?.[0]?.journal_started_at ?? null;
+      const journalStartedAt = journalState?.started_at ?? null;
 
       return {
         found: true,

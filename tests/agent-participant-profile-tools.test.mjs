@@ -524,6 +524,21 @@ test("pair interaction memory reports six observed rolling 30-day windows", {
     assert.deepEqual(partialCoverage.activity_by_30_day_window.map(window => window.total), [1, 1]);
     assert.deepEqual(partialCoverage.activity_by_30_day_window.map(window => window.partial), [true, false],
       "the oldest observed 30-day interval must be clipped and marked partial");
+
+    const futureJournalState = await db.prepare(
+      "UPDATE participant_interaction_journal_state SET started_at = NOW() + INTERVAL '30 seconds' " +
+      "WHERE chat_id = ? RETURNING started_at::text AS started_at"
+    ).bind(chatId).first();
+    const beforeObservation = await toolset.execute("get_chat_pair_interactions", {
+      participant_a: "@timeline_alice", participant_b: "@timeline_bob",
+    });
+    assert.deepEqual(beforeObservation.direct_reply_counts, {
+      a_replied_to_b: 0, b_replied_to_a: 0, total: 0,
+    }, "messages dated before the journal boundary are not counted");
+    assert.deepEqual(beforeObservation.activity_by_30_day_window, [],
+      "no activity window exists until observation has actually begun");
+    assert.equal(beforeObservation.journal_started_at, futureJournalState.started_at,
+      "the journal boundary remains visible even before the first observable window begins");
   } finally {
     await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
     await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
