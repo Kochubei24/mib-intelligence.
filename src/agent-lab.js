@@ -54,7 +54,7 @@ export async function acquireAgentLabExecutionLock(db) {
       if (releaseError) throw releaseError;
     };
   } catch (error) {
-    client.release(error);
+    client.release(true);
     throw error;
   }
 }

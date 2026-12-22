@@ -41,6 +41,21 @@ test("Agent Lab serializes independent requests with a PostgreSQL advisory lock"
   assert.equal(nextOwner.released, 1);
 });
 
+test("Agent Lab destroys the checked-out client when lock acquisition fails", async () => {
+  const acquisitionError = new Error("advisory lock query failed");
+  const releaseCalls = [];
+  const client = {
+    async query() { throw acquisitionError; },
+    release(...args) { releaseCalls.push(args); },
+  };
+
+  await assert.rejects(
+    acquireAgentLabExecutionLock({ pool: { connect: async () => client } }),
+    error => error === acquisitionError,
+  );
+  assert.deepEqual(releaseCalls, [[true]]);
+});
+
 test("Agent Lab destroys its lock-owning connection when advisory unlock fails", async () => {
   const releaseCalls = [];
   const client = {
