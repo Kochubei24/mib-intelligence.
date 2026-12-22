@@ -30,11 +30,11 @@ test("text-only memory migration consolidates human and MIB messages", async () 
 test("migration assets enumerate every versioned SQL file for Nitro bundling", () => {
   assert.deepEqual(
     MIGRATION_ASSETS.map(asset => asset.version),
-    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql", "023_control_center_security_settings.sql", "024_personality_profile_revisions.sql", "025_daily_learning.sql", "026_manual_memory_learning.sql", "027_per_community_slash_commands.sql", "028_history_analysis_topic_catalog.sql", "029_history_analysis_topic_selections.sql", "030_profile_evidence_reconciliation.sql", "031_participant_interaction_events.sql", "032_chat_scoped_memory_migration_cascades.sql", "033_agent_lab_execution_leases.sql", "034_agent_lab_full_text_search.sql"],
+    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql", "023_control_center_security_settings.sql", "024_personality_profile_revisions.sql", "025_daily_learning.sql", "026_manual_memory_learning.sql", "027_per_community_slash_commands.sql", "028_history_analysis_topic_catalog.sql", "029_history_analysis_topic_selections.sql", "030_profile_evidence_reconciliation.sql", "031_participant_interaction_events.sql", "032_chat_scoped_memory_migration_cascades.sql", "033_agent_lab_execution_leases.sql", "034_agent_lab_full_text_search.sql", "035_agent_lab_trigram_search.sql"],
   );
 });
 
-test("Agent Lab lease migration is applied only on its protected Preview branch", async () => {
+test("Agent Lab lease and search migrations are applied only on its protected Preview branch", async () => {
   const applied = new Set();
   const client = {
     async query(sql, params = []) {
@@ -55,6 +55,7 @@ test("Agent Lab lease migration is applied only on its protected Preview branch"
   await initializePostgresDatabase(db, { VERCEL_ENV: "production", AGENT_LAB_ENABLED: "1" });
   assert.equal(applied.has("033_agent_lab_execution_leases.sql"), false);
   assert.equal(applied.has("034_agent_lab_full_text_search.sql"), false);
+  assert.equal(applied.has("035_agent_lab_trigram_search.sql"), false);
 
   await initializePostgresDatabase(db, {
     VERCEL_ENV: "preview",
@@ -63,6 +64,7 @@ test("Agent Lab lease migration is applied only on its protected Preview branch"
   });
   assert.equal(applied.has("033_agent_lab_execution_leases.sql"), true);
   assert.equal(applied.has("034_agent_lab_full_text_search.sql"), true);
+  assert.equal(applied.has("035_agent_lab_trigram_search.sql"), true);
 
   await initializePostgresDatabase(db, {
     VERCEL_ENV: "preview",
