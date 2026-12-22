@@ -16,6 +16,7 @@ import {
   buildAspectAnswerFromClaims,
   constrainSearchToolAspectIds,
   isSemanticQuotaLimitError,
+  isRetryableSemanticAuditError,
 } from "../src/agent-lab-multi.js";
 
 const tools = [
@@ -239,6 +240,10 @@ test("semantic quota classification stops review after provider quota exhaustion
   assert.equal(isSemanticQuotaLimitError(rateLimitError), true);
   assert.equal(isSemanticQuotaLimitError(resourceExhausted), true);
   assert.equal(isSemanticQuotaLimitError(temporaryOutage), false);
+  assert.equal(isRetryableSemanticAuditError(Object.assign(new Error("high demand"), { status: 503 })), true);
+  assert.equal(isRetryableSemanticAuditError(temporaryOutage), true);
+  assert.equal(isRetryableSemanticAuditError(quotaError), false);
+  assert.equal(isRetryableSemanticAuditError(rateLimitError), false);
 });
 
 test("final Auditor reviews every factual claim against the exact cited source IDs", async () => {
@@ -263,6 +268,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
     return { text: "Исследовательский отчёт.", modelCalls: 1, modelRetries: 0 };
   };
   let semanticInput = null;
+  let semanticAttempts = 0;
   const result = await runMultiAgentResearch({
     question: "Кто предложил помощника и сколько стоил API?",
     chat: {},
@@ -294,6 +300,13 @@ test("final Auditor reviews every factual claim against the exact cited source I
     modelRunner: async (_env, input, options) => {
       if (options.stage === "agent-lab-multi-auditor-semantic-review") {
         semanticInput = input;
+        semanticAttempts += 1;
+        if (semanticAttempts === 1) {
+          throw Object.assign(
+            new Error("This model is currently experiencing high demand. Please try again later."),
+            { status: 503 },
+          );
+        }
         return {
           choices: [{ message: { content: JSON.stringify({ claims: [
             { claim_id: "C1", verdict: "supported", source_ids: ["101"], reason: "The message states the proposal." },
@@ -310,6 +323,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
   });
 
   assert.ok(semanticInput);
+  assert.equal(semanticAttempts, 2, "a transient high-demand failure should retry the same claim batch once");
   assert.deepEqual(semanticInput.response_format, { type: "json_object" });
   assert.equal(semanticInput.max_tokens, 3_200);
   assert.equal(semanticInput.reasoning_effort, "medium");
@@ -343,6 +357,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
   assert.equal(result.researchStatus, "partial");
   assert.match(result.text, /смысловая проверка не закрыла все аспекты/);
   assert.equal(result.agents.find(agent => agent.id === "auditor").modelCalls, 2);
+  assert.equal(result.agents.find(agent => agent.id === "auditor").modelRetries, 1);
 });
 
 test("multi-agent coordinator marks a failed researcher as incomplete instead of hiding it", async () => {

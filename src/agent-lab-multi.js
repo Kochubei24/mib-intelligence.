@@ -1578,36 +1578,53 @@ async function runFinalSemanticAudit({
 
     auditorStats.modelCalls += 1;
     modelCallCount += 1;
-    try {
-      const response = await createTrackedModelRunner(modelRunner, auditorStats)(
-        env,
-        input,
-        {
-          stage: "agent-lab-multi-auditor-semantic-review",
-          timeoutMs: Math.max(1_000, Math.min(14_000, remainingMs - 500)),
-        },
-      );
-      const validated = validateSemanticClaimAudit({
-        responseText: extractModelText(response),
-        expectedClaims: sourceIdsByClaim,
-        verifiedSources: sources,
-      });
-      if (!validated.allClaimsReviewed) {
+    let transientRetryCount = 0;
+    let batchCompleted = false;
+    while (!batchCompleted) {
+      const attemptRemainingMs = deadlineAt == null ? 14_000 : deadlineAt - Date.now();
+      if (attemptRemainingMs < 3_500) {
         failedBatchCount += 1;
-        batchErrors.push(validated.error || "Семантический аудитор вернул неполный набор утверждений.");
-      } else {
-        reviewedBatchCount += 1;
-        invalidSourceReferenceCount += Number(validated.invalidSourceReferenceCount || 0);
-        for (const claim of validated.claims || []) {
-          reviewedById.set(String(claim.claimId), claim);
-        }
-      }
-    } catch (error) {
-      failedBatchCount += 1;
-      batchErrors.push(safeErrorMessage(error));
-      if (isSemanticQuotaLimitError(error)) {
-        providerQuotaLimited = true;
+        batchErrors.push("Недостаточно времени для повторной проверки оставшихся утверждений.");
         break;
+      }
+      try {
+        const response = await createTrackedModelRunner(modelRunner, auditorStats)(
+          env,
+          input,
+          {
+            stage: "agent-lab-multi-auditor-semantic-review",
+            timeoutMs: Math.max(1_000, Math.min(14_000, attemptRemainingMs - 500)),
+          },
+        );
+        const validated = validateSemanticClaimAudit({
+          responseText: extractModelText(response),
+          expectedClaims: sourceIdsByClaim,
+          verifiedSources: sources,
+        });
+        if (!validated.allClaimsReviewed) {
+          failedBatchCount += 1;
+          batchErrors.push(validated.error || "Семантический аудитор вернул неполный набор утверждений.");
+        } else {
+          reviewedBatchCount += 1;
+          invalidSourceReferenceCount += Number(validated.invalidSourceReferenceCount || 0);
+          for (const claim of validated.claims || []) {
+            reviewedById.set(String(claim.claimId), claim);
+          }
+        }
+        batchCompleted = true;
+      } catch (error) {
+        if (isRetryableSemanticAuditError(error) && transientRetryCount < 1) {
+          transientRetryCount += 1;
+          auditorStats.modelRetries += 1;
+          continue;
+        }
+        failedBatchCount += 1;
+        batchErrors.push(safeErrorMessage(error));
+        if (isSemanticQuotaLimitError(error)) {
+          providerQuotaLimited = true;
+          break;
+        }
+        batchCompleted = true;
       }
     }
   }
@@ -1768,6 +1785,15 @@ export function isSemanticQuotaLimitError(error) {
   const message = String(error?.message ?? "");
   return status === 429 ||
     /quota|resource[\s_-]*exhausted|rate[\s_-]*limit|too many requests/iu.test(code + " " + message);
+}
+
+export function isRetryableSemanticAuditError(error) {
+  if (isSemanticQuotaLimitError(error)) return false;
+  const status = Number(error?.status ?? error?.statusCode ?? error?.status_code ?? 0);
+  const code = String(error?.code ?? error?.providerCode ?? error?.type ?? "");
+  const message = String(error?.message ?? "");
+  return [408, 425, 500, 502, 503, 504].includes(status) ||
+    /high demand|temporarily unavailable|try again later|service unavailable|overloaded|timed? out/iu.test(code + " " + message);
 }
 
 export function constrainSearchToolAspectIds(tool, aspects) {
