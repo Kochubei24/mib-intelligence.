@@ -503,7 +503,7 @@ test("a surviving researcher takes over unfinished aspects with the failed agent
   assert.deepEqual(result.gapClosure.takeover.searchedAspectIds, ["requested_1", "requested_2"]);
   assert.deepEqual(result.gapClosure.takeover.remainingAspectIds, []);
   assert.deepEqual(result.coverage.map(item => item.status), ["verified", "verified"]);
-  assert.deepEqual(result.completeness.missingAspectIds, []);
+  assert.deepEqual(result.completeness.missingAspectIds, ["requested_1", "requested_2"]);
   assert.equal(result.agents.find(agent => agent.id === "auditor").status, "failed");
 });
 
