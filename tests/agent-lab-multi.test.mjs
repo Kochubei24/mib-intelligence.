@@ -181,6 +181,10 @@ test("final Auditor reviews every factual claim against the exact cited source I
   assert.equal(result.semanticAudit.supportedClaimCount, 1);
   assert.equal(result.semanticAudit.unsupportedClaimCount, 1);
   assert.equal(result.semanticAudit.allClaimsSupported, false);
+  assert.equal(result.semanticAudit.removedClaimCount, 1);
+  assert.equal(result.semanticAudit.removedClaimIds.includes("C2"), true);
+  assert.doesNotMatch(result.text, /20 долларов/);
+  assert.match(result.text, /Участник предложил создать помощника/);
   assert.equal(result.researchStatus, "partial");
   assert.match(result.text, /смысловая проверка не подтвердила все утверждения/);
   assert.equal(result.agents.find(agent => agent.id === "auditor").modelCalls, 2);

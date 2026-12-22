@@ -790,7 +790,7 @@ function isClaimAuditExempt(value) {
   const sentence = String(value || "").trim();
   if (!sentence || sentence.length < 12 || !/\p{L}/u.test(sentence)) return true;
   if (/^(?:⚠|примечание\b|источники\b|\[проверка\b|\[id не подтверждён\])/iu.test(sentence)) return true;
-  if (/^(?:этот обязательный пункт|это пробел ответа|по проверенным буквальным формулировкам|совпадения найдены, но|вывод пока не подтверждён|исходные сообщения проверены, но|этот пункт не удалось полноценно исследовать|проверь id источников|по проверенным формулировкам|в проверенных сообщениях|в проверенной выборке|по доступным источникам не удалось найти)/iu.test(sentence)) return true;
+  if (/^(?:этот обязательный пункт|это пробел ответа|это не доказывает|это не свидетельствует|это не означает|по проверенным буквальным формулировкам|совпадения найдены, но|вывод пока не подтверждён|исходные сообщения проверены, но|этот пункт не удалось полноценно исследовать|проверь id источников|по проверенным формулировкам|в проверенных сообщениях|в проверенной выборке|по доступным источникам не удалось найти)/iu.test(sentence)) return true;
   if (/^(?:нельзя заключать|не позволяет сделать вывод|не доказывает|нельзя установить)(?=$|[\s,:;.!?])/iu.test(sentence)) return true;
   return false;
 }
@@ -869,6 +869,44 @@ export function auditClaimTraceability(answer, evidenceById, evidenceBank = null
   };
 }
 
+
+function applySemanticAuditVerdicts(answer, claimAudit, semanticAudit) {
+  const claims = Array.isArray(claimAudit?.claims) ? claimAudit.claims : [];
+  if (!claims.length) {
+    return { text: String(answer || "").trim(), removedClaimIds: [], removedClaimCount: 0 };
+  }
+
+  const verdictById = new Map((Array.isArray(semanticAudit?.claims) ? semanticAudit.claims : [])
+    .map(claim => [String(claim.claimId), String(claim.verdict || "uncertain")]));
+  let text = String(answer || "");
+  const removedClaimIds = [];
+
+  for (const claim of claims) {
+    const verdict = verdictById.get(String(claim.claimId));
+    // An absent verdict is not approval. Unsupported, contradicted, uncertain
+    // and unreviewed factual sentences are all withheld from the public answer.
+    if (verdict === "supported") continue;
+    text = text.split(String(claim.text || "")).join("");
+    removedClaimIds.push(String(claim.claimId));
+  }
+
+  const retainedLines = text.split(/\r?\n/u).filter(line => {
+    const content = line
+      .replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+)/u, "")
+      .trim();
+    return Boolean(content);
+  });
+  text = retainedLines.join("\n").replace(/\n{3,}/gu, "\n\n").trim();
+  if (!text && removedClaimIds.length) {
+    text = "Не удалось сформировать подтверждённый ответ: финальная проверка не подтвердила фактические утверждения.";
+  }
+
+  return {
+    text,
+    removedClaimIds,
+    removedClaimCount: removedClaimIds.length,
+  };
+}
 
 const SEMANTIC_REVIEW_SYSTEM_PROMPT = [
   "Ты — независимый финальный Аудитор MIB. Ты проверяешь готовый ответ Координатора по исходным сообщениям, а не улучшаешь и не переписываешь ответ.",
@@ -1597,6 +1635,16 @@ export async function runMultiAgentResearch({
     auditorStats,
     deadlineAt,
   });
+  const semanticRedaction = applySemanticAuditVerdicts(
+    citationValidation.text,
+    claimAudit,
+    semanticAudit,
+  );
+  const publicSemanticAudit = {
+    ...semanticAudit,
+    removedClaimIds: semanticRedaction.removedClaimIds,
+    removedClaimCount: semanticRedaction.removedClaimCount,
+  };
 
   const tokenUsage = {
     inputTokens: agents.reduce((sum, item) => sum + item.tokenUsage.inputTokens, 0),
@@ -1612,7 +1660,8 @@ export async function runMultiAgentResearch({
     completeness.missingAspectIds.length > 0;
   const hasCitationProblems = !citationValidation.allCitationsVerified;
   const hasUntraceableClaims = claimAudit.unlinkedClaimCount > 0;
-  const hasSemanticProblems = semanticAudit.allClaimsSupported !== true;
+  const hasSemanticProblems = semanticAudit.allClaimsSupported !== true ||
+    semanticRedaction.removedClaimCount > 0;
   const researchStatus = failedResearchers.length || hasIncompleteAspects ||
     hasCitationProblems || hasUntraceableClaims || hasSemanticProblems ? "partial" : "complete";
   const partialReasons = [];
@@ -1647,6 +1696,12 @@ export async function runMultiAgentResearch({
       Number(semanticAudit.expectedClaimCount || claimAudit.checkedClaimCount || 0) + ")"
     );
   }
+  if (semanticRedaction.removedClaimCount) {
+    partialReasons.push(
+      "неподтверждённые или непроверенные утверждения исключены из ответа: " +
+      semanticRedaction.removedClaimCount
+    );
+  }
   const partialNotice = partialReasons.length
     ? "⚠ Частичное исследование: " + partialReasons.join("; ") +
       ". Отсутствие сведений в непроверенной части не считается доказанным.\n\n"
@@ -1669,7 +1724,7 @@ export async function runMultiAgentResearch({
     unopenedSourceCount: Math.max(0, searchedSourceIds.size - fullyOpenedSearchedIds.length),
   };
   return {
-    text: partialNotice + citationValidation.text,
+    text: partialNotice + semanticRedaction.text,
     researchStatus,
     failedResearchers,
     completeness,
@@ -1684,7 +1739,7 @@ export async function runMultiAgentResearch({
     gapClosure,
     sourceDiagnostics,
     claimAudit,
-    semanticAudit,
+    semanticAudit: publicSemanticAudit,
     citationValidation: {
       checkedSourceCount: citationValidation.checkedSourceCount,
       invalidIds: citationValidation.invalidIds,
