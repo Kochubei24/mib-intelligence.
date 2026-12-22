@@ -119,7 +119,7 @@ export function validateSemanticClaimAudit({
       allowedSourceIds.has(id) && sourceById.has(id)
     );
     const supportedWithoutSource = verdict === "supported" && validSourceIds.length === 0;
-    if (supportedWithoutSource) {
+    if (supportedWithoutSource && !invalidIds.length) {
       invalidSourceReferences.push({ claimId, sourceIds: [], reason: "supported_without_verified_source" });
     }
 
