@@ -156,6 +156,7 @@ try {
     "028_history_analysis_topic_catalog.sql",
     "029_history_analysis_topic_selections.sql",
     "030_profile_evidence_reconciliation.sql",
+    "031_participant_interaction_events.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
