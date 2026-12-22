@@ -85,8 +85,8 @@ test("shared multi-agent provider budget caps total calls, concurrency and per-c
     maxConcurrentRequests: 2,
     deadlineConfigured: true,
   });
-  assert.equal(MULTI_AGENT_MAX_PROVIDER_REQUESTS, 38);
-  assert.equal(MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES, 8);
+  assert.equal(MULTI_AGENT_MAX_PROVIDER_REQUESTS, 54);
+  assert.equal(MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES, 10);
   assert.equal(MULTI_AGENT_MAX_CONCURRENT_REQUESTS, 2);
 });
 
@@ -145,12 +145,14 @@ test("multi-agent research runs two distinct investigators concurrently and coor
     stages.push(options.stage);
     prompts.push(options.messages[0].content);
     if (!options.stage.endsWith("coordinator")) {
-      assert.equal(options.maxModelCalls, 10);
-      assert.equal(options.maxTokens, 3_200);
+      assert.equal(options.maxModelCalls, 12);
+      assert.equal(options.maxTokens, 4_800);
+      assert.equal(options.reasoningEffort, "medium");
     }
     if (options.stage.endsWith("coordinator")) {
-      assert.equal(options.maxModelCalls, 4);
-      assert.equal(options.maxTokens, 4_800);
+      assert.equal(options.maxModelCalls, 5);
+      assert.equal(options.maxTokens, 6_400);
+      assert.equal(options.reasoningEffort, "medium");
       const combinedBrief = options.messages[1].content;
       assert.match(combinedBrief, /ОТЧЁТ АРХИВИСТА/);
       assert.match(combinedBrief, /ОТЧЁТ АУДИТОРА/);
@@ -296,7 +298,8 @@ test("final Auditor reviews every factual claim against the exact cited source I
 
   assert.ok(semanticInput);
   assert.deepEqual(semanticInput.response_format, { type: "json_object" });
-  assert.equal(semanticInput.max_tokens, 2_400);
+  assert.equal(semanticInput.max_tokens, 3_200);
+  assert.equal(semanticInput.reasoning_effort, "medium");
   assert.match(semanticInput.messages[0].content, /отвечает ли само утверждение на исходный вопрос/);
   assert.match(semanticInput.messages[0].content, /его собственные ответы, сводки и рассуждения о других темах не подтверждают утверждения об отзывах/);
   assert.match(semanticInput.messages[1].content, /Философские рассуждения об уничтожении человечества и космосе/);
