@@ -1,6 +1,6 @@
 import { MIB_CONVERSATION_PERSONALITY_PROMPT } from "./conversation-personality.js";
 
-export const GEMINI_LAB_MAX_MESSAGES = 48;
+export const GEMINI_LAB_MAX_MESSAGES = 49;
 export const GEMINI_LAB_MAX_MESSAGE_CHARACTERS = 18_000;
 export const GEMINI_LAB_MAX_CONTEXT_CHARACTERS = 72_000;
 export const GEMINI_LAB_MAX_QUESTION_CHARACTERS = 4_500;
@@ -8,7 +8,7 @@ export const GEMINI_LAB_REPLY_CHARACTER_LIMIT = 1_332;
 
 export function normalizeGeminiLabMessages(value) {
   if (!Array.isArray(value) || value.length < 1 || value.length > GEMINI_LAB_MAX_MESSAGES) {
-    throw new Error("Передай от 1 до 48 сообщений лабораторного диалога.");
+    throw new Error("Передай до 48 предыдущих реплик и текущий вопрос.");
   }
 
   const messages = value.map((message, index) => {
