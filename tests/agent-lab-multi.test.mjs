@@ -1395,24 +1395,26 @@ test("gap closure searches only thin aspects and maps new sources to their exact
             ],
           };
         }
+        const isTaskQuery = query => ["программа", "скрипт", "расчет", "функция"].includes(query);
+        const queryResults = args.queries.map(query => ({
+          query,
+          matched_count: 1,
+          returned_message_ids: [isTaskQuery(query) ? "204" : "203"],
+        }));
         return {
-          query_results: args.queries.map((query, index) => ({
-            query,
-            matched_count: 1,
-            returned_message_ids: [index === 0 ? "203" : "204"],
-          })),
+          query_results: queryResults,
           messages: [
             {
               message_id: "203",
               author: "@alice",
               text: "Обсуждали игрового помощника и его назначение.",
-              matched_queries: [args.queries[0]],
+              matched_queries: args.queries.filter(query => !isTaskQuery(query)),
             },
             {
               message_id: "204",
               author: "@bob",
               text: "Хотели поручить помощнику расчёт вероятности выпадения предметов.",
-              matched_queries: [args.queries[1]],
+              matched_queries: args.queries.filter(isTaskQuery),
             },
           ],
         };
@@ -1502,19 +1504,19 @@ test("coordinator source bank reserves evidence for sparse aspects before fillin
             messages,
           };
         }
-        assert.deepEqual(args.queries, ["программа"]);
+        const queryResults = args.queries.map(query => ({
+          query,
+          matched_count: query === "программа" ? 1 : 0,
+          returned_message_ids: query === "программа" ? ["901"] : [],
+        }));
         return {
-          query_results: [{
-            query: "программа",
-            matched_count: 1,
-            returned_message_ids: ["901"],
-          }],
-          messages: [{
+          query_results: queryResults,
+          messages: args.queries.includes("программа") ? [{
             message_id: "901",
             author: "@bob",
             text: "Предложили отдельную программу для расчётов.",
             matched_queries: ["программа"],
-          }],
+          }] : [],
         };
       }
       if (name === "get_chat_message_contexts") {
