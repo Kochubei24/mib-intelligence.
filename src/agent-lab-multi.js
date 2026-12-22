@@ -618,13 +618,20 @@ function replaceIncorrectAuthorAttribution(text, attribution, sourceAuthor) {
   const claimed = escapeRegexLiteral(attribution.claimedAuthor);
   let updated = String(text || "");
   const patterns = [
-    new RegExp(`(\\bID\\s*[:#]?\\s*${id}\\b[^.!?\\n]{0,100}?\\bавтор(?:\\s+сообщения)?\\s*[:—-]\\s*)${claimed}`, "giu"),
-    new RegExp(`(\\bавтор(?:\\s+сообщения)?\\s*[:—-]\\s*)${claimed}([^.!?\\n]{0,100}?\\bID\\s*[:#]?\\s*${id}\\b)`, "giu"),
-    new RegExp(`(${claimed})(\\s*\\(\\s*ID\\s*[:#]?\\s*${id}\\s*\\))`, "giu"),
+    {
+      regex: new RegExp(`(\\bID\\s*[:#]?\\s*${id}\\b[^.!?\\n]{0,100}?автор(?:\\s+сообщения)?\\s*[:—-]\\s*)${claimed}`, "giu"),
+      replace: (_match, prefix) => prefix + sourceAuthor,
+    },
+    {
+      regex: new RegExp(`(автор(?:\\s+сообщения)?\\s*[:—-]\\s*)${claimed}([^.!?\\n]{0,100}?\\bID\\s*[:#]?\\s*${id}\\b)`, "giu"),
+      replace: (_match, prefix, suffix) => prefix + sourceAuthor + suffix,
+    },
+    {
+      regex: new RegExp(`(${claimed})(\\s*\\(\\s*ID\\s*[:#]?\\s*${id}\\s*\\))`, "giu"),
+      replace: (_match, author, suffix) => sourceAuthor + suffix,
+    },
   ];
-  for (const pattern of patterns) {
-    updated = updated.replace(pattern, (_match, before, after = "") => before + sourceAuthor + after);
-  }
+  for (const pattern of patterns) updated = updated.replace(pattern.regex, pattern.replace);
   return updated;
 }
 export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank = null) {
