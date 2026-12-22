@@ -245,6 +245,12 @@ test("Creator can correct and remove profile facts with revision history and opt
     });
     assert.equal(edited.status, 200);
     assert.equal(edited.data.revision, 2);
+    const cursorAfterCreatorEdit = await db.prepare(
+      "SELECT analyzed_through_message_id::text AS cursor " +
+      "FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, userId).first();
+    assert.equal(cursorAfterCreatorEdit.cursor, messageId,
+      "a Creator correction must become effective only after the latest message already present");
 
     const afterEdit = await invokePeopleApi("GET", { token: session.token, chatId, userId });
     assert.equal(afterEdit.data.profile.revision, 2);
