@@ -74,10 +74,14 @@ test("creates GET requests without a request body", () => {
 test("new chat-history search index is scoped to the isolated Agent Lab Preview migration", async () => {
   const source = await readFile(new URL("../src/postgres-db.js", import.meta.url), "utf8");
   assert.match(source, /034_agent_lab_full_text_search\.sql[^\n]*agentLabPreviewOnly:\s*true/u);
+  assert.match(source, /035_agent_lab_trigram_search\.sql[^\n]*agentLabPreviewOnly:\s*true/u);
   const migration = await readFile(new URL("../migrations/034_agent_lab_full_text_search.sql", import.meta.url), "utf8");
   assert.match(migration, /USING GIN/u);
   assert.match(migration, /to_tsvector\('russian'/u);
   assert.match(migration, /to_tsvector\('english'/u);
+  const fuzzyMigration = await readFile(new URL("../migrations/035_agent_lab_trigram_search.sql", import.meta.url), "utf8");
+  assert.match(fuzzyMigration, /CREATE EXTENSION IF NOT EXISTS pg_trgm/u);
+  assert.match(fuzzyMigration, /USING GIN \(lower\(text\) gin_trgm_ops\)/u);
 });
 
 test("Agent Lab route enables Vercel request cancellation and retains a 180-second hard limit", async () => {
