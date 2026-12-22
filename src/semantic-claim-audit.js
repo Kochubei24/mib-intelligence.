@@ -98,6 +98,11 @@ export function validateSemanticClaimAudit({
     }
     if (seen.has(claimId)) {
       duplicateClaimIds.add(claimId);
+      const earlierReview = reviewed.find(claim => claim.claimId === claimId);
+      if (earlierReview) {
+        earlierReview.verdict = "uncertain";
+        earlierReview.reason = "Duplicate claim_id returned by semantic reviewer.";
+      }
       continue;
     }
     seen.add(claimId);

@@ -95,7 +95,8 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   assert.notEqual(prompts[0], prompts[1]);
   assert.match(prompts[0], /Архивист/);
   assert.match(prompts[1], /Аудитор/);
-  assert.match(result.text, /Единый ответ/);
+  assert.doesNotMatch(result.text, /Единый ответ/);
+  assert.equal(result.semanticAudit.removedClaimCount, 1);
   assert.equal(result.modelCalls, 4);
   assert.equal(result.toolCalls, 5);
   assert.equal(result.gapClosure.attempted, true);
@@ -243,7 +244,8 @@ test("multi-agent coordinator marks a failed researcher as incomplete instead of
   assert.equal(result.gapClosure.takeover.status, "skipped");
   assert.deepEqual(result.completeness.missingAspectIds, ["scope"]);
   assert.match(result.text, /Частичное исследование/);
-  assert.match(result.text, /аудит не завершён/);
+  assert.match(result.text, /не завершились исследователи: Аудитор/);
+  assert.doesNotMatch(result.text, /Подтверждённая находка из/);
 });
 
 

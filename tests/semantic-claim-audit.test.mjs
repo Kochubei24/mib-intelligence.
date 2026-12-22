@@ -91,6 +91,7 @@ test("semantic audit rejects missing, duplicate and unexpected claim records", (
   assert.deepEqual(result.missingClaimIds, ["C2"]);
   assert.deepEqual(result.unexpectedClaimIds, ["C3"]);
   assert.deepEqual(result.duplicateClaimIds, ["C1"]);
+  assert.equal(result.claims.find(claim => claim.claimId === "C1").verdict, "uncertain");
   assert.equal(result.allClaimsSupported, false);
 });
 

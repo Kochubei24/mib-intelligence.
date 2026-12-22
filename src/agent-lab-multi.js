@@ -972,6 +972,7 @@ async function runFinalSemanticAudit({
     }));
   const sourceById = new Map(sources.map(source => [source.message_id, source]));
   const reviewClaims = expectedClaims.map(claim => ({
+    claimId: claim.claimId,
     claim_id: claim.claimId,
     text: claim.text,
     traceable: claim.traceable,
