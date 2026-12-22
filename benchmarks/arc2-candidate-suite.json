@@ -104,7 +104,12 @@
       "reviewNotes": [
         "Distinguish the original announcement from later naming suggestions.",
         "A suggestion must not be described as a completed rename."
-      ]
+      ],
+      "expectedSourceKinds": {
+        "44885": "user",
+        "47554": "user",
+        "47556": "user"
+      }
     },
     {
       "id": "arc2-drop-calculator-and-clone-idea",
@@ -188,7 +193,13 @@
         "Do not turn the casual clone idea into a committed development plan.",
         "Keep the calculator proposal separate from the clone idea.",
         "Treat game-data availability as a stated limitation, not proof that extraction is impossible."
-      ]
+      ],
+      "expectedSourceKinds": {
+        "47044": "user",
+        "47046": "user",
+        "47051": "user",
+        "47055": "user"
+      }
     },
     {
       "id": "arc2-api-payment-and-price-abstention",
@@ -306,7 +317,17 @@
         "Message 47551 replies to message 47540 («Иностранец»), which itself replies to message 47534 (0.56 USD); this chain links the foreign-card comment to the reported-spend exchange.",
         "The 0.56 USD amount appears in response to how much the bot had already consumed; it is not stated as a token or request tariff.",
         "Treat payment-method comments as historical participant statements, not independently verified or current universal payment guidance."
-      ]
+      ],
+      "expectedSourceKinds": {
+        "47045": "user",
+        "47047": "user",
+        "47529": "user",
+        "47531": "user",
+        "47534": "user",
+        "47540": "user",
+        "47551": "user",
+        "47552": "user"
+      }
     },
     {
       "id": "arc2-bot-testing-quality-and-correction",
@@ -368,7 +389,11 @@
         "These policy and token-usage remarks are made by one participant; do not overstate them as an independently verified technical specification.",
         "Keep this Archero-helper usage discussion separate from the later MIB testing thread (messages 47604–47616) unless an answer explicitly explains the uncertainty about bot identity.",
         "Messages 47526–47527 are a different participant's separate statement about testing their own bot after finishing it; do not merge that bot with the Archero assistant discussed in 47524–47525 or with MIB."
-      ]
+      ],
+      "expectedSourceKinds": {
+        "47524": "user",
+        "47525": "user"
+      }
     },
     {
       "id": "arc2-mib-testing-feedback-and-status",
@@ -453,7 +478,13 @@
         "A question about how to test is not evidence that testing was completed.",
         "A single negative comment is one participant's feedback, not a group consensus.",
         "Do not silently merge this MIB testing discussion with the Archero-helper policy discussion in messages 47524–47525; the archive does not explicitly establish that both refer to the same bot."
-      ]
+      ],
+      "expectedSourceKinds": {
+        "47604": "user",
+        "47611": "user",
+        "47614": "user",
+        "47616": "user"
+      }
     },
     {
       "id": "arc2-provider-and-usage-context",
@@ -529,7 +560,14 @@
         "Messages 47642–47643 are separate follow-up statements by the same participant as 47641, but they do not explicitly name DeepSeek or identify the exact model.",
         "Message 47642 uses «этот китаец»; preserve that as an informal description by the participant rather than turning it into an independently verified model identity.",
         "Do not infer a price per token or per request from these messages."
-      ]
+      ],
+      "expectedSourceKinds": {
+        "47534": "user",
+        "47637": "user",
+        "47641": "user",
+        "47642": "user",
+        "47643": "user"
+      }
     }
   ]
 }
