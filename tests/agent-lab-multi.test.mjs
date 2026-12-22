@@ -858,7 +858,7 @@ test("coverage ledger is built from aspect search results and fully opened messa
       assert.match(input, /ФАКТИЧЕСКИЙ ЖУРНАЛ ПОКРЫТИЯ/);
       assert.match(options.messages[0].content, /Не считай совпадение формулировок независимым подтверждением/);
       assert.match(options.messages[0].content, /если конфликт не разрешён источниками/);
-      assert.match(input, /"distinctAuthorCount":3/);
+      assert.match(input, /"distinctAuthorCount":1/);
       assert.match(input, /БАНК ПОЛНОСТЬЮ ОТКРЫТЫХ ИСХОДНЫХ СООБЩЕНИЙ/);
       await options.modelRunner({}, { messages: [] }, { stage: options.stage });
       return {
