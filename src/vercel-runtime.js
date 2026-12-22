@@ -26,7 +26,7 @@ export function createDatabaseAccessor({
       });
       let pending;
       pending = Promise.resolve()
-        .then(() => initializeDatabaseImpl(db))
+        .then(() => initializeDatabaseImpl(db, env))
         .then(() => db)
         .catch(async error => {
           // Do not create a replacement pool while the failed pool is still

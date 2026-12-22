@@ -20,8 +20,10 @@ test("concurrent requests share one database initialization promise", async () =
       createdEnvironments.push(env);
       return database;
     },
-    async initializeDatabaseImpl(db) {
+    async initializeDatabaseImpl(db, env) {
       assert.equal(db, database);
+      assert.equal(env.VERCEL_ENV, "preview");
+      assert.equal(env.AGENT_LAB_ENABLED, "1");
       initializeCalls += 1;
       initializationStarted.resolve();
       await finishInitialization.promise;

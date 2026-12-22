@@ -37,7 +37,7 @@ export const MIGRATION_ASSETS = [
   { version: "030_profile_evidence_reconciliation.sql", url: new URL("../migrations/030_profile_evidence_reconciliation.sql", import.meta.url) },
   { version: "031_participant_interaction_events.sql", url: new URL("../migrations/031_participant_interaction_events.sql", import.meta.url) },
   { version: "032_chat_scoped_memory_migration_cascades.sql", url: new URL("../migrations/032_chat_scoped_memory_migration_cascades.sql", import.meta.url) },
-  { version: "033_agent_lab_execution_leases.sql", url: new URL("../migrations/033_agent_lab_execution_leases.sql", import.meta.url) },
+  { version: "033_agent_lab_execution_leases.sql", url: new URL("../migrations/033_agent_lab_execution_leases.sql", import.meta.url), agentLabPreviewOnly: true },
 ];
 
 export function toPostgresSql(sql) {
@@ -166,8 +166,13 @@ export function createPostgresDatabase(env = process.env, {
   };
 }
 
-export async function initializePostgresDatabase(db) {
+export async function initializePostgresDatabase(db, env = process.env) {
+  const isProtectedAgentLabPreview =
+    env.VERCEL_ENV === "preview" &&
+    env.VERCEL_GIT_COMMIT_REF === "feat/agent-core-preview-lab" &&
+    env.AGENT_LAB_ENABLED === "1";
   const migrationFiles = [...MIGRATION_ASSETS]
+    .filter(migration => !migration.agentLabPreviewOnly || isProtectedAgentLabPreview)
     .sort((left, right) => left.version.localeCompare(right.version));
   const client = await db.pool.connect();
   let destroyClient = false;

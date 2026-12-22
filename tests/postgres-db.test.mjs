@@ -335,7 +335,11 @@ test("PostgreSQL Agent Lab leases serialize pooled-style requests and fence stal
   const lockKey = "global";
 
   try {
-    await initializePostgresDatabase(db);
+    await initializePostgresDatabase(db, {
+      VERCEL_ENV: "preview",
+      VERCEL_GIT_COMMIT_REF: "feat/agent-core-preview-lab",
+      AGENT_LAB_ENABLED: "1",
+    });
     await db.pool.query("DELETE FROM agent_lab_execution_leases WHERE lock_key = $1", [lockKey]);
 
     const contenders = await Promise.all([
