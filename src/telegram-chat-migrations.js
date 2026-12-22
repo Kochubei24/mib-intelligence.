@@ -46,8 +46,10 @@ async function destinationHasData(tx,id){
     "EXISTS(SELECT 1 FROM history_analysis_jobs WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM history_analysis_job_messages WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM participant_profiles WHERE chat_id=?) OR "+
+    "EXISTS(SELECT 1 FROM participant_interaction_journal_state WHERE chat_id=?) OR "+
+    "EXISTS(SELECT 1 FROM participant_interaction_events WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM chat_personality_memory_state WHERE chat_id=?)) AS has_data"
-  ).bind(id,id,id,id,id,id,id,id,id,id).first();
+  ).bind(id,id,id,id,id,id,id,id,id,id,id,id).first();
   return Boolean(r?.has_data);
 }
 export async function migrateTelegramGroupChat(db,oldValue,newValue,{

@@ -148,7 +148,7 @@ test("Telegram group migration cascades all dependent state and resumes a blocke
   }
 });
 
-test("Telegram group migration refuses to merge an independently populated destination", {
+test("Telegram group migration preserves a destination that only retains durable interaction metadata", {
   skip: !databaseUrl,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
@@ -156,30 +156,45 @@ test("Telegram group migration refuses to merge an independently populated desti
   const oldId = String(-(suffix + 21n));
   const newId = String(-(suffix + 2_000_000_000_000n + 21n));
   const userId = String(suffix + 27n);
+  const targetUserId = String(suffix + 28n);
   try {
     await initializePostgresDatabase(db);
     await db.prepare("DELETE FROM mib_telegram_chat_migrations WHERE old_chat_id IN (?, ?)").bind(oldId, newId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run();
-    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(userId, targetUserId).run();
     await db.prepare("INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'group', 'Old')").bind(oldId).run();
     await db.prepare("INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Destination')").bind(newId).run();
-    await db.prepare("INSERT INTO users (user_id, first_name) VALUES (?, 'Collision tester')").bind(userId).run();
+    await db.prepare("INSERT INTO users (user_id, first_name) VALUES (?, 'Collision tester'), (?, 'Reply target')")
+      .bind(userId, targetUserId).run();
     await db.prepare(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
-      "VALUES (?, 101, ?, 'user', NOW(), 'Old history', 'text'), (?, 101, ?, 'user', NOW(), 'Destination history', 'text')"
-    ).bind(oldId, userId, newId, userId).run();
+      "VALUES (?, 101, ?, 'user', NOW(), 'Old history', 'text')"
+    ).bind(oldId, userId).run();
+    await db.prepare(
+      "INSERT INTO participant_interaction_events " +
+      "(chat_id, source_message_id, target_message_id, actor_user_id, target_user_id, occurred_at) " +
+      "VALUES (?, 901, 900, ?, ?, NOW())"
+    ).bind(newId, userId, targetUserId).run();
     const result = await migrateTelegramGroupChat(db, oldId, newId);
     assert.deepEqual(result, { status: "conflict", reason: "destination_contains_data" });
     assert.ok(await db.prepare("SELECT 1 FROM chats WHERE chat_id = ?").bind(oldId).first());
     assert.ok(await db.prepare("SELECT 1 FROM chats WHERE chat_id = ?").bind(newId).first());
     assert.equal((await db.prepare("SELECT text FROM messages WHERE chat_id = ? AND message_id = 101").bind(oldId).first()).text, "Old history");
-    assert.equal((await db.prepare("SELECT text FROM messages WHERE chat_id = ? AND message_id = 101").bind(newId).first()).text, "Destination history");
+    assert.equal(await db.prepare("SELECT 1 FROM messages WHERE chat_id = ?").bind(newId).first(), null);
+    const preservedInteraction = await db.prepare(
+      "SELECT source_message_id::text AS source_message_id, target_message_id::text AS target_message_id " +
+      "FROM participant_interaction_events WHERE chat_id = ?"
+    ).bind(newId).first();
+    assert.deepEqual(preservedInteraction, {
+      source_message_id: "901",
+      target_message_id: "900",
+    }, "destination-only durable interaction metadata must trigger a migration conflict, not be cascaded away");
     assert.ok(await getPendingTelegramChatMigration(db, oldId));
     assert.ok(await getPendingTelegramChatMigration(db, newId));
   } finally {
     await db.prepare("DELETE FROM mib_telegram_chat_migrations WHERE old_chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
     await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
-    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(userId, targetUserId).run().catch(() => {});
     await db.close();
   }
 });
