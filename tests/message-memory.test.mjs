@@ -552,10 +552,12 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       rebuilt = await processChatMemory({ DB: db }, chatId, {
         modelRunner: memoryModelRunner,
       });
-      if (!rebuilt.skipped && !rebuilt.deferred) break;
+      if (!rebuilt.error && !rebuilt.skipped && !rebuilt.deferred &&
+          !rebuilt.waiting_for_rebuild && !rebuilt.retry) break;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    assert.ok(rebuilt && !rebuilt.skipped && !rebuilt.deferred,
+    assert.ok(rebuilt && !rebuilt.error && !rebuilt.skipped && !rebuilt.deferred &&
+      !rebuilt.waiting_for_rebuild && !rebuilt.retry,
       "the shared MIB processing slot should eventually be released: " + JSON.stringify(rebuilt));
     assert.equal(rebuilt.indexed, 0);
     assert.match(rebuildPrompt, /Тема: Reply context/u);
