@@ -506,12 +506,26 @@
     }
   }
 
+  function clearBenchmarkExport() {
+    if (lastRun?.metadata) delete lastRun.metadata.benchmarkExport;
+    if (lastRun) lastRun.benchmarkExport = null;
+    copyBenchmarkExport.disabled = true;
+  }
   function updateModeFields() {
     topicField.hidden = mode.value !== "topic";
     const canExport = mode.value === "history" || mode.value === "multi_history";
     benchmarkExportField.hidden = !canExport;
-    if (!canExport) includeBenchmarkEvidence.checked = false;
+    if (!canExport) {
+      includeBenchmarkEvidence.checked = false;
+      clearBenchmarkExport();
+    }
   }
+  includeBenchmarkEvidence.addEventListener("change", () => {
+    if (!includeBenchmarkEvidence.checked) {
+      clearBenchmarkExport();
+      copyStatus.textContent = "Пакет с исходными текстами удалён из состояния этой вкладки.";
+    }
+  });
   mode.addEventListener("change", updateModeFields);
   updateModeFields();
   refresh.addEventListener("click", () => loadTopics().catch(error => {
