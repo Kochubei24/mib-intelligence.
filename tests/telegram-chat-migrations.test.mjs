@@ -96,6 +96,8 @@ test("Telegram group migration cascades all dependent state and resumes a blocke
     assert.equal(await db.prepare("SELECT chat_id FROM chats WHERE chat_id = ?").bind(oldId).first(), null);
     assert.ok(await db.prepare("SELECT chat_id FROM chats WHERE chat_id = ? AND chat_type = 'supergroup'").bind(newId).first());
     assert.ok(await db.prepare("SELECT chat_id FROM authorized_chats WHERE chat_id = ? AND chat_type = 'supergroup'").bind(newId).first());
+    assert.ok(await db.prepare("SELECT chat_id FROM participant_interaction_journal_state WHERE chat_id = ?").bind(newId).first(),
+      "the interaction journal coverage boundary must follow the migrated chat ID");
     for (const table of [
       "messages", "chat_daily_stats", "user_daily_stats", "memory_topics", "memory_topic_messages",
       "chat_memory_state", "participant_profiles", "chat_personality_memory_state",

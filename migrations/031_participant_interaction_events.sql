@@ -2,7 +2,7 @@
 -- Telegram message dates have one-second precision, so boundaries are rounded
 -- down to that same precision. Older periods are outside the journal's coverage.
 CREATE TABLE IF NOT EXISTS participant_interaction_journal_state (
-  chat_id BIGINT PRIMARY KEY REFERENCES authorized_chats(chat_id) ON DELETE CASCADE,
+  chat_id BIGINT PRIMARY KEY REFERENCES authorized_chats(chat_id) ON UPDATE CASCADE ON DELETE CASCADE,
   started_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
