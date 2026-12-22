@@ -136,6 +136,7 @@ test("source edits and removals create durable profile revisions without resetti
       ...firstMessage,
       message_id: 102,
       date: nowSeconds + 2,
+      text: undefined,
     }, true);
     assert.equal(removedResult.removed, true);
 
