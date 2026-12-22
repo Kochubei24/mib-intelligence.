@@ -444,7 +444,7 @@ function mergeEvidence(evidenceById, message, verified = false, researcherId = n
   });
 }
 
-function normalizeSearchAspectMapping(args, aspects) {
+export function normalizeSearchAspectMapping(args, aspects) {
   const rawQueries = Array.isArray(args.queries)
     ? args.queries
     : args.query == null
