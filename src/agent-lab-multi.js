@@ -649,13 +649,67 @@ export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank =
     return "[ID не подтверждён]";
   });
 
+function getSentenceContext(text, targetOffset) {
+  const source = String(text || "");
+  const target = Math.max(0, Math.min(source.length, Number(targetOffset) || 0));
+  let start = 0;
+  let closer = null;
+
+  for (let index = 0; index < source.length; index++) {
+    if (index === target) break;
+    const character = source[index];
+    if (closer) {
+      if (character === closer) closer = null;
+      continue;
+    }
+    if (character === "«") { closer = "»"; continue; }
+    if (character === "“") { closer = "”"; continue; }
+    if (character === '"') { closer = '"'; continue; }
+    if (character === "\n") {
+      start = index + 1;
+      continue;
+    }
+    if (/[.!?]/u.test(character) &&
+        (index + 1 >= source.length || /\s/u.test(source[index + 1]))) {
+      start = index + 1;
+      while (start < target && /\s/u.test(source[start])) start++;
+    }
+  }
+
+  let end = source.length;
+  closer = null;
+  for (let index = start; index < source.length; index++) {
+    const character = source[index];
+    if (closer) {
+      if (character === closer) closer = null;
+      continue;
+    }
+    if (character === "«") { closer = "»"; continue; }
+    if (character === "“") { closer = "”"; continue; }
+    if (character === '"') { closer = '"'; continue; }
+    if (character === "\n" ||
+        (/[.!?]/u.test(character) &&
+         (index + 1 >= source.length || /\s/u.test(source[index + 1])))) {
+      end = index + (character === "\n" ? 0 : 1);
+      break;
+    }
+  }
+  return source.slice(start, end).trim();
+}
+
   const quotePattern = /«([^»\n]{5,})»|“([^”\n]{5,})”|"([^"\n]{5,})"/gu;
-  text = text.replace(quotePattern, (whole, guillemet, curly, straight) => {
+  text = text.replace(quotePattern, (whole, guillemet, curly, straight, offset, fullText) => {
     const quote = guillemet || curly || straight || "";
-    const found = verifiedSources.some(message => quoteMatchesSource(quote, message.text));
+    const sentence = getSentenceContext(fullText, offset);
+    const citedIds = [...sentence.matchAll(/\bID\s*[:#]?\s*(\d{1,20})\b/giu)]
+      .map(match => String(match[1]));
+    const found = citedIds.some(id => {
+      const source = sourceById.get(id);
+      return Boolean(source && quoteMatchesSource(quote, source.text));
+    });
     if (found) return whole;
     invalidQuotes.push(quote);
-    return "[цитата не подтверждена]";
+    return "[цитата не подтверждена источником с указанным ID]";
   });
 
   for (const attribution of extractAuthorAttributions(originalText)) {
@@ -706,9 +760,10 @@ function splitClaimAuditUnits(answer) {
 
 function isClaimAuditExempt(value) {
   const sentence = String(value || "").trim();
-  if (!sentence || sentence.length < 12 || !/\p{L}/u.test(sentence)) return true;
-  if (/^(?:⚠|примечание\b|источники\b|\[проверка\b|\[id не подтверждён\])/iu.test(sentence)) return true;
-  if (/(?:не найдено|не обнаружено|не удалось найти|недостаточно данных|не хватает данных|не позволяет сделать вывод|не доказывает|нельзя установить|не подтверждено по проверенным формулировкам)/iu.test(sentence)) {
+  if (!sentence || sentence.length < 12 || !/\\p{L}/u.test(sentence)) return true;
+  if (/^(?:⚠|примечание\\b|источники\\b|\\[проверка\\b|\\[id не подтверждён\\])/iu.test(sentence)) return true;
+  if (/^(?:этот обязательный пункт|это пробел ответа|по проверенным буквальным формулировкам|совпадения найдены, но|вывод пока не подтверждён|исходные сообщения проверены, но|этот пункт не удалось полноценно исследовать|проверь id источников)/iu.test(sentence)) return true;
+  if (/(?:не найден(?:о|а|ы)?|не обнаружен(?:о|а|ы)?|не удалось найти|недостаточно данных|не хватает данных|не позволяет сделать вывод|не доказывает|нельзя установить|нельзя заключать|не подтверждено по проверенным формулировкам)/iu.test(sentence)) {
     return true;
   }
   return false;
@@ -1346,13 +1401,13 @@ export async function runMultiAgentResearch({
     totalAspectCount: sectionCompleteness.totalAspectCount,
     missingAspectIds: sectionCompleteness.missingAspectIds,
   }, coverage);
-  const claimAudit = auditClaimTraceability(
+  const citationValidation = validateCoordinatorEvidence(
     sectionCompleteness.text,
     coordinatorEvidenceById,
     coordinatorEvidenceBank,
   );
-  const citationValidation = validateCoordinatorEvidence(
-    sectionCompleteness.text,
+  const claimAudit = auditClaimTraceability(
+    citationValidation.text,
     coordinatorEvidenceById,
     coordinatorEvidenceBank,
   );

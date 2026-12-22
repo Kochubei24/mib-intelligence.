@@ -819,6 +819,21 @@ test("claim traceability requires a verified ID and exact author in the same fac
   ]);
 });
 
+test("coordinator quote validation rejects a quote found only in a different cited message", () => {
+  const sources = new Map([
+    ["101", { message_id: "101", author: "@alice", text: "Это первый отдельный проект.", verified: true }],
+    ["102", { message_id: "102", author: "@bob", text: "Это только второй отдельный проект.", verified: true }],
+  ]);
+  const result = validateCoordinatorEvidence(
+    "Для первого проекта: ID 101, автор: @alice — «Это только второй отдельный проект».",
+    sources,
+  );
+  assert.equal(result.invalidIds.length, 0);
+  assert.equal(result.invalidQuoteCount, 1);
+  assert.match(result.text, /цитата не подтверждена источником с указанным ID/);
+  assert.equal(result.allCitationsVerified, false);
+});
+
 test("coverage ledger is built from aspect search results and fully opened message contexts", async () => {
   const question =
     "Найди в истории создание ботов. Какие задачи им хотели поручить? Какие ограничения обсуждали?";

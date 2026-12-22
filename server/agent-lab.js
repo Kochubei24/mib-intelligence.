@@ -625,6 +625,7 @@ export default defineHandler(async event => {
       tokenUsage: result.tokenUsage || undefined,
       coverage: result.coverage || undefined,
       citationValidation: result.citationValidation || undefined,
+      claimAudit: result.claimAudit || undefined,
       sourceDiagnostics: result.sourceDiagnostics || undefined,
       gapClosure: result.gapClosure || undefined,
       group: {
