@@ -103,3 +103,26 @@ Before changing any case to a gold label, a reviewer should confirm:
 6. No usernames, Telegram user IDs, chat IDs, or raw message text are added to the benchmark manifest.
 
 **Current benchmark state remains `candidate_needs_human_review`.** Assistant source review does not grant gold status.
+
+### Machine validation
+
+Run `npm run benchmark:validate` to validate the manifest offline. The normal `npm test` command runs this check automatically. It validates structure, evidence/author-group relationships, source-ID allowlists enforced by tests, privacy flags, and approval consistency. It does not call Gemini, execute a research run, or claim model accuracy.
+
+### Recording human approval
+
+A reviewer may approve cases individually. For each approved case, set:
+
+```json
+{
+  "reviewStatus": "gold",
+  "humanApproval": {
+    "approved": true,
+    "approvalMethod": "explicit_user_approval",
+    "reviewedAt": "2026-12-22T13:00:00Z"
+  }
+}
+```
+
+Do not store a reviewer username or Telegram identity. A case without this explicit approval metadata must remain `candidate_needs_human_review`. The suite itself remains `candidate_needs_human_review` while any case is still a candidate; change the suite status to `gold` only after every case has been approved.
+
+At scoring time, every expected candidate claim must receive exactly one verdict in `expectedClaimAudit.claims`. A supported verdict must cite one or more `sourceIds` already allowed for that expected claim. Missing, duplicate, unexpected, unsupported, contradicted, uncertain, or incorrectly sourced claims prevent a full accuracy pass.
