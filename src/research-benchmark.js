@@ -63,6 +63,10 @@ export function validateResearchBenchmarkSuite(suite) {
 
   if (suite.schemaVersion !== 1) fail("unsupported_schema_version", "schemaVersion");
   if (typeof suite.suiteId !== "string" || !suite.suiteId.trim()) fail("missing_suite_id", "suiteId");
+  if (suite.suiteKind != null &&
+      !new Set(["archive_candidate", "synthetic_regression"]).has(String(suite.suiteKind))) {
+    fail("invalid_suite_kind", "suiteKind");
+  }
   const allowedSuiteReviewStatuses = new Set(["candidate_needs_human_review", "gold"]);
   if (!allowedSuiteReviewStatuses.has(suite.reviewStatus)) {
     fail("invalid_suite_review_status", "reviewStatus");
