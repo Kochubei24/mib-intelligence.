@@ -2398,7 +2398,7 @@ export async function runMultiAgentResearch({
     (coordinatorOutputDiagnostics.unknownSectionIds || []).length > 0
   ));
   const hasUnfinishedCriteria = coordinatorCriteriaAudit.some(item =>
-    ["not_checked", "unsupported", "uncertain", "conflicting"].includes(String(item.status))
+    ["partially_supported", "not_checked", "unsupported", "uncertain", "conflicting"].includes(String(item.status))
   );
   const researchStatus = failedResearchers.length || hasIncompleteAspects ||
     hasCitationProblems || hasUntraceableClaims || hasSemanticProblems ||
