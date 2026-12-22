@@ -113,6 +113,84 @@ async function markChatMemoryNeedsManualRebuild(tx, chatId, { needsRebuild = fal
   ).bind(chatId, needsRebuild).run();
 }
 
+async function syncParticipantInteractionEvent(tx, chatId, messageId, {
+  replyToUserId = null,
+  replyToSenderType = null,
+} = {}) {
+  const source = await tx.prepare(
+    "SELECT source.message_id::text AS source_message_id, " +
+    "source.reply_to_message_id::text AS target_message_id, " +
+    "source.user_id::text AS actor_user_id, source.sender_type AS actor_sender_type, " +
+    "source.message_date::text AS occurred_at, " +
+    "COALESCE(?::bigint, parent.user_id)::text AS target_user_id, " +
+    "COALESCE(?, parent.sender_type) AS target_sender_type " +
+    "FROM messages AS source " +
+    "LEFT JOIN messages AS parent ON parent.chat_id = source.chat_id " +
+    "AND parent.message_id = source.reply_to_message_id " +
+    "WHERE source.chat_id = ? AND source.message_id = ?"
+  ).bind(replyToUserId, replyToSenderType, chatId, messageId).first();
+
+  const actorUserId = source?.actor_user_id == null ? null : String(source.actor_user_id);
+  let targetUserId = source?.target_user_id == null ? null : String(source.target_user_id);
+  let targetSenderType = source?.target_sender_type || null;
+
+  // A reply can outlive its parent message under retention. If Telegram omits
+  // reply_to_message.from on a later edit, preserve the already verified edge
+  // only while the source still points to the same parent and author.
+  if (source?.target_message_id && !targetUserId && actorUserId) {
+    const previous = await tx.prepare(
+      "SELECT target_user_id::text AS target_user_id FROM participant_interaction_events " +
+      "WHERE chat_id = ? AND source_message_id = ? AND actor_user_id = ? AND target_message_id = ?"
+    ).bind(chatId, messageId, actorUserId, source.target_message_id).first();
+    if (previous?.target_user_id) {
+      targetUserId = String(previous.target_user_id);
+      targetSenderType = "user";
+    }
+  }
+
+  const eligible = source?.actor_sender_type === "user" &&
+    source.target_message_id != null &&
+    actorUserId != null &&
+    targetUserId != null &&
+    targetSenderType === "user" &&
+    actorUserId !== targetUserId;
+
+  if (!eligible) {
+    await tx.prepare(
+      "DELETE FROM participant_interaction_events WHERE chat_id = ? AND source_message_id = ?"
+    ).bind(chatId, messageId).run();
+    return false;
+  }
+
+  // Use the same per-user advisory locks as Creator /block so an interaction
+  // cannot race into existence after either participant has been blocked.
+  for (const userId of [actorUserId, targetUserId].sort()) {
+    await tx.prepare("SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))")
+      .bind(`mib-profile:${userId}`).run();
+  }
+  const blocked = await tx.prepare(
+    "SELECT user_id FROM blocked_users WHERE user_id IN (?, ?) LIMIT 1"
+  ).bind(actorUserId, targetUserId).first();
+  if (blocked) {
+    await tx.prepare(
+      "DELETE FROM participant_interaction_events WHERE chat_id = ? AND source_message_id = ?"
+    ).bind(chatId, messageId).run();
+    return false;
+  }
+
+  await tx.prepare(
+    "INSERT INTO participant_interaction_events " +
+    "(chat_id, source_message_id, target_message_id, actor_user_id, target_user_id, occurred_at) " +
+    "VALUES (?, ?, ?, ?, ?, ?::timestamptz) " +
+    "ON CONFLICT(chat_id, source_message_id, interaction_type) DO UPDATE SET " +
+    "target_message_id = excluded.target_message_id, " +
+    "actor_user_id = excluded.actor_user_id, " +
+    "target_user_id = excluded.target_user_id, " +
+    "occurred_at = excluded.occurred_at"
+  ).bind(chatId, messageId, source.target_message_id, actorUserId, targetUserId, source.occurred_at).run();
+  return true;
+}
+
 async function updateParticipantStats(tx, { chatId, userId, messageDate, contentKind }) {
   const statDate = messageDate.toISOString().slice(0, 10);
   const userDay = await tx.prepare(
@@ -340,8 +418,16 @@ async function removeEditedMessage(db, message) {
     const existing = await tx.prepare(
       "SELECT message_id FROM messages WHERE chat_id = ? AND message_id = ?"
     ).bind(message.chat.id, message.message_id).first();
-    if (!existing) return { stored: false, reason: "not_found" };
+    if (!existing) {
+      await tx.prepare(
+        "DELETE FROM participant_interaction_events WHERE chat_id = ? AND source_message_id = ?"
+      ).bind(message.chat.id, message.message_id).run();
+      return { stored: false, reason: "not_found" };
+    }
 
+    await tx.prepare(
+      "DELETE FROM participant_interaction_events WHERE chat_id = ? AND source_message_id = ?"
+    ).bind(message.chat.id, message.message_id).run();
     await markEditedSourcesStale(tx, message.chat.id, message.message_id);
     await invalidateParticipantProfileEvidence(tx, message.chat.id, message.message_id, "source_message_removed");
     await rewindPersonalityMemoryCursor(tx, message.chat.id, String(message.message_id));
@@ -365,7 +451,7 @@ async function persistMessage(db, input, {
   deferRetention = false,
 } = {}) {
   const { chat, messageId, user, text, contentKind, messageDate, editedAt,
-    replyToMessageId, senderType, isEdited } = input;
+    replyToMessageId, replyToUser, replyToSenderType, senderType, isEdited } = input;
   if (!chat?.id || !Number.isFinite(Number(messageId)) || !text || !contentKind) {
     return { stored: false, reason: "no_text" };
   }
@@ -381,6 +467,12 @@ async function persistMessage(db, input, {
     const now = new Date().toISOString();
     await ensureChat(tx, chat, now);
     if (senderType === "user") await ensureUser(tx, user, now);
+    if (replyToSenderType === "user" && replyToUser?.id != null) {
+      const blockedReplyAuthor = await tx.prepare(
+        "SELECT user_id FROM blocked_users WHERE user_id = ?"
+      ).bind(replyToUser.id).first();
+      if (!blockedReplyAuthor) await ensureUser(tx, replyToUser, now);
+    }
 
     const existing = await tx.prepare(
       "SELECT user_id, message_date, content_kind, text FROM messages WHERE chat_id = ? AND message_id = ?"
@@ -425,6 +517,10 @@ async function persistMessage(db, input, {
         "UPDATE messages SET edited_at = ?, text = ?, content_kind = ?, " +
         "reply_to_message_id = ?, is_edited = TRUE WHERE chat_id = ? AND message_id = ?"
       ).bind(editedAt || now, text, contentKind, replyToMessageId, chat.id, messageId).run();
+      await syncParticipantInteractionEvent(tx, chat.id, messageId, {
+        replyToUserId: replyToUser?.id ?? null,
+        replyToSenderType,
+      });
       await invalidateParticipantProfileEvidence(tx, chat.id, messageId, "source_message_edited");
       await adjustContentKindStats(tx, {
         chatId: chat.id,
@@ -448,6 +544,12 @@ async function persistMessage(db, input, {
 
     // RETURNING makes first-insert detection explicit and keeps duplicate updates idempotent.
     const wasInserted = Boolean(inserted);
+    if (wasInserted) {
+      await syncParticipantInteractionEvent(tx, chat.id, messageId, {
+        replyToUserId: replyToUser?.id ?? null,
+        replyToSenderType,
+      });
+    }
     if (wasInserted && senderType === "user" && user?.id != null) {
       await updateParticipantStats(tx, {
         chatId: chat.id, userId: user.id, messageDate: new Date(messageDate), contentKind,
@@ -501,6 +603,10 @@ export async function storeIncomingMessage(db, message, isEdited = false, { igno
     chat: message.chat, messageId: message.message_id, user: message.from, text,
     contentKind, messageDate, editedAt,
     replyToMessageId: message.reply_to_message?.message_id ?? null,
+    replyToUser: message.reply_to_message?.from || null,
+    replyToSenderType: message.reply_to_message?.from?.is_bot === true
+      ? "bot"
+      : message.reply_to_message?.from?.id != null ? "user" : null,
     senderType: "user", isEdited,
   });
 }
