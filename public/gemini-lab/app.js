@@ -20,11 +20,15 @@
     clear: document.getElementById("clear-chat"),
   };
 
+  function updateControls() {
+    elements.question.disabled = !state.ready || state.loading;
+    elements.send.disabled = !state.ready || state.loading;
+    elements.clear.disabled = !state.ready || state.loading || state.messages.length === 0;
+  }
+
   function setReady(ready) {
     state.ready = ready;
-    elements.question.disabled = !ready || state.loading;
-    elements.send.disabled = !ready || state.loading;
-    elements.clear.disabled = !ready || state.loading || state.messages.length === 0;
+    updateControls();
   }
 
   function showNotice(message) {
@@ -150,10 +154,9 @@
     showNotice("");
     renderMessages();
     showTyping();
-    setReady(true);
+    updateControls();
     elements.question.value = "";
     elements.question.style.height = "auto";
-    setReady(false);
 
     try {
       const response = await fetch("/api/control/gemini-lab", {
@@ -195,7 +198,7 @@
       showNotice("Не удалось соединиться с лабораторией. Проверь подключение и попробуй ещё раз.");
     } finally {
       state.loading = false;
-      setReady(state.ready);
+      updateControls();
       elements.clear.disabled = !state.ready || state.messages.length === 0;
       elements.question.focus();
     }
