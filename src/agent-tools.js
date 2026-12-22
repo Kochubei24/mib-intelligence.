@@ -540,7 +540,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "WHERE blocked.user_id IN (event.actor_user_id, event.target_user_id))" +
         ") ";
       const pairParams = [
-        chatId, messageBoundary, messageBoundary,
+        chatId, messageBoundary,
         participantIds[0], participantIds[1], participantIds[1], participantIds[0],
       ];
       const stats = await db.prepare(
@@ -571,17 +571,18 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "ORDER BY message_date ASC, message_id ASC"
       ).bind(...pairParams, chatId, chatId).all();
       const interactionExamples = (examples.results || []).map(row => {
+        const sourceText = row.source_text ?? row.text ?? null;
         const message = formatMessage({
           message_id: row.message_id,
           message_date: row.message_date,
-          text: row.source_text ?? row.text,
+          text: sourceText,
           sender_type: "user",
           username: row.replier_username,
           first_name: row.replier_first_name,
           last_name: row.replier_last_name,
           reply_to_message_id: row.reply_to_message_id,
         }, 350);
-        message.text_available = row.source_text != null;
+        message.text_available = sourceText != null;
         if (!message.text_available) message.text = null;
         const repliedTo = formatMessage({
           message_id: row.parent_message_id,
