@@ -3,8 +3,34 @@ import assert from "node:assert/strict";
 import {
   buildFallbackResearchPlan,
   createResearchPlan,
+  detectResponseLanguage,
   normalizeResearchPlan,
 } from "../src/research-planner.js";
+
+test("fallback plan detects Russian, Ukrainian and English request languages", () => {
+  assert.equal(detectResponseLanguage("Найди, кто предложил решение и почему."), "ru");
+  assert.equal(detectResponseLanguage("Знайди, хто запропонував рішення і чому."), "uk");
+  assert.equal(detectResponseLanguage("Find who proposed the solution and why."), "en");
+});
+
+test("every normalized aspect receives a verifiable completion criterion", () => {
+  const plan = normalizeResearchPlan({
+    task_type: "history_research",
+    goal: "Find the proposal.",
+    response_language: "en",
+    aspects: [{
+      label: "Proposal",
+      focus: "Who proposed it?",
+      search_terms: ["proposed", "suggested"],
+    }],
+  }, {
+    question: "Who proposed it?",
+    fallbackAspects: [{ id: "scope", label: "Scope", focus: "Who proposed it?" }],
+  });
+  assert.equal(plan.responseLanguage, "en");
+  assert.equal(plan.aspects[0].acceptanceCriteria.length, 1);
+  assert.match(plan.aspects[0].acceptanceCriteria[0], /relevant source messages|source messages/u);
+});
 
 test("normalizes an adaptive plan with task-specific aspects and search aliases", () => {
   const plan = normalizeResearchPlan({
