@@ -417,7 +417,7 @@ test("Telegram group migration refuses destination task state even without a des
     await db.prepare(
       "INSERT INTO mib_telegram_update_tasks " +
       "(update_id, chat_id, command_name, status, response_parts, next_part_index, telegram_message_ids) " +
-      "VALUES (?, ?, 'search', 'blocked', '[\\\"previous\\\"]'::jsonb, 0, '[]'::jsonb)"
+      "VALUES (?, ?, 'search', 'blocked', jsonb_build_array('previous'), 0, '[]'::jsonb)"
     ).bind(updateId, newId).run();
 
     const result = await migrateTelegramGroupChat(db, oldId, newId);
