@@ -242,6 +242,9 @@
         data.semanticAudit.uncertainClaimCount + " неопределённых · статус: " +
         (data.semanticAudit.status || "unknown"));
     }
+    if (data.semanticAudit?.error) {
+      items.push("Ошибка смысловой проверки: " + String(data.semanticAudit.error).slice(0, 320));
+    }
     if (Array.isArray(data.semanticAudit?.claims)) {
       for (const claim of data.semanticAudit.claims.slice(0, 12)) {
         items.push("Смысловой аудит " + (claim.claimId || claim.claim_id || "?") + ": " +
