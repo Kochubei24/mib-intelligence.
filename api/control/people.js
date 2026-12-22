@@ -607,7 +607,9 @@ async function editProfileFact(db, session, body) {
       }];
 
       const updated = await tx.prepare(
-        "UPDATE participant_profiles SET profile = ?::jsonb, revision = ?, updated_at = NOW() " +
+        "UPDATE participant_profiles SET profile = ?::jsonb, revision = ?, updated_at = NOW(), " +
+        "analyzed_through_message_id = GREATEST(COALESCE(analyzed_through_message_id, 0), " +
+        "COALESCE((SELECT MAX(message_id) FROM messages WHERE chat_id = participant_profiles.chat_id), 0)) " +
         "WHERE chat_id = ? AND user_id = ? AND revision = ? RETURNING revision"
       ).bind(JSON.stringify(nextProfile), nextRevision, chatId, userId, currentRevision).first();
       if (!updated) {
