@@ -36,6 +36,8 @@ test("selected-topic toolset cannot search messages outside its analysis snapsho
   assert.ok(names.includes("get_chat_message_context"));
   assert.ok(names.includes("search_chat_messages"));
   assert.ok(names.includes("count_chat_participants"));
+  assert.equal(names.includes("get_chat_participant_profile"), false,
+    "historical selected-topic analysis must not read a newer current participant profile");
   assert.ok(names.includes("get_selected_topic_message_context"));
 });
 
