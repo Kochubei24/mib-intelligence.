@@ -24,6 +24,10 @@ test("benchmark export includes only fully opened verified source messages", () 
       message_id: "304", author: "@carol", sender_type: "user",
       text: "Truncated original source...", verified: true, text_truncated: true,
     }],
+    ["305", {
+      message_id: "305", author: "@erin", sender_type: "user",
+      text: "x".repeat(5_001), verified: true, text_truncated: false,
+    }],
     ["not-a-message-id", {
       message_id: "not-a-message-id", author: "@dave", sender_type: "user",
       text: "Invalid synthetic ID.", verified: true, text_truncated: false,
@@ -34,9 +38,11 @@ test("benchmark export includes only fully opened verified source messages", () 
     ["302", new Set(["scope"])],
     ["303", new Set(["mib_statement"])],
     ["304", new Set(["scope"])],
+    ["305", new Set(["scope"])],
   ]);
   const result = collectVerifiedBenchmarkSources(sources, aspectMap);
   assert.deepEqual(result.map(item => item.message_id), ["301", "303"]);
+  assert.ok(!result.some(item => item.message_id === "305"), "oversized text is excluded rather than silently truncated");
   assert.deepEqual(result.map(item => item.sender_type), ["user", "bot"]);
   assert.deepEqual(result.map(item => item.aspectIds), [["scope"], ["mib_statement"]]);
   assert.ok(result.every(item => item.verified === true && !("text_truncated" in item)));
