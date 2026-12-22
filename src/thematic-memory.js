@@ -202,7 +202,7 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
     reply_text: row.reply_text ? String(row.reply_text).slice(0, 500) : null,
   }));
   const batchSearchText = rows
-    .map(row => String(row.text || "").replace(/\\s+/g, " ").slice(0, 1200))
+    .map(row => String(row.text || "").replace(/\s+/g, " ").slice(0, 1200))
     .join(" ")
     .slice(0, 8000);
   const relatedTopics = batchSearchText.trim()
