@@ -648,6 +648,95 @@ test("multi-agent research requires search and batch context tools", async () =>
 });
 
 
+test("multi-agent mode can use an adaptive planner and passes its plan to both researchers", async () => {
+  const researcherPrompts = [];
+  let plannerCalls = 0;
+  const aspects = [{
+    label: "Причины отказа",
+    focus: "Почему участники перестали использовать решение.",
+    search_terms: ["перестали пользоваться", "не подошло", "отказались"],
+    acceptance_criteria: ["Найти прямые объяснения участников."],
+  }];
+  const tools = [
+    { name: "search_chat_messages", parameters: { type: "object", properties: {}, required: [] } },
+    { name: "get_chat_message_contexts", parameters: { type: "object", properties: {}, required: [] } },
+    { name: "get_chat_message_context", parameters: { type: "object", properties: {}, required: [] } },
+  ];
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return {
+        text: "### [aspect_1] Причины отказа\nПроверены источники, но точная причина не установлена.",
+        modelCalls: 1,
+        modelRetries: 0,
+      };
+    }
+    researcherPrompts.push(options.messages[0].content);
+    await options.executeTool("search_chat_messages", {
+      queries: ["перестали пользоваться"],
+      aspect_ids: ["aspect_1"],
+    }, {});
+    await options.executeTool("get_chat_message_contexts", { message_ids: [101] }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Отчёт по причинам отказа.", modelCalls: 1, modelRetries: 0 };
+  };
+  const result = await runMultiAgentResearch({
+    env: {},
+    question: "Почему участники перестали использовать решение?",
+    chat: { title: "Arc2", message_count: 100, participant_count: 10 },
+    tools,
+    executeTool: async name => {
+      if (name === "search_chat_messages") {
+        return {
+          query_results: [{ query: "перестали пользоваться", matched_count: 1, returned_message_ids: ["101"] }],
+          messages: [{
+            message_id: "101", author: "@alice", text: "Мы перестали этим пользоваться.",
+            matched_queries: ["перестали пользоваться"],
+          }],
+        };
+      }
+      return {
+        messages: [{
+          message_id: "101", author: "@alice", text: "Мы перестали этим пользоваться.",
+          text_truncated: false,
+        }],
+      };
+    },
+    modelRunner: async (_env, input, options) => {
+      if (options.stage === "agent-lab-multi-planner") {
+        plannerCalls += 1;
+        assert.equal(input.response_format.type, "json_object");
+        return {
+          choices: [{ message: { content: JSON.stringify({
+            task_type: "history_research",
+            goal: "Установить причины отказа от решения.",
+            response_language: "ru",
+            aspects,
+            global_requirements: ["Не домысливать причины."],
+            uncertainties_to_report: ["Отмечать отсутствие прямого объяснения."],
+          }) } }],
+        };
+      }
+      return usageResult();
+    },
+    runAgentFn,
+    deadlineAt: Date.now() + 20_000,
+    enableDynamicPlanner: true,
+  });
+
+  assert.equal(plannerCalls, 1);
+  assert.equal(result.taskPlan.aspects[0].id, "aspect_1");
+  assert.deepEqual(result.taskPlan.aspects[0].searchTerms, [
+    "перестали пользоваться", "не подошло", "отказались",
+  ]);
+  assert.equal(result.agents[0].id, "planner");
+  assert.equal(result.agents[0].planningStatus, "planned");
+  assert.equal(researcherPrompts.length, 2);
+  assert.ok(researcherPrompts.every(prompt =>
+    prompt.includes("перестали пользоваться") && prompt.includes("критерии завершения")
+  ));
+});
+
 test("question decomposition preserves separate task, limitation, risk, cost and author obligations", () => {
   const aspects = buildResearchAspects(
     "Найди в истории Arc2 обсуждения создания ИИ-ботов и помощников. " +
