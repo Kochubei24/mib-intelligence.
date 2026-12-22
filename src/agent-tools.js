@@ -382,6 +382,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "WHEN strpos(lower(m.text), lower(terms.query)) > 0 THEN 'exact' " +
         "WHEN (to_tsvector('russian', COALESCE(m.text, '')) || " +
         "to_tsvector('english', COALESCE(m.text, ''))) @@ terms.normalized_query THEN 'full_text' " +
+        "WHEN terms.query ~* '(команд|slash|слеш)' AND m.text ~* '(^|[^[:alnum:]_])/[a-z][a-z0-9_-]{1,}' THEN 'command_list' " +
         "ELSE 'fuzzy' END AS match_type, " +
         "(CASE " +
         "WHEN strpos(lower(m.text), lower(terms.query)) > 0 THEN 2.0 " +
@@ -389,6 +390,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "to_tsvector('english', COALESCE(m.text, ''))) @@ terms.normalized_query THEN " +
         "1.0 + ts_rank_cd((to_tsvector('russian', COALESCE(m.text, '')) || " +
         "to_tsvector('english', COALESCE(m.text, ''))), terms.normalized_query) " +
+        "WHEN terms.query ~* '(команд|slash|слеш)' AND m.text ~* '(^|[^[:alnum:]_])/[a-z][a-z0-9_-]{1,}' THEN 3.0 " +
         "ELSE 0.25 + strict_word_similarity(lower(terms.query), lower(m.text)) * 0.25 " +
         "END)::real AS relevance_score " +
         "FROM search_terms AS terms " +
@@ -398,7 +400,8 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         " AND (strpos(lower(m.text), lower(terms.query)) > 0 " +
         "OR (to_tsvector('russian', COALESCE(m.text, '')) || " +
         "to_tsvector('english', COALESCE(m.text, ''))) @@ terms.normalized_query " +
-        "OR (char_length(terms.query) >= 4 AND lower(m.text) %>> lower(terms.query)))" +
+        "OR (char_length(terms.query) >= 4 AND lower(m.text) %>> lower(terms.query))) " +
+        "AND (terms.query !~* '(команд|slash|слеш)' OR m.text ~* '(^|[^[:alnum:]_])/[a-z][a-z0-9_-]{1,}') " +
         "), ranked_matches AS (" +
         "SELECT matching_rows.*, " +
         "COUNT(*) OVER (PARTITION BY search_ordinal)::integer AS matched_count, " +

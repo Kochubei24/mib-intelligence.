@@ -1145,6 +1145,32 @@ function normalizeAspectHeading(value) {
     .replace(/[\p{P}\p{S}\s]+/gu, "");
 }
 
+function splitOutsideQuotedSentences(value) {
+  const source = String(value || "");
+  const sentences = [];
+  const quoteStack = [];
+  let start = 0;
+
+  for (let index = 0; index < source.length; index++) {
+    const character = source[index];
+    if (advanceQuoteStack(quoteStack, character) || quoteStack.length) continue;
+    if (!/[.!?]/u.test(character) || !/\s/u.test(source[index + 1] || "")) continue;
+
+    let next = index + 1;
+    while (next < source.length && /\s/u.test(source[next])) next++;
+    if (next < source.length && !/[\p{Lu}\p{N}«„"'([{]/u.test(source[next])) continue;
+
+    const sentence = source.slice(start, index + 1).trim();
+    if (sentence) sentences.push(sentence);
+    start = next;
+    index = next - 1;
+  }
+
+  const tail = source.slice(start).trim();
+  if (tail) sentences.push(tail);
+  return sentences;
+}
+
 function splitClaimAuditUnits(answer, aspects = []) {
   const labelOwners = new Map();
   for (const aspect of Array.isArray(aspects) ? aspects : []) {
@@ -1166,10 +1192,7 @@ function splitClaimAuditUnits(answer, aspects = []) {
       .replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+)/u, "")
       .trim();
     if (!cleaned || /^[-|:\s]+$/u.test(cleaned)) continue;
-    const sentences = cleaned
-      .split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}«„"'([{])/u)
-      .map(value => value.trim())
-      .filter(Boolean);
+    const sentences = splitOutsideQuotedSentences(cleaned);
     for (const text of sentences) units.push({ text, aspectId: currentAspectId });
   }
   return units;
@@ -1273,6 +1296,7 @@ export function buildAspectAnswerFromClaims(aspects = [], coverage = [], claims 
   evidenceAspectMap = null,
   fallbackToSources = false,
   maxEvidencePerAspect = 3,
+  sourceFallbackNote = "Вывод агента не прошёл проверку привязки; ниже приведены проверенные исходные сообщения:",
 } = {}) {
   const coverageById = new Map(coverage.map(item => [String(item.id), item]));
   const supported = supportedClaimIds == null
@@ -1354,7 +1378,7 @@ export function buildAspectAnswerFromClaims(aspects = [], coverage = [], claims 
     }
     const body = statements.length
       ? (usedSourceFallback
-          ? "Вывод агента не прошёл проверку привязки; ниже приведены проверенные исходные сообщения:\n\n" + statements.join("\n")
+          ? String(sourceFallbackNote) + "\n\n" + statements.join("\n")
           : statements.join("\n"))
       : emptyNote;
     sections.push(
@@ -2490,6 +2514,9 @@ export async function runMultiAgentResearch({
   const supportedClaimIds = semanticAudit.claims
     .filter(claim => claim.verdict === "supported")
     .map(claim => String(claim.claimId));
+  const semanticReviewIncomplete = semanticAudit.providerQuotaLimited === true ||
+    (semanticAudit.status === "incomplete" &&
+      Number(semanticAudit.checkedClaimCount || 0) < Number(semanticAudit.expectedClaimCount || 0));
   const structuredSemanticText = coordinatorFallbackUsed
     ? buildAspectAnswerFromClaims(aspects, coverage, [], {
         evidenceBank: coordinatorEvidenceBank,
@@ -2500,7 +2527,17 @@ export async function runMultiAgentResearch({
         aspects,
         coverage,
         claimAudit.claims,
-        { supportedClaimIds },
+        {
+          supportedClaimIds,
+          ...(semanticReviewIncomplete ? {
+            evidenceBank: coordinatorEvidenceBank,
+            evidenceAspectMap,
+            fallbackToSources: true,
+            sourceFallbackNote: semanticAudit.providerQuotaLimited
+              ? "Независимая смысловая проверка остановилась из-за квоты провайдера; ниже приведены полностью открытые исходные сообщения без вывода о подтверждённости утверждений:"
+              : "Независимая смысловая проверка завершилась не полностью; ниже приведены полностью открытые исходные сообщения без вывода о подтверждённости утверждений:",
+          } : {}),
+        },
       );
   const finalSectionCompleteness = ensureAspectCoverage(
     structuredSemanticText,

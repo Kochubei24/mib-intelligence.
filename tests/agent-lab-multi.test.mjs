@@ -1360,6 +1360,25 @@ test("claim traceability requires a verified ID and exact author in the same fac
   ]);
 });
 
+test("claim traceability keeps punctuation inside nested Russian quotes with the trailing source citation", () => {
+  const sources = new Map([
+    ["47554", {
+      message_id: "47554",
+      author: "@CABBA1",
+      text: "И вам если че не нужно вечно тегать сообщение бота, чтоб что-то спросить. Можно просто обратиться к нему на «Советник».",
+      verified: true,
+    }],
+  ]);
+  const answer = "Можно обратиться к помощнику без постоянного тегирования — цитата «И вам если че не нужно вечно тегать сообщение бота, чтоб что-то спросить. Можно просто обратиться к нему на «Советник»» (ID 47554, автор: @CABBA1).";
+  const result = auditClaimTraceability(answer, sources);
+
+  assert.equal(result.checkedClaimCount, 1);
+  assert.equal(result.linkedClaimCount, 1);
+  assert.equal(result.unlinkedClaimCount, 0);
+  assert.deepEqual(result.claims[0].sourceIds, ["47554"]);
+  assert.deepEqual(result.claims[0].verifiedSourceIds, ["47554"]);
+});
+
 test("claim audit does not exempt an unsupported negative statement as a search notice", () => {
   const sources = new Map([
     ["101", { message_id: "101", author: "@alice", text: "Обсуждали риск задержки.", verified: true }],
@@ -2297,6 +2316,31 @@ test("aspect answer builder falls back to mapped, fully verified source excerpts
   assert.doesNotMatch(answer, /ID 102/u);
   assert.doesNotMatch(answer, /ID 104/u);
   assert.doesNotMatch(answer, /Проверенное сообщение, не связанное с аспектами/u);
+});
+
+test("semantic review quota preserves mapped verified source excerpts without asserting they passed semantic review", () => {
+  const aspects = [{ id: "identity", label: "Появление помощника" }];
+  const coverage = [{ id: "identity", status: "verified" }];
+  const evidenceBank = [{
+    message_id: "44885",
+    author: "@CABBA1",
+    sender_type: "user",
+    text: "— помощник по Archero 2",
+    verified: true,
+  }];
+  const evidenceAspectMap = new Map([["44885", new Set(["identity"])]]);
+  const result = buildAspectAnswerFromClaims(aspects, coverage, [], {
+    supportedClaimIds: [],
+    evidenceBank,
+    evidenceAspectMap,
+    fallbackToSources: true,
+    sourceFallbackNote: "Независимая смысловая проверка остановилась из-за квоты провайдера; ниже приведены полностью открытые исходные сообщения без вывода о подтверждённости утверждений:",
+  });
+
+  assert.match(result, /квоты провайдера/u);
+  assert.match(result, /ID 44885 · автор: @CABBA1/u);
+  assert.match(result, /помощник по Archero 2/u);
+  assert.doesNotMatch(result, /подтверждённый вывод/u);
 });
 
 test("search tool schema constrains aspect IDs to the current question's exact aspect map", () => {

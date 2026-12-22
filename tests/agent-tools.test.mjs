@@ -93,6 +93,27 @@ test("selected-topic participant count reports the exact query scope", async () 
   assert.deepEqual(db.calls[0].params, ["job-uuid", "-100123", "астероид", "космос"]);
 });
 
+test("slash-command search recognizes command lists and filters fuzzy game-word matches", async () => {
+  const db = mockDatabase();
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-100999",
+    currentMessageId: 500,
+  });
+
+  await toolset.execute("search_chat_messages", { queries: ["команды"] });
+
+  const sql = db.calls[0].sql;
+  assert.ok(sql.includes("terms.query ~* '(команд|slash|слеш)'"));
+  assert.ok(sql.includes("m.text ~* '(^|[^[:alnum:]_])/[a-z][a-z0-9_-]{1,}'"));
+  assert.ok(sql.includes("THEN 'command_list'"));
+  assert.ok(sql.includes("THEN 3.0"));
+  assert.ok(
+    sql.includes("AND (terms.query !~* '(команд|slash|слеш)' OR m.text ~*"),
+    "command-intent queries must not accept a fuzzy match such as 'командная потасовка' without slash commands",
+  );
+});
+
 test("ordinary chat search accepts multiple phrases and remains scoped to the active group and current message", async () => {
   const db = mockDatabase();
   const toolset = createChatAgentTools({
