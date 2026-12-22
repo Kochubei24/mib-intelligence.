@@ -667,7 +667,7 @@ test("pair interaction lookup returns direct reply counts and sourced examples w
           return {
             all: async () => {
               if (sql.includes("FROM participant_ids AS candidate")) {
-                const search = params[6];
+                const search = params.at(-4);
                 const participant = search === "alice"
                   ? { user_id: "101", username: "alice", first_name: "Alice", last_name: null, message_count: 20 }
                   : { user_id: "102", username: "bob", first_name: "Bob", last_name: null, message_count: 17 };
