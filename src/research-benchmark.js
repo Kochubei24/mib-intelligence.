@@ -50,8 +50,9 @@ export function validateResearchBenchmarkSuite(suite) {
 
   if (suite.schemaVersion !== 1) fail("unsupported_schema_version", "schemaVersion");
   if (typeof suite.suiteId !== "string" || !suite.suiteId.trim()) fail("missing_suite_id", "suiteId");
-  if (suite.reviewStatus !== "candidate_needs_human_review") {
-    fail("human_review_required", "reviewStatus");
+  const allowedSuiteReviewStatuses = new Set(["candidate_needs_human_review", "gold"]);
+  if (!allowedSuiteReviewStatuses.has(suite.reviewStatus)) {
+    fail("invalid_suite_review_status", "reviewStatus");
   }
 
   const privacy = suite.privacy;
@@ -86,6 +87,8 @@ export function validateResearchBenchmarkSuite(suite) {
   let expectedAspectCount = 0;
   let expectedClaimCount = 0;
   let expectedSourceReferenceCount = 0;
+  let candidateCaseCount = 0;
+  let goldCaseCount = 0;
 
   for (const [caseIndex, benchmarkCase] of suite.cases.entries()) {
     const base = `cases[${caseIndex}]`;
@@ -99,8 +102,23 @@ export function validateResearchBenchmarkSuite(suite) {
     else if (caseIds.has(caseId)) fail("duplicate_case_id", `${base}.id`);
     else caseIds.add(caseId);
 
-    if (benchmarkCase.reviewStatus !== "candidate_needs_human_review") {
-      fail("human_review_required", `${base}.reviewStatus`);
+    if (benchmarkCase.reviewStatus === "gold") {
+      goldCaseCount += 1;
+      const approval = benchmarkCase.humanApproval;
+      const hasExplicitHumanApproval = approval?.approved === true &&
+        approval?.approvalMethod === "explicit_user_approval" &&
+        typeof approval?.reviewedAt === "string" &&
+        Number.isFinite(Date.parse(approval.reviewedAt));
+      if (!hasExplicitHumanApproval) {
+        fail("gold_case_requires_explicit_human_approval", `${base}.humanApproval`);
+      }
+    } else if (benchmarkCase.reviewStatus === "candidate_needs_human_review") {
+      candidateCaseCount += 1;
+      if (benchmarkCase.humanApproval?.approved === true) {
+        fail("approved_case_must_be_marked_gold", `${base}.reviewStatus`);
+      }
+    } else {
+      fail("invalid_case_review_status", `${base}.reviewStatus`);
     }
     if (typeof benchmarkCase.question !== "string" || !benchmarkCase.question.trim()) {
       fail("missing_question", `${base}.question`);
@@ -232,9 +250,20 @@ export function validateResearchBenchmarkSuite(suite) {
     }
   }
 
+  const allCasesGoldApproved = goldCaseCount === suite.cases.length && candidateCaseCount === 0;
+  if (suite.reviewStatus === "gold" && !allCasesGoldApproved) {
+    fail("gold_suite_requires_all_cases_approved", "reviewStatus");
+  }
+  if (suite.reviewStatus === "candidate_needs_human_review" && allCasesGoldApproved) {
+    fail("fully_approved_suite_must_be_gold", "reviewStatus");
+  }
+
   return {
     valid: errors.length === 0,
     caseCount: suite.cases.length,
+    candidateCaseCount,
+    goldCaseCount,
+    allCasesGoldApproved,
     expectedAspectCount,
     expectedClaimCount,
     expectedSourceReferenceCount,
@@ -444,8 +473,9 @@ export function scoreResearchBenchmarkCase({
     : expectedClaims.length > 0 &&
       benchmarkCase.reviewStatus === "gold" &&
       benchmarkCase.humanApproval?.approved === true &&
+      benchmarkCase.humanApproval?.approvalMethod === "explicit_user_approval" &&
       typeof benchmarkCase.humanApproval?.reviewedAt === "string" &&
-      benchmarkCase.humanApproval.reviewedAt.length > 0;
+      Number.isFinite(Date.parse(benchmarkCase.humanApproval.reviewedAt));
 
   const checkedClaimCount = Number(claimAudit?.checkedClaimCount ?? 0);
   const unlinkedClaimCount = Number(claimAudit?.unlinkedClaimCount ?? 0);
