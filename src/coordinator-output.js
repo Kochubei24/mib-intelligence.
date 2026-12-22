@@ -1,4 +1,4 @@
-const CLAIM_TYPES = new Set(["fact","proposal","question","opinion","hypothesis","joke","decision","action","result"]);
+const CLAIM_TYPES = new Set(["fact","proposal","question","opinion","hypothesis","joke","decision","action","result","bot_statement"]);
 const CRITERION_STATUSES = new Set(["supported","partially_supported","not_found","not_checked","conflicting","unsupported","contradicted","uncertain"]);
 
 function cleanText(value, maximum = 700) {
@@ -31,7 +31,10 @@ function aspectMapContains(map, messageId, aspectId) {
   const value = map?.get(String(messageId));
   return value instanceof Set ? value.has(String(aspectId)) : Array.isArray(value) && value.map(String).includes(String(aspectId));
 }
-function authorCitation(source) { return "ID " + String(source.message_id) + ", автор: " + String(source.author || "Автор не установлен"); }
+function authorCitation(source) {
+  const senderNote = source.sender_type === "bot" ? " (сообщение бота MIB)" : "";
+  return "ID " + String(source.message_id) + ", автор: " + String(source.author || "Автор не установлен") + senderNote;
+}
 function normalizeClaimSentence(value) {
   const source = cleanText(value, 700).replace(/^[-*+\s]+/u, "").replace(/^["«“]+|["»”]+$/gu, "").trim();
   if (!source || source.length < 12 || /^#{1,6}\s/u.test(source) ||
@@ -47,7 +50,10 @@ export function renderCoordinatorDraft({responseText, aspects = [], researchPlan
   };
   const sourceById = new Map((Array.isArray(evidenceBank) ? evidenceBank : [])
     .filter(source => source?.verified === true && source.message_id != null && !source.text_truncated && String(source.text || "").trim())
-    .map(source => [String(source.message_id), source]));
+    .map(source => [String(source.message_id), {
+      ...source,
+      sender_type: source.sender_type === "bot" || source.sender_type === "user" ? source.sender_type : "unknown",
+    }]));
   const sectionById = new Map(parsed.sections.filter(section => section && typeof section === "object")
     .map(section => [String(section.aspect_id ?? section.aspectId ?? ""), section]));
   const coverageById = new Map((Array.isArray(coverage) ? coverage : []).map(item => [String(item.id), item]));
@@ -64,18 +70,28 @@ export function renderCoordinatorDraft({responseText, aspects = [], researchPlan
       const rawClaimId = cleanText(raw?.claim_id ?? raw?.claimId ?? ("claim_" + (claims.length + 1)), 80);
       if (rawClaimId && seenRawClaimIds.has(rawClaimId)) { rejectedClaims++; continue; }
       if (rawClaimId) seenRawClaimIds.add(rawClaimId);
+      const rawType = String(raw?.claim_type ?? raw?.claimType ?? "fact").toLocaleLowerCase("en");
+      const claimType = CLAIM_TYPES.has(rawType) ? rawType : "fact";
       const ids = Array.isArray(raw?.source_ids) ? raw.source_ids.map(String) : Array.isArray(raw?.sourceIds) ? raw.sourceIds.map(String) : [];
       const validSources = []; const seen = new Set();
       for (const id of ids) {
         const source = sourceById.get(id);
         if (!source || !aspectMapContains(evidenceAspectMap, id, aspect.id)) { invalidSourceReferenceCount++; continue; }
+        // Bot-authored messages are valid evidence about what MIB itself said,
+        // but never evidence of a human participant's opinion or proposal.
+        if (source.sender_type === "bot" && claimType !== "bot_statement") {
+          invalidSourceReferenceCount++;
+          continue;
+        }
         if (seen.has(id)) continue; seen.add(id); validSources.push(source);
         if (validSources.length >= 5) break;
       }
+      if (claimType === "bot_statement" && !validSources.some(source => source.sender_type === "bot")) {
+        rejectedClaims++;
+        continue;
+      }
       if (!plainText || !validSources.length) { rejectedClaims++; continue; }
       const claimId = "C" + (claims.length + 1);
-      const rawType = String(raw?.claim_type ?? raw?.claimType ?? "fact").toLocaleLowerCase("en");
-      const claimType = CLAIM_TYPES.has(rawType) ? rawType : "fact";
       const quoteSourceId = String(raw?.quote_source_id ?? raw?.quoteSourceId ?? "");
       const quote = cleanText(raw?.quote, 500);
       let verifiedQuote = null;
