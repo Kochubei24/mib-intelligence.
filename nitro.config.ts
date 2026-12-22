@@ -49,10 +49,6 @@ export default defineConfig({
       handler: "./api/control/security.js",
       format: "node",
     },
-    "/api/control/gemini-lab": {
-      handler: "./api/control/gemini-lab.js",
-      format: "node",
-    },
     "/api/cron/cleanup-history-jobs": {
       handler: "./server/cleanup-history-jobs.js",
       method: "GET",
