@@ -261,10 +261,6 @@ test("interaction events use Telegram reply metadata when the parent text is abs
       "VALUES (?, 'supergroup', 'Interaction event lifecycle test', ?)"
     ).bind(chatId, aliceId).run();
 
-    assert.equal((await storeIncomingMessage(db, {
-      chat, from: alice, message_id: 1, date: nowSeconds, text: "Первое сообщение Алисы.",
-    })).stored, true);
-
     // Message 9001 itself is deliberately absent from messages. Telegram still
     // supplies its author in reply_to_message.from, which is sufficient to
     // record the fact of the direct reply without storing any text.
@@ -285,6 +281,22 @@ test("interaction events use Telegram reply metadata when the parent text is abs
       actor_user_id: String(bobId),
       target_user_id: String(aliceId),
     });
+
+    const toolset = createChatAgentTools({ db, chatId, currentMessageId: 10 });
+    const eventOnlyTarget = await toolset.execute("get_chat_pair_interactions", {
+      participant_a: "@interaction_bob",
+      participant_b: "Alice",
+    });
+    assert.equal(eventOnlyTarget.found, true,
+      "a reply target with no stored messages must still be discoverable through the durable event");
+    assert.deepEqual(eventOnlyTarget.direct_reply_counts, {
+      a_replied_to_b: 1,
+      b_replied_to_a: 0,
+      total: 1,
+    });
+    assert.equal(eventOnlyTarget.examples[0].source_message_available, true);
+    assert.equal(eventOnlyTarget.examples[0].target_message_available, false);
+    assert.equal(eventOnlyTarget.examples[0].replied_to.message_id, "9001");
 
     const duplicate = await storeIncomingMessage(db, firstReply);
     assert.equal(duplicate.duplicate, true);
