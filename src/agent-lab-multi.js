@@ -876,18 +876,23 @@ function applySemanticAuditVerdicts(answer, claimAudit, semanticAudit) {
     return { text: String(answer || "").trim(), removedClaimIds: [], removedClaimCount: 0 };
   }
 
-  const verdictById = new Map((Array.isArray(semanticAudit?.claims) ? semanticAudit.claims : [])
-    .map(claim => [String(claim.claimId), String(claim.verdict || "uncertain")]));
+  const semanticClaims = Array.isArray(semanticAudit?.claims) ? semanticAudit.claims : [];
+  const verdictById = new Map(semanticClaims
+    .map(claim => [String(claim.claimId ?? claim.claim_id ?? ""), String(claim.verdict || "uncertain")])
+    .filter(([claimId]) => Boolean(claimId)));
   let text = String(answer || "");
   const removedClaimIds = [];
 
-  for (const claim of claims) {
-    const verdict = verdictById.get(String(claim.claimId));
+  for (let index = 0; index < claims.length; index++) {
+    const claim = claims[index];
+    const claimId = String(claim.claimId ?? claim.claim_id ?? "");
+    const verdict = verdictById.get(claimId) ??
+      String(semanticClaims[index]?.verdict || "uncertain");
     // An absent verdict is not approval. Unsupported, contradicted, uncertain
     // and unreviewed factual sentences are all withheld from the public answer.
     if (verdict === "supported") continue;
     text = text.split(String(claim.text || "")).join("");
-    removedClaimIds.push(String(claim.claimId));
+    removedClaimIds.push(claimId || ("C" + (index + 1)));
   }
 
   const retainedLines = text.split(/\r?\n/u).filter(line => {

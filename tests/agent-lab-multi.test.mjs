@@ -182,6 +182,11 @@ test("final Auditor reviews every factual claim against the exact cited source I
   assert.equal(result.semanticAudit.supportedClaimCount, 1);
   assert.equal(result.semanticAudit.unsupportedClaimCount, 1);
   assert.equal(result.semanticAudit.allClaimsSupported, false);
+  assert.deepEqual(result.claimAudit.claims.map(claim => claim.claimId), ["C1", "C2"]);
+  assert.deepEqual(
+    result.semanticAudit.claims.map(claim => ({ claimId: claim.claimId, verdict: claim.verdict })),
+    [{ claimId: "C1", verdict: "supported" }, { claimId: "C2", verdict: "unsupported" }],
+  );
   assert.equal(result.semanticAudit.removedClaimCount, 1);
   assert.equal(result.semanticAudit.removedClaimIds.includes("C2"), true);
   assert.doesNotMatch(result.text, /20 долларов/);
