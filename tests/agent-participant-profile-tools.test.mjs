@@ -102,6 +102,16 @@ test("group agent retrieves another participant's source-linked profile and filt
     assert.equal("third_party_opinions" in defaultResult, false);
     assert.doesNotMatch(JSON.stringify(defaultResult), new RegExp(String(aliceId) + "|" + String(bobId)));
 
+    const asOfToolset = createChatAgentTools({ db, chatId, currentMessageId: 3 });
+    const asOfProfile = await asOfToolset.execute("get_chat_participant_profile", {
+      participant: "@profile_subject_bob",
+    });
+    assert.equal(asOfProfile.found, true);
+    assert.equal(asOfProfile.profile_available, false,
+      "the profile synthesized through message 3 must not leak into a response to message 3");
+    assert.equal(asOfProfile.profile_revision, null);
+    assert.deepEqual(asOfProfile.facts.interests, []);
+
     const withOpinions = await toolset.execute("get_chat_participant_profile", {
       participant: "Bob",
       include_third_party_opinions: true,
