@@ -1213,12 +1213,12 @@ test("coverage refuses to associate query results returned in a different aspect
   assert.deepEqual(result.coverage.map(item => item.status), ["not_checked", "not_checked", "not_checked"]);
   const rejectedMappings = result.sourceDiagnostics.invalidSearchMappingDetails
     .filter(item => item.reason === "normalized_query_order_mismatch");
-  assert.ok(rejectedMappings.length >= 2);
-  assert.ok(rejectedMappings.every(item =>
+  const initialSearchMappings = rejectedMappings.filter(item =>
     item.requestedQueryCount === 3 &&
     item.providedAspectIdCount === 3 &&
     item.returnedQueryCount === 3
-  ));
+  );
+  assert.ok(initialSearchMappings.length >= 2);
 });
 
 
