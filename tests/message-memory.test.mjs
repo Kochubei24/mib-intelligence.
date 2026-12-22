@@ -481,6 +481,23 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "FROM generate_series(1, 26999) AS n",
       [chatId, 26999],
     );
+    const interactionActorId = 9000000000004;
+    const interactionTargetId = 9000000000005;
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'retention_reply_actor', 'Actor'), (?, 'retention_reply_target', 'Target')"
+    ).bind(interactionActorId, interactionTargetId).run();
+    await db.prepare(
+      "UPDATE messages SET sender_type = 'user', user_id = ? WHERE chat_id = ? AND message_id = 1"
+    ).bind(interactionTargetId, chatId).run();
+    await db.prepare(
+      "UPDATE messages SET sender_type = 'user', user_id = ?, reply_to_message_id = 1 " +
+      "WHERE chat_id = ? AND message_id = 2"
+    ).bind(interactionActorId, chatId).run();
+    await db.prepare(
+      "INSERT INTO participant_interaction_events " +
+      "(chat_id, source_message_id, target_message_id, actor_user_id, target_user_id, occurred_at) " +
+      "SELECT ?, 2, 1, ?, ?, message_date FROM messages WHERE chat_id = ? AND message_id = 2"
+    ).bind(chatId, interactionActorId, interactionTargetId, chatId).run();
     await db.prepare(
       "UPDATE messages SET reply_to_message_id = 3 WHERE chat_id = ? AND message_id = 26999"
     ).bind(chatId).run();
@@ -523,6 +540,19 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
     assert.equal(Number(count.count), 25000);
     assert.equal(Number(count.oldest), 1);
     assert.equal(Number(count.newest), 27000);
+    const expiredReplyMessages = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages " +
+      "WHERE chat_id = ? AND message_id IN (1, 2)"
+    ).bind(chatId).first();
+    assert.equal(Number(expiredReplyMessages.count), 0);
+    const retainedInteraction = await db.prepare(
+      "SELECT source_message_id::text AS source_message_id, target_message_id::text AS target_message_id " +
+      "FROM participant_interaction_events WHERE chat_id = ? AND actor_user_id = ? AND target_user_id = ?"
+    ).bind(chatId, interactionActorId, interactionTargetId).first();
+    assert.deepEqual(retainedInteraction, {
+      source_message_id: "2",
+      target_message_id: "1",
+    }, "the actual 27,000-message retention operation must not erase text-free reply metadata");
 
     const jobs = await db.prepare(
       "SELECT id, status, error_code FROM history_analysis_jobs WHERE id IN (?, ?)"
@@ -577,8 +607,10 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
     assert.equal(rebuiltTopic.status, "active");
     assert.match(rebuiltTopic.summary, /сохранившемуся ответу/u);
   } finally {
-    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
-    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)")
+      .bind(9000000000004, 9000000000005).run().catch(() => {});
     await db.close();
   }
 });
