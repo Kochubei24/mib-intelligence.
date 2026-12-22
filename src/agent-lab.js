@@ -1,10 +1,12 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 
 const MAX_BODY_BYTES = 5_000;
 const MAX_QUESTION_CHARS = 1_500;
 
 const AGENT_LAB_BRANCH = "feat/agent-core-preview-lab";
 const AGENT_LAB_EXECUTION_LOCK_KEY = "734921806252";
+const AGENT_LAB_EXECUTION_LEASE_KEY = "global";
+export const AGENT_LAB_EXECUTION_LEASE_MS = 90_000;
 export const AGENT_LAB_REQUEST_BUDGET_MS = 50_000;
 
 export function getAgentLabToolExecutionHeadroomMs(env = {}) {
@@ -16,7 +18,61 @@ export function getAgentLabToolExecutionHeadroomMs(env = {}) {
   return Math.min(AGENT_LAB_REQUEST_BUDGET_MS, statementTimeoutMs + finalResponseReserveMs);
 }
 
-export async function acquireAgentLabExecutionLock(db) {
+export function isNeonPooledConnectionString(connectionString) {
+  if (typeof connectionString !== "string" || !connectionString) return false;
+  try {
+    const hostname = new URL(connectionString).hostname.toLowerCase();
+    const endpointLabel = hostname.split(".")[0] || "";
+    return endpointLabel.endsWith("-pooler");
+  } catch {
+    return false;
+  }
+}
+
+export async function acquireAgentLabExecutionLease(db) {
+  if (typeof db?.pool?.query !== "function") {
+    throw new TypeError("Agent Lab requires a PostgreSQL pool for its execution lease");
+  }
+
+  const ownerToken = randomUUID();
+  const result = await db.pool.query(
+    `INSERT INTO agent_lab_execution_leases (lock_key, owner_token, expires_at, acquired_at)
+     VALUES ($1, $2::uuid, NOW() + ($3::bigint * INTERVAL '1 millisecond'), NOW())
+     ON CONFLICT (lock_key) DO UPDATE
+       SET owner_token = EXCLUDED.owner_token,
+           expires_at = EXCLUDED.expires_at,
+           acquired_at = NOW()
+       WHERE agent_lab_execution_leases.expires_at <= NOW()
+     RETURNING owner_token`,
+    [AGENT_LAB_EXECUTION_LEASE_KEY, ownerToken, AGENT_LAB_EXECUTION_LEASE_MS],
+  );
+
+  if (result.rows?.[0]?.owner_token !== ownerToken) return null;
+
+  let released = false;
+  return async () => {
+    if (released) return;
+    released = true;
+    const deletion = await db.pool.query(
+      "DELETE FROM agent_lab_execution_leases WHERE lock_key = $1 AND owner_token = $2::uuid RETURNING lock_key",
+      [AGENT_LAB_EXECUTION_LEASE_KEY, ownerToken],
+    );
+    if (deletion.rowCount !== 1) {
+      throw new Error("Agent Lab execution lease was no longer owned by this request");
+    }
+  };
+}
+
+export async function acquireAgentLabExecutionLock(db, {
+  databaseUrl = process.env.DATABASE_URL,
+} = {}) {
+  // Neon routes -pooler endpoints through PgBouncer transaction mode. A
+  // session-level advisory lock cannot safely span the model/tool requests
+  // there, so use an owner-token lease updated by short standalone statements.
+  if (isNeonPooledConnectionString(databaseUrl)) {
+    return acquireAgentLabExecutionLease(db);
+  }
+
   if (typeof db?.pool?.connect !== "function") {
     throw new TypeError("Agent Lab requires a PostgreSQL pool for its execution lock");
   }

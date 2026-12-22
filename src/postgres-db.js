@@ -37,6 +37,7 @@ export const MIGRATION_ASSETS = [
   { version: "030_profile_evidence_reconciliation.sql", url: new URL("../migrations/030_profile_evidence_reconciliation.sql", import.meta.url) },
   { version: "031_participant_interaction_events.sql", url: new URL("../migrations/031_participant_interaction_events.sql", import.meta.url) },
   { version: "032_chat_scoped_memory_migration_cascades.sql", url: new URL("../migrations/032_chat_scoped_memory_migration_cascades.sql", import.meta.url) },
+  { version: "033_agent_lab_execution_leases.sql", url: new URL("../migrations/033_agent_lab_execution_leases.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {

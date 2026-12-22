@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, getAgentLabToolExecutionHeadroomMs, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { acquireAgentLabExecutionLock, acquireAgentLabExecutionLease, isNeonPooledConnectionString, AGENT_LAB_EXECUTION_LEASE_MS, AGENT_LAB_REQUEST_BUDGET_MS, getAgentLabToolExecutionHeadroomMs, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { buildResearchAspects } from "../src/agent-lab-multi.js";
 import { runSingleAgentGapClosure } from "../server/agent-lab.js";
 
@@ -39,6 +39,47 @@ test("Agent Lab serializes independent requests with a PostgreSQL advisory lock"
   assert.equal(typeof releaseNextOwner, "function");
   await releaseNextOwner();
   assert.equal(nextOwner.released, 1);
+});
+
+test("Neon pooled URLs use an owner-token lease instead of a session advisory lock", async () => {
+  const calls = [];
+  const db = {
+    pool: {
+      async query(sql, params) {
+        calls.push({ sql, params });
+        if (sql.includes("INSERT INTO agent_lab_execution_leases")) {
+          return { rowCount: 1, rows: [{ owner_token: params[1] }] };
+        }
+        if (sql.includes("DELETE FROM agent_lab_execution_leases")) {
+          return { rowCount: 1, rows: [{ lock_key: params[0] }] };
+        }
+        throw new Error("Unexpected lease query");
+      },
+    },
+  };
+  const databaseUrl = "postgresql://user:password@ep-cool-rain-pooler.eu-west-1.aws.neon.tech/neondb";
+  assert.equal(isNeonPooledConnectionString(databaseUrl), true);
+  assert.equal(isNeonPooledConnectionString("postgresql://user:password@ep-cool-rain.eu-west-1.aws.neon.tech/neondb"), false);
+
+  const release = await acquireAgentLabExecutionLock(db, { databaseUrl });
+  assert.equal(typeof release, "function");
+  await release();
+  await release();
+
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].sql, /INSERT INTO agent_lab_execution_leases/u);
+  assert.match(calls[0].sql, /ON CONFLICT \(lock_key\) DO UPDATE/u);
+  assert.match(calls[0].sql, /expires_at <= NOW\(\)/u);
+  assert.match(calls[1].sql, /DELETE FROM agent_lab_execution_leases/u);
+  assert.equal(calls[0].params[0], "global");
+  assert.equal(calls[0].params[2], AGENT_LAB_EXECUTION_LEASE_MS);
+  assert.doesNotMatch(calls.map(call => call.sql).join("\n"), /pg_try_advisory_lock|pg_advisory_unlock/u);
+});
+
+test("Agent Lab execution lease outlives its hard request limit", () => {
+  assert.equal(AGENT_LAB_EXECUTION_LEASE_MS, 90_000);
+  assert.ok(AGENT_LAB_EXECUTION_LEASE_MS > 60_000);
+  assert.ok(AGENT_LAB_EXECUTION_LEASE_MS > AGENT_LAB_REQUEST_BUDGET_MS);
 });
 
 test("Agent Lab destroys the checked-out client when lock acquisition fails", async () => {

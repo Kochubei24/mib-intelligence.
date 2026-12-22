@@ -4,6 +4,7 @@ import pg from "pg";
 
 const { Client } = pg;
 import { createPostgresDatabase, initializePostgresDatabase, toPostgresSql } from "../src/postgres-db.js";
+import { acquireAgentLabExecutionLease } from "../src/agent-lab.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -323,5 +324,49 @@ test("PostgreSQL pool replaces an idle connection terminated by the server", {
     if (killer) await killer.end().catch(() => {});
     await db.close();
     console.error = originalConsoleError;
+  }
+});
+
+
+test("PostgreSQL Agent Lab leases serialize pooled-style requests and fence stale releases", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const lockKey = "global";
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.pool.query("DELETE FROM agent_lab_execution_leases WHERE lock_key = $1", [lockKey]);
+
+    const contenders = await Promise.all([
+      acquireAgentLabExecutionLease(db),
+      acquireAgentLabExecutionLease(db),
+    ]);
+    const owners = contenders.filter(value => typeof value === "function");
+    assert.equal(owners.length, 1, "exactly one concurrent request should acquire the lease");
+    assert.equal(contenders.filter(value => value === null).length, 1);
+    await owners[0]();
+
+    const staleRelease = await acquireAgentLabExecutionLease(db);
+    assert.equal(typeof staleRelease, "function");
+    await db.pool.query(
+      "UPDATE agent_lab_execution_leases SET expires_at = NOW() - INTERVAL '1 millisecond' WHERE lock_key = $1",
+      [lockKey],
+    );
+
+    const successorRelease = await acquireAgentLabExecutionLease(db);
+    assert.equal(typeof successorRelease, "function", "an expired lease should be atomically taken over");
+
+    await assert.rejects(
+      staleRelease(),
+      /lease was no longer owned/u,
+      "a stale owner must not delete the successor's lease",
+    );
+    assert.equal(await acquireAgentLabExecutionLease(db), null);
+    await successorRelease();
+    assert.equal(typeof await acquireAgentLabExecutionLease(db), "function");
+  } finally {
+    await db.pool.query("DELETE FROM agent_lab_execution_leases WHERE lock_key = $1", [lockKey]).catch(() => {});
+    await db.close();
   }
 });

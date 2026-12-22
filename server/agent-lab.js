@@ -530,7 +530,7 @@ export default defineHandler(async event => {
       });
     }
 
-    const releaseExecutionLock = await acquireAgentLabExecutionLock(db);
+    const releaseExecutionLock = await acquireAgentLabExecutionLock(db, { databaseUrl: env.DATABASE_URL });
     if (!releaseExecutionLock) {
       return json(409, {
         ok: false,
