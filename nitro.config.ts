@@ -97,7 +97,7 @@ export default defineConfig({
     functionRules: agentLabPreview
       ? {
           "/api/health": { maxDuration: 30 },
-          "/api/agent-lab": { maxDuration: 60, supportsCancellation: true },
+          "/api/agent-lab": { maxDuration: 180, supportsCancellation: true },
         }
       : fullFunctionRules,
   },
