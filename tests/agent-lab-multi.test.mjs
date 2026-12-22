@@ -282,6 +282,8 @@ test("final Auditor reviews every factual claim against the exact cited source I
   });
 
   assert.ok(semanticInput);
+  assert.match(semanticInput.messages[0].content, /отвечает ли само утверждение на исходный вопрос/);
+  assert.match(semanticInput.messages[0].content, /самого MIB не подтверждают утверждения об отзывах/);
   assert.match(semanticInput.messages[1].content, /Обсуждали цену API, точную сумму не называли/);
   assert.equal(result.semanticAudit.status, "needs_revision");
   assert.equal(result.semanticAudit.expectedClaimCount, 2);
@@ -630,6 +632,36 @@ test("question decomposition preserves separate task, limitation, risk, cost and
   assert.deepEqual(aspects.map(aspect => aspect.id), [
     "scope", "tasks", "constraints", "risks", "costs", "people",
   ]);
+});
+
+test("compound MIB question separates developer statements, verification results and participant feedback", () => {
+  const question = "Что участники планировали проверить в отдельной теме для Миба, " +
+    "что сообщил разработчик о его состоянии и какая обратная связь прозвучала?";
+  const aspects = buildResearchAspects(question);
+  assert.deepEqual(aspects.map(aspect => aspect.id), [
+    "scope", "people", "outcomes", "feedback",
+  ]);
+  assert.match(aspects.find(aspect => aspect.id === "people").focus, /разработчик/);
+  assert.match(aspects.find(aspect => aspect.id === "feedback").focus, /обратная связь/);
+});
+
+test("feedback gap closure prioritizes participant quality terms over generic bot mentions", () => {
+  const feedback = buildResearchAspects(
+    "Какая обратная связь прозвучала об ошибках и качестве работы Миба?"
+  ).find(aspect => aspect.id === "feedback");
+  assert.ok(feedback);
+  const plan = buildGapClosureQueries(
+    [feedback],
+    [{ id: feedback.id, requiresFollowUp: true }],
+    [{ stats: { coverageSearches: [] } }],
+  );
+  assert.deepEqual(plan.map(item => item.query), [
+    "выдумывает",
+    "выдумывает дичь",
+    "реалистичность",
+    "работоспособность",
+  ]);
+  assert.ok(plan.every(item => item.aspectId === "feedback"));
 });
 
 test("numbered user checklist becomes six independently tracked research aspects", () => {
