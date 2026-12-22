@@ -92,6 +92,7 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
     ") " +
     "SELECT u.user_id::text AS user_id, u.username, u.first_name, u.last_name, " +
     "p.profile, p.revision, p.analyzed_through_message_id::text AS analyzed_through_message_id, " +
+    "p.updated_at::text AS profile_updated_at, " +
     "COUNT(DISTINCT m.message_id)::integer AS message_count, MAX(m.message_date)::text AS last_message_at " +
     "FROM participant_ids AS candidate " +
     "JOIN users AS u ON u.user_id = candidate.user_id " +
@@ -102,7 +103,7 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
     "WHERE NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = u.user_id) " +
     "AND (strpos(lower(COALESCE(u.username, '')), lower(?)) > 0 " +
     "OR strpos(lower(CONCAT_WS(' ', u.first_name, u.last_name)), lower(?)) > 0) " +
-    "GROUP BY u.user_id, u.username, u.first_name, u.last_name, p.profile, p.revision, p.analyzed_through_message_id " +
+    "GROUP BY u.user_id, u.username, u.first_name, u.last_name, p.profile, p.revision, p.analyzed_through_message_id, p.updated_at " +
     "ORDER BY CASE WHEN lower(COALESCE(u.username, '')) = lower(?) THEN 0 " +
     "WHEN lower(trim(CONCAT_WS(' ', u.first_name, u.last_name))) = lower(?) THEN 1 ELSE 2 END, " +
     "COUNT(DISTINCT m.message_id) DESC LIMIT 6"
