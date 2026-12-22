@@ -856,6 +856,9 @@ test("coverage ledger is built from aspect search results and fully opened messa
     if (options.stage.endsWith("coordinator")) {
       const input = options.messages[1].content;
       assert.match(input, /ФАКТИЧЕСКИЙ ЖУРНАЛ ПОКРЫТИЯ/);
+      assert.match(options.messages[0].content, /Не считай совпадение формулировок независимым подтверждением/);
+      assert.match(options.messages[0].content, /если конфликт не разрешён источниками/);
+      assert.match(input, /"distinctAuthorCount":1/);
       assert.match(input, /БАНК ПОЛНОСТЬЮ ОТКРЫТЫХ ИСХОДНЫХ СООБЩЕНИЙ/);
       await options.modelRunner({}, { messages: [] }, { stage: options.stage });
       return {
@@ -864,6 +867,7 @@ test("coverage ledger is built from aspect search results and fully opened messa
         modelRetries: 0,
       };
     }
+    assert.match(options.messages[0].content, /для широкого обобщения требуются источники разных участников/);
     await options.executeTool("search_chat_messages", {
       queries: ["боты", "задачи", "ограничения"],
     }, {});
