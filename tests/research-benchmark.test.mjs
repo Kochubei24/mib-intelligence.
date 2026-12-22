@@ -253,9 +253,26 @@ test("Arc2 benchmark candidate manifest is anonymized and clearly marked for hum
   assert.equal(suite.privacy.includesRawMessageText, false);
   assert.equal(suite.privacy.includesUsernames, false);
   assert.equal(suite.privacy.includesTelegramUserIds, false);
-  assert.ok(suite.cases.length >= 5);
+  assert.equal(suite.cases.length, 6);
+  assert.equal(suite.scoringPolicy.goldStatusRequiresHumanApproval, true);
+  assert.equal(suite.scoringPolicy.assistantSourceReviewDoesNotConferGoldStatus, true);
+  assert.ok(suite.cases.some(item => item.id === "arc2-bot-testing-quality-and-correction"));
+  assert.ok(suite.cases.some(item => item.id === "arc2-mib-testing-feedback-and-status"));
   for (const benchmarkCase of suite.cases) {
     assert.equal(benchmarkCase.reviewStatus, "candidate_needs_human_review");
+    const claimedSourceIds = new Set(
+      benchmarkCase.candidateClaims.flatMap(claim => claim.sourceIds.map(String))
+    );
+    const expectedSourceIds = new Set([
+      ...benchmarkCase.aspects.flatMap(aspect => aspect.requiredSourceIds.map(String)),
+      ...benchmarkCase.expectedAuthorGroups.flatMap(group => group.messageIds.map(String)),
+    ]);
+    for (const sourceId of expectedSourceIds) {
+      assert.ok(
+        claimedSourceIds.has(sourceId),
+        `Source ${sourceId} is expected but not represented by a candidate claim in ${benchmarkCase.id}`
+      );
+    }
     assert.ok(benchmarkCase.aspects.length > 0);
     assert.ok(benchmarkCase.expectedAuthorGroups.length > 0);
     assert.ok(benchmarkCase.expectedAuthorGroups.every(group =>
@@ -267,6 +284,8 @@ test("Arc2 benchmark candidate manifest is anonymized and clearly marked for hum
   }
   assert.doesNotMatch(JSON.stringify(suite), /@(?:CABBA1|mullerproduct|Vlados44|DivineWukong)/iu);
   assert.doesNotMatch(JSON.stringify(suite), /"text"\s*:/u);
+  assert.doesNotMatch(JSON.stringify(suite), /"chat_id"\s*:/u);
+  assert.doesNotMatch(JSON.stringify(suite), /"user_id"\s*:/u);
 });
 
 test("benchmark scorer rejects missing benchmark definitions instead of returning a fake score", () => {
