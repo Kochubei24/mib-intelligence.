@@ -9,22 +9,22 @@ CREATE TABLE IF NOT EXISTS participant_interaction_journal_state (
 );
 
 INSERT INTO participant_interaction_journal_state (chat_id, started_at)
-SELECT chat_id, date_trunc('second', NOW()) FROM authorized_chats
+SELECT chat_id, date_trunc('second', NOW()) + INTERVAL '1 second' FROM authorized_chats
 ON CONFLICT (chat_id) DO NOTHING;
 
 CREATE OR REPLACE FUNCTION start_participant_interaction_journal_for_authorized_chat()
 RETURNS TRIGGER
 LANGUAGE plpgsql
-AS $
+AS $mib_journal$
 BEGIN
   INSERT INTO participant_interaction_journal_state (chat_id, started_at, updated_at)
-  VALUES (NEW.chat_id, date_trunc('second', NEW.authorized_at::timestamptz), NOW())
+  VALUES (NEW.chat_id, date_trunc('second', NEW.authorized_at::timestamptz) + INTERVAL '1 second', NOW())
   ON CONFLICT (chat_id) DO UPDATE SET
     started_at = EXCLUDED.started_at,
     updated_at = NOW();
   RETURN NEW;
 END;
-$;
+$mib_journal$;
 
 DROP TRIGGER IF EXISTS trg_start_participant_interaction_journal ON authorized_chats;
 CREATE TRIGGER trg_start_participant_interaction_journal

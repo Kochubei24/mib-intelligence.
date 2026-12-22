@@ -260,6 +260,9 @@ test("interaction events use Telegram reply metadata when the parent text is abs
       "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
       "VALUES (?, 'supergroup', 'Interaction event lifecycle test', ?)"
     ).bind(chatId, aliceId).run();
+    await db.prepare(
+      "UPDATE participant_interaction_journal_state SET started_at = TO_TIMESTAMP(?) WHERE chat_id = ?"
+    ).bind(nowSeconds, chatId).run();
 
     // Message 9001 itself is deliberately absent from messages. Telegram still
     // supplies its author in reply_to_message.from, which is sufficient to
@@ -506,6 +509,21 @@ test("pair interaction memory reports six observed rolling 30-day windows", {
       [[1, 0], [0, 0], [0, 1], [0, 0], [1, 0], [0, 1]]);
     assert.equal(result.activity_by_30_day_window.every(window => window.partial === false), true);
     assert.ok(result.journal_started_at);
+
+    await db.prepare(
+      "UPDATE participant_interaction_journal_state SET started_at = NOW() - INTERVAL '45 days' WHERE chat_id = ?"
+    ).bind(chatId).run();
+    const partialCoverage = await toolset.execute("get_chat_pair_interactions", {
+      participant_a: "@timeline_alice", participant_b: "@timeline_bob",
+    });
+    assert.deepEqual(partialCoverage.direct_reply_counts, {
+      a_replied_to_b: 1, b_replied_to_a: 1, total: 2,
+    }, "events before the journal start must be excluded when the coverage window moves");
+    assert.equal(partialCoverage.activity_by_30_day_window.length, 2,
+      "only the two 30-day windows overlapping the 45-day observation history should be returned");
+    assert.deepEqual(partialCoverage.activity_by_30_day_window.map(window => window.total), [1, 1]);
+    assert.deepEqual(partialCoverage.activity_by_30_day_window.map(window => window.partial), [true, false],
+      "the oldest observed 30-day interval must be clipped and marked partial");
   } finally {
     await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
     await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
