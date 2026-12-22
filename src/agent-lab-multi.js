@@ -790,7 +790,7 @@ function aspectHeadingMarker(aspect) {
   );
 }
 
-export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
+export function ensureAspectCoverage(answer, aspects = [], coverage = [], { requireBody = false } = {}) {
   const lines = String(answer || "").trim().split(/\r?\n/u);
   const missingAspectIds = [];
   const coverageById = new Map(coverage.map(item => [String(item.id), item]));
@@ -825,7 +825,7 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
     const bodyStart = headingIndex + 1;
     const bodyEnd = nextHeadingIndex < 0 ? lines.length : nextHeadingIndex;
     const body = headingIndex < 0 ? [] : lines.slice(bodyStart, bodyEnd);
-    if (headingIndex >= 0 && hasMeaningfulBody(body)) continue;
+    if (headingIndex >= 0 && (!requireBody || hasMeaningfulBody(body))) continue;
 
     missingAspectIds.push(aspect.id);
     const ledger = coverageById.get(aspect.id);
@@ -1927,6 +1927,7 @@ export async function runMultiAgentResearch({
     semanticRedaction.text,
     aspects,
     coverage,
+    { requireBody: true },
   );
   const completeness = summarizeAspectCompleteness({
     checkedAspectCount: finalSectionCompleteness.checkedAspectCount,
