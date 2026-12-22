@@ -15,6 +15,7 @@ import {
   normalizeSearchAspectMapping,
   buildAspectAnswerFromClaims,
   constrainSearchToolAspectIds,
+  isSemanticQuotaLimitError,
 } from "../src/agent-lab-multi.js";
 
 const tools = [
@@ -226,6 +227,16 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   assert.equal(result.tokenUsage.cachedInputTokens, 30);
   assert.deepEqual(result.agents.map(agent => agent.status), ["completed", "completed", "completed"]);
   assert.deepEqual(result.toolNames, ["search_chat_messages", "get_chat_message_contexts"]);
+});
+
+test("semantic quota classification stops review after provider quota exhaustion", () => {
+  const quotaError = new Error("You exceeded your current quota, please check your plan and billing details.");
+  const rateLimitError = Object.assign(new Error("Too many requests"), { status: 429 });
+  const temporaryOutage = Object.assign(new Error("Gemini service unavailable"), { status: 503 });
+
+  assert.equal(isSemanticQuotaLimitError(quotaError), true);
+  assert.equal(isSemanticQuotaLimitError(rateLimitError), true);
+  assert.equal(isSemanticQuotaLimitError(temporaryOutage), false);
 });
 
 test("final Auditor reviews every factual claim against the exact cited source IDs", async () => {

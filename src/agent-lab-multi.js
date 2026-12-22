@@ -1458,6 +1458,7 @@ async function runFinalSemanticAudit({
     invalidSourceReferenceCount: 0,
     failedBatchCount: 0,
     reviewedBatchCount: 0,
+    providerQuotaLimited: false,
   };
   if (!expectedClaims.length) {
     return { ...emptyResult, status: "no_claims", expectedClaimCount: 0, uncertainClaimCount: 0, claims: [], missingClaimIds: [], error: "Нет проверяемых фактических утверждений." };
@@ -1500,6 +1501,7 @@ async function runFinalSemanticAudit({
   let failedBatchCount = 0;
   let invalidSourceReferenceCount = 0;
   let modelCallCount = 0;
+  let providerQuotaLimited = false;
   const batchErrors = [];
 
   for (let offset = 0; offset < reviewableClaims.length; offset += batchSize) {
@@ -1579,6 +1581,10 @@ async function runFinalSemanticAudit({
     } catch (error) {
       failedBatchCount += 1;
       batchErrors.push(safeErrorMessage(error));
+      if (isSemanticQuotaLimitError(error)) {
+        providerQuotaLimited = true;
+        break;
+      }
     }
   }
 
@@ -1636,6 +1642,7 @@ async function runFinalSemanticAudit({
     claims: semanticClaims,
     reviewedBatchCount,
     failedBatchCount,
+    providerQuotaLimited,
     untraceableClaimCount: expectedClaims.length - reviewableClaims.length,
     error: batchErrors.length ? batchErrors.slice(0, 3).join("; ") : null,
   };
@@ -1729,6 +1736,14 @@ function safeErrorMessage(error) {
   return String(error?.message || "Исследователь не смог завершить работу.")
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[скрытый ключ]")
     .slice(0, 180);
+}
+
+export function isSemanticQuotaLimitError(error) {
+  const status = Number(error?.status ?? error?.statusCode ?? error?.status_code ?? 0);
+  const code = String(error?.code ?? error?.providerCode ?? error?.type ?? "");
+  const message = String(error?.message ?? "");
+  return status === 429 ||
+    /quota|resource[\\s_-]*exhausted|rate[\\s_-]*limit|too many requests/iu.test(code + " " + message);
 }
 
 export function constrainSearchToolAspectIds(tool, aspects) {
