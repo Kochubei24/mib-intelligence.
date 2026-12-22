@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   scoreResearchBenchmarkCase,
   validateResearchBenchmarkSuite,
@@ -517,6 +518,18 @@ test("candidate expected claim thresholds cannot be lowered below the number of 
   assert.equal(result.claimsTraceable, false);
   assert.equal(result.semanticEntailmentVerified, false);
   assert.equal(result.fullAccuracyPass, false);
+});
+
+test("offline benchmark validation CLI returns a machine-readable successful report", async () => {
+  const { fileURLToPath } = await import("node:url");
+  const scriptPath = fileURLToPath(new URL("../scripts/validate-research-benchmark.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [scriptPath], { encoding: "utf8" });
+
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.valid, true);
+  assert.equal(report.caseCount, 6);
+  assert.deepEqual(report.errors, []);
 });
 
 test("benchmark scorer rejects missing benchmark definitions instead of returning a fake score", () => {
