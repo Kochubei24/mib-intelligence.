@@ -682,6 +682,14 @@ test("checklist gap closure derives precise conversational aliases from each req
   assert.deepEqual(plan.map(item => item.aspectId), aspects.map(aspect => aspect.id));
 });
 
+test("generic scope gap closure does not inject MIB-specific search phrases", () => {
+  const aspects = buildResearchAspects("Найди основные темы обсуждения.");
+  const coverage = aspects.map(aspect => ({ id: aspect.id, requiresFollowUp: true }));
+  const plan = buildGapClosureQueries(aspects, coverage, [{ stats: { coverageSearches: [] } }]);
+  assert.equal(plan.some(item => item.query === "Проверка бота"), false);
+  assert.equal(plan.some(item => item.query === "Миба тестировать"), false);
+});
+
 test("automatic gap closure searches multiple participant phrasings for each thin aspect", () => {
   const question = "Что участники планировали проверить в отдельной теме для Миба, что сообщил разработчик о его состоянии и какая обратная связь прозвучала?";
   const aspects = buildResearchAspects(question);
