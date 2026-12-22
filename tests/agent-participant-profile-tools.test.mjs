@@ -132,6 +132,20 @@ test("group agent retrieves another participant's source-linked profile and filt
     assert.equal(interactions.examples[1].replied_to.message_id, "4");
     assert.match(interactions.interpretation_note, /не доказывает/u);
 
+    // Ordinary message retention may remove every source row while the
+    // durable participant profile must remain independently discoverable.
+    await db.prepare("DELETE FROM messages WHERE chat_id = ? AND user_id = ?")
+      .bind(chatId, bobId).run();
+    const retainedProfile = await toolset.execute("get_chat_participant_profile", {
+      participant: "@profile_subject_bob",
+    });
+    assert.equal(retainedProfile.found, true);
+    assert.equal(retainedProfile.profile_available, true);
+    assert.equal(retainedProfile.participant.message_count, 0);
+    assert.equal(retainedProfile.participant.last_message_at, null);
+    assert.deepEqual(retainedProfile.facts.interests[0].source_message_ids, ["2"],
+      "retention removes source rows, not the durable profile fact and its opaque source ID");
+
     await db.prepare(
       "INSERT INTO blocked_users (user_id, blocked_by) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING"
     ).bind(aliceId, bobId).run();
