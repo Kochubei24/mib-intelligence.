@@ -831,7 +831,7 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = []) {
     } else if (ledger?.status === "not_checked") {
       note = "Этот пункт не удалось полноценно исследовать. Нельзя заключать, что обсуждение отсутствовало.";
     } else if (ledger?.status === "verified") {
-      note = "Исходные сообщения открыты, но в итоговом ответе не осталось выводов, прошедших смысловую проверку. Наличие открытых сообщений само по себе не подтверждает вывод.";
+      note = "Исходные сообщения проверены, но в разделе нет вывода, прошедшего смысловую проверку. Это не доказывает отсутствия обсуждения.";
     }
 
     const placeholderAlreadyPresent = body.some(isGeneratedPlaceholder);
