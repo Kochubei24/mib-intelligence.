@@ -666,7 +666,24 @@ test("multi-agent mode can use an adaptive planner and passes its plan to both r
     if (options.stage.endsWith("coordinator")) {
       await options.modelRunner({}, { messages: [] }, { stage: options.stage });
       return {
-        text: "### [aspect_1] Причины отказа\nПроверены источники, но точная причина не установлена.",
+        text: JSON.stringify({
+          sections: [{
+            aspect_id: "aspect_1",
+            claims: [{
+              claim_id: "claim_1",
+              text: "Автор сообщения сообщил, что они перестали пользоваться решением.",
+              source_ids: ["101"],
+              claim_type: "fact",
+            }],
+            criterion_checks: [{
+              criterion_index: 0,
+              status: "not_checked",
+              claim_ids: [],
+              note: "Сообщение подтверждает прекращение использования, но не объясняет причину.",
+            }],
+          }],
+          overall_limitations: ["Причина прекращения использования в открытом источнике не объяснена."],
+        }),
         modelCalls: 1,
         modelRetries: 0,
       };
@@ -717,14 +734,36 @@ test("multi-agent mode can use an adaptive planner and passes its plan to both r
           }) } }],
         };
       }
+      if (String(options.stage || "").includes("semantic-review")) {
+        return {
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                claims: [{
+                  claim_id: "C1",
+                  verdict: "supported",
+                  source_ids: ["101"],
+                  reason: "Исходное сообщение прямо подтверждает прекращение использования.",
+                }],
+              }),
+            },
+          }],
+          usage: { prompt_tokens: 100, completion_tokens: 40, total_tokens: 140 },
+        };
+      }
       return usageResult();
     },
     runAgentFn,
     deadlineAt: Date.now() + 20_000,
     enableDynamicPlanner: true,
+    enableStructuredCoordinator: true,
   });
 
   assert.equal(plannerCalls, 1);
+  assert.equal(result.coordinatorOutputDiagnostics.valid, true);
+  assert.equal(result.claimAudit.linkedClaimCount, 1);
+  assert.equal(result.semanticAudit.allClaimsSupported, true);
+  assert.equal(result.criteriaAudit[0].status, "not_checked");
   assert.equal(result.taskPlan.aspects[0].id, "aspect_1");
   assert.deepEqual(result.taskPlan.aspects[0].searchTerms, [
     "перестали пользоваться", "не подошло", "отказались",
