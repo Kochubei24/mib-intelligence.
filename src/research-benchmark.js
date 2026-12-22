@@ -89,6 +89,7 @@ export function validateResearchBenchmarkSuite(suite) {
   let expectedSourceReferenceCount = 0;
   let candidateCaseCount = 0;
   let goldCaseCount = 0;
+  let goldApprovalFailureCount = 0;
 
   for (const [caseIndex, benchmarkCase] of suite.cases.entries()) {
     const base = `cases[${caseIndex}]`;
@@ -110,6 +111,7 @@ export function validateResearchBenchmarkSuite(suite) {
         typeof approval?.reviewedAt === "string" &&
         Number.isFinite(Date.parse(approval.reviewedAt));
       if (!hasExplicitHumanApproval) {
+        goldApprovalFailureCount += 1;
         fail("gold_case_requires_explicit_human_approval", `${base}.humanApproval`);
       }
     } else if (benchmarkCase.reviewStatus === "candidate_needs_human_review") {
@@ -250,7 +252,9 @@ export function validateResearchBenchmarkSuite(suite) {
     }
   }
 
-  const allCasesGoldApproved = goldCaseCount === suite.cases.length && candidateCaseCount === 0;
+  const allCasesGoldApproved = goldCaseCount === suite.cases.length &&
+    candidateCaseCount === 0 &&
+    goldApprovalFailureCount === 0;
   if (suite.reviewStatus === "gold" && !allCasesGoldApproved) {
     fail("gold_suite_requires_all_cases_approved", "reviewStatus");
   }
