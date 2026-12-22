@@ -386,3 +386,105 @@ test("thematic memory recovery enforces one shared model-call budget and preserv
     await db.close();
   }
 });
+
+
+test("thematic indexing finds and reuses an older relevant topic outside the recent-topic window", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const chatId = -9000000000088;
+  const userId = 9000000000088;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  let modelCalls = 0;
+  const fakeModel = async (_env, input) => {
+    modelCalls++;
+    const prompt = input.messages.at(-1).content;
+    assert.match(prompt, /Недавно активные темы:/u);
+    assert.match(prompt, /Ранее созданные темы, релевантные новым сообщениям:/u);
+    assert.match(prompt, /airship_planning/u,
+      "the old topic key must be included even though it is older than the recent-topic window");
+    assert.match(prompt, /Исторический план запуска дирижабля/u);
+    return {
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            topics: [{
+              key: "airship_planning",
+              title: "Планирование запуска дирижабля",
+              summary: "Срок запуска повторно обсуждён; участники уточнили, что график зависит от технической готовности.",
+              message_ids: [1, 2, 3],
+            }],
+          }),
+        },
+      }],
+    };
+  };
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'Older topic retrieval test', ?)"
+    ).bind(chatId, userId).run();
+    await db.prepare(
+      "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status, updated_at) " +
+      "VALUES (?, 'airship_planning', 'Планирование запуска дирижабля', " +
+      "'Исторический план запуска дирижабля: сроки, техническая готовность и распределение задач.', " +
+      "'active', NOW() - INTERVAL '100 days')"
+    ).bind(chatId).run();
+
+    for (let index = 1; index <= 25; index++) {
+      await db.prepare(
+        "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status, updated_at) " +
+        "VALUES (?, ?, ?, ?, 'active', NOW() - INTERVAL '1 day' + (? * INTERVAL '1 second'))"
+      ).bind(
+        chatId,
+        "recent_topic_" + index,
+        "Недавняя тема " + index,
+        "Отдельное недавнее обсуждение номер " + index + " без совпадающих слов.",
+        index,
+      ).run();
+    }
+
+    for (let id = 1; id <= 20; id++) {
+      await storeIncomingMessage(db, {
+        chat: { id: chatId, type: "supergroup", title: "Older topic retrieval test" },
+        from: { id: userId, username: "older_topic_tester", first_name: "Topic" },
+        message_id: id,
+        date: nowSeconds + id,
+        text: id <= 3
+          ? "Возвращаемся к запуску дирижабля: нужно уточнить техническую готовность и график."
+          : "Тестовая реплика без связи со старыми обсуждениями номер " + id,
+      });
+    }
+
+    const result = await processChatMemory(
+      { DB: db },
+      chatId,
+      { modelRunner: fakeModel },
+    );
+    assert.equal(result.indexed, 20);
+    assert.equal(result.topics, 1);
+    assert.equal(modelCalls, 1);
+
+    const topics = await db.prepare(
+      "SELECT topic_key, title, summary FROM memory_topics WHERE chat_id = ? AND topic_key = 'airship_planning'"
+    ).bind(chatId).all();
+    assert.equal(topics.results.length, 1,
+      "the existing old topic must be updated rather than duplicated");
+    assert.match(topics.results[0].summary, /технической готовности/u);
+    const oldTopicLinks = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM memory_topic_messages AS link " +
+      "JOIN memory_topics AS topic ON topic.chat_id = link.chat_id AND topic.id = link.topic_id " +
+      "WHERE link.chat_id = ? AND topic.topic_key = 'airship_planning'"
+    ).bind(chatId).first();
+    assert.equal(Number(oldTopicLinks.count), 3);
+  } finally {
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
+    await db.close().catch(() => {});
+  }
+});
