@@ -4,6 +4,132 @@ import { createPostgresDatabase, initializePostgresDatabase, toPostgresSql } fro
 
 const databaseUrl = process.env.DATABASE_URL;
 
+function createPoolClass(client) {
+  return class TestPool {
+    constructor(options) {
+      this.options = options;
+      this.handlers = new Map();
+    }
+    on(event, handler) {
+      this.handlers.set(event, handler);
+      return this;
+    }
+    async connect() {
+      return client;
+    }
+    async query(...args) {
+      return client.query(...args);
+    }
+    async end() {}
+  };
+}
+
+test("PostgreSQL pool catches idle-client errors without crashing the process", async () => {
+  const client = { async query() { return { rows: [] }; } };
+  const db = createPostgresDatabase(
+    { DATABASE_URL: "postgres://test.invalid/database" },
+    { PoolClass: createPoolClass(client) },
+  );
+  const handler = db.pool.handlers.get("error");
+  assert.equal(typeof handler, "function");
+
+  const messages = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => messages.push(args);
+  try {
+    handler(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }), client);
+  } finally {
+    console.error = originalConsoleError;
+    await db.close();
+  }
+  assert.equal(messages.length, 1);
+  assert.match(messages[0][0], /PostgreSQL idle client error \(ECONNRESET\)/u);
+  assert.match(messages[0][0], /socket hang up/u);
+});
+
+test("transaction destroys a client when rollback fails and preserves the original error", async () => {
+  const originalError = new Error("transaction work failed");
+  const rollbackError = new Error("rollback failed");
+  const calls = [];
+  const releases = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql === "ROLLBACK") throw rollbackError;
+      return { rows: [] };
+    },
+    release(...args) { releases.push(args); },
+  };
+  const db = createPostgresDatabase(
+    { DATABASE_URL: "postgres://test.invalid/database" },
+    { PoolClass: createPoolClass(client) },
+  );
+
+  await assert.rejects(
+    db.transaction(async () => { throw originalError; }),
+    error => error === originalError,
+  );
+  assert.deepEqual(calls, ["BEGIN", "ROLLBACK"]);
+  assert.deepEqual(releases, [[true]]);
+});
+
+test("transaction returns its client normally after a successful rollback", async () => {
+  const calls = [];
+  const releases = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      return { rows: [] };
+    },
+    release(...args) { releases.push(args); },
+  };
+  const db = createPostgresDatabase(
+    { DATABASE_URL: "postgres://test.invalid/database" },
+    { PoolClass: createPoolClass(client) },
+  );
+  const originalError = new Error("expected callback failure");
+
+  await assert.rejects(
+    db.transaction(async () => { throw originalError; }),
+    error => error === originalError,
+  );
+  assert.deepEqual(calls, ["BEGIN", "ROLLBACK"]);
+  assert.deepEqual(releases, [[]]);
+});
+
+test("schema initialization destroys its client when rollback also fails", async () => {
+  const commitError = new Error("commit failed");
+  const rollbackError = new Error("rollback failed");
+  const calls = [];
+  const releases = [];
+  const client = {
+    async query(sql) {
+      calls.push(sql);
+      if (sql === "COMMIT") throw commitError;
+      if (sql === "ROLLBACK") throw rollbackError;
+      if (sql.startsWith("SELECT version FROM schema_migrations")) {
+        return { rowCount: 1, rows: [{ version: "already-applied" }] };
+      }
+      return { rowCount: 0, rows: [] };
+    },
+    release(...args) { releases.push(args); },
+  };
+  const db = createPostgresDatabase(
+    { DATABASE_URL: "postgres://test.invalid/database" },
+    { PoolClass: createPoolClass(client) },
+  );
+  const originalConsoleInfo = console.info;
+  console.info = () => {};
+  try {
+    await assert.rejects(initializePostgresDatabase(db), error => error === commitError);
+  } finally {
+    console.info = originalConsoleInfo;
+    await db.close();
+  }
+  assert.ok(calls.includes("ROLLBACK"));
+  assert.deepEqual(releases, [[true]]);
+});
+
 test("PostgreSQL adapter initializes the MIB schema and preserves D1 query semantics", { skip: !databaseUrl }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
   try {

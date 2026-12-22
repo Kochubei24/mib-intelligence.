@@ -48,9 +48,9 @@ export async function acquireAgentLabExecutionLock(db) {
       } catch (error) {
         releaseError = error;
       }
-      // Passing an error tells node-postgres to destroy a connection whose
-      // session lock could not be explicitly released.
-      client.release(releaseError || undefined);
+      // Never return a session with a possibly-held advisory lock to the pool.
+      if (releaseError) client.release(true);
+      else client.release();
       if (releaseError) throw releaseError;
     };
   } catch (error) {

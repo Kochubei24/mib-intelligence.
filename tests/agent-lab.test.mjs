@@ -41,6 +41,24 @@ test("Agent Lab serializes independent requests with a PostgreSQL advisory lock"
   assert.equal(nextOwner.released, 1);
 });
 
+test("Agent Lab destroys its lock-owning connection when advisory unlock fails", async () => {
+  const releaseCalls = [];
+  const client = {
+    async query(sql) {
+      if (sql.includes("pg_try_advisory_lock")) return { rows: [{ acquired: true }] };
+      if (sql.includes("pg_advisory_unlock")) throw new Error("database connection lost");
+      throw new Error("Unexpected lock query");
+    },
+    release(...args) { releaseCalls.push(args); },
+  };
+  const releaseLock = await acquireAgentLabExecutionLock({
+    pool: { connect: async () => client },
+  });
+
+  await assert.rejects(releaseLock, /database connection lost/u);
+  assert.deepEqual(releaseCalls, [[true]]);
+});
+
 test("Agent Lab SQL headroom follows the configured statement timeout and stays within its request budget", () => {
   assert.equal(getAgentLabToolExecutionHeadroomMs({}), 20_000);
   assert.equal(getAgentLabToolExecutionHeadroomMs({ DB_STATEMENT_TIMEOUT_MS: "30000" }), 35_000);

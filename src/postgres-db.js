@@ -82,7 +82,7 @@ class PostgresStatement {
   }
 }
 
-export function createPostgresDatabase(env = process.env) {
+export function createPostgresDatabase(env = process.env, { PoolClass = Pool } = {}) {
   const socketPath = env.INSTANCE_CONNECTION_NAME
     ? `/cloudsql/${env.INSTANCE_CONNECTION_NAME}`
     : undefined;
@@ -90,7 +90,7 @@ export function createPostgresDatabase(env = process.env) {
   const statementTimeout = Number.isSafeInteger(configuredStatementTimeout) && configuredStatementTimeout > 0
     ? configuredStatementTimeout
     : 15_000;
-  const pool = new Pool({
+  const pool = new PoolClass({
     ...(env.DATABASE_URL
       ? { connectionString: env.DATABASE_URL }
       : {
@@ -108,12 +108,22 @@ export function createPostgresDatabase(env = process.env) {
     statement_timeout: statementTimeout,
   });
 
+  // Idle clients can fail outside an active query (for example, after a
+  // database restart or network partition). Without this listener EventEmitter
+  // treats the pool error as uncaught and may terminate the Node.js process.
+  pool.on("error", error => {
+    const code = typeof error?.code === "string" ? error.code : "unknown";
+    const message = typeof error?.message === "string" ? error.message.slice(0, 200) : "Unknown error";
+    console.error(`[MIB] PostgreSQL idle client error (${code}): ${message}`);
+  });
+
   return {
     prepare(sql) {
       return new PostgresStatement(pool, sql);
     },
     async transaction(callback) {
       const client = await pool.connect();
+      let destroyClient = false;
       try {
         await client.query("BEGIN");
         const transaction = {
@@ -125,10 +135,17 @@ export function createPostgresDatabase(env = process.env) {
         await client.query("COMMIT");
         return result;
       } catch (error) {
-        await client.query("ROLLBACK").catch(() => {});
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          // A client whose transaction state cannot be reset must not return
+          // to the shared pool. Preserve the original operation error.
+          destroyClient = true;
+        }
         throw error;
       } finally {
-        client.release();
+        if (destroyClient) client.release(true);
+        else client.release();
       }
     },
     async close() {
@@ -142,6 +159,7 @@ export async function initializePostgresDatabase(db) {
   const migrationFiles = [...MIGRATION_ASSETS]
     .sort((left, right) => left.version.localeCompare(right.version));
   const client = await db.pool.connect();
+  let destroyClient = false;
 
   try {
     await client.query("BEGIN");
@@ -176,9 +194,15 @@ export async function initializePostgresDatabase(db) {
 
     await client.query("COMMIT");
   } catch (error) {
-    await client.query("ROLLBACK");
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // A failed rollback leaves session state uncertain; discard the client.
+      destroyClient = true;
+    }
     throw error;
   } finally {
-    client.release();
+    if (destroyClient) client.release(true);
+    else client.release();
   }
 }
