@@ -463,15 +463,10 @@
         {
           "alias": "participant_B",
           "messageIds": [
+            "47534",
             "47641",
             "47642",
             "47643"
-          ]
-        },
-        {
-          "alias": "participant_C",
-          "messageIds": [
-            "47534"
           ]
         }
       ],
