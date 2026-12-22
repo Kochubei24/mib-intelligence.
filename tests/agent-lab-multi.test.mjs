@@ -232,7 +232,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
       return { text: answer, modelCalls: 1, modelRetries: 0 };
     }
     await options.executeTool("search_chat_messages", {
-      queries: ["помощник", "API", "MIB"],
+      queries: ["помощник", "API", "Философские"],
       aspect_ids: ["people", "costs", "scope"],
     }, {});
     await options.executeTool("get_chat_message_contexts", { message_ids: [101, 102, 103] }, {});
@@ -250,12 +250,12 @@ test("final Auditor reviews every factual claim against the exact cited source I
           query_results: [
             { query: "помощник", matched_count: 1, returned_message_ids: ["101"] },
             { query: "API", matched_count: 1, returned_message_ids: ["102"] },
-            { query: "MIB", matched_count: 1, returned_message_ids: ["103"] },
+            { query: "Философские", matched_count: 1, returned_message_ids: ["103"] },
           ],
           messages: [
             { message_id: "101", author: "@alice", text: "Предложили создать помощника.", matched_queries: ["помощник"] },
             { message_id: "102", author: "@bob", text: "Обсуждали цену API, точную сумму не называли.", matched_queries: ["API"] },
-            { message_id: "103", author: "MIB", text: "Философские рассуждения об уничтожении человечества и космосе.", matched_queries: ["MIB"] },
+            { message_id: "103", author: "MIB", text: "Философские рассуждения об уничтожении человечества и космосе.", matched_queries: ["Философские"] },
           ],
         };
       }
