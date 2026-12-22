@@ -499,7 +499,7 @@ test("participant memory lookup returns curated facts but withholds third-party 
   assert.match(calls[0].sql, /blocked_users/u);
   assert.match(calls[0].sql, /message_id < \?/u);
   assert.deepEqual(calls[0].params, [
-    "-100123", 501, "-100123", 501, "-100123", 501,
+    "-100123", 501, "-100123", 501, "-100123", 501, "-100123", 501, "-100123", 501,
     "alice", "alice", "alice", "alice",
   ]);
   assert.match(calls[1].sql, /FROM participant_profiles WHERE chat_id = \?/u);
@@ -793,7 +793,7 @@ test("participant profile candidates include durable profiles after message rete
   assert.match(db.calls[0].sql, /LEFT JOIN messages AS m/u);
   assert.deepEqual(db.calls[0].params, [
     "-100123", 90, "-100123", 90,
-    "-100123", 90,
+    "-100123", 90, "-100123", 90, "-100123", 90,
     "retained_profile", "retained_profile", "retained_profile", "retained_profile",
   ]);
   assert.deepEqual(db.calls[1].params, ["-100123", "101", 90]);
