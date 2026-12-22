@@ -232,3 +232,145 @@ test("group agent retrieves another participant's source-linked profile and filt
     await db.close();
   }
 });
+
+
+test("interaction events use Telegram reply metadata when the parent text is absent and reconcile edits idempotently", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const chatId = -9000000000831;
+  const aliceId = 9000000000831;
+  const bobId = 9000000000832;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const chat = { id: chatId, type: "supergroup", title: "Interaction event lifecycle test" };
+  const alice = { id: aliceId, username: "interaction_alice", first_name: "Alice" };
+  const bob = { id: bobId, username: "interaction_bob", first_name: "Bob" };
+  const replyToAlice = messageId => ({
+    message_id: messageId,
+    from: alice,
+  });
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'Interaction event lifecycle test', ?)"
+    ).bind(chatId, aliceId).run();
+
+    assert.equal((await storeIncomingMessage(db, {
+      chat, from: alice, message_id: 1, date: nowSeconds, text: "Первое сообщение Алисы.",
+    })).stored, true);
+
+    // Message 9001 itself is deliberately absent from messages. Telegram still
+    // supplies its author in reply_to_message.from, which is sufficient to
+    // record the fact of the direct reply without storing any text.
+    const firstReply = {
+      chat, from: bob, message_id: 2, date: nowSeconds + 1,
+      text: "Ответ без сохранённого родительского текста.",
+      reply_to_message: replyToAlice(9001),
+    };
+    assert.equal((await storeIncomingMessage(db, firstReply)).stored, true);
+    const firstEvent = await db.prepare(
+      "SELECT source_message_id::text AS source_message_id, target_message_id::text AS target_message_id, " +
+      "actor_user_id::text AS actor_user_id, target_user_id::text AS target_user_id " +
+      "FROM participant_interaction_events WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.deepEqual(firstEvent, {
+      source_message_id: "2",
+      target_message_id: "9001",
+      actor_user_id: String(bobId),
+      target_user_id: String(aliceId),
+    });
+
+    const duplicate = await storeIncomingMessage(db, firstReply);
+    assert.equal(duplicate.duplicate, true);
+    const eventCount = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(Number(eventCount.count), 1, "duplicate Telegram updates must not duplicate interaction events");
+
+    const columns = await db.prepare(
+      "SELECT column_name FROM information_schema.columns " +
+      "WHERE table_schema = current_schema() AND table_name = 'participant_interaction_events'"
+    ).all();
+    const columnNames = columns.results.map(row => row.column_name);
+    assert.equal(columnNames.includes("text"), false,
+      "durable interaction records must not contain message text");
+
+    const editedReply = await storeIncomingMessage(db, {
+      chat, from: bob, message_id: 2, date: nowSeconds + 1, edit_date: nowSeconds + 3,
+      text: "Ответ отредактирован и теперь указывает на другую реплику.",
+      reply_to_message: replyToAlice(9002),
+    }, true);
+    assert.equal(editedReply.edited, true);
+    const updatedEvent = await db.prepare(
+      "SELECT target_message_id::text AS target_message_id FROM participant_interaction_events " +
+      "WHERE chat_id = ? AND source_message_id = 2"
+    ).bind(chatId).first();
+    assert.equal(updatedEvent.target_message_id, "9002",
+      "editing the Telegram reply target must update the existing event rather than create a second one");
+
+    await storeIncomingMessage(db, {
+      chat, from: bob, message_id: 2, date: nowSeconds + 1, edit_date: nowSeconds + 4,
+      text: "Это больше не ответ на другое сообщение.",
+    }, true);
+    const removedByEdit = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events " +
+      "WHERE chat_id = ? AND source_message_id = 2"
+    ).bind(chatId).first();
+    assert.equal(Number(removedByEdit.count), 0,
+      "an edit that removes the reply relationship must remove the old event");
+
+    await storeIncomingMessage(db, {
+      chat, from: bob, message_id: 3, date: nowSeconds + 5,
+      text: "Ещё один ответ.",
+      reply_to_message: replyToAlice(9003),
+    });
+    await storeIncomingMessage(db, {
+      chat, from: bob, message_id: 3, date: nowSeconds + 5,
+      text: "",
+    }, true);
+    const removedMessageEvent = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events " +
+      "WHERE chat_id = ? AND source_message_id = 3"
+    ).bind(chatId).first();
+    assert.equal(Number(removedMessageEvent.count), 0,
+      "removing the source message must also remove the event it authored");
+
+    await storeIncomingMessage(db, {
+      chat, from: bob, message_id: 4, date: nowSeconds + 6,
+      text: "Ответ до блокировки.",
+      reply_to_message: replyToAlice(9004),
+    });
+    const beforeBlock = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(Number(beforeBlock.count), 1);
+
+    await db.prepare(
+      "INSERT INTO blocked_users (user_id, blocked_by) VALUES (?, ?) ON CONFLICT(user_id) DO NOTHING"
+    ).bind(aliceId, bobId).run();
+    const afterBlock = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(Number(afterBlock.count), 0,
+      "blocking either the author or the reply target must purge the user's interaction history");
+
+    await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run();
+    const afterUnblock = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM participant_interaction_events WHERE chat_id = ?"
+    ).bind(chatId).first();
+    assert.equal(Number(afterUnblock.count), 0,
+      "unblocking must not recreate deleted interaction records");
+  } finally {
+    await db.prepare("DELETE FROM blocked_users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(aliceId, bobId).run().catch(() => {});
+    await db.close();
+  }
+});
