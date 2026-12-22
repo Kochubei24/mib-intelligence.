@@ -232,10 +232,12 @@ test("multi-agent research runs two distinct investigators concurrently and coor
 test("semantic quota classification stops review after provider quota exhaustion", () => {
   const quotaError = new Error("You exceeded your current quota, please check your plan and billing details.");
   const rateLimitError = Object.assign(new Error("Too many requests"), { status: 429 });
+  const resourceExhausted = Object.assign(new Error("RESOURCE_EXHAUSTED"), { status: 503 });
   const temporaryOutage = Object.assign(new Error("Gemini service unavailable"), { status: 503 });
 
   assert.equal(isSemanticQuotaLimitError(quotaError), true);
   assert.equal(isSemanticQuotaLimitError(rateLimitError), true);
+  assert.equal(isSemanticQuotaLimitError(resourceExhausted), true);
   assert.equal(isSemanticQuotaLimitError(temporaryOutage), false);
 });
 

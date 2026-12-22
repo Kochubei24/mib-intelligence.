@@ -1743,7 +1743,7 @@ export function isSemanticQuotaLimitError(error) {
   const code = String(error?.code ?? error?.providerCode ?? error?.type ?? "");
   const message = String(error?.message ?? "");
   return status === 429 ||
-    /quota|resource[\\s_-]*exhausted|rate[\\s_-]*limit|too many requests/iu.test(code + " " + message);
+    /quota|resource[\s_-]*exhausted|rate[\s_-]*limit|too many requests/iu.test(code + " " + message);
 }
 
 export function constrainSearchToolAspectIds(tool, aspects) {
