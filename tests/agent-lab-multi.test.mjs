@@ -211,8 +211,8 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   assert.equal(modelRequests, 3);
   assert.deepEqual(result.modelBudget, {
     providerRequests: 3,
-    maxProviderRequests: 19,
-    remainingProviderRequests: 16,
+    maxProviderRequests: 38,
+    remainingProviderRequests: 35,
     inFlightRequests: 0,
     peakConcurrentRequests: 2,
     maxConcurrentRequests: 2,
