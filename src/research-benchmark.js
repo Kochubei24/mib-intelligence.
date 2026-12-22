@@ -126,7 +126,7 @@ export function validateResearchBenchmarkSuite(suite) {
         const localIds = new Set();
         for (const rawId of aspect.requiredSourceIds) {
           const id = String(rawId);
-          if (!/^\\d+$/u.test(id)) fail("invalid_source_id", `${aspectPath}.requiredSourceIds`);
+          if (!/^\d+$/u.test(id)) fail("invalid_source_id", `${aspectPath}.requiredSourceIds`);
           if (localIds.has(id)) fail("duplicate_aspect_source_id", `${aspectPath}.requiredSourceIds`);
           localIds.add(id);
           aspectSourceIds.add(id);
@@ -155,7 +155,7 @@ export function validateResearchBenchmarkSuite(suite) {
         const localIds = new Set();
         for (const rawId of group.messageIds) {
           const id = String(rawId);
-          if (!/^\\d+$/u.test(id)) fail("invalid_source_id", `${groupPath}.messageIds`);
+          if (!/^\d+$/u.test(id)) fail("invalid_source_id", `${groupPath}.messageIds`);
           if (localIds.has(id)) fail("duplicate_author_group_source_id", `${groupPath}.messageIds`);
           localIds.add(id);
           expectedSourceReferenceCount += 1;
@@ -190,7 +190,7 @@ export function validateResearchBenchmarkSuite(suite) {
         const localIds = new Set();
         for (const rawId of claim.sourceIds) {
           const id = String(rawId);
-          if (!/^\\d+$/u.test(id)) fail("invalid_source_id", `${claimPath}.sourceIds`);
+          if (!/^\d+$/u.test(id)) fail("invalid_source_id", `${claimPath}.sourceIds`);
           if (localIds.has(id)) fail("duplicate_claim_source_id", `${claimPath}.sourceIds`);
           localIds.add(id);
           claimedSourceIds.add(id);
