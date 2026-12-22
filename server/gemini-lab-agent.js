@@ -6,10 +6,12 @@ import {
   formatAIProviderFailure,
   runChatModel,
 } from "../src/ai-runtime.js";
+import { shortenAtNaturalBoundary } from "../src/conversation-personality.js";
 import {
   buildGeminiLabSystemPrompt,
   normalizeGeminiLabMessages,
   GEMINI_LAB_MAX_MESSAGES,
+  GEMINI_LAB_REPLY_CHARACTER_LIMIT,
 } from "../src/gemini-lab-agent.js";
 import { getReadOnlyLabDatabase } from "../src/read-only-lab-db.js";
 
@@ -282,7 +284,7 @@ export default defineHandler(async event => {
 
     return json(200, {
       ok: true,
-      answer: result.text,
+      answer: shortenAtNaturalBoundary(result.text, GEMINI_LAB_REPLY_CHARACTER_LIMIT),
       agent: "MIB Research Agent",
       provider: "Gemini",
       reasoningEffort: "high",
@@ -298,8 +300,9 @@ export default defineHandler(async event => {
         modelCalls: MAX_MODEL_CALLS,
         toolCalls: MAX_TOOL_CALLS,
         outputTokensPerModelCall: MAX_OUTPUT_TOKENS,
-        contextMessages: GEMINI_LAB_MAX_MESSAGES,
+        contextMessages: GEMINI_LAB_MAX_MESSAGES - 1,
         requestSeconds: Math.round(REQUEST_BUDGET_MS / 1000),
+        functionMaxDurationSeconds: 180,
       },
     });
   } catch (error) {
