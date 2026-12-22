@@ -214,7 +214,7 @@ export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, 
     attempted: false,
     searchCalls: 0,
     contextCalls: 0,
-    aspects: gapPlan.map(item => item.aspectId),
+    aspects: [...new Set(gapPlan.map(item => item.aspectId))],
     openedSourceIds: [],
     remainingAspectIds: initialCoverage.filter(item => item.requiresFollowUp).map(item => item.id),
     error: null,
@@ -270,7 +270,7 @@ export async function runSingleAgentGapClosure({ metrics, aspects, executeTool, 
       .filter(message => message.verified)
       .map(message => message.message_id);
     const messageIds = selectFairSourceIds({
-      aspectIds: gapPlan.map(item => item.aspectId),
+      aspectIds: [...new Set(gapPlan.map(item => item.aspectId))],
       candidateIdsByAspect,
       verifiedSourceIds: verifiedIds,
       limit: 15,
