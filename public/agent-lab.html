@@ -220,6 +220,14 @@
         data.citationValidation.invalidQuoteCount + " неподтверждённых цитат · " +
         (data.citationValidation.invalidAuthors?.length || 0) + " ошибок авторства");
     }
+    if (data.claimAudit) {
+      const rate = data.claimAudit.traceabilityPercent == null
+        ? "нет проверяемых утверждений"
+        : data.claimAudit.traceabilityPercent + "%";
+      items.push("Привязка утверждений к источникам: " +
+        data.claimAudit.linkedClaimCount + "/" + data.claimAudit.checkedClaimCount +
+        " · " + rate + " · " + data.claimAudit.unlinkedClaimCount + " без проверенной ссылки");
+    }
     if (data.sourceDiagnostics) {
       items.push("Поиск: " + data.sourceDiagnostics.searchCalls + " вызовов · " +
         data.sourceDiagnostics.searchedPhraseCount + " поисковых фраз");

@@ -5,6 +5,7 @@ import {
   buildResearchAspects,
   buildGapClosureQueries,
   validateCoordinatorEvidence,
+  auditClaimTraceability,
   ensureAspectCoverage,
 } from "../src/agent-lab-multi.js";
 
@@ -792,6 +793,32 @@ test("coordinator citation validation rejects IDs and quotes absent from opened 
   assert.equal(result.allCitationsVerified, false);
 });
 
+test("claim traceability requires a verified ID and exact author in the same factual sentence", () => {
+  const sources = new Map([
+    ["101", { message_id: "101", author: "@alice", text: "Предложили игрового помощника.", verified: true }],
+    ["102", { message_id: "102", author: "@bob", text: "Уточнили назначение помощника.", verified: true }],
+  ]);
+  const result = auditClaimTraceability([
+    "Участник предложил игрового помощника: ID 101, автор: @alice.",
+    "Другой участник уточнил назначение: ID 102, автор: @bob.",
+    "Позже проект перешёл в разработку.",
+    "Второе сообщение приписано неверному автору: ID 102, автор: @alice.",
+    "По проверенным формулировкам дальнейший результат не найден.",
+  ].join("\n"), sources);
+
+  assert.equal(result.auditType, "source_traceability");
+  assert.equal(result.checkedClaimCount, 4);
+  assert.equal(result.linkedClaimCount, 2);
+  assert.equal(result.unlinkedClaimCount, 2);
+  assert.equal(result.traceabilityPercent, 50);
+  assert.equal(result.allClaimsTraceable, false);
+  assert.equal(result.semanticSupportVerified, false);
+  assert.deepEqual(result.unlinkedClaims.map(item => item.reason), [
+    "missing_source_id",
+    "author_mismatch",
+  ]);
+});
+
 test("coverage ledger is built from aspect search results and fully opened message contexts", async () => {
   const question =
     "Найди в истории создание ботов. Какие задачи им хотели поручить? Какие ограничения обсуждали?";
@@ -861,6 +888,11 @@ test("coverage ledger is built from aspect search results and fully opened messa
   assert.deepEqual(result.citationValidation.invalidAuthors, []);
   assert.equal(result.citationValidation.allCitationsVerified, true);
   assert.equal(result.citationValidation.checkedSourceCount, 3);
+  assert.equal(result.claimAudit.checkedClaimCount, 1);
+  assert.equal(result.claimAudit.linkedClaimCount, 1);
+  assert.equal(result.claimAudit.unlinkedClaimCount, 0);
+  assert.equal(result.claimAudit.traceabilityPercent, 100);
+  assert.equal(result.claimAudit.semanticSupportVerified, false);
 });
 
 
