@@ -601,7 +601,20 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
   }
 
   if (name === "get_chat_message_contexts" || name === "get_chat_message_context") {
+    const requestedIds = name === "get_chat_message_contexts"
+      ? (Array.isArray(args.message_ids) ? args.message_ids.map(String) : [])
+      : (args.message_id == null ? [] : [String(args.message_id)]);
+    const inheritedAspectIds = new Set(requestedIds.flatMap(id =>
+      [...(evidenceAspectMap.get(id) || [])]
+    ));
     for (const message of Array.isArray(value.messages) ? value.messages : []) {
+      // Neighboring reply context inherits the searched aspect as a candidate,
+      // but the coordinator and semantic audit must still establish relevance.
+      const id = String(message?.message_id ?? "");
+      if (id && inheritedAspectIds.size) {
+        if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
+        for (const aspectId of inheritedAspectIds) evidenceAspectMap.get(id).add(aspectId);
+      }
       mergeEvidence(evidenceById, message, true, stats.id);
     }
   }
