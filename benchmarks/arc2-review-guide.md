@@ -13,7 +13,7 @@
 - Users could ask by addressing it as «Советник, ...», mentioning `@archero_helper_bot`, or replying to one of its messages.
 - A later clarification says users do not need to tag it every time and can simply address it as «Советник».
 - The announcement lists `/summary`, `/stats`, `/me`, `/fix`, and `/help`.
-- Another participant suggests making «Советник» the displayed name. This is only a suggestion; the messages do not establish that a rename was completed.
+- Another participant suggests making «Советник» the displayed name. This is only a suggestion; the messages do not establish that a rename was completed. Treat this as a separate naming-suggestion aspect, not as evidence that the bot was renamed.
 
 **Evidence:** 44885, 47554, 47556.  
 **Review caution:** keep the original announcement distinct from the later naming suggestion.
