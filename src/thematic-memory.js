@@ -570,7 +570,7 @@ export async function getRelevantTopicMemory(db, chatId, question) {
     .slice(0, 8);
   if (!terms.length) return "";
 
-  const query = terms.map(term => term.replace(/[^a-z0-9а-яё_-]/gi, "") + ":*").join(" | ");
+  const query = terms.map(term => term.replace(/[^a-z0-9а-яё_-]/gi, "")).filter(Boolean).join(" OR ");
   const topics = await db.prepare(
     "SELECT id, title, summary, " +
     "GREATEST(" +
