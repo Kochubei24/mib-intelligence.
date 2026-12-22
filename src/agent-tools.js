@@ -58,7 +58,7 @@ function profileFactsForAgent(profile, categories) {
       confidence: String(fact?.confidence || "low"),
       basis: String(fact?.basis || "observed_behavior"),
       source_message_ids: Array.isArray(fact?.source_message_ids)
-        ? [...new Set(fact.source_message_ids.map(String).filter(id => /^\\d{1,19}$/u.test(id)))].slice(-20)
+        ? [...new Set(fact.source_message_ids.map(String).filter(id => /^\d{1,19}$/u.test(id)))].slice(-20)
         : [],
     })),
   ]));
@@ -463,6 +463,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         name: [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник",
         username: row.username ? "@" + row.username : null,
         message_count: Number(row.message_count || 0),
+        last_message_at: row.last_message_at,
         profile_available: Boolean(row.profile),
       }));
       if (rows.length > 1) {
@@ -507,7 +508,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           : [];
         const authorIds = [...new Set(opinions
           .map(opinion => String(opinion?.by_user_id || ""))
-          .filter(id => /^\\d{1,19}$/u.test(id)))];
+          .filter(id => /^\d{1,19}$/u.test(id)))];
         const authors = authorIds.length
           ? (await db.prepare(
               "SELECT user_id::text AS user_id, username, first_name, last_name FROM users " +
@@ -525,7 +526,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
             author: authorName({ ...author, sender_type: "user" }),
             status: "unverified_opinion",
             source_message_ids: Array.isArray(opinion.source_message_ids)
-              ? [...new Set(opinion.source_message_ids.map(String).filter(id => /^\\d{1,19}$/u.test(id)))].slice(-20)
+              ? [...new Set(opinion.source_message_ids.map(String).filter(id => /^\d{1,19}$/u.test(id)))].slice(-20)
               : [],
           }];
         });
