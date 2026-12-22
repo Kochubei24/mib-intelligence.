@@ -21,6 +21,7 @@ if (!suitePath || !caseId || !outputPath) {
 
     const review = {
       schemaVersion: 1,
+      suiteId: String(suite.suiteId),
       benchmarkCaseId: String(caseId),
       instructions: [
         "Review every expected claim against the Agent Lab answer and the cited source messages.",
