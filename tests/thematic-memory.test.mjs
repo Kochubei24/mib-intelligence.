@@ -596,3 +596,53 @@ test("thematic rebuild sends a balanced 200-message sample from the entire sourc
     await db.close().catch(() => {});
   }
 });
+
+
+test("topic retrieval includes the matching middle source alongside earliest and latest context", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000099;
+  const userId = 9000000000099;
+
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Topic matched source retrieval test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'matched_source_member', 'Matched')"
+    ).bind(userId).run();
+    await db.pool.query(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "SELECT $1, n, $2, 'user', TIMESTAMPTZ '2026-02-01 00:00:00+00' + (n * INTERVAL '1 minute'), " +
+      "CASE WHEN n = 15 THEN 'Обсудили: запуск дирижабля перенесён на пятницу из-за погоды.' " +
+      "ELSE 'Общее обсуждение без деталей, сообщение номер ' || n END, 'text' " +
+      "FROM generate_series(1, 30) AS n",
+      [chatId, userId],
+    );
+    const topic = await db.prepare(
+      "INSERT INTO memory_topics (chat_id, topic_key, title, summary, status) " +
+      "VALUES (?, 'logistics_topic', 'Обсуждение логистики', 'Участники обсуждали разные организационные вопросы.', 'active') " +
+      "RETURNING id"
+    ).bind(chatId).first();
+    await db.prepare(
+      "INSERT INTO memory_topic_messages (chat_id, topic_id, message_id, relevance) " +
+      "SELECT ?, ?, n, 1 FROM generate_series(1, 30) AS n"
+    ).bind(chatId, topic.id).run();
+
+    const memory = await getRelevantTopicMemory(db, chatId, "Что решили про дирижабль в пятницу?");
+    assert.match(memory, /Обсуждение логистики/u);
+    assert.match(memory, /message_id=15/u,
+      "the exact middle source that matched the question must be included in the returned context");
+    assert.match(memory, /перенесён на пятницу/u);
+    assert.match(memory, /message_id=1/u);
+    assert.match(memory, /message_id=30/u);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
+    await db.close().catch(() => {});
+  }
+});
