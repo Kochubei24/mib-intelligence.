@@ -238,7 +238,9 @@ test("benchmark scorer never serializes raw author identities", () => {
   assert.equal(result.authorGroupAccuracyPercent, 100);
   const serialized = JSON.stringify(result);
   assert.doesNotMatch(serialized, /alice|bob|carol|mallory|expected-/iu);
-  assert.doesNotMatch(serialized, /actualAuthorKey|actualAuthor|expectedAuthor/iu);
+  assert.ok(result.authorMismatches.every(mismatch =>
+    Object.keys(mismatch).length === 1 && Object.hasOwn(mismatch, "messageId")
+  ));
 });
 
 test("Arc2 benchmark candidate manifest is anonymized and clearly marked for human review", async () => {
