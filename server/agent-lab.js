@@ -1,11 +1,11 @@
 import { defineHandler } from "nitro";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { runAgent } from "../src/agent-core.js";
-import { runMultiAgentResearch, buildResearchAspects, getCoordinatorEvidenceBank, validateCoordinatorEvidence, ensureAspectCoverage } from "../src/agent-lab-multi.js";
+import { runMultiAgentResearch, buildResearchAspects, buildGapClosureQueries, getCoordinatorEvidenceBank, validateCoordinatorEvidence, ensureAspectCoverage } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
 import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
-import { hasAdequateSourceSample, hasIncompleteEvidence, summarizeAspectCompleteness } from "../src/research-completeness.js";
+import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
 
 const JSON_HEADERS = {
   "cache-control": "no-store, max-age=0",
@@ -207,7 +207,109 @@ function buildSingleAgentCoverage(metrics, aspects) {
   });
 }
 
-function finalizeSingleAgentTelemetry(result, metrics, aspects) {
+async function runSingleAgentGapClosure({ metrics, aspects, executeTool, deadlineAt }) {
+  const initialCoverage = buildSingleAgentCoverage(metrics, aspects);
+  const gapPlan = buildGapClosureQueries(aspects, initialCoverage, [{ stats: metrics }]);
+  const gapClosure = {
+    attempted: false,
+    searchCalls: 0,
+    contextCalls: 0,
+    aspects: gapPlan.map(item => item.aspectId),
+    openedSourceIds: [],
+    remainingAspectIds: initialCoverage.filter(item => item.requiresFollowUp).map(item => item.id),
+    error: null,
+  };
+
+  if (!gapPlan.length || deadlineAt - Date.now() <= 2_500) {
+    return gapClosure;
+  }
+
+  try {
+    gapClosure.attempted = true;
+    metrics.toolsUsed.push("search_chat_messages");
+    const queries = gapPlan.map(item => item.query);
+    const aspectIds = gapPlan.map(item => item.aspectId);
+    const searchResult = await executeTool("search_chat_messages", {
+      queries,
+      aspect_ids: aspectIds,
+    }, {
+      agent: "one_agent",
+      gapClosure: true,
+    });
+    gapClosure.searchCalls = 1;
+    captureSingleAgentToolEvidence(
+      metrics,
+      "search_chat_messages",
+      searchResult,
+      { queries, aspect_ids: aspectIds },
+      aspects,
+    );
+
+    const candidateIdsByAspect = new Map(gapPlan.map(item => [item.aspectId, []]));
+    const addCandidates = (aspectId, ids) => {
+      const queue = candidateIdsByAspect.get(String(aspectId));
+      if (!queue) return;
+      for (const value of ids || []) {
+        const id = String(value);
+        if (/^\d{1,20}$/u.test(id) && !queue.includes(id)) queue.push(id);
+      }
+    };
+
+    for (let index = 0; index < gapPlan.length; index++) {
+      const queryResult = searchResult?.query_results?.[index];
+      if (queryResult && String(queryResult.query || "") === queries[index]) {
+        addCandidates(gapPlan[index].aspectId, queryResult.returned_message_ids);
+      }
+    }
+    for (const attempt of metrics.coverageSearches) {
+      if (!candidateIdsByAspect.has(attempt.aspectId)) continue;
+      addCandidates(attempt.aspectId, attempt.returnedMessageIds);
+    }
+
+    const verifiedIds = [...metrics.evidenceById.values()]
+      .filter(message => message.verified)
+      .map(message => message.message_id);
+    const messageIds = selectFairSourceIds({
+      aspectIds: gapPlan.map(item => item.aspectId),
+      candidateIdsByAspect,
+      verifiedSourceIds: verifiedIds,
+      limit: 15,
+    }).map(Number).filter(Number.isSafeInteger);
+
+    if (messageIds.length && deadlineAt - Date.now() > 1_500) {
+      metrics.toolsUsed.push("get_chat_message_contexts");
+      const contextResult = await executeTool("get_chat_message_contexts", {
+        message_ids: messageIds,
+      }, {
+        agent: "one_agent",
+        gapClosure: true,
+      });
+      gapClosure.contextCalls = 1;
+      captureSingleAgentToolEvidence(
+        metrics,
+        "get_chat_message_contexts",
+        contextResult,
+        { message_ids: messageIds },
+        aspects,
+      );
+      gapClosure.openedSourceIds = (contextResult?.messages || [])
+        .filter(message => message && !message.text_truncated && message.message_id != null)
+        .map(message => String(message.message_id));
+    }
+  } catch (error) {
+    gapClosure.error = String(error?.message || "Дополнительная проверка источников не завершилась.")
+      .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[скрытый ключ]")
+      .slice(0, 180);
+  }
+
+  const finalCoverage = buildSingleAgentCoverage(metrics, aspects);
+  gapClosure.remainingAspectIds = finalCoverage
+    .filter(item => item.requiresFollowUp)
+    .map(item => item.id);
+  return gapClosure;
+}
+
+function finalizeSingleAgentTelemetry(result, metrics, aspects, gapClosure = null) {
   const coverage = buildSingleAgentCoverage(metrics, aspects);
   const sectionCompleteness = ensureAspectCoverage(result.text, aspects, coverage);
   const completeness = summarizeAspectCompleteness({
@@ -237,9 +339,13 @@ function finalizeSingleAgentTelemetry(result, metrics, aspects) {
     researchStatus,
     completeness,
     providerRequests: metrics.providerRequests,
+    toolCalls: Number(result.toolCalls || 0) +
+      Number(gapClosure?.searchCalls || 0) +
+      Number(gapClosure?.contextCalls || 0),
     toolNames: [...new Set(metrics.toolsUsed)],
     tokenUsage: metrics.tokenUsage,
     coverage,
+    gapClosure: gapClosure || undefined,
     citationValidation: {
       checkedSourceCount: validation.checkedSourceCount,
       invalidIds: validation.invalidIds,
@@ -303,10 +409,10 @@ function makeSystemPrompt(mode, chat, topic, aspects = []) {
       "Перед итогом выведи отдельный Markdown-раздел для КАЖДОГО аспекта карты в том же порядке. Заголовок строго в формате «### [aspectId] label», используя точные id и label из карты. Не объединяй пункты и не пропускай их. Для каждого раздела укажи проверенные ID и авторов либо честно обозначь отсутствие/неполноту доказательств. Внутренние маркеры [aspectId] интерфейс уберёт автоматически.",
       "Для вопроса о создании ИИ-ботов ищи не только слово «бот»: отдельно ищи конкретные запрошенные задачи или программы (например, «шанс выпадения»), названия технологий (например, LLM, DeepSeek), бухгалтерские/офисные проекты, оплату API и токенов, а также сообщения о тестировании и качестве работы. Выбирай самые информативные буквальные фразы из самого вопроса.",
       "Поиск возвращает все совпадения, если их не больше 30 на фразу; для более частых слов возвращает ранние, центральные и поздние совпадения. Не считай выборку из самых новых сообщений полной картиной обсуждения.",
-      "После широкого поиска сначала используй get_chat_message_contexts одним пакетным вызовом для проверки полных текстов до 15 ключевых найденных сообщений. Выбирай сообщения из разных аспектов вопроса, а не только самые новые или самые очевидные. Это экономит лимит вызовов и помогает не потерять отдельные ветки обсуждения.",
+      "После широкого поиска сначала используй get_chat_message_contexts одним пакетным вызовом для проверки полных текстов до 15 ключевых найденных сообщений. Для каждого аспекта с несколькими совпадениями постарайся открыть минимум два разных сообщения; распределяй общий лимит по аспектам, чтобы один частый термин не вытеснил редкие пункты. Не ограничивайся одним сообщением на пункт, если поиск дал дополнительные ID.",
       "Используй одиночный get_chat_message_context дополнительно только тогда, когда для понимания конкретной реплики действительно нужны соседние сообщения, reply_to или уточнение хронологии.",
       "Перед финальным ответом проведи проверку полноты: составь перечень всех самостоятельных аспектов, которые пользователь спросил, и убедись, что каждый из них либо подтверждён конкретными исходными сообщениями с ID и автором, либо явно отмечен как не найденный. Не пропускай подтверждённую тему только потому, что она находится в другой части истории.",
-      "Для составного вопроса организуй ответ по тем же аспектам, что перечислены пользователем. Для каждого важного вывода укажи хотя бы один точный ID и короткую исходную цитату; не подменяй несколько разных проектов одним общим описанием.",
+      "Для составного вопроса организуй ответ по тем же аспектам, что перечислены пользователем. Для каждого важного вывода укажи хотя бы один точный ID и короткую исходную цитату; цитату копируй дословно из того же сообщения, ID и автора которого указываешь. Если не уверен в дословности, не используй кавычки — дай пересказ с ID и автором. Не подменяй несколько разных проектов одним общим описанием.",
       "Не смешивай разные проекты или системы только потому, что участники называют их ботами или ИИ. Отдельно описывай назначение, автора, ограничения и стоимость каждого проекта, если источники показывают, что это разные системы.",
       "Высказывания об оплате, санкциях и расходах представляй как мнение или опыт конкретного участника, а не как установленное универсальное правило. Отделяй фактическую сумму, способ пополнения и оценку экономичности."
     );
@@ -453,6 +559,7 @@ export default defineHandler(async event => {
             return modelResult;
           }
         : baseModelRunner;
+      const historyDeadlineAt = Date.now() + 55_000;
       result = await runAgent({
         env,
         messages: [
@@ -470,9 +577,17 @@ export default defineHandler(async event => {
         requireToolCallOnFirstStep: payload.mode === "history" || payload.mode === "topic",
         maxModelRequestTimeoutMs: 35_000,
         maxModelRetries: 2,
-        deadlineAt: Date.now() + 55_000,
+        deadlineAt: historyDeadlineAt,
       });
-      if (historyMetrics) result = finalizeSingleAgentTelemetry(result, historyMetrics, historyAspects);
+      if (historyMetrics) {
+        const gapClosure = await runSingleAgentGapClosure({
+          metrics: historyMetrics,
+          aspects: historyAspects,
+          executeTool,
+          deadlineAt: historyDeadlineAt,
+        });
+        result = finalizeSingleAgentTelemetry(result, historyMetrics, historyAspects, gapClosure);
+      }
     }
 
     // Safe execution metadata only: never log prompts, query arguments or source text.
