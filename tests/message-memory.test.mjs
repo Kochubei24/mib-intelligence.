@@ -543,12 +543,20 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "WHERE chat_id = ?"
     ).bind(chatId).run();
     let rebuildPrompt = "";
-    const rebuilt = await processChatMemory({ DB: db }, chatId, {
-      modelRunner: async (_env, input) => {
-        rebuildPrompt = input.messages.at(-1).content;
-        return { choices: [{ message: { content: "Резюме по сохранившемуся ответу." } }] };
-      },
-    });
+    const memoryModelRunner = async (_env, input) => {
+      rebuildPrompt = input.messages.at(-1).content;
+      return { choices: [{ message: { content: "Резюме по сохранившемуся ответу." } }] };
+    };
+    let rebuilt = null;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      rebuilt = await processChatMemory({ DB: db }, chatId, {
+        modelRunner: memoryModelRunner,
+      });
+      if (!rebuilt.skipped && !rebuilt.deferred) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.ok(rebuilt && !rebuilt.skipped && !rebuilt.deferred,
+      "the shared MIB processing slot should eventually be released: " + JSON.stringify(rebuilt));
     assert.equal(rebuilt.indexed, 0);
     assert.match(rebuildPrompt, /Тема: Reply context/u);
     assert.match(rebuildPrompt, /\[26999; Миб\] seed/u);
