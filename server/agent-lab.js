@@ -684,6 +684,7 @@ export default defineHandler(async event => {
           deadlineAt: requestDeadlineAt,
           signal: requestSignal,
           enableDynamicPlanner: true,
+          enableStructuredCoordinator: true,
         });
       } else {
         const trackedExecuteTool = historyMetrics
@@ -770,6 +771,8 @@ export default defineHandler(async event => {
         gapClosure: result.gapClosure || undefined,
         taskPlan: result.taskPlan || undefined,
         plannerDiagnostics: result.plannerDiagnostics || undefined,
+        coordinatorOutputDiagnostics: result.coordinatorOutputDiagnostics || undefined,
+        criteriaAudit: result.criteriaAudit || undefined,
         group: {
           title: chat.title,
           messageCount: Number(chat.message_count || 0),
