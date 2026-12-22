@@ -83,19 +83,34 @@ function textPredicates(queries, params) {
 
 async function findChatParticipantCandidates(db, chatId, messageBoundary, searchTerm) {
   const result = await db.prepare(
+    "WITH participant_ids AS (" +
+    "SELECT user_id FROM messages WHERE chat_id = ? AND sender_type = 'user' " +
+    "AND user_id IS NOT NULL AND message_id < ? " +
+    "UNION " +
+    "SELECT user_id FROM participant_profiles WHERE chat_id = ? " +
+    "AND (analyzed_through_message_id IS NULL OR analyzed_through_message_id < ?)" +
+    ") " +
     "SELECT u.user_id::text AS user_id, u.username, u.first_name, u.last_name, " +
+    "p.profile, p.revision, p.analyzed_through_message_id::text AS analyzed_through_message_id, " +
     "COUNT(DISTINCT m.message_id)::integer AS message_count, MAX(m.message_date)::text AS last_message_at " +
-    "FROM users AS u " +
-    "JOIN messages AS m ON m.user_id = u.user_id AND m.chat_id = ? " +
+    "FROM participant_ids AS candidate " +
+    "JOIN users AS u ON u.user_id = candidate.user_id " +
+    "LEFT JOIN participant_profiles AS p ON p.chat_id = ? AND p.user_id = u.user_id " +
+    "AND (p.analyzed_through_message_id IS NULL OR p.analyzed_through_message_id < ?) " +
+    "LEFT JOIN messages AS m ON m.chat_id = ? AND m.user_id = u.user_id " +
     "AND m.sender_type = 'user' AND m.message_id < ? " +
     "WHERE NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = u.user_id) " +
     "AND (strpos(lower(COALESCE(u.username, '')), lower(?)) > 0 " +
     "OR strpos(lower(CONCAT_WS(' ', u.first_name, u.last_name)), lower(?)) > 0) " +
-    "GROUP BY u.user_id, u.username, u.first_name, u.last_name " +
+    "GROUP BY u.user_id, u.username, u.first_name, u.last_name, p.profile, p.revision, p.analyzed_through_message_id " +
     "ORDER BY CASE WHEN lower(COALESCE(u.username, '')) = lower(?) THEN 0 " +
     "WHEN lower(trim(CONCAT_WS(' ', u.first_name, u.last_name))) = lower(?) THEN 1 ELSE 2 END, " +
     "COUNT(DISTINCT m.message_id) DESC LIMIT 6"
-  ).bind(chatId, messageBoundary, searchTerm, searchTerm, searchTerm, searchTerm).all();
+  ).bind(
+    chatId, messageBoundary, chatId, messageBoundary,
+    chatId, messageBoundary, chatId, messageBoundary,
+    searchTerm, searchTerm, searchTerm, searchTerm
+  ).all();
   return result.results || [];
 }
 
