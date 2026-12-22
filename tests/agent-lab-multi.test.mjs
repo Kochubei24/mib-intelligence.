@@ -235,7 +235,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
       queries: ["помощник", "API", "MIB"],
       aspect_ids: ["people", "costs", "scope"],
     }, {});
-    await options.executeTool("get_chat_message_contexts", { message_ids: [101, 102] }, {});
+    await options.executeTool("get_chat_message_contexts", { message_ids: [101, 102, 103] }, {});
     await options.modelRunner({}, { messages: [] }, { stage: options.stage });
     return { text: "Исследовательский отчёт.", modelCalls: 1, modelRetries: 0 };
   };
