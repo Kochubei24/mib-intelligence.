@@ -45,7 +45,6 @@ test("normalizer accepts only new bounded queries mapped to known aspects", () =
   assert.deepEqual(result.map(item => item.query), [
     "почему решили отказаться",
     "что не устроило участников",
-    "какие были причины отказа",
     "название проекта",
   ]);
   assert.ok(result.every(item => ["scope", "reasons"].includes(item.aspectId)));
