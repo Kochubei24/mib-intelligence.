@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { acquireAgentLabExecutionLock, acquireAgentLabExecutionLease, isNeonPooledConnectionString, AGENT_LAB_EXECUTION_LEASE_MS, AGENT_LAB_REQUEST_BUDGET_MS, getAgentLabToolExecutionHeadroomMs, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { buildResearchAspects } from "../src/agent-lab-multi.js";
-import { runSingleAgentGapClosure } from "../server/agent-lab.js";
+import { runSingleAgentGapClosure, captureSingleAgentToolEvidence, buildSingleAgentCoverage } from "../server/agent-lab.js";
 
 test("Agent Lab serializes independent requests with a PostgreSQL advisory lock", async () => {
   const calls = [];
@@ -352,3 +352,92 @@ test("single-agent gap closure searches checklist aliases and fairly opens more 
   assert.ok(result.remainingAspectIds.length < 3);
   assert.deepEqual(metrics.toolsUsed, ["search_chat_messages", "get_chat_message_contexts"]);
 });
+
+test("single-agent coverage follows normalized queries and reports actual author diversity", () => {
+  const aspects = [
+    { id: "scope", label: "Основная тема", focus: "Отдельная ветка" },
+    { id: "outcomes", label: "Результаты", focus: "Состояние и обратная связь" },
+  ];
+  const metrics = {
+    searchCalls: 0,
+    toolsUsed: [],
+    coverageSearches: [],
+    invalidSearchMappings: 0,
+    invalidSearchMappingDetails: [],
+    evidenceById: new Map(),
+    evidenceAspectMap: new Map(),
+  };
+
+  captureSingleAgentToolEvidence(metrics, "search_chat_messages", {
+    query_results: [
+      { query: "тест", matched_count: 2, returned_message_ids: ["101", "102"] },
+      { query: "офлайн", matched_count: 1, returned_message_ids: ["102"] },
+    ],
+    messages: [
+      {
+        message_id: "101",
+        author: "@alice",
+        text: "Предложили отдельную ветку для тестирования.",
+        matched_queries: ["тест"],
+      },
+      {
+        message_id: "102",
+        author: "@bob",
+        text: "Бот был офлайн.",
+        matched_queries: ["тест", "офлайн"],
+      },
+    ],
+  }, {
+    queries: [" тест ", "тест", "офлайн"],
+    aspect_ids: ["scope", "outcomes", "outcomes"],
+  }, aspects);
+
+  captureSingleAgentToolEvidence(metrics, "get_chat_message_contexts", {
+    messages: [
+      { message_id: "101", author: "@alice", text: "Предложили отдельную ветку для тестирования.", text_truncated: false },
+      { message_id: "102", author: "@bob", text: "Бот был офлайн.", text_truncated: false },
+    ],
+  }, { message_ids: [101, 102] }, aspects);
+
+  const coverage = buildSingleAgentCoverage(metrics, aspects);
+  assert.equal(metrics.invalidSearchMappings, 0);
+  assert.deepEqual(coverage.map(item => item.verifiedSourceIds), [
+    ["101", "102"],
+    ["101", "102"],
+  ]);
+  assert.deepEqual(coverage.map(item => item.distinctAuthorCount), [2, 2]);
+  assert.deepEqual(coverage.map(item => item.hasIndependentAuthorSupport), [true, true]);
+  assert.deepEqual(coverage.map(item => item.searchDetails.length), [1, 2]);
+  assert.deepEqual(coverage[1].searchDetails.map(item => item.query), ["тест", "офлайн"]);
+  assert.deepEqual(coverage[1].searchDetails[1].verifiedSourceIds, ["102"]);
+});
+
+test("single-agent evidence mapping rejects ambiguous aspect associations with a reason", () => {
+  const aspects = [
+    { id: "scope", label: "Основная тема", focus: "Тема" },
+    { id: "outcomes", label: "Результаты", focus: "Итог" },
+  ];
+  const metrics = {
+    searchCalls: 0,
+    toolsUsed: [],
+    coverageSearches: [],
+    invalidSearchMappings: 0,
+    evidenceById: new Map(),
+    evidenceAspectMap: new Map(),
+  };
+
+  captureSingleAgentToolEvidence(metrics, "search_chat_messages", {
+    query_results: [
+      { query: "общий поиск", matched_count: 1, returned_message_ids: ["101"] },
+    ],
+    messages: [
+      { message_id: "101", author: "@alice", text: "Фрагмент.", matched_queries: ["общий поиск"] },
+    ],
+  }, { queries: ["общий поиск"] }, aspects);
+
+  assert.equal(metrics.invalidSearchMappings, 1);
+  assert.equal(metrics.invalidSearchMappingDetails[0].reason, "aspect_id_count_mismatch");
+  assert.equal(metrics.coverageSearches.length, 0);
+  assert.equal(metrics.evidenceById.get("101").verified, false);
+});
+
