@@ -263,14 +263,14 @@ test("Arc2 benchmark candidate manifest is anonymized and clearly marked for hum
   assert.ok(suite.cases.some(item => item.id === "arc2-bot-testing-quality-and-correction"));
   assert.ok(suite.cases.some(item => item.id === "arc2-mib-testing-feedback-and-status"));
   const archiveMessageIds = new Set([
-    "44885", "47556",
+    "44885", "47554", "47556",
     "47044", "47046", "47051", "47055",
     "47047", "47529", "47531", "47534", "47551", "47552",
     "47524", "47525",
     "47604", "47611", "47614", "47616",
     "47637", "47641", "47642", "47643",
   ]);
-  assert.equal(archiveMessageIds.size, 22);
+  assert.equal(archiveMessageIds.size, 23);
   for (const benchmarkCase of suite.cases) {
     assert.equal(benchmarkCase.reviewStatus, "candidate_needs_human_review");
     const claimedSourceIds = new Set(
