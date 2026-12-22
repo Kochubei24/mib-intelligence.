@@ -69,6 +69,10 @@ function buildEvidenceSamples({
       if (!text) continue;
       samples.push({
         message_id: String(message.message_id ?? id),
+        author: cleanText(message.author || "Автор не установлен", 100),
+        sender_type: message.sender_type === "bot" || message.sender_type === "user"
+          ? message.sender_type
+          : "unknown",
         date: cleanText(message.date, 40) || null,
         text,
       });
