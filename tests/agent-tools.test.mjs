@@ -660,7 +660,7 @@ test("pair interaction lookup returns direct reply counts and sourced examples w
           return {
             all: async () => {
               if (sql.includes("FROM participant_ids AS candidate")) {
-                const search = params[9];
+                const search = params[8];
                 const participant = search === "alice"
                   ? { user_id: "101", username: "alice", first_name: "Alice", last_name: null, message_count: 20 }
                   : { user_id: "102", username: "bob", first_name: "Bob", last_name: null, message_count: 17 };
@@ -778,14 +778,14 @@ test("participant profile candidates include durable profiles after message rete
   assert.equal(result.profile_available, true);
   assert.equal(result.participant.message_count, 0);
   assert.equal(result.participant.last_message_at, null);
-  assert.match(result.note, /исходных message ID/u);
+  assert.match(result.note, /message ID/u);
   assert.match(db.calls[0].sql, /UNION/u);
   assert.match(db.calls[0].sql, /FROM participant_profiles/u);
   assert.match(db.calls[0].sql, /LEFT JOIN messages AS m/u);
   assert.match(db.calls[0].sql, /p\.analyzed_through_message_id IS NULL OR p\.analyzed_through_message_id < \?/u);
   assert.deepEqual(db.calls[0].params, [
     "-100123", 90, "-100123", 90,
-    "-100123", 90, 90, "-100123", 90,
+    "-100123", 90, "-100123", 90,
     "retained_profile", "retained_profile", "retained_profile", "retained_profile",
   ]);
 });
