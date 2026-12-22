@@ -197,16 +197,18 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   assert.match(prompts[2], /не считай комментарий другого участника ответом/);
   assert.doesNotMatch(result.text, /Единый ответ/);
   assert.equal(result.semanticAudit.removedClaimCount, 1);
-  assert.equal(result.modelCalls, 4);
+  // The coordinator's untraceable claim is withheld without spending a model
+  // call on semantic review when no verified source/author pair exists.
+  assert.equal(result.modelCalls, 3);
   assert.equal(result.toolCalls, 5);
   assert.equal(result.gapClosure.attempted, true);
   assert.equal(result.gapClosure.searchCalls, 1);
-  assert.equal(result.providerRequests, 4);
-  assert.equal(modelRequests, 4);
+  assert.equal(result.providerRequests, 3);
+  assert.equal(modelRequests, 3);
   assert.deepEqual(result.modelBudget, {
-    providerRequests: 4,
+    providerRequests: 3,
     maxProviderRequests: 19,
-    remainingProviderRequests: 15,
+    remainingProviderRequests: 16,
     inFlightRequests: 0,
     peakConcurrentRequests: 2,
     maxConcurrentRequests: 2,
@@ -214,8 +216,8 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   });
   assert.equal(result.completeness.evidenceCompleteAspectCount, 0);
   assert.deepEqual(result.completeness.evidenceIncompleteAspectIds, ["scope"]);
-  assert.equal(result.tokenUsage.totalTokens, 480);
-  assert.equal(result.tokenUsage.cachedInputTokens, 40);
+  assert.equal(result.tokenUsage.totalTokens, 360);
+  assert.equal(result.tokenUsage.cachedInputTokens, 30);
   assert.deepEqual(result.agents.map(agent => agent.status), ["completed", "completed", "completed"]);
   assert.deepEqual(result.toolNames, ["search_chat_messages", "get_chat_message_contexts"]);
 });
@@ -1815,7 +1817,7 @@ test("multi-agent search mapping follows tool normalization and preserves duplic
   assert.deepEqual(result.coverage[1].verifiedSourceIds, ["101", "102"]);
   assert.equal(result.coverage[0].distinctAuthorCount, 2);
   assert.equal(result.coverage[1].distinctAuthorCount, 2);
-  assert.match(result.text, /Исходные сообщения проверены, но в разделе нет вывода/);
+  assert.match(result.text, /Исходные сообщения проверены, но ни одно утверждение по этому аспекту не прошло независимую смысловую проверку/);
 });
 
 test("aspect coverage treats headings emptied by semantic redaction as missing content", () => {
