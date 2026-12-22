@@ -4,6 +4,50 @@ const MAX_BODY_BYTES = 5_000;
 const MAX_QUESTION_CHARS = 1_500;
 
 const AGENT_LAB_BRANCH = "feat/agent-core-preview-lab";
+const AGENT_LAB_EXECUTION_LOCK_KEY = "734921806252";
+
+export async function acquireAgentLabExecutionLock(db) {
+  if (typeof db?.pool?.connect !== "function") {
+    throw new TypeError("Agent Lab requires a PostgreSQL pool for its execution lock");
+  }
+
+  const client = await db.pool.connect();
+  try {
+    const result = await client.query(
+      "SELECT pg_try_advisory_lock($1::bigint) AS acquired",
+      [AGENT_LAB_EXECUTION_LOCK_KEY],
+    );
+    if (result.rows?.[0]?.acquired !== true) {
+      client.release();
+      return null;
+    }
+
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      let releaseError = null;
+      try {
+        const unlock = await client.query(
+          "SELECT pg_advisory_unlock($1::bigint) AS released",
+          [AGENT_LAB_EXECUTION_LOCK_KEY],
+        );
+        if (unlock.rows?.[0]?.released !== true) {
+          throw new Error("Agent Lab PostgreSQL execution lock was not released by its owning session");
+        }
+      } catch (error) {
+        releaseError = error;
+      }
+      // Passing an error tells node-postgres to destroy a connection whose
+      // session lock could not be explicitly released.
+      client.release(releaseError || undefined);
+      if (releaseError) throw releaseError;
+    };
+  } catch (error) {
+    client.release(error);
+    throw error;
+  }
+}
 
 export function isAgentLabEnvironmentEnabled(env) {
   return Boolean(

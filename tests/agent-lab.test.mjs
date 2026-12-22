@@ -1,8 +1,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { acquireAgentLabExecutionLock, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { buildResearchAspects } from "../src/agent-lab-multi.js";
 import { runSingleAgentGapClosure } from "../server/agent-lab.js";
+
+test("Agent Lab serializes independent requests with a PostgreSQL advisory lock", async () => {
+  const calls = [];
+  const makeClient = acquired => ({
+    released: 0,
+    async query(sql, params) {
+      calls.push({ sql, params, acquired });
+      if (sql.includes("pg_try_advisory_lock")) return { rows: [{ acquired }] };
+      if (sql.includes("pg_advisory_unlock")) return { rows: [{ released: true }] };
+      throw new Error("Unexpected lock query");
+    },
+    release(error) {
+      this.released += 1;
+      this.releaseError = error || null;
+    },
+  });
+  const owner = makeClient(true);
+  const contender = makeClient(false);
+  const nextOwner = makeClient(true);
+  const clients = [owner, contender, nextOwner];
+  const db = { pool: { connect: async () => clients.shift() } };
+
+  const releaseOwner = await acquireAgentLabExecutionLock(db);
+  assert.equal(typeof releaseOwner, "function");
+  assert.equal(await acquireAgentLabExecutionLock(db), null);
+  assert.equal(contender.released, 1, "a busy request must return its pool connection immediately");
+
+  await releaseOwner();
+  await releaseOwner();
+  assert.equal(owner.released, 1);
+  assert.equal(calls.filter(call => call.sql.includes("pg_advisory_unlock")).length, 1);
+
+  const releaseNextOwner = await acquireAgentLabExecutionLock(db);
+  assert.equal(typeof releaseNextOwner, "function");
+  await releaseNextOwner();
+  assert.equal(nextOwner.released, 1);
+});
 
 test("Agent Lab compares access tokens without accepting empty values", () => {
   assert.equal(agentLabTokenMatches("secret-token", "secret-token"), true);

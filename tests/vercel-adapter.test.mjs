@@ -2,6 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { toWebRequest } from "../api/webhook.js";
+import { getPostgresPoolMax } from "../src/vercel-runtime.js";
+
+test("PostgreSQL pool reserves a second connection only for the protected Agent Lab Preview", () => {
+  assert.equal(getPostgresPoolMax({}), 1);
+  assert.equal(getPostgresPoolMax({ VERCEL_ENV: "production", AGENT_LAB_ENABLED: "1" }), 1);
+  assert.equal(getPostgresPoolMax({
+    VERCEL_ENV: "preview",
+    AGENT_LAB_ENABLED: "1",
+  }), 2);
+  assert.equal(getPostgresPoolMax({
+    VERCEL_ENV: "preview",
+    AGENT_LAB_ENABLED: "1",
+    DB_POOL_MAX: "4",
+  }), 4);
+  assert.equal(getPostgresPoolMax({
+    VERCEL_ENV: "preview",
+    AGENT_LAB_ENABLED: "0",
+  }), 1);
+});
 
 test("adapts Telegram JSON updates and preserves the webhook secret header", async () => {
   const request = toWebRequest({

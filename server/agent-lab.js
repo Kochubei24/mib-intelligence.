@@ -4,7 +4,7 @@ import { runAgent } from "../src/agent-core.js";
 import { runMultiAgentResearch, buildResearchAspects, buildGapClosureQueries, getCoordinatorEvidenceBank, validateCoordinatorEvidence, ensureAspectCoverage } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
-import { extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { acquireAgentLabExecutionLock, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
 
 const JSON_HEADERS = {
@@ -492,159 +492,173 @@ export default defineHandler(async event => {
       });
     }
 
-    let topic = null;
-    let session = null;
-    if (payload.mode === "topic") {
-      session = await findActiveTopicCatalog(db, chatId);
-      topic = session?.catalog?.topics?.[payload.topicNumber - 1] || null;
-      if (!session || !topic) {
-        return json(409, {
-          ok: false,
-          error: "topic_catalog_expired",
-          message: "Каталог тем истёк или выбранная тема недоступна. Обнови список тем.",
-        });
-      }
+    const releaseExecutionLock = await acquireAgentLabExecutionLock(db);
+    if (!releaseExecutionLock) {
+      return json(409, {
+        ok: false,
+        error: "agent_lab_busy",
+        message: "Другое исследование уже выполняется. Повтори запрос после его завершения.",
+      }, { "retry-after": "2" });
     }
 
-    const toolset = createChatAgentTools({
-      db,
-      chatId,
-      currentMessageId,
-      analysisJobId: session?.id || null,
-      topicSourceIds: topic ? safeSourceIds(topic) : [],
-    });
-    const allowedNames = payload.mode === "topic"
-      ? SELECTED_TOPIC_TOOLS
-      : new Set(toolset.tools.map(tool => tool.name));
-    const tools = toolset.tools.filter(tool => allowedNames.has(tool.name));
-    const executeTool = (name, args, metadata) => {
-      if (!allowedNames.has(name)) throw new Error("Этот инструмент недоступен в выбранном режиме.");
-      return toolset.execute(name, args, metadata);
-    };
+    try {
+      let topic = null;
+      let session = null;
+      if (payload.mode === "topic") {
+        session = await findActiveTopicCatalog(db, chatId);
+        topic = session?.catalog?.topics?.[payload.topicNumber - 1] || null;
+        if (!session || !topic) {
+          return json(409, {
+            ok: false,
+            error: "topic_catalog_expired",
+            message: "Каталог тем истёк или выбранная тема недоступна. Обнови список тем.",
+          });
+        }
+      }
 
-    let result;
-    if (payload.mode === "multi_history") {
-      result = await runMultiAgentResearch({
-        env,
-        question: payload.question,
-        chat,
-        tools,
-        executeTool,
-        modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
-          stage: String(options?.stage || "agent-lab-multi"),
-          timeoutMs: Math.max(1, Math.min(18_000, Number(options?.timeoutMs) || 18_000)),
-        }),
-        deadlineAt: Date.now() + 48_000,
+      const toolset = createChatAgentTools({
+        db,
+        chatId,
+        currentMessageId,
+        analysisJobId: session?.id || null,
+        topicSourceIds: topic ? safeSourceIds(topic) : [],
       });
-    } else {
-      const historyMetrics = payload.mode === "history" ? createSingleAgentTelemetry() : null;
-      const historyAspects = historyMetrics ? buildResearchAspects(payload.question) : [];
-      const trackedExecuteTool = historyMetrics
-        ? async (name, args, metadata) => {
-            historyMetrics.toolsUsed.push(String(name));
-            const toolResult = await executeTool(name, args, metadata);
-            captureSingleAgentToolEvidence(historyMetrics, name, toolResult, args, historyAspects);
-            return toolResult;
-          }
-        : executeTool;
-      const baseModelRunner = (modelEnv, input, options) => runChatModel(modelEnv, input, {
-        stage: String(options?.stage || ("agent-lab-" + payload.mode)),
-        timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
-      });
-      const trackedModelRunner = historyMetrics
-        ? async (modelEnv, input, options) => {
-            historyMetrics.providerRequests += 1;
-            const modelResult = await baseModelRunner(modelEnv, input, options);
-            addSingleAgentUsage(historyMetrics, modelResult);
-            return modelResult;
-          }
-        : baseModelRunner;
-      const historyDeadlineAt = Date.now() + 55_000;
-      result = await runAgent({
-        env,
-        messages: [
-          { role: "system", content: makeSystemPrompt(payload.mode, chat, topic, historyAspects) },
-          { role: "user", content: payload.question },
-        ],
-        tools,
-        executeTool: trackedExecuteTool,
-        modelRunner: trackedModelRunner,
-        stage: "agent-lab-" + payload.mode,
-        maxModelCalls: 7,
-        maxToolCalls: payload.mode === "history" ? 7 : 5,
-        maxTokens: 2_400,
-        reasoningEffort: "low",
-        requireToolCallOnFirstStep: payload.mode === "history" || payload.mode === "topic",
-        maxModelRequestTimeoutMs: 35_000,
-        maxModelRetries: 2,
-        deadlineAt: historyDeadlineAt,
-      });
-      if (historyMetrics) {
-        const gapClosure = await runSingleAgentGapClosure({
-          metrics: historyMetrics,
-          aspects: historyAspects,
+      const allowedNames = payload.mode === "topic"
+        ? SELECTED_TOPIC_TOOLS
+        : new Set(toolset.tools.map(tool => tool.name));
+      const tools = toolset.tools.filter(tool => allowedNames.has(tool.name));
+      const executeTool = (name, args, metadata) => {
+        if (!allowedNames.has(name)) throw new Error("Этот инструмент недоступен в выбранном режиме.");
+        return toolset.execute(name, args, metadata);
+      };
+
+      let result;
+      if (payload.mode === "multi_history") {
+        result = await runMultiAgentResearch({
+          env,
+          question: payload.question,
+          chat,
+          tools,
           executeTool,
+          modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
+            stage: String(options?.stage || "agent-lab-multi"),
+            timeoutMs: Math.max(1, Math.min(18_000, Number(options?.timeoutMs) || 18_000)),
+          }),
+          deadlineAt: Date.now() + 48_000,
+        });
+      } else {
+        const historyMetrics = payload.mode === "history" ? createSingleAgentTelemetry() : null;
+        const historyAspects = historyMetrics ? buildResearchAspects(payload.question) : [];
+        const trackedExecuteTool = historyMetrics
+          ? async (name, args, metadata) => {
+              historyMetrics.toolsUsed.push(String(name));
+              const toolResult = await executeTool(name, args, metadata);
+              captureSingleAgentToolEvidence(historyMetrics, name, toolResult, args, historyAspects);
+              return toolResult;
+            }
+          : executeTool;
+        const baseModelRunner = (modelEnv, input, options) => runChatModel(modelEnv, input, {
+          stage: String(options?.stage || ("agent-lab-" + payload.mode)),
+          timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
+        });
+        const trackedModelRunner = historyMetrics
+          ? async (modelEnv, input, options) => {
+              historyMetrics.providerRequests += 1;
+              const modelResult = await baseModelRunner(modelEnv, input, options);
+              addSingleAgentUsage(historyMetrics, modelResult);
+              return modelResult;
+            }
+          : baseModelRunner;
+        const historyDeadlineAt = Date.now() + 55_000;
+        result = await runAgent({
+          env,
+          messages: [
+            { role: "system", content: makeSystemPrompt(payload.mode, chat, topic, historyAspects) },
+            { role: "user", content: payload.question },
+          ],
+          tools,
+          executeTool: trackedExecuteTool,
+          modelRunner: trackedModelRunner,
+          stage: "agent-lab-" + payload.mode,
+          maxModelCalls: 7,
+          maxToolCalls: payload.mode === "history" ? 7 : 5,
+          maxTokens: 2_400,
+          reasoningEffort: "low",
+          requireToolCallOnFirstStep: payload.mode === "history" || payload.mode === "topic",
+          maxModelRequestTimeoutMs: 35_000,
+          maxModelRetries: 2,
           deadlineAt: historyDeadlineAt,
         });
-        result = finalizeSingleAgentTelemetry(result, historyMetrics, historyAspects, gapClosure);
+        if (historyMetrics) {
+          const gapClosure = await runSingleAgentGapClosure({
+            metrics: historyMetrics,
+            aspects: historyAspects,
+            executeTool,
+            deadlineAt: historyDeadlineAt,
+          });
+          result = finalizeSingleAgentTelemetry(result, historyMetrics, historyAspects, gapClosure);
+        }
       }
+
+      // Safe execution metadata only: never log prompts, query arguments or source text.
+      console.info("[MIB Agent Lab] Execution summary", JSON.stringify({
+        mode: payload.mode,
+        modelCalls: result.modelCalls,
+        providerRequests: result.providerRequests ?? null,
+        modelBudget: result.modelBudget || undefined,
+        toolCalls: result.toolCalls,
+        modelRetries: result.modelRetries,
+        toolsUsed: result.toolNames,
+        agents: Array.isArray(result.agents) ? result.agents.map(agent => ({
+          id: agent.id,
+          status: agent.status,
+          modelCalls: agent.modelCalls,
+          providerRequests: agent.providerRequests,
+          modelRetries: agent.modelRetries,
+          toolCalls: agent.toolCalls,
+        })) : undefined,
+        tokenUsage: result.tokenUsage?.available ? result.tokenUsage : undefined,
+      }));
+
+      return json(200, {
+        ok: true,
+        mode: payload.mode,
+        answer: result.text,
+        modelCalls: result.modelCalls,
+        providerRequests: result.providerRequests ?? null,
+        modelBudget: result.modelBudget || undefined,
+        toolCalls: result.toolCalls,
+        modelRetries: result.modelRetries,
+        toolsUsed: result.toolNames,
+        agents: result.agents || undefined,
+        researchStatus: result.researchStatus || undefined,
+        failedResearchers: result.failedResearchers || undefined,
+        completeness: result.completeness || undefined,
+        tokenUsage: result.tokenUsage || undefined,
+        coverage: result.coverage || undefined,
+        citationValidation: result.citationValidation || undefined,
+        claimAudit: result.claimAudit || undefined,
+        semanticAudit: result.semanticAudit || undefined,
+        sourceDiagnostics: result.sourceDiagnostics || undefined,
+        gapClosure: result.gapClosure || undefined,
+        group: {
+          title: chat.title,
+          messageCount: Number(chat.message_count || 0),
+          participantCount: Number(chat.participant_count || 0),
+          firstMessageAt: chat.first_message_at,
+          lastMessageAt: chat.last_message_at,
+        },
+        selectedTopic: topic ? {
+          number: payload.topicNumber,
+          title: String(topic.title || "").slice(0, 120),
+          sourceExampleCount: safeSourceIds(topic).length,
+          analysisMessageCount: Number(session.message_count || 0),
+          expiresAt: session.topic_catalog_expires_at,
+        } : null,
+      });
+    } finally {
+      await releaseExecutionLock();
     }
-
-    // Safe execution metadata only: never log prompts, query arguments or source text.
-    console.info("[MIB Agent Lab] Execution summary", JSON.stringify({
-      mode: payload.mode,
-      modelCalls: result.modelCalls,
-      providerRequests: result.providerRequests ?? null,
-      modelBudget: result.modelBudget || undefined,
-      toolCalls: result.toolCalls,
-      modelRetries: result.modelRetries,
-      toolsUsed: result.toolNames,
-      agents: Array.isArray(result.agents) ? result.agents.map(agent => ({
-        id: agent.id,
-        status: agent.status,
-        modelCalls: agent.modelCalls,
-        providerRequests: agent.providerRequests,
-        modelRetries: agent.modelRetries,
-        toolCalls: agent.toolCalls,
-      })) : undefined,
-      tokenUsage: result.tokenUsage?.available ? result.tokenUsage : undefined,
-    }));
-
-    return json(200, {
-      ok: true,
-      mode: payload.mode,
-      answer: result.text,
-      modelCalls: result.modelCalls,
-      providerRequests: result.providerRequests ?? null,
-      toolCalls: result.toolCalls,
-      modelRetries: result.modelRetries,
-      toolsUsed: result.toolNames,
-      agents: result.agents || undefined,
-      researchStatus: result.researchStatus || undefined,
-      failedResearchers: result.failedResearchers || undefined,
-      completeness: result.completeness || undefined,
-      tokenUsage: result.tokenUsage || undefined,
-      coverage: result.coverage || undefined,
-      citationValidation: result.citationValidation || undefined,
-      claimAudit: result.claimAudit || undefined,
-      semanticAudit: result.semanticAudit || undefined,
-      sourceDiagnostics: result.sourceDiagnostics || undefined,
-      gapClosure: result.gapClosure || undefined,
-      group: {
-        title: chat.title,
-        messageCount: Number(chat.message_count || 0),
-        participantCount: Number(chat.participant_count || 0),
-        firstMessageAt: chat.first_message_at,
-        lastMessageAt: chat.last_message_at,
-      },
-      selectedTopic: topic ? {
-        number: payload.topicNumber,
-        title: String(topic.title || "").slice(0, 120),
-        sourceExampleCount: safeSourceIds(topic).length,
-        analysisMessageCount: Number(session.message_count || 0),
-        expiresAt: session.topic_catalog_expires_at,
-      } : null,
-    });
   } catch (error) {
     if (error?.code === "AGENT_ANSWER_INCOMPLETE") {
       return json(422, {
