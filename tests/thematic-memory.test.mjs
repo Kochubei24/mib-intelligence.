@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { storeIncomingMessage } from "../src/message-memory.js";
-import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories } from "../src/thematic-memory.js";
+import { getRelevantTopicMemory, processChatMemory, processPendingChatMemories, transcriptFromRows } from "../src/thematic-memory.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -490,4 +490,27 @@ test("thematic indexing finds and reuses an older relevant topic outside the rec
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
     await db.close().catch(() => {});
   }
+});
+
+
+test("thematic rebuild transcript preserves the first and last of 200 sampled sources within its character budget", () => {
+  const rows = Array.from({ length: 200 }, (_, index) => ({
+    message_id: String(index + 1),
+    sender_type: "user",
+    username: "timeline_member",
+    first_name: "Timeline",
+    text: "Исходное длинное сообщение номер " + (index + 1) + ". " + "Текст обсуждения. ".repeat(55),
+    reply_text: "Контекст ответа. ".repeat(35),
+  }));
+
+  const transcript = transcriptFromRows(rows);
+  const sourceIds = [...transcript.matchAll(/^\[(\d+);/gmu)].map(match => match[1]);
+
+  assert.ok(transcript.length <= 50_000);
+  assert.equal(sourceIds.length, 200,
+    "the shared character budget must not silently discard the tail of the timeline");
+  assert.equal(sourceIds[0], "1");
+  assert.equal(sourceIds.at(-1), "200");
+  assert.ok(transcript.includes("Исходное длинное сообщение номер 1."));
+  assert.ok(transcript.includes("Исходное длинное сообщение номер 200."));
 });
