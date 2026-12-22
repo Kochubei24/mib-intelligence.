@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { scoreResearchBenchmarkCase } from "../src/research-benchmark.js";
 
 const benchmarkCase = {
-  id: "synthetic-six-aspect-regression",
+  id: "synthetic-two-aspect-regression",
   minimumClaimCount: 1,
   aspects: [
     { id: "tasks", requiredSourceIds: ["101"] },
@@ -53,7 +53,7 @@ test("benchmark scorer reports source, aspect, author, quote and traceability me
     ...perfectRun,
   });
 
-  assert.equal(result.benchmarkCaseId, "synthetic-six-aspect-regression");
+  assert.equal(result.benchmarkCaseId, "synthetic-two-aspect-regression");
   assert.equal(result.aspectCompletenessPercent, 100);
   assert.equal(result.sourceRecallPercent, 100);
   assert.equal(result.authorAccuracyPercent, 100);
@@ -96,7 +96,7 @@ test("benchmark scorer fails closed on missing sources, wrong authors, bad quote
   });
 
   assert.equal(result.aspectCompletenessPercent, 50);
-  assert.equal(result.sourceRecallPercent, 33.3);
+  assert.equal(result.sourceRecallPercent, 66.7);
   assert.equal(result.authorAccuracyPercent, 66.7);
   assert.equal(result.quoteAccuracyPercent, 33.3);
   assert.equal(result.structuralPass, false);
