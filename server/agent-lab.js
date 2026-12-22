@@ -768,6 +768,8 @@ export default defineHandler(async event => {
         semanticAudit: result.semanticAudit || undefined,
         sourceDiagnostics: result.sourceDiagnostics || undefined,
         gapClosure: result.gapClosure || undefined,
+        taskPlan: result.taskPlan || undefined,
+        plannerDiagnostics: result.plannerDiagnostics || undefined,
         group: {
           title: chat.title,
           messageCount: Number(chat.message_count || 0),
