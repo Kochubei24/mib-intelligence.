@@ -729,6 +729,45 @@ test("verified sources for each explicit checklist item are all handed to the co
   assert.equal(result.researchStatus, "partial");
 });
 
+test("gap closure spends spare search phrases on thin single-source checklist aspects", () => {
+  const question = [
+    "Восстанови по истории отдельные инициативы.",
+    "1. Программа для расчёта шанса выпадения в Archero.",
+    "2. Шуточный дубль или клон Archero.",
+    "3. Офисная LLM для бухгалтерии «ИИ-Олег».",
+    "4. Игровой бот-помощник и его ограничения.",
+    "5. Расходы на Gemini/API и варианты оплаты.",
+    "6. Тестирование и качество ответов.",
+  ].join("\n");
+  const aspects = buildResearchAspects(question);
+  const coverage = aspects.map(aspect => ({
+    id: aspect.id,
+    requiresFollowUp: aspect.id === "requested_2" || aspect.id === "requested_5",
+    maxMatchedCount: 1,
+    verifiedSourceCount: 1,
+    evidenceDepth: "single_source",
+  }));
+  const priorSearches = [{
+    stats: {
+      coverageSearches: aspects.map(aspect => ({
+        aspectId: aspect.id,
+        query: aspect.focus.slice(0, 45),
+      })),
+    },
+  }];
+
+  const plan = buildGapClosureQueries(aspects, coverage, priorSearches);
+  assert.deepEqual(
+    plan.filter(item => item.aspectId === "requested_2").map(item => item.query),
+    ["дубль арчеро", "фор фан"],
+  );
+  assert.deepEqual(
+    plan.filter(item => item.aspectId === "requested_5").map(item => item.query),
+    ["зарубежной карты", "криптокарточка"],
+  );
+  assert.ok(plan.length <= 8);
+});
+
 test("coordinator citation validation rejects IDs and quotes absent from opened source messages", () => {
   const sources = new Map([
     ["101", {
@@ -898,6 +937,8 @@ test("citation validation accepts ellipsis excerpts and checks the cited author 
     claimedAuthor: "@bob",
     sourceAuthor: "@alice",
   });
+  assert.match(result.text, /ID 101, автор: @alice/);
+  assert.doesNotMatch(result.text, /ID 101, автор: @bob/);
   assert.equal(result.allCitationsVerified, false);
 });
 
