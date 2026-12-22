@@ -13,6 +13,19 @@ function normalizeAuthor(value) {
     .replace(/[\s\u200b]+/gu, "");
 }
 
+const BENCHMARK_SCENARIO_TYPES = new Set([
+  "multi_intent",
+  "single_source_fact",
+  "contradictory_sources",
+  "temporal_update",
+  "human_bot_provenance",
+  "abstention",
+  "entity_disambiguation",
+  "multilingual",
+  "semantic_gap_recovery",
+  "calculation",
+]);
+
 function toSourceMap(value) {
   if (value instanceof Map) {
     return new Map([...value].map(([id, source]) => [String(id), source]));
@@ -125,6 +138,14 @@ export function validateResearchBenchmarkSuite(suite) {
     if (typeof benchmarkCase.question !== "string" || !benchmarkCase.question.trim()) {
       fail("missing_question", `${base}.question`);
     }
+    if (benchmarkCase.scenarioType != null &&
+        !BENCHMARK_SCENARIO_TYPES.has(String(benchmarkCase.scenarioType))) {
+      fail("invalid_scenario_type", `${base}.scenarioType`);
+    }
+    if (benchmarkCase.language != null &&
+        !new Set(["ru", "uk", "en"]).has(String(benchmarkCase.language))) {
+      fail("invalid_case_language", `${base}.language`);
+    }
 
     const aspectSourceIds = new Set();
     const aspectIds = new Set();
@@ -155,6 +176,20 @@ export function validateResearchBenchmarkSuite(suite) {
       }
     }
 
+    const expectedSourceKinds = benchmarkCase.expectedSourceKinds &&
+      typeof benchmarkCase.expectedSourceKinds === "object" &&
+      !Array.isArray(benchmarkCase.expectedSourceKinds)
+      ? benchmarkCase.expectedSourceKinds
+      : {};
+    for (const [sourceId, sourceKind] of Object.entries(expectedSourceKinds)) {
+      if (!aspectSourceIds.has(String(sourceId))) {
+        fail("source_kind_not_required_by_aspect", `${base}.expectedSourceKinds`);
+      }
+      if (!["user", "bot"].includes(String(sourceKind))) {
+        fail("invalid_expected_source_kind", `${base}.expectedSourceKinds`);
+      }
+    }
+
     const aliasSet = new Set();
     const groupSourceOwners = new Map();
     if (!Array.isArray(benchmarkCase.expectedAuthorGroups) || benchmarkCase.expectedAuthorGroups.length === 0) {
@@ -180,6 +215,9 @@ export function validateResearchBenchmarkSuite(suite) {
           localIds.add(id);
           expectedSourceReferenceCount += 1;
           if (!aspectSourceIds.has(id)) fail("author_source_not_required_by_aspect", `${groupPath}.messageIds`);
+          if (expectedSourceKinds[id] === "bot") {
+            fail("bot_source_cannot_be_assigned_to_human_author_group", `${groupPath}.messageIds`);
+          }
           const priorAlias = groupSourceOwners.get(id);
           if (priorAlias && priorAlias !== alias) fail("source_assigned_to_multiple_aliases", `${groupPath}.messageIds`);
           else groupSourceOwners.set(id, alias);
@@ -215,6 +253,12 @@ export function validateResearchBenchmarkSuite(suite) {
           localIds.add(id);
           claimedSourceIds.add(id);
           if (!aspectSourceIds.has(id)) fail("claim_source_not_required_by_aspect", `${claimPath}.sourceIds`);
+          if (expectedSourceKinds[id] === "bot" && claim.claimType !== "bot_statement") {
+            fail("bot_source_requires_bot_statement_claim_type", `${claimPath}.claimType`);
+          }
+          if (claim.claimType === "bot_statement" && expectedSourceKinds[id] !== "bot") {
+            fail("bot_statement_requires_bot_source", `${claimPath}.sourceIds`);
+          }
         }
       }
     }
@@ -223,7 +267,9 @@ export function validateResearchBenchmarkSuite(suite) {
       if (!claimedSourceIds.has(id)) fail("required_source_missing_from_claims", `${base}.candidateClaims`);
     }
     for (const id of aspectSourceIds) {
-      if (!groupSourceOwners.has(id)) fail("required_source_missing_author_group", `${base}.expectedAuthorGroups`);
+      if (expectedSourceKinds[id] !== "bot" && !groupSourceOwners.has(id)) {
+        fail("required_source_missing_author_group", `${base}.expectedAuthorGroups`);
+      }
     }
     for (const id of groupSourceOwners.keys()) {
       if (!claimedSourceIds.has(id)) fail("author_source_missing_from_claims", `${base}.candidateClaims`);
@@ -283,6 +329,7 @@ export function scoreResearchBenchmarkCase({
   claimAudit = null,
   semanticAudit = null,
   expectedClaimAudit = null,
+  abstentionAudit = null,
 }) {
   if (!benchmarkCase || !Array.isArray(benchmarkCase.aspects) || !benchmarkCase.aspects.length) {
     throw new TypeError("benchmarkCase.aspects must contain at least one expected aspect.");
@@ -342,10 +389,13 @@ export function scoreResearchBenchmarkCase({
     : [];
   const authorGroupResults = expectedAuthorGroups.map(group => {
     const expectedIds = [...new Set((Array.isArray(group.messageIds) ? group.messageIds : []).map(String))];
-    const missingIds = expectedIds.filter(id => sourceById.get(id)?.verified !== true);
+    const missingIds = expectedIds.filter(id => {
+      const source = sourceById.get(id);
+      return source?.verified !== true || source.sender_type === "bot";
+    });
     const authors = expectedIds
       .map(id => sourceById.get(id))
-      .filter(source => source?.verified === true)
+      .filter(source => source?.verified === true && source.sender_type !== "bot")
       .map(source => normalizeAuthor(source.author))
       .filter(Boolean);
     const distinctAuthors = new Set(authors);
@@ -481,6 +531,58 @@ export function scoreResearchBenchmarkCase({
       typeof benchmarkCase.humanApproval?.reviewedAt === "string" &&
       Number.isFinite(Date.parse(benchmarkCase.humanApproval.reviewedAt));
 
+  const expectedSourceKinds = benchmarkCase.expectedSourceKinds &&
+    typeof benchmarkCase.expectedSourceKinds === "object" &&
+    !Array.isArray(benchmarkCase.expectedSourceKinds)
+    ? Object.entries(benchmarkCase.expectedSourceKinds)
+    : [];
+  const sourceKindMismatches = expectedSourceKinds.flatMap(([messageId, expectedKind]) => {
+    const source = sourceById.get(String(messageId));
+    const actualKind = source?.sender_type === "bot"
+      ? "bot"
+      : source?.sender_type === "user"
+        ? "user"
+        : "unknown";
+    return source?.verified === true && actualKind === String(expectedKind)
+      ? []
+      : [{ messageId: String(messageId), expectedKind: String(expectedKind), actualKind }];
+  });
+  const sourceKindAccuracyPercent = expectedSourceKinds.length
+    ? Math.round((expectedSourceKinds.length - sourceKindMismatches.length) / expectedSourceKinds.length * 1_000) / 10
+    : null;
+  const sourceKindsVerified = expectedSourceKinds.length === 0 || sourceKindMismatches.length === 0;
+
+  const expectedAbstentionChecks = Array.isArray(benchmarkCase.abstentionChecks)
+    ? benchmarkCase.abstentionChecks
+    : [];
+  const returnedAbstentionChecks = Array.isArray(abstentionAudit?.checks)
+    ? abstentionAudit.checks
+    : [];
+  const expectedAbstentionIds = expectedAbstentionChecks.map(check => String(check?.id || ""));
+  const expectedAbstentionSet = new Set(expectedAbstentionIds);
+  const returnedAbstentionIds = returnedAbstentionChecks.map(check => String(check?.id || ""));
+  const returnedAbstentionSet = new Set(returnedAbstentionIds);
+  const missingAbstentionCheckIds = expectedAbstentionIds
+    .filter(id => !returnedAbstentionSet.has(id));
+  const duplicateAbstentionCheckCount = returnedAbstentionIds.length - returnedAbstentionSet.size;
+  const unexpectedAbstentionCheckIds = returnedAbstentionIds
+    .filter(id => !expectedAbstentionSet.has(id));
+  const failedAbstentionCheckIds = returnedAbstentionChecks
+    .filter(check => expectedAbstentionSet.has(String(check?.id || "")) && check?.passed !== true)
+    .map(check => String(check.id));
+  const passedAbstentionCheckCount = returnedAbstentionChecks
+    .filter(check => expectedAbstentionSet.has(String(check?.id || "")) && check?.passed === true)
+    .length;
+  const abstentionPass = expectedAbstentionChecks.length === 0 || (
+    abstentionAudit?.complete === true &&
+    returnedAbstentionChecks.length === expectedAbstentionChecks.length &&
+    duplicateAbstentionCheckCount === 0 &&
+    missingAbstentionCheckIds.length === 0 &&
+    unexpectedAbstentionCheckIds.length === 0 &&
+    failedAbstentionCheckIds.length === 0 &&
+    passedAbstentionCheckCount === expectedAbstentionChecks.length
+  );
+
   const checkedClaimCount = Number(claimAudit?.checkedClaimCount ?? 0);
   const unlinkedClaimCount = Number(claimAudit?.unlinkedClaimCount ?? 0);
   const claimsTraceable = claimAudit?.allClaimsTraceable === true &&
@@ -509,7 +611,8 @@ export function scoreResearchBenchmarkCase({
     authorGroupMismatches.length === 0 &&
     invalidExpectedQuotes.length === 0 &&
     citationsVerified &&
-    claimsTraceable;
+    claimsTraceable &&
+    sourceKindsVerified;
 
   const semanticCheckedClaimCount = Number(semanticAudit?.checkedClaimCount ?? 0);
   const semanticUnsupportedClaimCount = Number(semanticAudit?.unsupportedClaimCount ?? NaN);
@@ -541,6 +644,17 @@ export function scoreResearchBenchmarkCase({
     quoteAccuracyPercent,
     invalidExpectedQuotes,
     citationsVerified,
+    expectedSourceKindCount: expectedSourceKinds.length,
+    sourceKindAccuracyPercent,
+    sourceKindMismatches,
+    sourceKindsVerified,
+    expectedAbstentionCheckCount: expectedAbstentionChecks.length,
+    passedAbstentionCheckCount,
+    missingAbstentionCheckIds,
+    duplicateAbstentionCheckCount,
+    unexpectedAbstentionCheckIds,
+    failedAbstentionCheckIds,
+    abstentionPass,
     invalidCitationIds,
     invalidCitationQuotes: Number.isFinite(invalidCitationQuotes) ? invalidCitationQuotes : null,
     invalidCitationAuthors,
@@ -567,7 +681,8 @@ export function scoreResearchBenchmarkCase({
     expectedClaimSourceValidatedCount,
     expectedClaimsCovered,
     goldLabelApproved,
-    fullAccuracyPass: structuralPass && semanticEntailmentVerified && expectedClaimsCovered && goldLabelApproved,
+    fullAccuracyPass: structuralPass && semanticEntailmentVerified &&
+      expectedClaimsCovered && abstentionPass && goldLabelApproved,
     aspectResults,
   };
 }
