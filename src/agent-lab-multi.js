@@ -907,11 +907,13 @@ export async function runMultiAgentResearch({
       }));
     const handoffBundle = {
       originalQuestion: question,
-      unfinishedAspects: initialGapPlan.map(item => ({
-        aspectId: item.aspectId,
-        aspect: aspects.find(aspect => aspect.id === item.aspectId),
-        suggestedQuery: item.query,
-        coverage: coverage.find(entry => entry.id === item.aspectId),
+      unfinishedAspects: [...new Set(initialGapPlan.map(item => item.aspectId))].map(aspectId => ({
+        aspectId,
+        aspect: aspects.find(aspect => aspect.id === aspectId),
+        suggestedQueries: initialGapPlan
+          .filter(item => item.aspectId === aspectId)
+          .map(item => item.query),
+        coverage: coverage.find(entry => entry.id === aspectId),
       })),
       failedResearcherProgress: failedResearcherResults.map(item => ({
         researcher: item.profile.id,
