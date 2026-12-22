@@ -388,3 +388,224 @@ test("single-message context opens an untruncated source message up to 4096 char
   assert.equal(result.messages[0].text_length, longText.length);
   assert.equal(result.messages[0].text_truncated, false);
 });
+
+
+test("participant memory lookup is available to the group agent and explicitly labels ambiguity", async () => {
+  const toolset = createChatAgentTools({
+    db: mockDatabase({
+      allResult: {
+        results: [
+          { user_id: "101", username: "alice", first_name: "Alice", last_name: null, profile: { self_reported: [] }, message_count: 18, last_message_at: "2026-12-21T10:00:00.000Z" },
+          { user_id: "102", username: "alice_other", first_name: "Alice", last_name: "Petrova", profile: null, message_count: 7, last_message_at: "2026-12-20T10:00:00.000Z" },
+        ],
+      },
+    }),
+    chatId: "-100123",
+    currentMessageId: 900,
+  });
+  const definition = toolset.tools.find(item => item.name === "get_chat_participant_profile");
+  assert.ok(definition, "the group agent must be able to retrieve saved profiles of other participants");
+  assert.deepEqual(definition.parameters.required, ["participant"]);
+  const result = await toolset.execute("get_chat_participant_profile", { participant: "Alice" });
+  assert.equal(result.found, true);
+  assert.equal(result.ambiguous, true);
+  assert.equal(result.matches.length, 2);
+  assert.ok(result.matches.every(item => item.name.includes("Alice")));
+  assert.equal("facts" in result, false);
+  assert.equal("user_id" in result.matches[0], false);
+  assert.match(result.note, /уточни/u);
+  assert.match(toolset.tools.find(item => item.name === "get_chat_participant_profile").description, /непроверенными/u);
+});
+
+test("participant memory lookup returns curated facts but withholds third-party opinions by default", async () => {
+  const profile = {
+    self_reported: [{
+      text: "Предпочитает спокойные игры",
+      confidence: "high",
+      basis: "self_reported",
+      source_message_ids: ["101", "102"],
+      creator_edit: { by_user_id: "7001", note: "private creator note" },
+    }],
+    interests: [{ text: "Интересуется стратегическими играми", confidence: "medium", basis: "repeated_pattern", source_message_ids: ["103"] }],
+    communication_style: [],
+    values: [],
+    observed_behaviors: [],
+    personality_traits: [],
+    third_party_opinions: [{
+      text: "Надёжный партнёр по игре",
+      by_user_id: "202",
+      confidence: "unverified",
+      source_message_ids: ["204"],
+    }],
+  };
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...params) {
+          calls.push({ sql, params });
+          return {
+            all: async () => ({
+              results: [{
+                user_id: "101",
+                username: "alice",
+                first_name: "Alice",
+                last_name: null,
+                profile,
+                revision: 4,
+                analyzed_through_message_id: "500",
+                profile_updated_at: "2026-12-21T12:00:00.000Z",
+                message_count: 33,
+                last_message_at: "2026-12-21T11:00:00.000Z",
+              }],
+            }),
+          };
+        },
+      };
+    },
+  };
+  const toolset = createChatAgentTools({ db, chatId: "-100123", currentMessageId: 501 });
+  const result = await toolset.execute("get_chat_participant_profile", { participant: "@alice" });
+
+  assert.equal(result.found, true);
+  assert.equal(result.ambiguous, false);
+  assert.deepEqual(result.participant, {
+    name: "Alice",
+    username: "@alice",
+    message_count: 33,
+    last_message_at: "2026-12-21T11:00:00.000Z",
+  });
+  assert.equal(result.profile_revision, 4);
+  assert.equal(result.analyzed_through_message_id, "500");
+  assert.deepEqual(result.facts.self_reported, [{
+    text: "Предпочитает спокойные игры",
+    confidence: "high",
+    basis: "self_reported",
+    source_message_ids: ["101", "102"],
+  }]);
+  assert.deepEqual(result.facts.interests[0].source_message_ids, ["103"]);
+  assert.equal("third_party_opinions" in result, false);
+  assert.doesNotMatch(JSON.stringify(result), /creator note|by_user_id|7001|202/u);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].sql, /FROM participant_profiles WHERE chat_id = \?/u);
+  assert.match(calls[0].sql, /blocked_users/u);
+  assert.match(calls[0].sql, /message_id < \?/u);
+  assert.deepEqual(calls[0].params.slice(0, 7), [
+    "-100123", 501, "-100123", 501, "-100123", "-100123", 501,
+  ]);
+  assert.equal(calls[0].params[7], "alice");
+});
+
+test("participant memory lookup includes third-party opinions only on explicit request and resolves their authors", async () => {
+  const profile = {
+    self_reported: [],
+    interests: [],
+    communication_style: [],
+    values: [],
+    observed_behaviors: [],
+    personality_traits: [],
+    third_party_opinions: [{
+      text: "Надёжный партнёр по игре",
+      by_user_id: "202",
+      confidence: "unverified",
+      source_message_ids: ["204"],
+    }],
+  };
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...params) {
+          calls.push({ sql, params });
+          return {
+            all: async () => {
+              if (sql.includes("WITH participant_ids")) {
+                return { results: [{
+                  user_id: "101",
+                  username: "alice",
+                  first_name: "Alice",
+                  last_name: null,
+                  profile,
+                  revision: 2,
+                  analyzed_through_message_id: "500",
+                  profile_updated_at: null,
+                  message_count: 4,
+                  last_message_at: null,
+                }] };
+              }
+              return { results: [{
+                user_id: "202",
+                username: "bob",
+                first_name: "Bob",
+                last_name: null,
+              }] };
+            },
+          };
+        },
+      };
+    },
+  };
+  const toolset = createChatAgentTools({ db, chatId: "-100123", currentMessageId: 501 });
+  const result = await toolset.execute("get_chat_participant_profile", {
+    participant: "alice",
+    include_third_party_opinions: true,
+  });
+
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].sql, /blocked_users/u);
+  assert.deepEqual(calls[1].params, [["202"]]);
+  assert.deepEqual(result.third_party_opinions, [{
+    text: "Надёжный партнёр по игре",
+    author: "@bob",
+    status: "unverified_opinion",
+    source_message_ids: ["204"],
+  }]);
+  assert.match(result.opinion_note, /непроверенные/u);
+  assert.doesNotMatch(JSON.stringify(result), /by_user_id|user_id/iu);
+});
+
+test("participant memory lookup reports a participant with no saved profile without inventing facts", async () => {
+  const toolset = createChatAgentTools({
+    db: mockDatabase({
+      allResult: {
+        results: [{
+          user_id: "101",
+          username: "alice",
+          first_name: "Alice",
+          last_name: null,
+          profile: null,
+          revision: null,
+          analyzed_through_message_id: null,
+          profile_updated_at: null,
+          message_count: 2,
+          last_message_at: "2026-12-21T10:00:00.000Z",
+        }],
+      },
+    }),
+    chatId: "-100123",
+    currentMessageId: 900,
+  });
+  const result = await toolset.execute("get_chat_participant_profile", { participant: "alice" });
+  assert.equal(result.found, true);
+  assert.equal(result.profile_available, false);
+  assert.deepEqual(result.facts, {
+    self_reported: [],
+    interests: [],
+    communication_style: [],
+    values: [],
+    observed_behaviors: [],
+    personality_traits: [],
+  });
+});
+
+test("participant profile lookup rejects too-short identity queries", async () => {
+  const toolset = createChatAgentTools({
+    db: mockDatabase(),
+    chatId: "-100123",
+    currentMessageId: 900,
+  });
+  await assert.rejects(
+    toolset.execute("get_chat_participant_profile", { participant: "@" }),
+    /не менее двух символов/u,
+  );
+});
