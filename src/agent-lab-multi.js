@@ -789,13 +789,19 @@ function normalizeAuthor(value) {
 
 function extractAuthorAttributions(text) {
   const checks = [];
+  // Markdown code/bold formatting around a username must not hide the author
+  // from the deterministic source-attribution checker.
+  const sourceText = String(text || "")
+    .replace(/\x60(@[\p{L}\p{N}_.-]+)\x60/gu, "$1")
+    .replace(/\*\*(@[\p{L}\p{N}_.-]+)\*\*/gu, "$1")
+    .replace(/__(@[\p{L}\p{N}_.-]+)__/gu, "$1");
   const patterns = [
     { regex: /\bID\s*[:#]?\s*(\d{1,20})\b[^.!?\n]{0,100}?(?<![\p{L}\p{N}_])автор(?:\s+сообщения)?\s*[:—-]\s*(@[\p{L}\p{N}_.-]+|[\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)/giu, order: "id-first" },
     { regex: /(?<![\p{L}\p{N}_])автор(?:\s+сообщения)?\s*[:—-]\s*(@[\p{L}\p{N}_.-]+|[\p{Lu}][\p{L}\p{M}-]*(?:\s+[\p{Lu}][\p{L}\p{M}-]*)?)[^.!?\n]{0,100}?\bID\s*[:#]?\s*(\d{1,20})\b/giu, order: "author-first" },
     { regex: /(@[\p{L}\p{N}_.-]+)\s*\(\s*ID\s*[:#]?\s*(\d{1,20})\s*\)/giu, order: "author-first" },
   ];
   for (const { regex, order } of patterns) {
-    for (const match of String(text || "").matchAll(regex)) {
+    for (const match of sourceText.matchAll(regex)) {
       checks.push(order === "id-first"
         ? { messageId: String(match[1]), claimedAuthor: String(match[2]).trim().replace(/[.,;:!?]+$/u, "") }
         : { messageId: String(match[2]), claimedAuthor: String(match[1]).trim() });
@@ -1064,7 +1070,7 @@ function isClaimAuditExempt(value) {
  * sentence. A later semantic-support stage must still assess whether the source
  * actually entails the claim.
  */
-export function auditClaimTraceability(answer, evidenceById, evidenceBank = null) {
+export function auditClaimTraceability(answer, evidenceById, evidenceBank = null, evidenceAspectMap = null) {
   const verifiedSources = evidenceBank || getCoordinatorEvidenceBank(evidenceById);
   const sourceById = new Map(verifiedSources.map(message => [String(message.message_id), message]));
   const claims = splitClaimAuditUnits(answer).filter(sentence => !isClaimAuditExempt(sentence));
@@ -1105,9 +1111,13 @@ export function auditClaimTraceability(answer, evidenceById, evidenceBank = null
     } else {
       unlinkedClaims.push({ reason: failureReason || "source_not_verified", text: sentence.slice(0, 180) });
     }
+    const aspectIds = [...new Set(verifiedSourceIds.flatMap(id =>
+      [...(evidenceAspectMap?.get(String(id)) || [])]
+    ))];
     claimRecords.push({
       claimId: "C" + (index + 1),
       text: sentence,
+      aspectIds,
       sourceIds: ids,
       verifiedSourceIds,
       traceable,
@@ -1132,6 +1142,56 @@ export function auditClaimTraceability(answer, evidenceById, evidenceBank = null
   };
 }
 
+
+export function buildAspectAnswerFromClaims(aspects = [], coverage = [], claims = [], {
+  supportedClaimIds = null,
+} = {}) {
+  const coverageById = new Map(coverage.map(item => [String(item.id), item]));
+  const supported = supportedClaimIds == null
+    ? null
+    : new Set([...supportedClaimIds].map(String));
+  const sections = [];
+
+  for (const aspect of aspects) {
+    const selected = claims.filter(claim =>
+      claim?.traceable === true &&
+      Array.isArray(claim.aspectIds) &&
+      claim.aspectIds.map(String).includes(String(aspect.id)) &&
+      (!supported || supported.has(String(claim.claimId)))
+    );
+    const seen = new Set();
+    const statements = [];
+    for (const claim of selected) {
+      const statement = String(claim.text || "")
+        .replace(/\[цитата не подтверждена источником с указанным ID\]/giu, "")
+        .replace(/\s{2,}/gu, " ")
+        .trim();
+      if (statement.length < 12 || seen.has(statement)) continue;
+      seen.add(statement);
+      statements.push(statement);
+      if (statements.length >= 5) break;
+    }
+
+    let emptyNote = "В проверенных источниках не сформулировано утверждение с подтверждённой привязкой к этому аспекту.";
+    const ledger = coverageById.get(String(aspect.id));
+    if (ledger?.status === "no_hits") {
+      emptyNote = "По проверенным поисковым формулировкам совпадений не найдено; это не доказывает отсутствия обсуждения.";
+    } else if (ledger?.status === "unverified") {
+      emptyNote = "Совпадения найдены, но полные исходные сообщения не были проверены.";
+    } else if (ledger?.status === "not_checked") {
+      emptyNote = "Этот аспект не удалось полноценно исследовать.";
+    } else if (ledger?.status === "verified") {
+      emptyNote = supported
+        ? "Исходные сообщения открыты, но ни одно утверждение по этому аспекту не прошло независимую смысловую проверку."
+        : "Источники открыты, но агент не сформулировал вывод с точной привязкой к этому аспекту.";
+    }
+    sections.push(
+      "### [" + String(aspect.id) + "] " + String(aspect.label || aspect.id) + "\n" +
+      (statements.length ? statements.join("\n") : emptyNote)
+    );
+  }
+  return sections.join("\n\n");
+}
 
 function applySemanticAuditVerdicts(answer, claimAudit, semanticAudit) {
   const claims = Array.isArray(claimAudit?.claims) ? claimAudit.claims : [];
@@ -1189,6 +1249,7 @@ const SEMANTIC_REVIEW_SYSTEM_PROMPT = [
   "Если вопрос разделяет, что сообщил разработчик и что сообщили остальные участники, оценивай эти роли отдельно. Не принимай сообщение тестировщика, инициатора или бота за заявление разработчика.",
 
   "Для каждого claim_id верни ровно один вердикт и source_ids только из verified_source_ids этого утверждения. Для supported обязательно укажи минимум один ID, который действительно подтверждает весь смысл утверждения.",
+  "Используй поле claim_id в точности как во входных данных. Не меняй регистр, не переименовывай ID и не пропускай claims.",
   "Верни только JSON-объект без Markdown и пояснений вокруг него: {\"claims\":[{\"claim_id\":\"C1\",\"verdict\":\"supported|unsupported|contradicted|uncertain\",\"source_ids\":[\"123\"],\"reason\":\"краткое обоснование\"}]}. Включи все переданные claim_id ровно один раз.",
 ].join(" ");
 
@@ -1202,129 +1263,203 @@ async function runFinalSemanticAudit({
   deadlineAt,
 }) {
   const expectedClaims = Array.isArray(claimAudit?.claims) ? claimAudit.claims : [];
+  const emptyResult = {
+    auditAttempted: false,
+    expectedClaimCount: expectedClaims.length,
+    checkedClaimCount: 0,
+    supportedClaimCount: 0,
+    unsupportedClaimCount: 0,
+    contradictedClaimCount: 0,
+    uncertainClaimCount: expectedClaims.length,
+    allClaimsReviewed: false,
+    allClaimsSupported: false,
+    claims: expectedClaims.map(claim => ({
+      claimId: String(claim.claimId),
+      verdict: "uncertain",
+      sourceIds: [],
+      invalidSourceIds: [],
+      reason: claim.traceabilityFailureReason || "Claim did not have a verified ID and exact author attribution.",
+    })),
+    missingClaimIds: expectedClaims.map(claim => String(claim.claimId)),
+    invalidSourceReferenceCount: 0,
+    failedBatchCount: 0,
+    reviewedBatchCount: 0,
+  };
   if (!expectedClaims.length) {
-    return {
-      status: "no_claims",
-      auditAttempted: false,
-      expectedClaimCount: 0,
-      checkedClaimCount: 0,
-      supportedClaimCount: 0,
-      unsupportedClaimCount: 0,
-      contradictedClaimCount: 0,
-      uncertainClaimCount: 0,
-      allClaimsReviewed: false,
-      allClaimsSupported: false,
-      error: "Нет проверяемых фактических утверждений.",
-    };
+    return { ...emptyResult, status: "no_claims", expectedClaimCount: 0, uncertainClaimCount: 0, claims: [], missingClaimIds: [], error: "Нет проверяемых фактических утверждений." };
   }
   if (expectedClaims.length > 40) {
-    return {
-      status: "skipped",
-      auditAttempted: false,
-      expectedClaimCount: expectedClaims.length,
-      checkedClaimCount: 0,
-      supportedClaimCount: 0,
-      unsupportedClaimCount: 0,
-      contradictedClaimCount: 0,
-      uncertainClaimCount: 0,
-      allClaimsReviewed: false,
-      allClaimsSupported: false,
-      error: "Количество утверждений превышает безопасный лимит одного прохода.",
-    };
+    return { ...emptyResult, status: "skipped", error: "Количество утверждений превышает безопасный лимит одного прохода." };
   }
 
-  const citedIds = new Set(expectedClaims.flatMap(claim => claim.verifiedSourceIds || []));
-  const sources = (Array.isArray(evidenceBank) ? evidenceBank : [])
-    .filter(source => citedIds.has(String(source.message_id)) && source.verified === true)
-    .map(source => ({
+  const sourceById = new Map((Array.isArray(evidenceBank) ? evidenceBank : [])
+    .filter(source => source && source.verified === true && source.message_id != null)
+    .map(source => [String(source.message_id), {
       message_id: String(source.message_id),
       author: String(source.author || "Автор не установлен"),
       date: source.date || null,
       text: String(source.text || ""),
+      verified: true,
+    }]));
+
+  // Claims without both a verified source and an exact author attribution are
+  // not sent to the model: no semantic reviewer can repair missing provenance.
+  const reviewableClaims = expectedClaims.filter(claim =>
+    claim.traceable === true &&
+    Array.isArray(claim.verifiedSourceIds) &&
+    claim.verifiedSourceIds.some(id => sourceById.has(String(id)))
+  );
+  if (!reviewableClaims.length) {
+    return {
+      ...emptyResult,
+      status: "needs_revision",
+      error: "Нет утверждений с полной привязкой к проверенному источнику и автору.",
+      untraceableClaimCount: expectedClaims.length,
+    };
+  }
+
+  const reviewedById = new Map();
+  const batchSize = 4;
+  const maxBatches = 4;
+  let reviewedBatchCount = 0;
+  let failedBatchCount = 0;
+  let invalidSourceReferenceCount = 0;
+  let modelCallCount = 0;
+  const batchErrors = [];
+
+  for (let offset = 0; offset < reviewableClaims.length; offset += batchSize) {
+    const batch = reviewableClaims.slice(offset, offset + batchSize);
+    if (reviewedBatchCount + failedBatchCount >= maxBatches) {
+      batchErrors.push("Достигнут лимит пакетных проверок; оставшиеся утверждения не проверены.");
+      break;
+    }
+    const remainingMs = deadlineAt == null ? 14_000 : deadlineAt - Date.now();
+    if (remainingMs < 3_500) {
+      batchErrors.push("Недостаточно времени для проверки оставшихся утверждений.");
+      break;
+    }
+
+    const batchSourceIds = new Set(batch.flatMap(claim =>
+      (claim.verifiedSourceIds || []).map(String)
+    ));
+    const sources = [...batchSourceIds]
+      .map(id => sourceById.get(id))
+      .filter(Boolean);
+    const sourceIdsByClaim = batch.map(claim => ({
+      claim_id: String(claim.claimId),
+      text: String(claim.text || ""),
+      verified_source_ids: (claim.verifiedSourceIds || [])
+        .map(String)
+        .filter(id => sourceById.has(id)),
     }));
-  const sourceById = new Map(sources.map(source => [source.message_id, source]));
-  const reviewClaims = expectedClaims.map(claim => ({
-    claimId: claim.claimId,
-    claim_id: claim.claimId,
-    text: claim.text,
-    traceable: claim.traceable,
-    traceability_failure_reason: claim.traceabilityFailureReason,
-    source_ids: claim.sourceIds,
-    verifiedSourceIds: (claim.verifiedSourceIds || []).filter(id => sourceById.has(String(id))),
-    verified_source_ids: (claim.verifiedSourceIds || []).filter(id => sourceById.has(String(id))),
-  }));
-  const input = {
-    messages: [
-      { role: "system", content: SEMANTIC_REVIEW_SYSTEM_PROMPT },
-      {
-        role: "user",
-        content: JSON.stringify({
-          original_question: question,
-          claims: reviewClaims,
-          verified_sources: sources,
-        }),
-      },
-    ],
-    max_tokens: 1_800,
-    reasoning_effort: "low",
+    const input = {
+      messages: [
+        { role: "system", content: SEMANTIC_REVIEW_SYSTEM_PROMPT },
+        {
+          role: "user",
+          content: JSON.stringify({
+            original_question: question,
+            claims: sourceIdsByClaim,
+            verified_sources: sources,
+          }),
+        },
+      ],
+      // Gemini's OpenAI-compatible endpoint supports JSON mode. Keep batches
+      // small as well, so output stays comfortably below the completion limit.
+      response_format: { type: "json_object" },
+      max_tokens: 1_200,
+      reasoning_effort: "low",
+    };
+
+    auditorStats.modelCalls += 1;
+    modelCallCount += 1;
+    try {
+      const response = await createTrackedModelRunner(modelRunner, auditorStats)(
+        env,
+        input,
+        {
+          stage: "agent-lab-multi-auditor-semantic-review",
+          timeoutMs: Math.max(1_000, Math.min(14_000, remainingMs - 500)),
+        },
+      );
+      const validated = validateSemanticClaimAudit({
+        responseText: extractModelText(response),
+        expectedClaims: sourceIdsByClaim,
+        verifiedSources: sources,
+      });
+      if (!validated.allClaimsReviewed) {
+        failedBatchCount += 1;
+        batchErrors.push(validated.error || "Семантический аудитор вернул неполный набор утверждений.");
+      } else {
+        reviewedBatchCount += 1;
+      }
+      invalidSourceReferenceCount += Number(validated.invalidSourceReferenceCount || 0);
+      for (const claim of validated.claims || []) {
+        reviewedById.set(String(claim.claimId), claim);
+      }
+    } catch (error) {
+      failedBatchCount += 1;
+      batchErrors.push(safeErrorMessage(error));
+    }
+  }
+
+  const semanticClaims = expectedClaims.map(claim => {
+    const claimId = String(claim.claimId);
+    const reviewed = reviewedById.get(claimId);
+    if (reviewed) return reviewed;
+    return {
+      claimId,
+      verdict: "uncertain",
+      sourceIds: [],
+      invalidSourceIds: [],
+      reason: claim.traceable
+        ? "Semantic review did not complete for this claim."
+        : (claim.traceabilityFailureReason || "Claim lacks verified source/author traceability."),
+    };
+  });
+  const supportedClaimCount = semanticClaims.filter(claim => claim.verdict === "supported").length;
+  const unsupportedClaimCount = semanticClaims.filter(claim => claim.verdict === "unsupported").length;
+  const contradictedClaimCount = semanticClaims.filter(claim => claim.verdict === "contradicted").length;
+  const uncertainClaimCount = semanticClaims.filter(claim => claim.verdict === "uncertain").length;
+  const missingClaimIds = semanticClaims
+    .filter(claim => claim.reason === "Semantic review did not complete for this claim." ||
+      String(claim.reason || "").includes("lacks verified source"))
+    .map(claim => claim.claimId);
+  const allClaimsReviewed = missingClaimIds.length === 0 &&
+    semanticClaims.length === expectedClaims.length &&
+    semanticClaims.every(claim => claim.verdict !== "uncertain");
+  const allClaimsSupported = allClaimsReviewed &&
+    supportedClaimCount === expectedClaims.length &&
+    unsupportedClaimCount === 0 &&
+    contradictedClaimCount === 0 &&
+    uncertainClaimCount === 0 &&
+    invalidSourceReferenceCount === 0;
+
+  return {
+    status: allClaimsReviewed
+      ? (allClaimsSupported ? "all_supported" : "needs_revision")
+      : "incomplete",
+    auditAttempted: modelCallCount > 0,
+    reviewer: "auditor",
+    modelCallCount,
+    expectedClaimCount: expectedClaims.length,
+    checkedClaimCount: reviewedById.size,
+    supportedClaimCount,
+    unsupportedClaimCount,
+    contradictedClaimCount,
+    uncertainClaimCount,
+    missingClaimIds,
+    unexpectedClaimIds: [],
+    duplicateClaimIds: [],
+    invalidSourceReferenceCount,
+    allClaimsReviewed,
+    allClaimsSupported,
+    claims: semanticClaims,
+    reviewedBatchCount,
+    failedBatchCount,
+    untraceableClaimCount: expectedClaims.length - reviewableClaims.length,
+    error: batchErrors.length ? batchErrors.slice(0, 3).join("; ") : null,
   };
-
-  const remainingMs = deadlineAt == null ? 14_000 : deadlineAt - Date.now();
-  if (remainingMs < 3_500) {
-    return {
-      status: "skipped",
-      auditAttempted: false,
-      expectedClaimCount: expectedClaims.length,
-      checkedClaimCount: 0,
-      supportedClaimCount: 0,
-      unsupportedClaimCount: 0,
-      contradictedClaimCount: 0,
-      uncertainClaimCount: 0,
-      allClaimsReviewed: false,
-      allClaimsSupported: false,
-      error: "Недостаточно времени на независимую проверку утверждений.",
-    };
-  }
-
-  auditorStats.modelCalls += 1;
-  try {
-    const response = await createTrackedModelRunner(modelRunner, auditorStats)(
-      env,
-      input,
-      {
-        stage: "agent-lab-multi-auditor-semantic-review",
-        timeoutMs: Math.max(1_000, Math.min(14_000, remainingMs - 500)),
-      },
-    );
-    const validated = validateSemanticClaimAudit({
-      responseText: extractModelText(response),
-      expectedClaims: reviewClaims,
-      verifiedSources: sources.map(source => ({ ...source, verified: true })),
-    });
-    return {
-      ...validated,
-      auditAttempted: true,
-      reviewer: "auditor",
-      modelCallCount: 1,
-      error: validated.error || null,
-    };
-  } catch (error) {
-    return {
-      status: "failed",
-      auditAttempted: true,
-      reviewer: "auditor",
-      modelCallCount: 1,
-      expectedClaimCount: expectedClaims.length,
-      checkedClaimCount: 0,
-      supportedClaimCount: 0,
-      unsupportedClaimCount: 0,
-      contradictedClaimCount: 0,
-      uncertainClaimCount: expectedClaims.length,
-      allClaimsReviewed: false,
-      allClaimsSupported: false,
-      error: safeErrorMessage(error),
-    };
-  }
 }
 
 function createUsageStats(id, label) {
@@ -1411,6 +1546,34 @@ function safeErrorMessage(error) {
     .slice(0, 180);
 }
 
+function constrainSearchToolAspectIds(tool, aspects) {
+  if (tool?.name !== "search_chat_messages" || !tool.parameters) return tool;
+  const aspectIds = aspects.map(aspect => String(aspect.id));
+  const properties = { ...(tool.parameters.properties || {}) };
+  const existing = properties.aspect_ids || {};
+  properties.aspect_ids = {
+    ...existing,
+    type: "array",
+    minItems: 1,
+    maxItems: 8,
+    description: "Обязательные точные ID аспектов в том же порядке и количестве, что и queries. Допустимые значения: " + aspectIds.join(", "),
+    items: {
+      ...(existing.items || {}),
+      type: "string",
+      enum: aspectIds,
+    },
+  };
+  const required = Array.isArray(tool.parameters.required) ? tool.parameters.required : [];
+  return {
+    ...tool,
+    parameters: {
+      ...tool.parameters,
+      properties,
+      required: [...new Set([...required, "aspect_ids"])],
+    },
+  };
+}
+
 export async function runMultiAgentResearch({
   env,
   question,
@@ -1438,17 +1601,7 @@ export async function runMultiAgentResearch({
 
   const evidenceTools = tools
     .filter(tool => MULTI_AGENT_TOOL_NAMES.includes(String(tool.name)))
-    .map(tool => {
-      if (tool.name !== "search_chat_messages" || !tool.parameters) return tool;
-      const required = Array.isArray(tool.parameters.required) ? tool.parameters.required : [];
-      return {
-        ...tool,
-        parameters: {
-          ...tool.parameters,
-          required: [...new Set([...required, "aspect_ids"])],
-        },
-      };
-    });
+    .map(tool => constrainSearchToolAspectIds(tool, aspects));
   if (!evidenceTools.some(tool => tool.name === "search_chat_messages") ||
       !evidenceTools.some(tool => tool.name === "get_chat_message_contexts")) {
     throw new Error("Multi-agent research requires search and batch-context tools");
@@ -1625,17 +1778,7 @@ export async function runMultiAgentResearch({
       { role: "user", content: JSON.stringify(handoffBundle) },
     ];
 
-    const handoffTools = evidenceTools.map(tool => {
-      if (tool.name !== "search_chat_messages" || !tool.parameters) return tool;
-      const required = Array.isArray(tool.parameters.required) ? tool.parameters.required : [];
-      return {
-        ...tool,
-        parameters: {
-          ...tool.parameters,
-          required: [...new Set([...required, "aspect_ids"])],
-        },
-      };
-    });
+    const handoffTools = evidenceTools.map(tool => constrainSearchToolAspectIds(tool, aspects));
     const handoffExecuteTool = async (name, args, metadata) => {
       let safeArgs = args && typeof args === "object" ? args : {};
       if (name === "search_chat_messages") {
@@ -1935,6 +2078,7 @@ export async function runMultiAgentResearch({
     citationValidation.text,
     coordinatorEvidenceById,
     coordinatorEvidenceBank,
+    evidenceAspectMap,
   );
   const auditorStats = researcherResults.find(item => item.profile.id === "auditor")?.stats ||
     createUsageStats("auditor", "Аудитор");
@@ -1959,8 +2103,17 @@ export async function runMultiAgentResearch({
     removedClaimIds: semanticRedaction.removedClaimIds,
     removedClaimCount: semanticRedaction.removedClaimCount,
   };
+  const supportedClaimIds = semanticAudit.claims
+    .filter(claim => claim.verdict === "supported")
+    .map(claim => String(claim.claimId));
+  const structuredSemanticText = buildAspectAnswerFromClaims(
+    aspects,
+    coverage,
+    claimAudit.claims,
+    { supportedClaimIds },
+  );
   const finalSectionCompleteness = ensureAspectCoverage(
-    semanticRedaction.text,
+    structuredSemanticText,
     aspects,
     coverage,
     { requireBody: true },
