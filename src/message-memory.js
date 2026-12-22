@@ -221,8 +221,8 @@ async function markEditedSourcesStale(tx, chatId, messageId) {
 }
 
 async function invalidateParticipantProfileEvidence(tx, chatId, messageId, changeSource) {
-  const rows = await tx.prepare(
-    "SELECT user_id::text AS user_id, profile, revision FROM participant_profiles WHERE chat_id = ?"
+  const candidates = await tx.prepare(
+    "SELECT user_id::text AS user_id, profile FROM participant_profiles WHERE chat_id = ?"
   ).bind(chatId).all();
   const fields = [
     "self_reported", "interests", "communication_style", "values",
@@ -237,16 +237,39 @@ async function invalidateParticipantProfileEvidence(tx, chatId, messageId, chang
     throw new TypeError("Invalid profile evidence change source");
   }
 
-  for (const row of rows.results || []) {
-    let profile = row.profile;
-    if (typeof profile === "string") {
+  const parseProfile = value => {
+    if (typeof value === "string") {
       try {
-        profile = JSON.parse(profile);
+        value = JSON.parse(value);
       } catch {
-        continue;
+        return null;
       }
     }
-    if (!profile || typeof profile !== "object" || Array.isArray(profile)) continue;
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  };
+
+  for (const candidate of candidates.results || []) {
+    const candidateProfile = parseProfile(candidate.profile);
+    if (!candidateProfile) continue;
+    const mayContainEvidence = fields.some(field =>
+      Array.isArray(candidateProfile[field]) && candidateProfile[field].some(fact =>
+        fact && typeof fact === "object" &&
+        Array.isArray(fact.source_message_ids) &&
+        fact.source_message_ids.map(String).includes(targetId)
+      )
+    );
+    if (!mayContainEvidence) continue;
+
+    // Creator edits use the same row lock. Re-read after acquiring it so a
+    // concurrent manual correction is the baseline for this source revision,
+    // rather than an older profile snapshot that could overwrite the edit.
+    const row = await tx.prepare(
+      "SELECT user_id::text AS user_id, profile, revision FROM participant_profiles " +
+      "WHERE chat_id = ? AND user_id = ? FOR UPDATE"
+    ).bind(chatId, candidate.user_id).first();
+    if (!row) continue;
+    const profile = parseProfile(row.profile);
+    if (!profile) continue;
     const next = { ...profile };
     let changed = false;
 
@@ -295,10 +318,13 @@ async function invalidateParticipantProfileEvidence(tx, chatId, messageId, chang
     // Keep an empty shell after the last supported fact disappears. Removing
     // the row would reset its next revision to 1 while the revision journal
     // still contains the prior 1..N entries, violating the unique history key.
-    await tx.prepare(
+    const updated = await tx.prepare(
       "UPDATE participant_profiles SET profile = ?::jsonb, " +
       "revision = ?, updated_at = NOW() WHERE chat_id = ? AND user_id = ? AND revision = ?"
     ).bind(JSON.stringify(next), nextRevision, chatId, row.user_id, actualRevision).run();
+    if (Number(updated.meta?.changes || 0) !== 1) {
+      throw new Error("Profile changed while its source evidence was being reconciled");
+    }
   }
 }
 
