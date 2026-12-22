@@ -6,8 +6,8 @@ const MAX_QUESTION_CHARS = 1_500;
 const AGENT_LAB_BRANCH = "feat/agent-core-preview-lab";
 const AGENT_LAB_EXECUTION_LOCK_KEY = "734921806252";
 const AGENT_LAB_EXECUTION_LEASE_KEY = "global";
-export const AGENT_LAB_EXECUTION_LEASE_MS = 90_000;
-export const AGENT_LAB_REQUEST_BUDGET_MS = 50_000;
+export const AGENT_LAB_EXECUTION_LEASE_MS = 210_000;
+export const AGENT_LAB_REQUEST_BUDGET_MS = 150_000;
 
 export function getAgentLabToolExecutionHeadroomMs(env = {}) {
   const configured = Number(env.DB_STATEMENT_TIMEOUT_MS || 15_000);
