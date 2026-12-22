@@ -3,7 +3,7 @@ import { createPostgresDatabase, toPostgresSql } from "./postgres-db.js";
 const LAB_BRANCH = "feat/gemini-high-lab";
 let databasePromise;
 
-function createReadOnlyAdapter(pool) {
+export function createReadOnlyAdapter(pool) {
   async function execute(sql, params) {
     const client = await pool.connect();
     try {
