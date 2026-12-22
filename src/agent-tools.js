@@ -377,17 +377,27 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "SELECT terms.query AS search_query, terms.ordinal AS search_ordinal, " +
         "m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
         "u.username, u.first_name, u.last_name, " +
-        "CASE WHEN strpos(lower(m.text), lower(terms.query)) > 0 THEN 'exact' ELSE 'full_text' END AS match_type, " +
-        "(CASE WHEN strpos(lower(m.text), lower(terms.query)) > 0 THEN 1.0 ELSE 0.0 END + " +
-        "ts_rank_cd((to_tsvector('russian', COALESCE(m.text, '')) || " +
-        "to_tsvector('english', COALESCE(m.text, ''))), terms.normalized_query))::real AS relevance_score " +
+        "CASE " +
+        "WHEN strpos(lower(m.text), lower(terms.query)) > 0 THEN 'exact' " +
+        "WHEN (to_tsvector('russian', COALESCE(m.text, '')) || " +
+        "to_tsvector('english', COALESCE(m.text, ''))) @@ terms.normalized_query THEN 'full_text' " +
+        "ELSE 'fuzzy' END AS match_type, " +
+        "(CASE " +
+        "WHEN strpos(lower(m.text), lower(terms.query)) > 0 THEN 2.0 " +
+        "WHEN (to_tsvector('russian', COALESCE(m.text, '')) || " +
+        "to_tsvector('english', COALESCE(m.text, ''))) @@ terms.normalized_query THEN " +
+        "1.0 + ts_rank_cd((to_tsvector('russian', COALESCE(m.text, '')) || " +
+        "to_tsvector('english', COALESCE(m.text, ''))), terms.normalized_query) " +
+        "ELSE 0.25 + strict_word_similarity(lower(terms.query), lower(m.text)) * 0.25 " +
+        "END)::real AS relevance_score " +
         "FROM search_terms AS terms " +
         "JOIN messages AS m ON m.chat_id = ? AND m.message_id < ? AND m.text IS NOT NULL " +
         "LEFT JOIN users AS u ON u.user_id = m.user_id " +
         "WHERE 1 = 1" + filters +
         " AND (strpos(lower(m.text), lower(terms.query)) > 0 " +
         "OR (to_tsvector('russian', COALESCE(m.text, '')) || " +
-        "to_tsvector('english', COALESCE(m.text, ''))) @@ terms.normalized_query)" +
+        "to_tsvector('english', COALESCE(m.text, ''))) @@ terms.normalized_query " +
+        "OR (char_length(terms.query) >= 4 AND lower(m.text) %>> lower(terms.query)))" +
         "), ranked_matches AS (" +
         "SELECT matching_rows.*, " +
         "COUNT(*) OVER (PARTITION BY search_ordinal)::integer AS matched_count, " +
