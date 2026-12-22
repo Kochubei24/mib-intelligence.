@@ -1,4 +1,5 @@
 import { advanceTelegramUpdateDeliveryInTransaction } from "./telegram-update-tasks.js";
+import { appendProfileRevision, summarizeProfileChanges } from "./profile-revisions.js";
 
 const RETENTION_HIGH_WATER = 27000;
 const RETENTION_TARGET = 25000;
@@ -219,15 +220,22 @@ async function markEditedSourcesStale(tx, chatId, messageId) {
   }
 }
 
-async function invalidateParticipantProfileEvidence(tx, chatId, messageId) {
+async function invalidateParticipantProfileEvidence(tx, chatId, messageId, changeSource) {
   const rows = await tx.prepare(
-    "SELECT user_id::text AS user_id, profile FROM participant_profiles WHERE chat_id = ?"
+    "SELECT user_id::text AS user_id, profile, revision FROM participant_profiles WHERE chat_id = ?"
   ).bind(chatId).all();
   const fields = [
     "self_reported", "interests", "communication_style", "values",
     "observed_behaviors", "personality_traits", "third_party_opinions",
   ];
   const targetId = String(messageId);
+  const sourceNotes = {
+    source_message_edited: "Пересмотрены факты после редактирования исходного сообщения",
+    source_message_removed: "Пересмотрены факты после удаления исходного сообщения",
+  };
+  if (!Object.hasOwn(sourceNotes, changeSource)) {
+    throw new TypeError("Invalid profile evidence change source");
+  }
 
   for (const row of rows.results || []) {
     let profile = row.profile;
@@ -272,18 +280,25 @@ async function invalidateParticipantProfileEvidence(tx, chatId, messageId) {
     }
 
     if (!changed) continue;
-    const hasFacts = fields.some(field => Array.isArray(next[field]) && next[field].length > 0);
-    if (!hasFacts) {
-      await tx.prepare(
-        "DELETE FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
-      ).bind(chatId, row.user_id).run();
-    } else {
-      await tx.prepare(
-        "UPDATE participant_profiles SET profile = ?::jsonb, " +
-        "revision = revision + 1, updated_at = NOW() " +
-        "WHERE chat_id = ? AND user_id = ?"
-      ).bind(JSON.stringify(next), chatId, row.user_id).run();
-    }
+    const actualRevision = Number.isSafeInteger(Number(row.revision)) ? Number(row.revision) : 0;
+    const nextRevision = actualRevision + 1;
+    const summary = summarizeProfileChanges(profile, next);
+    await appendProfileRevision(tx, {
+      chatId,
+      userId: row.user_id,
+      revision: nextRevision,
+      profile: next,
+      source: changeSource,
+      note: sourceNotes[changeSource],
+      summary,
+    });
+    // Keep an empty shell after the last supported fact disappears. Removing
+    // the row would reset its next revision to 1 while the revision journal
+    // still contains the prior 1..N entries, violating the unique history key.
+    await tx.prepare(
+      "UPDATE participant_profiles SET profile = ?::jsonb, " +
+      "revision = ?, updated_at = NOW() WHERE chat_id = ? AND user_id = ? AND revision = ?"
+    ).bind(JSON.stringify(next), nextRevision, chatId, row.user_id, actualRevision).run();
   }
 }
 
@@ -299,7 +314,7 @@ async function removeEditedMessage(db, message) {
     if (!existing) return { stored: false, reason: "not_found" };
 
     await markEditedSourcesStale(tx, message.chat.id, message.message_id);
-    await invalidateParticipantProfileEvidence(tx, message.chat.id, message.message_id);
+    await invalidateParticipantProfileEvidence(tx, message.chat.id, message.message_id, "source_message_removed");
     await rewindPersonalityMemoryCursor(tx, message.chat.id, String(message.message_id));
     await tx.prepare("DELETE FROM messages WHERE chat_id = ? AND message_id = ?")
       .bind(message.chat.id, message.message_id).run();
@@ -381,7 +396,7 @@ async function persistMessage(db, input, {
         "UPDATE messages SET edited_at = ?, text = ?, content_kind = ?, " +
         "reply_to_message_id = ?, is_edited = TRUE WHERE chat_id = ? AND message_id = ?"
       ).bind(editedAt || now, text, contentKind, replyToMessageId, chat.id, messageId).run();
-      await invalidateParticipantProfileEvidence(tx, chat.id, messageId);
+      await invalidateParticipantProfileEvidence(tx, chat.id, messageId, "source_message_edited");
       await adjustContentKindStats(tx, {
         chatId: chat.id,
         userId: existing.user_id,
