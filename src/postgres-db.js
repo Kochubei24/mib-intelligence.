@@ -98,7 +98,6 @@ export function createPostgresDatabase(env = process.env) {
           password: env.DB_PASS,
         }),
     max: Number(env.DB_POOL_MAX || 5),
-    ...(env.DB_READ_ONLY === "1" ? { options: "-c default_transaction_read_only=on" } : {}),
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
     // Bound server-side query execution so a stalled statement cannot outlive
