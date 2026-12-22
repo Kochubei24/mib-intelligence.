@@ -458,7 +458,14 @@ export function normalizeSearchAspectMapping(args, aspects) {
         ? rawQueries.map(() => aspects[0].id)
         : [];
   if (!rawQueries.length) {
-    return { valid: false, reason: "missing_queries", queries: [], aspectIdsByQuery: new Map() };
+    return {
+      valid: false,
+      reason: "missing_queries",
+      queries: [],
+      aspectIdsByQuery: new Map(),
+      requestedQueryCount: rawQueries.length,
+      providedAspectIdCount: rawAspectIds.length,
+    };
   }
   if (rawAspectIds.length !== rawQueries.length) {
     return {
@@ -466,6 +473,8 @@ export function normalizeSearchAspectMapping(args, aspects) {
       reason: "aspect_id_count_mismatch",
       queries: [],
       aspectIdsByQuery: new Map(),
+      requestedQueryCount: rawQueries.length,
+      providedAspectIdCount: rawAspectIds.length,
     };
   }
 
@@ -499,6 +508,8 @@ export function normalizeSearchAspectMapping(args, aspects) {
     reason: queries.length ? null : "no_valid_queries",
     queries,
     aspectIdsByQuery,
+    requestedQueryCount: rawQueries.length,
+    providedAspectIdCount: rawAspectIds.length,
   };
 }
 
@@ -522,7 +533,8 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
         aspectId: null,
         invalidAspectMapping: true,
         invalidAspectMappingReason: reason,
-        requestedQueryCount: mapping.queries.length,
+        requestedQueryCount: mapping.requestedQueryCount ?? mapping.queries.length,
+        providedAspectIdCount: mapping.providedAspectIdCount ?? null,
         returnedQueryCount: queryResults.length,
       });
       for (const message of Array.isArray(value.messages) ? value.messages : []) {
@@ -2014,6 +2026,7 @@ export async function runMultiAgentResearch({
           researcher: item.profile.id,
           reason: search.invalidAspectMappingReason || "unknown",
           requestedQueryCount: search.requestedQueryCount,
+          providedAspectIdCount: search.providedAspectIdCount,
           returnedQueryCount: search.returnedQueryCount,
         }))
     ).slice(0, 10),
