@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import handler from "../api/control/people.js";
+import { createChatAgentTools } from "../src/agent-tools.js";
 import { createControlSessionForUser } from "../src/control-auth.js";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { saveControlSession } from "../src/control-session-store.js";
@@ -194,8 +195,9 @@ test("Creator can correct and remove profile facts with revision history and opt
       .bind(userId).run();
     await db.prepare(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
-      "VALUES (?, ?, ?, 'user', NOW(), 'Мне нравятся шахматы и стратегии.', 'text')"
-    ).bind(chatId, messageId, userId).run();
+      "VALUES (?, ?, ?, 'user', NOW() - INTERVAL '1 second', 'Предыдущая реплика участника.', 'text'), " +
+      "(?, ?, ?, 'user', NOW(), 'Мне нравятся шахматы и стратегии.', 'text')"
+    ).bind(chatId, String(BigInt(messageId) - 1n), userId, chatId, messageId, userId).run();
     const initialProfile = {
       self_reported: [],
       interests: [{
@@ -251,6 +253,27 @@ test("Creator can correct and remove profile facts with revision history and opt
     ).bind(chatId, userId).first();
     assert.equal(cursorAfterCreatorEdit.cursor, messageId,
       "a Creator correction must become effective only after the latest message already present");
+
+    const sameMessageTool = createChatAgentTools({
+      db, chatId, currentMessageId: Number(messageId),
+    });
+    const sameMessageProfile = await sameMessageTool.execute("get_chat_participant_profile", {
+      participant: "@revision_member",
+    });
+    assert.equal(sameMessageProfile.found, true);
+    assert.equal(sameMessageProfile.profile_available, false,
+      "the current message must not receive a Creator correction made after it existed");
+
+    const nextMessageTool = createChatAgentTools({
+      db, chatId, currentMessageId: Number(BigInt(messageId) + 1n),
+    });
+    const nextMessageProfile = await nextMessageTool.execute("get_chat_participant_profile", {
+      participant: "@revision_member",
+    });
+    assert.equal(nextMessageProfile.profile_available, true,
+      "the next message may use the newly corrected durable profile");
+    assert.equal(nextMessageProfile.profile_revision, 2);
+    assert.match(nextMessageProfile.facts.interests[0].text, /стратегическими играми/u);
 
     const afterEdit = await invokePeopleApi("GET", { token: session.token, chatId, userId });
     assert.equal(afterEdit.data.profile.revision, 2);
