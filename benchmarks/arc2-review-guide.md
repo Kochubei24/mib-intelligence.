@@ -129,3 +129,8 @@ A reviewer may approve cases individually. For each approved case, set:
 Do not store a reviewer username or Telegram identity. A case without this explicit approval metadata must remain `candidate_needs_human_review`. The suite itself remains `candidate_needs_human_review` while any case is still a candidate; change the suite status to `gold` only after every case has been approved.
 
 At scoring time, every expected candidate claim must receive exactly one verdict in `expectedClaimAudit.claims`. A supported verdict must cite one or more `sourceIds` already allowed for that expected claim. Missing, duplicate, unexpected, unsupported, contradicted, uncertain, or incorrectly sourced claims prevent a full accuracy pass.
+
+
+## Source provenance labels
+
+All expected source IDs in this candidate suite are currently labelled `sender_type=user`, because each curated source is a participant message. The scorer requires these labels to match the verified source metadata. If a future candidate case relies on an MIB-authored message, label it `bot`, keep it out of `expectedAuthorGroups`, and use it only for a `bot_statement` claim. A bot message must never be treated as a participant or independent human support.
