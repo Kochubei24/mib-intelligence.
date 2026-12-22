@@ -1349,6 +1349,9 @@ async function runFinalSemanticAudit({
       claimId: String(claim.claimId),
       claim_id: String(claim.claimId),
       text: String(claim.text || ""),
+      verifiedSourceIds: (claim.verifiedSourceIds || [])
+        .map(String)
+        .filter(id => sourceById.has(id)),
       verified_source_ids: (claim.verifiedSourceIds || [])
         .map(String)
         .filter(id => sourceById.has(id)),
