@@ -514,8 +514,6 @@ export function normalizeSearchAspectMapping(args, aspects) {
     aspectIdsByQuery,
     requestedQueryCount: rawQueries.length,
     providedAspectIdCount: rawAspectIds.length,
-    requestedQueryCount: rawQueries.length,
-    providedAspectIdCount: rawAspectIds.length,
   };
 }
 
