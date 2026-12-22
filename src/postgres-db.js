@@ -33,6 +33,7 @@ export const MIGRATION_ASSETS = [
   { version: "027_per_community_slash_commands.sql", url: new URL("../migrations/027_per_community_slash_commands.sql", import.meta.url) },
   { version: "028_history_analysis_topic_catalog.sql", url: new URL("../migrations/028_history_analysis_topic_catalog.sql", import.meta.url) },
   { version: "029_history_analysis_topic_selections.sql", url: new URL("../migrations/029_history_analysis_topic_selections.sql", import.meta.url) },
+  { version: "030_profile_evidence_reconciliation.sql", url: new URL("../migrations/030_profile_evidence_reconciliation.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {
