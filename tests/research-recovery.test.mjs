@@ -110,7 +110,7 @@ test("adaptive planner analyzes criteria, researcher reports and verified source
       },
     ],
     evidenceById: new Map([
-      ["101", { message_id: "101", verified: true, text_truncated: false, date: "2026-12-01", text: "Мы перестали этим пользоваться, потому что это занимало слишком много времени." }],
+      ["101", { message_id: "101", author: "@alice", sender_type: "user", verified: true, text_truncated: false, date: "2026-12-01", text: "Мы перестали этим пользоваться, потому что это занимало слишком много времени." }],
       ["102", { message_id: "102", verified: false, text_truncated: false, text: "Непроверенный поисковый фрагмент, не передавать как источник." }],
       ["103", { message_id: "103", verified: true, text_truncated: true, text: "Усечённый текст тоже не передавать." }],
     ]),
@@ -150,6 +150,8 @@ test("adaptive planner analyzes criteria, researcher reports and verified source
   assert.equal(payload.researcher_reports.length, 2);
   const samples = payload.verified_source_samples.find(item => item.aspect_id === "reasons").verified_source_samples;
   assert.deepEqual(samples.map(item => item.message_id), ["101"]);
+  assert.equal(samples[0].author, "@alice");
+  assert.equal(samples[0].sender_type, "user");
   assert.equal(result.diagnostics.status, "planned");
   assert.equal(result.diagnostics.providerRequests, 1);
   assert.equal(result.diagnostics.tokenUsage.totalTokens, 900);
