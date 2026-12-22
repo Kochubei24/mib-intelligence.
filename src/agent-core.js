@@ -222,7 +222,8 @@ export async function runAgent({
       } catch (error) {
         assertRequestActive(signal);
         const status = Number(error?.status ?? error?.statusCode);
-        const retryable = [408, 429, 500, 502, 503, 504].includes(status) ||
+        const retryable = [408, 500, 502, 503, 504].includes(status) ||
+          (status === 429 && Number(error?.retryAfterMs) > 0) ||
           error?.networkDetails?.causeName === "TimeoutError" ||
           error?.name === "GeminiNetworkError" ||
           error?.name === "ZaiNetworkError";
