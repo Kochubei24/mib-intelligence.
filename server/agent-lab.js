@@ -6,6 +6,7 @@ import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
 import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
+import { createResearchPlan } from "../src/research-planner.js";
 
 const JSON_HEADERS = {
   "cache-control": "no-store, max-age=0",
@@ -50,6 +51,8 @@ async function findActiveTopicCatalog(db, chatId) {
 function createSingleAgentTelemetry() {
   return {
     providerRequests: 0,
+    plannerModelCalls: 0,
+    plannerDiagnostics: null,
     searchCalls: 0,
     toolsUsed: [],
     tokenUsage: {
@@ -407,6 +410,9 @@ function finalizeSingleAgentTelemetry(result, metrics, aspects, gapClosure = nul
     : "complete";
   return {
     ...result,
+    modelCalls: Number(result.modelCalls || 0) + Number(metrics.plannerModelCalls || 0),
+    taskPlan: metrics.taskPlan || undefined,
+    plannerDiagnostics: metrics.plannerDiagnostics || undefined,
     text: sectionCompleteness.text,
     researchStatus,
     completeness,
@@ -458,7 +464,7 @@ async function loadLabChat(db, chatId) {
   ).bind(chatId).first();
 }
 
-function makeSystemPrompt(mode, chat, topic, aspects = []) {
+function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null) {
   const base = [
     "Ты — исследовательский агент MIB, работающий в закрытой тестовой группе.",
     "Используй инструменты самостоятельно, когда вопрос касается истории, людей, авторства, хронологии, решений или событий.",
@@ -479,6 +485,7 @@ function makeSystemPrompt(mode, chat, topic, aspects = []) {
   if (mode === "history") {
     base.push(
       "Это исследовательский вопрос по общей истории группы. До ответа обязательно получи успешный результат хотя бы одного инструмента общей истории.",
+      "Универсальный план задачи: " + JSON.stringify(researchPlan || {}) + ". Используй searchTerms и acceptanceCriteria каждого аспекта как стартовую стратегию, но расширяй поиск по контексту и найденным пробелам. План — карта требований, а не ограничение на дополнительные находки.",
       "Обязательная карта аспектов исследования: " + JSON.stringify(aspects) + ". В первом поиске передай ровно по одной короткой буквальной фразе на каждый аспект в том же порядке; используй массив queries. Допускается до восьми запросов. Не сливай два аспекта в одну фразу.",
       "При каждом вызове search_chat_messages передавай aspect_ids той же длины и порядка, что и queries; для нескольких фраз одного аспекта повторяй его ID для каждой фразы. Не передавай пустой или частичный список aspect_ids. Допустимы только точные ID из карты аспектов.",
       "Перед итогом выведи отдельный Markdown-раздел для КАЖДОГО аспекта карты в том же порядке. Заголовок строго в формате «### [aspectId] label», используя точные id и label из карты. Не объединяй пункты и не пропускай их. Для каждого раздела укажи проверенные ID и авторов либо честно обозначь отсутствие/неполноту доказательств. Внутренние маркеры [aspectId] интерфейс уберёт автоматически.",
@@ -613,9 +620,41 @@ export default defineHandler(async event => {
         analysisJobId: session?.id || null,
         topicSourceIds: topic ? safeSourceIds(topic) : [],
       });
-      const historyAspects = payload.mode === "history"
+      const historyMetrics = payload.mode === "history" ? createSingleAgentTelemetry() : null;
+      const baseModelRunner = (modelEnv, input, options) => runChatModel(modelEnv, input, {
+        stage: String(options?.stage || ("agent-lab-" + payload.mode)),
+        timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
+        signal: options?.signal || requestSignal,
+      });
+      const trackedModelRunner = historyMetrics
+        ? async (modelEnv, input, options) => {
+            historyMetrics.providerRequests += 1;
+            const modelResult = await baseModelRunner(modelEnv, input, options);
+            addSingleAgentUsage(historyMetrics, modelResult);
+            return modelResult;
+          }
+        : baseModelRunner;
+      let historyAspects = payload.mode === "history"
         ? buildResearchAspects(payload.question)
         : [];
+      let historyPlan = null;
+      if (historyMetrics) {
+        const planned = await createResearchPlan({
+          env,
+          question: payload.question,
+          chat,
+          fallbackAspects: historyAspects,
+          modelRunner: trackedModelRunner,
+          deadlineAt: requestDeadlineAt,
+          signal: requestSignal,
+          stage: "agent-lab-history-planner",
+        });
+        historyPlan = planned.plan;
+        historyAspects = historyPlan.aspects;
+        historyMetrics.plannerModelCalls = Number(planned.diagnostics.providerRequests || 0);
+        historyMetrics.plannerDiagnostics = planned.diagnostics;
+        historyMetrics.taskPlan = historyPlan;
+      }
       const allowedNames = payload.mode === "topic"
         ? SELECTED_TOPIC_TOOLS
         : new Set(toolset.tools.map(tool => tool.name));
@@ -644,9 +683,9 @@ export default defineHandler(async event => {
           }),
           deadlineAt: requestDeadlineAt,
           signal: requestSignal,
+          enableDynamicPlanner: true,
         });
       } else {
-        const historyMetrics = payload.mode === "history" ? createSingleAgentTelemetry() : null;
         const trackedExecuteTool = historyMetrics
           ? async (name, args, metadata) => {
               historyMetrics.toolsUsed.push(String(name));
@@ -655,24 +694,11 @@ export default defineHandler(async event => {
               return toolResult;
             }
           : executeTool;
-        const baseModelRunner = (modelEnv, input, options) => runChatModel(modelEnv, input, {
-          stage: String(options?.stage || ("agent-lab-" + payload.mode)),
-          timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
-          signal: options?.signal || requestSignal,
-        });
-        const trackedModelRunner = historyMetrics
-          ? async (modelEnv, input, options) => {
-              historyMetrics.providerRequests += 1;
-              const modelResult = await baseModelRunner(modelEnv, input, options);
-              addSingleAgentUsage(historyMetrics, modelResult);
-              return modelResult;
-            }
-          : baseModelRunner;
         const historyDeadlineAt = requestDeadlineAt;
         result = await runAgent({
           env,
           messages: [
-            { role: "system", content: makeSystemPrompt(payload.mode, chat, topic, historyAspects) },
+            { role: "system", content: makeSystemPrompt(payload.mode, chat, topic, historyAspects, historyPlan) },
             { role: "user", content: payload.question },
           ],
           tools,
