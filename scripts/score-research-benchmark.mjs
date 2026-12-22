@@ -46,17 +46,30 @@ if (!suitePath || !caseId || !packetPath) {
     if (!Array.isArray(packet.coverage) || !Array.isArray(packet.verifiedSources)) {
       throw new Error("The export is missing coverage or verified source records.");
     }
-    if (!packet.citationValidation || !packet.claimAudit) {
+    if (typeof packet.answer !== "string" || !packet.answer.trim()) {
+      throw new Error("The export does not contain an Agent Lab answer.");
+    }
+    if (!packet.citationValidation ||
+        typeof packet.citationValidation.allCitationsVerified !== "boolean" ||
+        !packet.claimAudit ||
+        typeof packet.claimAudit.allClaimsTraceable !== "boolean") {
       throw new Error("The export is missing citation or claim-traceability diagnostics.");
     }
+    const seenSourceIds = new Set();
     for (const source of packet.verifiedSources) {
-      if (!/^\d{1,20}$/u.test(String(source?.message_id ?? "")) ||
+      const id = String(source?.message_id ?? "");
+      if (!/^\d{1,20}$/u.test(id) ||
+          seenSourceIds.has(id) ||
           source?.verified !== true ||
           source?.text_truncated === true ||
           typeof source?.text !== "string" ||
-          typeof source?.author !== "string") {
-        throw new Error("The export contains an invalid or non-verified source record.");
+          !source.text.trim() ||
+          typeof source?.author !== "string" ||
+          !source.author.trim() ||
+          !["user", "bot", "unknown"].includes(String(source.sender_type))) {
+        throw new Error("The export contains an invalid, duplicate or non-verified source record.");
       }
+      seenSourceIds.add(id);
     }
 
     let review = null;
