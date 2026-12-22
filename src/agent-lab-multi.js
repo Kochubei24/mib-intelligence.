@@ -402,7 +402,7 @@ function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceA
               matchedCount,
               sampledMessageCount: sampledIds.size,
               verifiedSourceCount: verifiedSourceIds.length,
-            }) || researchersWithHits.size < 2
+            })
           : status === "unverified" || status === "no_hits" || status === "not_checked"),
       searchAttempts: attempts.length,
       distinctQueryCount: distinctQueries.size,
