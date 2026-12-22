@@ -474,3 +474,68 @@ test("Telegram group migration waits for an active shared thematic/personality m
     await db.close();
   }
 });
+
+
+test("Telegram group migration preserves old authorized-chat FK history when both IDs are authorized", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const suffix = BigInt(Date.now()) * 100n;
+  const oldId = String(-(suffix + 81n));
+  const newId = String(-(suffix + 8_000_000_000_000n + 81n));
+  const userId = String(suffix + 87n);
+  const learningDate = new Date(Date.UTC(2100, 0, 1) + Number(suffix % 30000n) * 86400000)
+    .toISOString().slice(0, 10);
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_chat_migrations WHERE old_chat_id IN (?, ?)").bind(oldId, newId).run();
+    await db.prepare("DELETE FROM daily_learning_runs WHERE learning_date = ?::date").bind(learningDate).run();
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run();
+    await db.prepare("INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'group', 'Old authorized group'), (?, 'supergroup', 'Destination authorization')")
+      .bind(oldId, newId).run();
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'group', 'Old authorized group', ?), (?, 'supergroup', 'Destination authorization', ?)"
+    ).bind(oldId, userId, newId, userId).run();
+    // Model a destination authorization whose journal state is absent (for example,
+    // after a partial legacy repair); otherwise the destination-data guard correctly conflicts.
+    await db.prepare("DELETE FROM participant_interaction_journal_state WHERE chat_id = ?").bind(newId).run();
+    await db.prepare(
+      "UPDATE participant_interaction_journal_state SET started_at = NOW() - INTERVAL '17 days' WHERE chat_id = ?"
+    ).bind(oldId).run();
+    const oldJournal = await db.prepare(
+      "SELECT started_at::text AS started_at FROM participant_interaction_journal_state WHERE chat_id = ?"
+    ).bind(oldId).first();
+    await db.prepare(
+      "INSERT INTO daily_learning_runs (learning_date, deadline_at) VALUES (?::date, NOW() + INTERVAL '1 day')"
+    ).bind(learningDate).run();
+    await db.prepare(
+      "INSERT INTO daily_learning_chat_snapshots (learning_date, chat_id, max_message_id) VALUES (?::date, ?, 88)"
+    ).bind(learningDate, oldId).run();
+
+    const result = await migrateTelegramGroupChat(db, oldId, newId);
+    assert.equal(result.status, "migrated");
+    assert.equal(await db.prepare("SELECT 1 FROM authorized_chats WHERE chat_id = ?").bind(oldId).first(), null);
+    assert.ok(await db.prepare("SELECT 1 FROM authorized_chats WHERE chat_id = ?").bind(newId).first(),
+      "the pre-existing destination authorization remains the active authorization");
+    const journal = await db.prepare(
+      "SELECT chat_id::text AS chat_id, started_at::text AS started_at " +
+      "FROM participant_interaction_journal_state WHERE chat_id = ?"
+    ).bind(newId).first();
+    assert.deepEqual(journal, { chat_id: newId, started_at: oldJournal.started_at },
+      "the original interaction-observation boundary must survive deletion of the old authorization");
+    const snapshot = await db.prepare(
+      "SELECT chat_id::text AS chat_id, max_message_id::text AS max_message_id " +
+      "FROM daily_learning_chat_snapshots WHERE learning_date = ?::date"
+    ).bind(learningDate).first();
+    assert.deepEqual(snapshot, { chat_id: newId, max_message_id: "88" },
+      "the old authorized group's daily-learning snapshot must survive the authorization merge");
+  } finally {
+    await db.prepare("DELETE FROM daily_learning_runs WHERE learning_date = ?::date").bind(learningDate).run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_chat_migrations WHERE old_chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
+    await db.close();
+  }
+});

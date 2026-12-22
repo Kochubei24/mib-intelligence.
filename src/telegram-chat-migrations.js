@@ -150,7 +150,15 @@ export async function migrateTelegramGroupChat(db,oldValue,newValue,{
     if(oldAuth&&!newAuth)await tx.prepare(
       "UPDATE authorized_chats SET chat_id=?,chat_type='supergroup',title=COALESCE(?,title) WHERE chat_id=?"
     ).bind(newId,title,oldId).run();
-    else if(oldAuth&&newAuth)await tx.prepare("DELETE FROM authorized_chats WHERE chat_id=?").bind(oldId).run();
+    else if(oldAuth&&newAuth){
+      // Keep the two post-migration FK children before deleting the old authorization.
+      // The target's own rows were checked above and must be absent before this move.
+      await tx.prepare("UPDATE participant_interaction_journal_state SET chat_id=? WHERE chat_id=?")
+        .bind(newId,oldId).run();
+      await tx.prepare("UPDATE daily_learning_chat_snapshots SET chat_id=? WHERE chat_id=?")
+        .bind(newId,oldId).run();
+      await tx.prepare("DELETE FROM authorized_chats WHERE chat_id=?").bind(oldId).run();
+    }
 
     // These metadata-only Control Center records are not FK children; move their
     // community association explicitly so idempotency and operational history survive.
