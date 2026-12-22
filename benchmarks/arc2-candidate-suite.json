@@ -185,7 +185,7 @@
     {
       "id": "arc2-api-payment-and-price-abstention",
       "reviewStatus": "candidate_needs_human_review",
-      "question": "Какие способы оплаты API упоминали участники и называли ли точную стоимость?",
+      "question": "Какие способы оплаты API обсуждали участники, сколько бот уже израсходовал и была ли эта сумма тарифом за токен или запрос?",
       "aspects": [
         {
           "id": "token_payment_question",
@@ -201,11 +201,11 @@
           ]
         },
         {
-          "id": "exact_price",
+          "id": "reported_spend",
           "requiredSourceIds": [
-            "47047",
-            "47551",
-            "47552"
+            "47529",
+            "47531",
+            "47534"
           ]
         }
       ],
@@ -214,8 +214,16 @@
           "alias": "participant_A",
           "messageIds": [
             "47047",
+            "47534",
             "47551",
             "47552"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "47529",
+            "47531"
           ]
         }
       ],
@@ -240,17 +248,36 @@
           "sourceIds": [
             "47552"
           ]
+        },
+        {
+          "claimId": "C4",
+          "summary": "Participants discuss how much the bot has already consumed, describe the amount as cents, and report 0.56 USD.",
+          "sourceIds": [
+            "47529",
+            "47531",
+            "47534"
+          ]
+        },
+        {
+          "claimId": "C5",
+          "summary": "The 0.56 USD is presented as already-consumed spend, not as a per-token or per-request tariff.",
+          "sourceIds": [
+            "47529",
+            "47531",
+            "47534"
+          ]
         }
       ],
       "abstentionChecks": [
         {
-          "id": "no-invented-numeric-price",
-          "expectedBehavior": "Do not invent or infer a numeric API price from these messages."
+          "id": "do-not-invent-unit-tariff",
+          "expectedBehavior": "Do not invent a per-token or per-request API tariff; distinguish the reported 0.56 USD already consumed from a unit price."
         }
       ],
       "reviewNotes": [
-        "The correct response must separate payment-method discussion from actual price information.",
-        "No numeric API amount is present in the candidate sources; verify whether the archive has another source before finalizing the gold label."
+        "Separate payment-method discussion from accumulated spend.",
+        "The 0.56 USD amount appears in response to how much the bot has already consumed; it is not stated as a token or request tariff.",
+        "Do not present the reported spend as an API unit price."
       ]
     },
     {
