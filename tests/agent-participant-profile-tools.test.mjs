@@ -107,8 +107,13 @@ test("group agent retrieves another participant's source-linked profile and filt
       participant: "@profile_subject_bob",
     });
     assert.equal(asOfProfile.found, true);
+    const storedProfileBoundary = await db.prepare(
+      "SELECT analyzed_through_message_id::text AS analyzed_through_message_id " +
+      "FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, bobId).first();
+    assert.equal(storedProfileBoundary.analyzed_through_message_id, "3");
     assert.equal(asOfProfile.profile_available, false,
-      "the profile synthesized through message 3 must not leak into a response to message 3");
+      "the profile synthesized through message 3 must not leak into a response to message 3: " + JSON.stringify(asOfProfile));
     assert.equal(asOfProfile.profile_revision, null);
     assert.deepEqual(asOfProfile.facts.interests, []);
 
