@@ -240,15 +240,29 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
   const batchSearchQuery = batchSearchTerms.join(" OR ");
   const relatedTopics = batchSearchQuery
     ? await env.DB.prepare(
-      "SELECT topic_key, title, summary, GREATEST(" +
-      "ts_rank_cd(to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')), websearch_to_tsquery('russian', ?)), " +
-      "ts_rank_cd(to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')), websearch_to_tsquery('simple', ?))" +
-      ") AS relevance FROM memory_topics " +
-      "WHERE chat_id = ? AND status = 'active' AND (" +
-      "to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ websearch_to_tsquery('russian', ?) OR " +
-      "to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ websearch_to_tsquery('simple', ?)) " +
-      "ORDER BY relevance DESC, updated_at DESC LIMIT 30"
-    ).bind(batchSearchQuery, batchSearchQuery, chatId, batchSearchQuery, batchSearchQuery).all()
+      "WITH search_terms AS (" +
+      "SELECT websearch_to_tsquery('russian', ?::text) AS russian_query, " +
+      "websearch_to_tsquery('simple', ?::text) AS simple_query) " +
+      "SELECT topic.topic_key, topic.title, topic.summary, GREATEST(" +
+      "ts_rank_cd(to_tsvector('russian', COALESCE(topic.title, '') || ' ' || COALESCE(topic.summary, '')), search_terms.russian_query), " +
+      "ts_rank_cd(to_tsvector('simple', COALESCE(topic.title, '') || ' ' || COALESCE(topic.summary, '')), search_terms.simple_query), " +
+      "COALESCE((SELECT MAX(GREATEST(" +
+      "ts_rank_cd(to_tsvector('russian', source_message.text), search_terms.russian_query), " +
+      "ts_rank_cd(to_tsvector('simple', source_message.text), search_terms.simple_query))) " +
+      "FROM memory_topic_messages AS source_link " +
+      "JOIN messages AS source_message ON source_message.chat_id = source_link.chat_id AND source_message.message_id = source_link.message_id " +
+      "WHERE source_link.chat_id = topic.chat_id AND source_link.topic_id = topic.id), 0)" +
+      ") AS relevance FROM memory_topics AS topic CROSS JOIN search_terms " +
+      "WHERE topic.chat_id = ? AND topic.status = 'active' AND (" +
+      "to_tsvector('russian', COALESCE(topic.title, '') || ' ' || COALESCE(topic.summary, '')) @@ search_terms.russian_query OR " +
+      "to_tsvector('simple', COALESCE(topic.title, '') || ' ' || COALESCE(topic.summary, '')) @@ search_terms.simple_query OR " +
+      "EXISTS (SELECT 1 FROM memory_topic_messages AS source_link " +
+      "JOIN messages AS source_message ON source_message.chat_id = source_link.chat_id AND source_message.message_id = source_link.message_id " +
+      "WHERE source_link.chat_id = topic.chat_id AND source_link.topic_id = topic.id AND (" +
+      "to_tsvector('russian', source_message.text) @@ search_terms.russian_query OR " +
+      "to_tsvector('simple', source_message.text) @@ search_terms.simple_query))) " +
+      "ORDER BY relevance DESC, topic.updated_at DESC LIMIT 30"
+    ).bind(batchSearchQuery, batchSearchQuery, chatId).all()
     : { results: [] };
   const recentTopicKeys = new Set((recentTopics.results || []).map(topic => topic.topic_key));
   const relatedExistingTopics = (relatedTopics.results || [])
