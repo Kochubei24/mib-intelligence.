@@ -805,6 +805,7 @@ test("multi-agent mode can use an adaptive planner and passes its plan to both r
     enableDynamicPlanner: true,
     enableStructuredCoordinator: true,
     enableAdaptiveRecovery: true,
+    includeBenchmarkEvidence: true,
   });
 
   assert.equal(plannerCalls, 1);
@@ -823,6 +824,14 @@ test("multi-agent mode can use an adaptive planner and passes its plan to both r
   assert.equal(result.criteriaAudit[0].status, "not_checked");
   assert.equal(result.semanticCoverage.length, 1);
   assert.equal(result.semanticCoverage[0].status, "partial");
+  assert.equal(result.benchmarkExport.schemaVersion, 1);
+  assert.equal(result.benchmarkExport.mode, "multi_history");
+  assert.equal(result.benchmarkExport.question, "Почему участники перестали использовать решение?");
+  assert.deepEqual(
+    result.benchmarkExport.verifiedSources.map(source => source.message_id),
+    ["101", "102"],
+  );
+  assert.ok(result.benchmarkExport.verifiedSources.every(source => source.verified && !source.text_truncated));
   assert.equal(result.semanticCoverage[0].supportedClaimCount, 1);
   assert.equal(result.semanticCoverage[0].supportedCriteriaCount, 0);
   assert.equal(result.semanticCompleteAspectCount, 0);
