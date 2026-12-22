@@ -283,7 +283,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
 
   assert.ok(semanticInput);
   assert.match(semanticInput.messages[0].content, /отвечает ли само утверждение на исходный вопрос/);
-  assert.match(semanticInput.messages[0].content, /самого MIB не подтверждают утверждения об отзывах/);
+  assert.match(semanticInput.messages[0].content, /его собственные ответы, сводки и рассуждения о других темах не подтверждают утверждения об отзывах/);
   assert.match(semanticInput.messages[1].content, /Обсуждали цену API, точную сумму не называли/);
   assert.equal(result.semanticAudit.status, "needs_revision");
   assert.equal(result.semanticAudit.expectedClaimCount, 2);
