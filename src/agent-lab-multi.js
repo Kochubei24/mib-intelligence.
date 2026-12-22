@@ -2203,6 +2203,8 @@ export async function runMultiAgentResearch({
       rejectedClaims: Number(structuredDraft.rejectedClaims || 0),
       rejectedQuotes: Number(structuredDraft.rejectedQuotes || 0),
       invalidSourceReferenceCount: Number(structuredDraft.invalidSourceReferenceCount || 0),
+      notes: structuredDraft.notes || [],
+      overallLimitations: structuredDraft.overallLimitations || [],
       missingSectionIds: structuredDraft.missingSectionIds || [],
       unknownSectionIds: structuredDraft.unknownSectionIds || [],
     };
