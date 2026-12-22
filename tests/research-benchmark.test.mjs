@@ -85,6 +85,7 @@ test("benchmark scoring separates global source recall from explicitly mapped as
     { id: "aspect_2", status: "verified", verifiedSourceIds: ["102"], verifiedSourceCount: 1 },
   ];
   const unmapped = scoreResearchBenchmarkCase({
+    ...perfectRun,
     benchmarkCase: mappedCase,
     coverage: dynamicCoverage,
     verifiedSources: mappedSources,
@@ -99,6 +100,7 @@ test("benchmark scoring separates global source recall from explicitly mapped as
   assert.equal(unmapped.structuralPass, false);
 
   const reviewed = scoreResearchBenchmarkCase({
+    ...perfectRun,
     benchmarkCase: mappedCase,
     coverage: dynamicCoverage,
     verifiedSources: mappedSources,
