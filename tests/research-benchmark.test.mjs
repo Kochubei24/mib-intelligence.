@@ -317,8 +317,8 @@ test("candidate suite validator accepts the six-case source-reviewed manifest wi
   const suite = JSON.parse(await readFile(path, "utf8"));
   const result = validateResearchBenchmarkSuite(suite);
 
+  assert.deepEqual(result.errors, [], JSON.stringify(result));
   assert.equal(result.valid, true);
-  assert.deepEqual(result.errors, []);
   assert.equal(result.caseCount, 6);
   assert.equal(result.expectedClaimCount, suite.cases.reduce(
     (total, benchmarkCase) => total + benchmarkCase.candidateClaims.length, 0
@@ -354,7 +354,7 @@ test("candidate suite validator fails closed on gold promotion, privacy, duplica
   assert.ok(aliasResult.errors.some(error => error.code === "source_assigned_to_multiple_aliases"));
 
   const missingClaimSource = structuredClone(source);
-  missingClaimSource.cases[0].candidateClaims[0].sourceIds = ["999999"];
+  missingClaimSource.cases[0].candidateClaims[3].sourceIds = ["999999"];
   const sourceResult = validateResearchBenchmarkSuite(missingClaimSource);
   assert.equal(sourceResult.valid, false);
   assert.ok(sourceResult.errors.some(error => error.code === "claim_source_not_required_by_aspect"));
