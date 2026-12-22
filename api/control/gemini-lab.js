@@ -1,6 +1,3 @@
-import { CONTROL_SESSION_COOKIE } from "../../src/control-auth.js";
-import { verifyStoredControlSession } from "../../src/control-session-store.js";
-import { getDatabase } from "../../src/vercel-runtime.js";
 import {
   extractModelText,
   extractUsageMetrics,
@@ -20,7 +17,7 @@ function setSecurityHeaders(res) {
   res.setHeader("Pragma", "no-cache");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader("Vary", "Cookie, Origin");
+  res.setHeader("Vary", "Origin");
 }
 
 function isSameOrigin(req) {
@@ -40,16 +37,6 @@ function isSameOrigin(req) {
   }
 }
 
-function getCookie(req, name) {
-  const cookieHeader = String(req.headers?.cookie || "");
-  for (const part of cookieHeader.split(";")) {
-    const separator = part.indexOf("=");
-    if (separator < 0) continue;
-    if (part.slice(0, separator).trim() === name) return part.slice(separator + 1).trim();
-  }
-  return "";
-}
-
 function readBody(req) {
   if (req.body && typeof req.body === "object" && !Array.isArray(req.body)) return req.body;
   if (typeof req.body === "string") return JSON.parse(req.body);
@@ -64,8 +51,22 @@ export default async function handler(req, res) {
     return;
   }
 
+  if (req.method === "GET") {
+    if (!process.env.GEMINI_API_KEY) {
+      sendJson(res, 503, { ok: false, error: "GEMINI_API_KEY отсутствует в настройках этого Preview." });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      provider: "Gemini",
+      reasoningEffort: "high",
+      access: "vercel-preview-protected",
+    });
+    return;
+  }
+
   if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
+    res.setHeader("Allow", "GET, POST");
     sendJson(res, 405, { ok: false, error: "method_not_allowed" });
     return;
   }
@@ -83,32 +84,7 @@ export default async function handler(req, res) {
 
   const env = process.env;
   if (!env.GEMINI_API_KEY) {
-    sendJson(res, 503, { ok: false, error: "Gemini API key is not configured for this Preview." });
-    return;
-  }
-  if (!env.DATABASE_URL || !env.TELEGRAM_BOT_TOKEN || !/^\d+$/.test(String(env.CREATOR_TELEGRAM_ID || "").trim())) {
-    sendJson(res, 503, { ok: false, error: "Лаборатория не настроена в этом Preview." });
-    return;
-  }
-
-  const sessionToken = getCookie(req, CONTROL_SESSION_COOKIE);
-  const sessionOptions = {
-    botToken: env.TELEGRAM_BOT_TOKEN,
-    creatorId: env.CREATOR_TELEGRAM_ID,
-  };
-
-  let db;
-  let session;
-  try {
-    db = await getDatabase(env);
-    session = await verifyStoredControlSession(db, sessionToken, sessionOptions);
-  } catch {
-    sendJson(res, 503, { ok: false, error: "Не удалось проверить сессию доступа. Попробуй открыть лабораторию ещё раз." });
-    return;
-  }
-
-  if (!session) {
-    sendJson(res, 401, { ok: false, error: "Сессия Creator не найдена или истекла. Войди через MIB Control Center." });
+    sendJson(res, 503, { ok: false, error: "GEMINI_API_KEY отсутствует в настройках этого Preview." });
     return;
   }
 
