@@ -45,6 +45,8 @@ async function destinationHasData(tx,id){
     "EXISTS(SELECT 1 FROM chat_memory_state WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM history_analysis_jobs WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM history_analysis_job_messages WHERE chat_id=?) OR "+
+    "EXISTS(SELECT 1 FROM history_analysis_topic_selections WHERE chat_id=?) OR "+
+    "EXISTS(SELECT 1 FROM mib_telegram_update_tasks WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM participant_profiles WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM participant_profile_revisions WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM daily_learning_chat_snapshots WHERE chat_id=?) OR "+
@@ -54,7 +56,7 @@ async function destinationHasData(tx,id){
     "EXISTS(SELECT 1 FROM participant_interaction_journal_state WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM participant_interaction_events WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM chat_personality_memory_state WHERE chat_id=?)) AS has_data"
-  ).bind(id,id,id,id,id,id,id,id,id,id,id,id,id,id,id,id,id).first();
+  ).bind(id,id,id,id,id,id,id,id,id,id,id,id,id,id,id,id,id,id,id).first();
   return Boolean(r?.has_data);
 }
 export async function migrateTelegramGroupChat(db,oldValue,newValue,{
@@ -119,7 +121,7 @@ export async function migrateTelegramGroupChat(db,oldValue,newValue,{
     }
     const dest=await tx.prepare("SELECT chat_id FROM chats WHERE chat_id=? FOR UPDATE").bind(newId).first();
     const src=await tx.prepare("SELECT chat_id FROM chats WHERE chat_id=? FOR UPDATE").bind(oldId).first();
-    if(dest&&await destinationHasData(tx,newId)){
+    if(await destinationHasData(tx,newId)){
       await saveMigrationError(tx,oldId,"Migration conflict: destination group already contains independent data");
       return {status:"conflict",reason:"destination_contains_data"};
     }

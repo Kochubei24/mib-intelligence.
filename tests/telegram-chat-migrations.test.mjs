@@ -394,3 +394,47 @@ test("Telegram group migration preserves destination-only manual-message idempot
     await db.close();
   }
 });
+
+
+test("Telegram group migration refuses destination task state even without a destination chat row", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const suffix = BigInt(Date.now()) * 100n;
+  const oldId = String(-(suffix + 61n));
+  const newId = String(-(suffix + 6_000_000_000_000n + 61n));
+  const updateId = Number(Date.now() % 1_000_000_000) * 100 + 73;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_chat_migrations WHERE old_chat_id IN (?, ?)").bind(oldId, newId).run();
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run();
+    await db.prepare("INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'group', 'Old')").bind(oldId).run();
+    await db.prepare(
+      "INSERT INTO mib_telegram_update_receipts (update_id, status, lease_until) " +
+      "VALUES (?, 'completed', NULL)"
+    ).bind(updateId).run();
+    await db.prepare(
+      "INSERT INTO mib_telegram_update_tasks " +
+      "(update_id, chat_id, command_name, status, response_parts, next_part_index, telegram_message_ids) " +
+      "VALUES (?, ?, 'search', 'blocked', '[\\\"previous\\\"]'::jsonb, 0, '[]'::jsonb)"
+    ).bind(updateId, newId).run();
+
+    const result = await migrateTelegramGroupChat(db, oldId, newId);
+    assert.deepEqual(result, { status: "conflict", reason: "destination_contains_data" });
+    assert.ok(await db.prepare("SELECT 1 FROM chats WHERE chat_id = ?").bind(oldId).first());
+    assert.equal(await db.prepare("SELECT 1 FROM chats WHERE chat_id = ?").bind(newId).first(), null,
+      "the destination has task metadata but deliberately no chats row");
+    const preservedTask = await db.prepare(
+      "SELECT chat_id::text AS chat_id, status, response_parts FROM mib_telegram_update_tasks WHERE update_id = ?"
+    ).bind(updateId).first();
+    assert.deepEqual(preservedTask, {
+      chat_id: newId, status: "blocked", response_parts: ["previous"],
+    }, "destination task state must be preserved instead of merged into the old chat");
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_chat_migrations WHERE old_chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
+    await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
+    await db.close();
+  }
+});
