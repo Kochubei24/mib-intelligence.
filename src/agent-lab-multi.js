@@ -2339,8 +2339,20 @@ export async function runMultiAgentResearch({
   const hasUntraceableClaims = claimAudit.unlinkedClaimCount > 0;
   const hasSemanticProblems = semanticAudit.allClaimsSupported !== true ||
     semanticRedaction.removedClaimCount > 0;
+  const hasCoordinatorOutputProblems = Boolean(coordinatorOutputDiagnostics && (
+    coordinatorOutputDiagnostics.valid !== true ||
+    Number(coordinatorOutputDiagnostics.rejectedClaims || 0) > 0 ||
+    Number(coordinatorOutputDiagnostics.rejectedQuotes || 0) > 0 ||
+    Number(coordinatorOutputDiagnostics.invalidSourceReferenceCount || 0) > 0 ||
+    (coordinatorOutputDiagnostics.missingSectionIds || []).length > 0 ||
+    (coordinatorOutputDiagnostics.unknownSectionIds || []).length > 0
+  ));
+  const hasUnfinishedCriteria = coordinatorCriteriaAudit.some(item =>
+    ["not_checked", "unsupported", "uncertain", "conflicting"].includes(String(item.status))
+  );
   const researchStatus = failedResearchers.length || hasIncompleteAspects ||
-    hasCitationProblems || hasUntraceableClaims || hasSemanticProblems ? "partial" : "complete";
+    hasCitationProblems || hasUntraceableClaims || hasSemanticProblems ||
+    hasCoordinatorOutputProblems || hasUnfinishedCriteria ? "partial" : "complete";
   const partialReasons = [];
   if (failedResearchers.length) {
     partialReasons.push(
@@ -2352,6 +2364,14 @@ export async function runMultiAgentResearch({
       "Координатор не завершил синтез; показаны проверенные исходные сообщения без аналитического объединения" +
       (coordinatorFallbackReason ? " (" + coordinatorFallbackReason + ")" : "")
     );
+  }
+  if (hasCoordinatorOutputProblems && !coordinatorFallbackUsed) {
+    partialReasons.push(
+      "структурированный результат Координатора содержал отклонённые утверждения, ссылки или пропущенные пункты"
+    );
+  }
+  if (hasUnfinishedCriteria) {
+    partialReasons.push("не все критерии выполнения задачи получили подтверждённый статус");
   }
   if (completeness.evidenceIncompleteAspectIds.length) {
     partialReasons.push(
