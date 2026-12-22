@@ -449,20 +449,40 @@ export function getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap = nul
   const byId = new Map(verified.map(message => [String(message.message_id), message]));
   const selected = new Set();
 
-  // Reserve up to four distinct sources per requested aspect, sampled across
-  // the timeline, before filling the shared coordinator evidence budget.
+  // Reserve up to four sources per aspect across the timeline. Within each
+  // temporal band, prefer a new author before taking another message from
+  // someone already represented; fall back to the nearest remaining source
+  // when the discussion genuinely has fewer distinct authors.
   const timelineFractions = [0, 1 / 3, 2 / 3, 1];
   for (let round = 0; round < timelineFractions.length && selected.size < limit; round++) {
     for (const aspect of aspects) {
       const candidates = verified.filter(message =>
-        evidenceAspectMap?.get(message.message_id)?.has(aspect.id)
+        evidenceAspectMap?.get(String(message.message_id))?.has(aspect.id)
       );
       if (!candidates.length) continue;
-      const index = candidates.length <= timelineFractions.length
-        ? round
+
+      const targetIndex = candidates.length <= timelineFractions.length
+        ? Math.min(round, candidates.length - 1)
         : Math.round((candidates.length - 1) * timelineFractions[round]);
-      const candidate = candidates[index];
-      if (candidate) selected.add(String(candidate.message_id));
+      const orderedCandidates = candidates
+        .map((message, index) => ({ message, index, distance: Math.abs(index - targetIndex) }))
+        .filter(item => !selected.has(String(item.message.message_id)))
+        .sort((left, right) =>
+          left.distance - right.distance || left.index - right.index
+        );
+      if (!orderedCandidates.length) continue;
+
+      const representedAuthors = new Set(
+        [...selected]
+          .map(id => byId.get(id))
+          .filter(message => message && evidenceAspectMap?.get(String(message.message_id))?.has(aspect.id))
+          .map(message => normalizeAuthor(message.author))
+      );
+      const diverse = orderedCandidates.find(item =>
+        !representedAuthors.has(normalizeAuthor(item.message.author))
+      );
+      const chosen = diverse || orderedCandidates[0];
+      selected.add(String(chosen.message.message_id));
       if (selected.size >= limit) break;
     }
   }
@@ -477,7 +497,6 @@ export function getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap = nul
     .filter(Boolean)
     .sort((left, right) => Number(left.message_id) - Number(right.message_id));
 }
-
 function formatVerifiedEvidence(evidenceById, evidenceAspectMap = null, aspects = [], evidenceBank = null) {
   const messages = evidenceBank || getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap, aspects);
   if (!messages.length) return "Проверенных исходных сообщений пока нет.";
@@ -762,10 +781,8 @@ function isClaimAuditExempt(value) {
   const sentence = String(value || "").trim();
   if (!sentence || sentence.length < 12 || !/\p{L}/u.test(sentence)) return true;
   if (/^(?:⚠|примечание\b|источники\b|\[проверка\b|\[id не подтверждён\])/iu.test(sentence)) return true;
-  if (/^(?:этот обязательный пункт|это пробел ответа|по проверенным буквальным формулировкам|совпадения найдены, но|вывод пока не подтверждён|исходные сообщения проверены, но|этот пункт не удалось полноценно исследовать|проверь id источников)/iu.test(sentence)) return true;
-  if (/(?:не найден(?:о|а|ы)?|не обнаружен(?:о|а|ы)?|не удалось найти|недостаточно данных|не хватает данных|не позволяет сделать вывод|не доказывает|нельзя установить|нельзя заключать|не подтверждено по проверенным формулировкам)/iu.test(sentence)) {
-    return true;
-  }
+  if (/^(?:этот обязательный пункт|это пробел ответа|по проверенным буквальным формулировкам|совпадения найдены, но|вывод пока не подтверждён|исходные сообщения проверены, но|этот пункт не удалось полноценно исследовать|проверь id источников|по проверенным формулировкам|в проверенных сообщениях|в проверенной выборке|по доступным источникам не удалось найти)/iu.test(sentence)) return true;
+  if (/^(?:нельзя заключать|не позволяет сделать вывод|не доказывает|нельзя установить)\b/iu.test(sentence)) return true;
   return false;
 }
 

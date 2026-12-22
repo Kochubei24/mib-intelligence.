@@ -6,6 +6,7 @@ import {
   buildGapClosureQueries,
   validateCoordinatorEvidence,
   auditClaimTraceability,
+  getCoordinatorEvidenceBank,
   ensureAspectCoverage,
 } from "../src/agent-lab-multi.js";
 
@@ -819,6 +820,19 @@ test("claim traceability requires a verified ID and exact author in the same fac
   ]);
 });
 
+test("claim audit does not exempt an unsupported negative statement as a search notice", () => {
+  const sources = new Map([
+    ["101", { message_id: "101", author: "@alice", text: "Обсуждали риск задержки.", verified: true }],
+  ]);
+  const result = auditClaimTraceability(
+    "Рисков не было.",
+    sources,
+  );
+  assert.equal(result.checkedClaimCount, 1);
+  assert.equal(result.unlinkedClaimCount, 1);
+  assert.equal(result.unlinkedClaims[0].reason, "missing_source_id");
+});
+
 test("coordinator quote validation rejects a quote found only in a different cited message", () => {
   const sources = new Map([
     ["101", { message_id: "101", author: "@alice", text: "Это первый отдельный проект.", verified: true }],
@@ -1294,6 +1308,45 @@ test("coordinator source bank reserves evidence for sparse aspects before fillin
   assert.equal(result.coverage[1].verifiedSourceCount, 2);
   assert.equal(result.sourceDiagnostics.uniqueSearchHitCount, 34);
   assert.equal(result.citationValidation.checkedSourceCount, 16);
+});
+
+test("coordinator evidence bank balances timeline coverage with distinct authors", () => {
+  const records = [
+    ["100", "@alice"], ["101", "@alice"], ["102", "@bob"], ["103", "@alice"],
+    ["104", "@carol"], ["105", "@dave"], ["106", "@erin"], ["107", "@frank"],
+  ];
+  const evidence = new Map(records.map(([id, author]) => [id, {
+    message_id: id,
+    author,
+    text: "Проверенное сообщение " + id,
+    verified: true,
+  }]));
+  const aspectMap = new Map(records.map(([id]) => [id, new Set(["scope"])]));
+  const bank = getCoordinatorEvidenceBank(
+    evidence,
+    aspectMap,
+    [{ id: "scope", label: "Основная тема" }],
+    4,
+  );
+
+  assert.deepEqual(bank.map(message => message.message_id), ["100", "102", "105", "107"]);
+  assert.equal(new Set(bank.map(message => message.author)).size, 4);
+
+  const singleAuthor = new Map(records.slice(0, 5).map(([id]) => [id, {
+    message_id: id,
+    author: "@alice",
+    text: "Проверенное сообщение " + id,
+    verified: true,
+  }]));
+  const singleAuthorMap = new Map([...singleAuthor.keys()].map(id => [id, new Set(["scope"])]));
+  const fallback = getCoordinatorEvidenceBank(
+    singleAuthor,
+    singleAuthorMap,
+    [{ id: "scope", label: "Основная тема" }],
+    4,
+  );
+  assert.equal(fallback.length, 4);
+  assert.deepEqual(fallback.map(message => message.message_id), ["100", "101", "103", "104"]);
 });
 
 test("truncated batch excerpts remain unverified until a full single-message context is opened", async () => {
