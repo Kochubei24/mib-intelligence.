@@ -5,6 +5,7 @@ import { extractModelText, extractUsageMetrics } from "./ai-runtime.js";
 import { validateSemanticClaimAudit } from "./semantic-claim-audit.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, summarizeAspectCompleteness } from "./research-completeness.js";
 import { renderCoordinatorDraft, finalizeCoordinatorCriteriaAudit } from "./coordinator-output.js";
+import { buildResearchBenchmarkExport, collectVerifiedBenchmarkSources } from "./research-benchmark-export.js";
 
 export const MULTI_AGENT_TOOL_NAMES = Object.freeze([
   "search_chat_messages",
@@ -1709,6 +1710,7 @@ export async function runMultiAgentResearch({
   enableDynamicPlanner = false,
   enableStructuredCoordinator = false,
   enableAdaptiveRecovery = false,
+  includeBenchmarkEvidence = false,
 }) {
   if (typeof modelRunner !== "function") throw new TypeError("Multi-agent research requires a modelRunner");
   if (typeof executeTool !== "function") throw new TypeError("Multi-agent research requires an executeTool handler");
@@ -2629,5 +2631,30 @@ export async function runMultiAgentResearch({
       invalidAuthors: citationValidation.invalidAuthors,
       allCitationsVerified: citationValidation.allCitationsVerified,
     },
+    ...(includeBenchmarkEvidence ? {
+      benchmarkExport: buildResearchBenchmarkExport({
+        mode: "multi_history",
+        question,
+        answer: partialNotice + finalSectionCompleteness.text,
+        result: {
+          researchStatus,
+          coverage,
+          citationValidation: {
+            checkedSourceCount: citationValidation.checkedSourceCount,
+            invalidIds: citationValidation.invalidIds,
+            invalidQuoteCount: citationValidation.invalidQuoteCount,
+            invalidAuthors: citationValidation.invalidAuthors,
+            allCitationsVerified: citationValidation.allCitationsVerified,
+          },
+          claimAudit,
+          semanticAudit: publicSemanticAudit,
+          semanticCoverage,
+          criteriaAudit: coordinatorCriteriaAudit,
+          coordinatorOutputDiagnostics,
+          taskPlan: researchPlan,
+        },
+        verifiedSources: collectVerifiedBenchmarkSources(evidenceById, evidenceAspectMap),
+      }),
+    } : {}),
   };
 }
