@@ -12,6 +12,8 @@ import {
   getCoordinatorEvidenceBank,
   ensureAspectCoverage,
   normalizeSearchAspectMapping,
+  buildAspectAnswerFromClaims,
+  constrainSearchToolAspectIds,
 } from "../src/agent-lab-multi.js";
 
 const tools = [
@@ -287,6 +289,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
   });
 
   assert.ok(semanticInput);
+  assert.deepEqual(semanticInput.response_format, { type: "json_object" });
   assert.match(semanticInput.messages[0].content, /отвечает ли само утверждение на исходный вопрос/);
   assert.match(semanticInput.messages[0].content, /его собственные ответы, сводки и рассуждения о других темах не подтверждают утверждения об отзывах/);
   assert.match(semanticInput.messages[1].content, /Философские рассуждения об уничтожении человечества и космосе/);
@@ -1862,3 +1865,80 @@ test("multi-agent search aspect mapping reports raw query and aspect ID counts o
   assert.deepEqual(normalized.queries, ["тест", "офлайн"]);
   assert.deepEqual([...normalized.aspectIdsByQuery.get("тест")], ["scope", "outcomes"]);
 });
+
+test("claim traceability accepts Markdown-decorated usernames and maps claims to their aspects", () => {
+  const sources = new Map([
+    ["101", { message_id: "101", author: "@alice", text: "Предложили создать отдельную ветку.", verified: true }],
+    ["102", { message_id: "102", author: "@bob", text: "Бот выдумывает дичь.", verified: true }],
+  ]);
+  const aspectMap = new Map([
+    ["101", new Set(["scope"])],
+    ["102", new Set(["feedback"])],
+  ]);
+  const result = auditClaimTraceability([
+    "Участник предложил создать отдельную ветку: ID 101, автор: `@alice`.",
+    "Другой участник раскритиковал ответы бота: ID 102, автор: **@bob**.",
+  ].join("\n"), sources, null, aspectMap);
+
+  assert.equal(result.checkedClaimCount, 2);
+  assert.equal(result.linkedClaimCount, 2);
+  assert.equal(result.unlinkedClaimCount, 0);
+  assert.deepEqual(result.claims.map(claim => claim.aspectIds), [["scope"], ["feedback"]]);
+});
+
+test("deterministic aspect answer builder keeps only traceable claims and supports semantic allowlisting", () => {
+  const aspects = [
+    { id: "scope", label: "Основная тема" },
+    { id: "feedback", label: "Обратная связь" },
+  ];
+  const coverage = [
+    { id: "scope", status: "verified" },
+    { id: "feedback", status: "verified" },
+  ];
+  const claims = [
+    { claimId: "C1", text: "Участник предложил отдельную ветку: ID 101, автор: @alice.", aspectIds: ["scope"], traceable: true },
+    { claimId: "C2", text: "Участник отметил, что бот выдумывает дичь: ID 102, автор: @bob.", aspectIds: ["feedback"], traceable: true },
+    { claimId: "C3", text: "Неподтверждённая догадка о разработчике.", aspectIds: ["scope"], traceable: false },
+  ];
+
+  const complete = buildAspectAnswerFromClaims(aspects, coverage, claims);
+  assert.match(complete, /### \[scope\] Основная тема/);
+  assert.match(complete, /### \[feedback\] Обратная связь/);
+  assert.match(complete, /предложил отдельную ветку/);
+  assert.match(complete, /бот выдумывает дичь/);
+  assert.doesNotMatch(complete, /Неподтверждённая догадка/);
+
+  const supportedOnly = buildAspectAnswerFromClaims(aspects, coverage, claims, {
+    supportedClaimIds: ["C2"],
+  });
+  assert.doesNotMatch(supportedOnly, /предложил отдельную ветку/);
+  assert.match(supportedOnly, /бот выдумывает дичь/);
+  assert.match(supportedOnly, /не прошло независимую смысловую проверку/);
+});
+
+test("search tool schema constrains aspect IDs to the current question's exact aspect map", () => {
+  const aspects = [
+    { id: "scope", label: "Основная тема" },
+    { id: "people", label: "Разработчики" },
+    { id: "feedback", label: "Обратная связь" },
+  ];
+  const tool = {
+    name: "search_chat_messages",
+    parameters: {
+      type: "object",
+      properties: {
+        queries: { type: "array", items: { type: "string" } },
+        aspect_ids: { type: "array", items: { type: "string" } },
+      },
+      required: ["queries"],
+    },
+  };
+  const constrained = constrainSearchToolAspectIds(tool, aspects);
+  assert.deepEqual(
+    constrained.parameters.properties.aspect_ids.items.enum,
+    ["scope", "people", "feedback"],
+  );
+  assert.ok(constrained.parameters.required.includes("aspect_ids"));
+  assert.equal(tool.parameters.required.includes("aspect_ids"), false);
+});
+
