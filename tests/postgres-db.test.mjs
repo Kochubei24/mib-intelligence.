@@ -202,11 +202,13 @@ test("hybrid chat search finds Russian and English inflections without literal s
     ).bind(userId, "hybrid_search_test", "Hybrid Search Test").run();
     await db.prepare(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
-      "VALUES (?, ?, ?, 'user', NOW(), ?, 'text'), (?, ?, ?, 'user', NOW(), ?, 'text') " +
+      "VALUES (?, ?, ?, 'user', NOW(), ?, 'text'), (?, ?, ?, 'user', NOW(), ?, 'text'), " +
+      "(?, ?, ?, 'user', NOW(), ?, 'text') " +
       "ON CONFLICT(chat_id, message_id) DO UPDATE SET text = excluded.text, message_date = excluded.message_date",
     ).bind(
       chatId, 910001, userId, "Участники довольны поручениями игрового помощника.",
       chatId, 910002, userId, "The team studies outcomes after each release.",
+      chatId, 910003, userId, "The team reviewed implementation tasks.",
     ).run();
 
     const toolset = createChatAgentTools({
@@ -215,21 +217,27 @@ test("hybrid chat search finds Russian and English inflections without literal s
       currentMessageId: 999999,
     });
     const result = await toolset.execute("search_chat_messages", {
-      queries: ["поручение", "study"],
+      queries: ["поручение", "study", "implementaion"],
     });
     const russian = result.query_results.find(item => item.query === "поручение");
     const english = result.query_results.find(item => item.query === "study");
+    const fuzzy = result.query_results.find(item => item.query === "implementaion");
     assert.equal(russian.matched_count, 1);
     assert.equal(english.matched_count, 1);
+    assert.equal(fuzzy.matched_count, 1);
     assert.ok(russian.returned_message_ids.includes("910001"));
     assert.ok(english.returned_message_ids.includes("910002"));
+    assert.ok(fuzzy.returned_message_ids.includes("910003"));
 
     const russianMessage = result.messages.find(item => item.message_id === "910001");
     const englishMessage = result.messages.find(item => item.message_id === "910002");
+    const fuzzyMessage = result.messages.find(item => item.message_id === "910003");
     assert.ok(russianMessage.match_types.includes("full_text"));
     assert.ok(englishMessage.match_types.includes("full_text"));
+    assert.ok(fuzzyMessage.match_types.includes("fuzzy"));
     assert.ok(!russianMessage.text.toLocaleLowerCase("ru").includes("поручение"));
     assert.ok(!englishMessage.text.toLocaleLowerCase("en").includes("study"));
+    assert.ok(!fuzzyMessage.text.toLocaleLowerCase("en").includes("implementaion"));
   } finally {
     await db.prepare("DELETE FROM messages WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
