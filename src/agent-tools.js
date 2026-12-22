@@ -483,6 +483,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
             username: row.username ? "@" + row.username : null,
             message_count: Number(row.message_count || 0),
           })),
+          truncated: participantAResults.length === 6,
         };
       }
       const participantBResults = await findChatParticipantCandidates(db, chatId, messageBoundary, participantBSearch);
@@ -499,6 +500,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
             username: row.username ? "@" + row.username : null,
             message_count: Number(row.message_count || 0),
           })),
+          truncated: participantBResults.length === 6,
         };
       }
 
