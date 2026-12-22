@@ -44,6 +44,24 @@ export function detectResponseLanguage(value) {
   return "ru";
 }
 
+function normalizeLanguage(value, fallback = "ru") {
+  const language = String(value || "").trim().toLocaleLowerCase("en");
+  if (/^(?:uk|ukr|ukrainian)(?:[-_].*)?$/u.test(language)) return "uk";
+  if (/^(?:en|eng|english)(?:[-_].*)?$/u.test(language)) return "en";
+  if (/^(?:ru|rus|russian)(?:[-_].*)?$/u.test(language)) return "ru";
+  return fallback;
+}
+
+function defaultCompletionCriterion(language) {
+  if (language === "uk") {
+    return "Підтвердити цей аспект релевантними вихідними повідомленнями або прямо пояснити, чому відповідь не встановлена.";
+  }
+  if (language === "en") {
+    return "Support this aspect with relevant source messages or explicitly state why the answer could not be established.";
+  }
+  return "Подтвердить этот аспект релевантными исходными сообщениями или явно указать, почему ответ не установлен.";
+}
+
 function cleanText(value, maximum = MAX_PLAN_TEXT) {
   return String(value ?? "")
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/gu, " ")
@@ -90,7 +108,7 @@ function parseJsonObject(value) {
   }
 }
 
-function fallbackAspect(aspect, index) {
+function fallbackAspect(aspect, index, language = "ru") {
   const label = cleanText(aspect?.label || aspect?.title || ("Аспект " + (index + 1)), 110);
   const focus = cleanText(aspect?.focus || label, 220);
   const terms = cleanStringArray(aspect?.searchTerms, MAX_SEARCH_TERMS);
@@ -100,30 +118,29 @@ function fallbackAspect(aspect, index) {
     label,
     focus,
     searchTerms: terms.length ? terms : [focus],
-    acceptanceCriteria: criteria.length ? criteria : [
-      "Подтвердить этот аспект релевантными исходными сообщениями или явно указать, почему ответ не установлен.",
-    ],
+    acceptanceCriteria: criteria.length ? criteria : [defaultCompletionCriterion(language)],
   };
 }
 
 export function buildFallbackResearchPlan(question, fallbackAspects = []) {
   const source = cleanText(question, 2_000);
+  const responseLanguage = detectResponseLanguage(source);
   const aspects = (Array.isArray(fallbackAspects) ? fallbackAspects : [])
     .slice(0, MAX_ASPECTS)
-    .map(fallbackAspect);
+    .map((aspect, index) => fallbackAspect(aspect, index, responseLanguage));
   if (!aspects.length) {
     aspects.push({
       id: "scope",
       label: "Основной вопрос",
       focus: source || "Исследовать исходный запрос пользователя",
       searchTerms: source ? [source.slice(0, 100)] : ["основной вопрос"],
-      acceptanceCriteria: ["Предоставить ответ только по подтверждённым данным."],
+      acceptanceCriteria: [defaultCompletionCriterion(responseLanguage)],
     });
   }
   return {
     taskType: "history_research",
     goal: source,
-    responseLanguage: detectResponseLanguage(question),
+    responseLanguage,
     aspects,
     globalRequirements: [
       "Не выдавать отсутствие совпадений по буквальному запросу за доказательство отсутствия обсуждения.",
@@ -147,6 +164,10 @@ export function normalizeResearchPlan(value, {
   if (!parsed || !Array.isArray(parsed.aspects) || parsed.aspects.length === 0) {
     return { ...fallback, planningStatus: "fallback_invalid_plan" };
   }
+  const responseLanguage = normalizeLanguage(
+    parsed.response_language ?? parsed.responseLanguage,
+    fallback.responseLanguage,
+  );
 
   const safeMaximum = Math.max(1, Math.min(MAX_ASPECTS, Math.trunc(Number(maxAspects)) || MAX_ASPECTS));
   const explicitAspects = fallback.aspects.length > 0 &&
@@ -188,7 +209,7 @@ export function normalizeResearchPlan(value, {
       focus: focus || original?.focus || "Проверить аспект исходного запроса.",
       searchTerms: terms.length ? terms : [focus || original?.focus || question.slice(0, 100)],
       acceptanceCriteria: criteria.length ? criteria : [
-        "Подтвердить этот аспект релевантными исходными сообщениями или явно указать, почему ответ не установлен.",
+        defaultCompletionCriterion(responseLanguage),
       ],
     };
   });
@@ -201,10 +222,7 @@ export function normalizeResearchPlan(value, {
   return {
     taskType: TASK_TYPES.has(taskTypeCandidate) ? taskTypeCandidate : "history_research",
     goal: cleanText(parsed.goal || question, 500) || cleanText(question, 500),
-    responseLanguage: cleanText(
-      parsed.response_language ?? parsed.responseLanguage ?? detectResponseLanguage(question),
-      24,
-    ),
+    responseLanguage,
     aspects,
     globalRequirements: cleanStringArray(
       parsed.global_requirements ?? parsed.globalRequirements,
