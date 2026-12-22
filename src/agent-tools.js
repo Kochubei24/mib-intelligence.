@@ -486,6 +486,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
             messagesById.set(id, {
               message_id: message.message_id,
               author: message.author,
+              sender_type: message.sender_type,
               text: message.text,
               reply_to_message_id: message.reply_to_message_id,
               matched_queries: [row.search_query],
