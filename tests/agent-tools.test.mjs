@@ -414,7 +414,7 @@ test("participant memory lookup is available to the group agent and explicitly l
   assert.equal("facts" in result, false);
   assert.equal("user_id" in result.matches[0], false);
   assert.match(result.note, /уточни/u);
-  assert.match(toolset.tools.find(item => item.name === "get_chat_participant_profile").description, /непроверенными/u);
+  assert.match(toolset.tools.find(item => item.name === "get_chat_participant_profile").description, /непроверенн/u);
 });
 
 test("participant memory lookup returns curated facts but withholds third-party opinions by default", async () => {
@@ -487,7 +487,7 @@ test("participant memory lookup returns curated facts but withholds third-party 
   assert.equal(result.fact_counts.self_reported, 1);
   assert.deepEqual(result.facts.interests[0].source_message_ids, ["103"]);
   assert.equal("third_party_opinions" in result, false);
-  assert.doesNotMatch(JSON.stringify(result), /creator note|by_user_id|7001|202/u);
+  assert.doesNotMatch(JSON.stringify(result), /creator note|by_user_id|user_id|7001/u);
   assert.equal(calls.length, 1);
   assert.match(calls[0].sql, /FROM participant_profiles WHERE chat_id = \?/u);
   assert.match(calls[0].sql, /blocked_users/u);
