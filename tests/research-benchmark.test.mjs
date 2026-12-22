@@ -321,6 +321,9 @@ test("candidate suite validator accepts the six-case source-reviewed manifest wi
   assert.deepEqual(result.errors, [], JSON.stringify(result));
   assert.equal(result.valid, true);
   assert.equal(result.caseCount, 6);
+  assert.equal(result.candidateCaseCount, 6);
+  assert.equal(result.goldCaseCount, 0);
+  assert.equal(result.allCasesGoldApproved, false);
   assert.equal(result.expectedClaimCount, suite.cases.reduce(
     (total, benchmarkCase) => total + benchmarkCase.candidateClaims.length, 0
   ));
@@ -340,7 +343,9 @@ test("candidate suite validator fails closed on gold promotion, privacy, duplica
   promoted.cases[0].reviewStatus = "gold";
   const promotedResult = validateResearchBenchmarkSuite(promoted);
   assert.equal(promotedResult.valid, false);
-  assert.ok(promotedResult.errors.some(error => error.code === "human_review_required"));
+  assert.ok(promotedResult.errors.some(error =>
+    error.code === "gold_case_requires_explicit_human_approval"
+  ));
 
   const exposed = structuredClone(source);
   exposed.privacy.includesRawMessageText = true;
@@ -368,6 +373,56 @@ test("candidate suite validator fails closed on gold promotion, privacy, duplica
   assert.equal(sourceResult.valid, false);
   assert.ok(sourceResult.errors.some(error => error.code === "claim_source_not_required_by_aspect"));
   assert.ok(sourceResult.errors.some(error => error.code === "required_source_missing_from_claims"));
+
+  const partiallyApproved = structuredClone(source);
+  partiallyApproved.cases[0].reviewStatus = "gold";
+  partiallyApproved.cases[0].humanApproval = {
+    approved: true,
+    approvalMethod: "explicit_user_approval",
+    reviewedAt: "2026-12-22T13:00:00Z",
+  };
+  const partialApprovalResult = validateResearchBenchmarkSuite(partiallyApproved);
+  assert.equal(partialApprovalResult.valid, true);
+  assert.equal(partialApprovalResult.candidateCaseCount, 5);
+  assert.equal(partialApprovalResult.goldCaseCount, 1);
+  assert.equal(partialApprovalResult.allCasesGoldApproved, false);
+
+  const fullyApproved = structuredClone(source);
+  fullyApproved.reviewStatus = "gold";
+  for (const benchmarkCase of fullyApproved.cases) {
+    benchmarkCase.reviewStatus = "gold";
+    benchmarkCase.humanApproval = {
+      approved: true,
+      approvalMethod: "explicit_user_approval",
+      reviewedAt: "2026-12-22T13:00:00Z",
+    };
+  }
+  const fullApprovalResult = validateResearchBenchmarkSuite(fullyApproved);
+  assert.equal(fullApprovalResult.valid, true);
+  assert.equal(fullApprovalResult.candidateCaseCount, 0);
+  assert.equal(fullApprovalResult.goldCaseCount, 6);
+  assert.equal(fullApprovalResult.allCasesGoldApproved, true);
+
+  const goldSuiteWithCandidate = structuredClone(fullyApproved);
+  goldSuiteWithCandidate.cases[5].reviewStatus = "candidate_needs_human_review";
+  delete goldSuiteWithCandidate.cases[5].humanApproval;
+  const inconsistentSuiteResult = validateResearchBenchmarkSuite(goldSuiteWithCandidate);
+  assert.equal(inconsistentSuiteResult.valid, false);
+  assert.ok(inconsistentSuiteResult.errors.some(error =>
+    error.code === "gold_suite_requires_all_cases_approved"
+  ));
+
+  const candidateWithApproval = structuredClone(source);
+  candidateWithApproval.cases[0].humanApproval = {
+    approved: true,
+    approvalMethod: "explicit_user_approval",
+    reviewedAt: "2026-12-22T13:00:00Z",
+  };
+  const inconsistentCaseResult = validateResearchBenchmarkSuite(candidateWithApproval);
+  assert.equal(inconsistentCaseResult.valid, false);
+  assert.ok(inconsistentCaseResult.errors.some(error =>
+    error.code === "approved_case_must_be_marked_gold"
+  ));
 
   const duplicateCase = structuredClone(source);
   duplicateCase.cases[1].id = duplicateCase.cases[0].id;
@@ -470,6 +525,7 @@ test("candidate expected claims must be checked individually and cannot pass ful
     reviewStatus: "gold",
     humanApproval: {
       approved: true,
+      approvalMethod: "explicit_user_approval",
       reviewedAt: "2026-12-22T12:00:00Z",
     },
   };
