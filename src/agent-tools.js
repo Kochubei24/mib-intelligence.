@@ -43,6 +43,27 @@ function normalizeQueries(value) {
   return queries;
 }
 
+function normalizeParticipantSearchTerm(value) {
+  const query = String(value || "").trim().replace(/^@/u, "").slice(0, 80);
+  if (query.length < 2) throw new Error("Укажи username или имя участника длиной не менее двух символов.");
+  return query;
+}
+
+function profileFactsForAgent(profile, categories) {
+  const source = profile && typeof profile === "object" && !Array.isArray(profile) ? profile : {};
+  return Object.fromEntries(categories.map(category => [
+    category,
+    (Array.isArray(source[category]) ? source[category] : []).slice(0, 8).map(fact => ({
+      text: String(fact?.text || "").slice(0, 240),
+      confidence: String(fact?.confidence || "low"),
+      basis: String(fact?.basis || "observed_behavior"),
+      source_message_ids: Array.isArray(fact?.source_message_ids)
+        ? [...new Set(fact.source_message_ids.map(String).filter(id => /^\\d{1,19}$/u.test(id)))].slice(-20)
+        : [],
+    })),
+  ]));
+}
+
 function textPredicates(queries, params) {
   const clauses = queries.map(query => {
     params.push(query);
@@ -113,6 +134,19 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           queries: { type: "array", minItems: 1, maxItems: 8, items: { type: "string", minLength: 2, maxLength: 100 } },
         },
         required: ["queries"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "get_chat_participant_profile",
+      description: "Прочитать сохранённую память о конкретном участнике текущей разрешённой группы. Используй, когда собеседник спрашивает, что MIB помнит или знает о другом участнике. Ищи по username или имени; если совпадений несколько, не выбирай сам — верни неоднозначность и попроси уточнение. Профиль содержит пересматриваемые самоописания и наблюдения, а не окончательную истину. Чужие мнения запрашивай только если вопрос прямо касается того, что другие говорят об этом человеке; они всегда помечаются как непроверенные и снабжаются автором.",
+      parameters: {
+        type: "object",
+        properties: {
+          participant: { type: "string", minLength: 2, maxLength: 80, description: "Username (можно с @) или имя участника, найденное в текущей группе." },
+          include_third_party_opinions: { type: "boolean", description: "Установи true только когда собеседник прямо спрашивает о чужих мнениях или о том, что другие участники говорят об этом человеке." },
+        },
+        required: ["participant"],
         additionalProperties: false,
       },
     },
@@ -380,6 +414,124 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       const target = (targetResult.results || []).map(row => formatMessage(row, 4096));
       const after = (afterResult.results || []).map(row => formatMessage(row, 350));
       return { found: target.length > 0, scope: selectedOnly ? "только сохранённый набор ID выбранного анализа" : "общая сохранённая история текущей группы", messages: [...before, ...target, ...after] };
+    }
+
+    if (name === "get_chat_participant_profile") {
+      const searchTerm = normalizeParticipantSearchTerm(args.participant);
+      const includeOpinions = args.include_third_party_opinions === true;
+      const messageBoundary = currentMessageId ?? Number.MAX_SAFE_INTEGER;
+      const matches = await db.prepare(
+        "WITH participant_ids AS (" +
+        "SELECT user_id FROM messages WHERE chat_id = ? AND sender_type = 'user' " +
+        "AND user_id IS NOT NULL AND message_id < ? " +
+        "UNION " +
+        "SELECT user_id FROM participant_profiles WHERE chat_id = ? " +
+        "AND (analyzed_through_message_id IS NULL OR analyzed_through_message_id < ?)" +
+        ") " +
+        "SELECT u.user_id::text AS user_id, u.username, u.first_name, u.last_name, " +
+        "p.profile, p.revision, p.analyzed_through_message_id::text AS analyzed_through_message_id, " +
+        "p.updated_at::text AS profile_updated_at, " +
+        "COUNT(DISTINCT m.message_id)::integer AS message_count, MAX(m.message_date)::text AS last_message_at " +
+        "FROM participant_ids AS candidate " +
+        "JOIN users AS u ON u.user_id = candidate.user_id " +
+        "LEFT JOIN participant_profiles AS p ON p.chat_id = ? AND p.user_id = u.user_id " +
+        "LEFT JOIN messages AS m ON m.chat_id = ? AND m.user_id = u.user_id " +
+        "AND m.sender_type = 'user' AND m.message_id < ? " +
+        "WHERE NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = u.user_id) " +
+        "AND (strpos(lower(COALESCE(u.username, '')), lower(?)) > 0 " +
+        "OR strpos(lower(CONCAT_WS(' ', u.first_name, u.last_name)), lower(?)) > 0) " +
+        "GROUP BY u.user_id, u.username, u.first_name, u.last_name, p.profile, p.revision, " +
+        "p.analyzed_through_message_id, p.updated_at " +
+        "ORDER BY CASE WHEN lower(COALESCE(u.username, '')) = lower(?) THEN 0 " +
+        "WHEN lower(trim(CONCAT_WS(' ', u.first_name, u.last_name))) = lower(?) THEN 1 ELSE 2 END, " +
+        "COUNT(DISTINCT m.message_id) DESC " +
+        "LIMIT 6"
+      ).bind(
+        chatId, messageBoundary, chatId, messageBoundary,
+        chatId, chatId, messageBoundary,
+        searchTerm, searchTerm, searchTerm, searchTerm
+      ).all();
+      const rows = matches.results || [];
+      if (!rows.length) {
+        return {
+          found: false,
+          search: searchTerm,
+          note: "В сохранённой истории текущей группы не найден однозначный участник с таким username или именем.",
+        };
+      }
+      const publicMatches = rows.map(row => ({
+        name: [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник",
+        username: row.username ? "@" + row.username : null,
+        message_count: Number(row.message_count || 0),
+        profile_available: Boolean(row.profile),
+      }));
+      if (rows.length > 1) {
+        return {
+          found: true,
+          ambiguous: true,
+          search: searchTerm,
+          matches: publicMatches,
+          truncated: rows.length === 6,
+          note: "Найдено несколько участников. Не выбирай профиль самостоятельно; уточни, кого именно имеет в виду собеседник.",
+        };
+      }
+
+      const row = rows[0];
+      const rawProfile = row.profile && typeof row.profile === "object" && !Array.isArray(row.profile)
+        ? row.profile
+        : {};
+      const categories = [
+        "self_reported", "interests", "communication_style", "values",
+        "observed_behaviors", "personality_traits",
+      ];
+      const result = {
+        found: true,
+        ambiguous: false,
+        participant: {
+          name: publicMatches[0].name,
+          username: publicMatches[0].username,
+          message_count: publicMatches[0].message_count,
+          last_message_at: row.last_message_at,
+        },
+        profile_available: Boolean(row.profile),
+        profile_revision: row.revision == null ? null : Number(row.revision),
+        profile_updated_at: row.profile_updated_at || null,
+        analyzed_through_message_id: row.analyzed_through_message_id || null,
+        facts: profileFactsForAgent(rawProfile, categories),
+        note: "Это сохранённая, пересматриваемая сводка по доступным сообщениям, а не полный архив и не окончательная характеристика человека. У каждого факта есть собственные источники; при необходимости проверь их через get_chat_message_contexts.",
+      };
+
+      if (includeOpinions) {
+        const opinions = Array.isArray(rawProfile.third_party_opinions)
+          ? rawProfile.third_party_opinions
+          : [];
+        const authorIds = [...new Set(opinions
+          .map(opinion => String(opinion?.by_user_id || ""))
+          .filter(id => /^\\d{1,19}$/u.test(id)))];
+        const authors = authorIds.length
+          ? (await db.prepare(
+              "SELECT user_id::text AS user_id, username, first_name, last_name FROM users " +
+              "WHERE user_id = ANY(?::bigint[]) " +
+              "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = users.user_id)"
+            ).bind(authorIds).all()).results || []
+          : [];
+        const authorById = new Map(authors.map(author => [String(author.user_id), author]));
+        result.third_party_opinions = opinions.flatMap(opinion => {
+          const author = authorById.get(String(opinion?.by_user_id || ""));
+          const text = String(opinion?.text || "").trim().slice(0, 240);
+          if (!author || !text) return [];
+          return [{
+            text,
+            author: authorName({ ...author, sender_type: "user" }),
+            status: "unverified_opinion",
+            source_message_ids: Array.isArray(opinion.source_message_ids)
+              ? [...new Set(opinion.source_message_ids.map(String).filter(id => /^\\d{1,19}$/u.test(id)))].slice(-20)
+              : [],
+          }];
+        });
+        result.opinion_note = "Это только чужие непроверенные мнения с установленным автором, а не факты о человеке. Представляй их как мнения конкретных участников.";
+      }
+      return result;
     }
 
     if (name === "count_chat_participants") {
