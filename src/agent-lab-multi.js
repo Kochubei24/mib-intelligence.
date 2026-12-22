@@ -1666,6 +1666,7 @@ export async function runMultiAgentResearch({
   signal = null,
   minToolExecutionBudgetMs = 0,
   enableDynamicPlanner = false,
+  enableStructuredCoordinator = false,
 }) {
   if (typeof modelRunner !== "function") throw new TypeError("Multi-agent research requires a modelRunner");
   if (typeof executeTool !== "function") throw new TypeError("Multi-agent research requires an executeTool handler");
@@ -2184,8 +2185,47 @@ export async function runMultiAgentResearch({
     ...researcherResults.map(item => item.stats),
     coordinatorStats,
   ];
+  let coordinatorAnswerText = String(coordinated.text || "");
+  let coordinatorOutputDiagnostics = null;
+  let coordinatorCriteriaAudit = [];
+  if (!coordinatorFallbackUsed && enableStructuredCoordinator) {
+    const structuredDraft = renderCoordinatorDraft({
+      responseText: coordinatorAnswerText,
+      aspects,
+      researchPlan,
+      evidenceBank: coordinatorEvidenceBank,
+      evidenceAspectMap,
+      coverage,
+    });
+    coordinatorOutputDiagnostics = {
+      valid: structuredDraft.valid,
+      error: structuredDraft.error || null,
+      rejectedClaims: Number(structuredDraft.rejectedClaims || 0),
+      rejectedQuotes: Number(structuredDraft.rejectedQuotes || 0),
+      invalidSourceReferenceCount: Number(structuredDraft.invalidSourceReferenceCount || 0),
+      missingSectionIds: structuredDraft.missingSectionIds || [],
+      unknownSectionIds: structuredDraft.unknownSectionIds || [],
+    };
+    if (structuredDraft.valid) {
+      coordinatorAnswerText = structuredDraft.text;
+      coordinatorCriteriaAudit = structuredDraft.criteriaAudit;
+    } else {
+      coordinatorFallbackUsed = true;
+      coordinatorFallbackReason = structuredDraft.error || "coordinator_output_validation_failed";
+      const sourceOnlyAnswer = buildAspectAnswerFromClaims(aspects, coverage, [], {
+        evidenceBank: coordinatorEvidenceBank,
+        evidenceAspectMap,
+        fallbackToSources: true,
+      });
+      coordinatorAnswerText = [
+        "⚠ Координатор вернул неподдерживаемый формат результата.",
+        "Чтобы не потерять проверенные результаты поиска, ниже приведены исходные сообщения без аналитического объединения.",
+        sourceOnlyAnswer,
+      ].join("\n\n");
+    }
+  }
   const sectionCompleteness = ensureAspectCoverage(
-    String(coordinated.text || ""),
+    coordinatorAnswerText,
     aspects,
     coverage,
   );
@@ -2245,6 +2285,7 @@ export async function runMultiAgentResearch({
         deadlineAt,
       });
   assertResearchRequestActive(signal);
+  coordinatorCriteriaAudit = finalizeCoordinatorCriteriaAudit(coordinatorCriteriaAudit, semanticAudit);
   const semanticRedaction = applySemanticAuditVerdicts(
     citationValidation.text,
     claimAudit,
@@ -2394,6 +2435,8 @@ export async function runMultiAgentResearch({
     gapClosure,
     sourceDiagnostics,
     taskPlan: researchPlan,
+    coordinatorOutputDiagnostics: coordinatorOutputDiagnostics || undefined,
+    criteriaAudit: coordinatorCriteriaAudit,
     claimAudit,
     semanticAudit: publicSemanticAudit,
     coordinatorFallbackUsed,
