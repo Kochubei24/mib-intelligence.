@@ -741,7 +741,7 @@ test("generic scope gap closure does not inject MIB-specific search phrases", ()
 test("automatic gap closure searches multiple participant phrasings for each thin aspect", () => {
   const question = "Что участники планировали проверить в отдельной теме для Миба, что сообщил разработчик о его состоянии и какая обратная связь прозвучала?";
   const aspects = buildResearchAspects(question);
-  assert.deepEqual(aspects.map(aspect => aspect.id), ["scope", "outcomes"]);
+  assert.deepEqual(aspects.map(aspect => aspect.id), ["scope", "people", "outcomes", "feedback"]);
   const coverage = aspects.map(aspect => ({
     id: aspect.id,
     requiresFollowUp: true,
@@ -756,11 +756,19 @@ test("automatic gap closure searches multiple participant phrasings for each thi
   assert.equal(plan.length, 8);
   assert.deepEqual(
     plan.filter(item => item.aspectId === "scope").map(item => item.query),
-    ["Проверка бота", "Миба тестировать", "ветка", "помощник"],
+    ["Проверка бота", "Миба тестировать"],
+  );
+  assert.deepEqual(
+    plan.filter(item => item.aspectId === "people").map(item => item.query),
+    ["разработчик", "создатель"],
   );
   assert.deepEqual(
     plan.filter(item => item.aspectId === "outcomes").map(item => item.query),
-    ["реалистичность", "работоспособность", "офлайн", "выдумывает"],
+    ["реалистичность", "работоспособность"],
+  );
+  assert.deepEqual(
+    plan.filter(item => item.aspectId === "feedback").map(item => item.query),
+    ["выдумывает", "выдумывает дичь"],
   );
 });
 
