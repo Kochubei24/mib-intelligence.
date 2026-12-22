@@ -28,9 +28,9 @@ function toSourceMap(value) {
 /**
  * Scores a research run against a human-authored benchmark case.
  *
- * This deliberately reports structural evidence quality separately from
- * semantic entailment. A structurally complete result is not a full accuracy
- * pass until a semantic claim-support evaluator has been implemented.
+ * Structural evidence, answer-claim entailment, expected-claim coverage,
+ * and human gold approval are independent gates. Passing any one gate never
+ * implies that the others have passed.
  */
 /**
  * Validates the privacy-safe candidate benchmark manifest before any scoring.
