@@ -780,6 +780,21 @@ test("multi-agent mode can use an adaptive planner and passes its plan to both r
   ));
 });
 
+test("fallback decomposition preserves unfamiliar subquestions when no fixed topic template applies", () => {
+  const russian = buildResearchAspects(
+    "Что изменилось после решения? Какие аргументы приводили участники? Что осталось нерешённым?"
+  );
+  assert.deepEqual(russian.map(item => item.id), ["scope", "question_2", "question_3"]);
+  assert.match(russian[1].focus, /аргументы/);
+  assert.match(russian[2].focus, /нерешённым/);
+
+  const english = buildResearchAspects(
+    "What changed after the decision? Which arguments did people bring up? What remains unresolved?"
+  );
+  assert.deepEqual(english.map(item => item.id), ["scope", "question_2", "question_3"]);
+  assert.equal(english[1].label, "Subquestion 2");
+});
+
 test("question decomposition preserves separate task, limitation, risk, cost and author obligations", () => {
   const aspects = buildResearchAspects(
     "Найди в истории Arc2 обсуждения создания ИИ-ботов и помощников. " +
