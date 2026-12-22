@@ -301,6 +301,8 @@ function serializeProfileRevisionHistory(rows) {
     memory_analysis: "Обновление MIB",
     creator_edit: "Исправление Творца",
     blocked_cleanup: "Очистка после блокировки",
+    source_message_edited: "Пересмотр после редактирования сообщения",
+    source_message_removed: "Пересмотр после удаления сообщения",
   };
   return rows.slice(0, 50).flatMap(row => {
     const revision = Number(row?.revision);
