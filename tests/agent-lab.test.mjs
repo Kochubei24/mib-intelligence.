@@ -59,7 +59,7 @@ test("single-agent gap closure searches checklist aliases and fairly opens more 
     "1. Программа для расчёта шанса выпадения в Archero.",
     "2. Шуточный дубль или клон Archero.",
     "3. Расходы на Gemini/API и варианты оплаты.",
-  ].join("\\n");
+  ].join("\n");
   const aspects = buildResearchAspects(question);
   const metrics = {
     toolsUsed: [],
