@@ -96,7 +96,7 @@ function recordSingleAgentEvidence(metrics, message, verified = false) {
   });
 }
 
-function captureSingleAgentToolEvidence(metrics, name, result, args, aspects) {
+export function captureSingleAgentToolEvidence(metrics, name, result, args, aspects) {
   const value = result && typeof result === "object" ? result : {};
   if (name === "search_chat_messages") {
     metrics.searchCalls += 1;
@@ -114,6 +114,7 @@ function captureSingleAgentToolEvidence(metrics, name, result, args, aspects) {
           ? "normalized_query_count_mismatch"
           : "normalized_query_order_mismatch";
       metrics.invalidSearchMappings += 1;
+      metrics.invalidSearchMappingDetails ||= [];
       metrics.invalidSearchMappingDetails.push({
         reason,
         requestedQueryCount: mapping.queries.length,
@@ -163,7 +164,7 @@ function captureSingleAgentToolEvidence(metrics, name, result, args, aspects) {
   }
 }
 
-function buildSingleAgentCoverage(metrics, aspects) {
+export function buildSingleAgentCoverage(metrics, aspects) {
   return aspects.map(aspect => {
     const attempts = metrics.coverageSearches.filter(item => item.aspectId === aspect.id);
     const matchedCount = attempts.reduce((maximum, item) => Math.max(maximum, item.matchedCount), 0);
