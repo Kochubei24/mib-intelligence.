@@ -30,6 +30,7 @@ test("Telegram group migration cascades all dependent state and resumes a blocke
   const oldId = String(-(suffix + 11n));
   const newId = String(-(suffix + 1_000_000_000_000n + 11n));
   const userId = String(suffix + 17n);
+  const targetUserId = String(suffix + 18n);
   const updateId = Number(Date.now() % 1_000_000_000) * 100 + 31;
   const jobId = randomUUID();
   try {
@@ -37,10 +38,11 @@ test("Telegram group migration cascades all dependent state and resumes a blocke
     await db.prepare("DELETE FROM mib_telegram_chat_migrations WHERE old_chat_id IN (?, ?)").bind(oldId, newId).run();
     await db.prepare("DELETE FROM mib_telegram_update_receipts WHERE update_id = ?").bind(updateId).run();
     await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run();
-    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(userId, targetUserId).run();
 
     await db.prepare("INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'group', 'Old group')").bind(oldId).run();
-    await db.prepare("INSERT INTO users (user_id, first_name) VALUES (?, 'Migration tester')").bind(userId).run();
+    await db.prepare("INSERT INTO users (user_id, first_name) VALUES (?, 'Migration tester'), (?, 'Reply target')")
+      .bind(userId, targetUserId).run();
     await db.prepare(
       "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) VALUES (?, 'group', 'Old group', ?)"
     ).bind(oldId, userId).run();
@@ -48,6 +50,11 @@ test("Telegram group migration cascades all dependent state and resumes a blocke
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
       "VALUES (?, 101, ?, 'user', NOW(), 'Migration source message', 'text')"
     ).bind(oldId, userId).run();
+    await db.prepare(
+      "INSERT INTO participant_interaction_events " +
+      "(chat_id, source_message_id, target_message_id, actor_user_id, target_user_id, occurred_at) " +
+      "VALUES (?, 101, 100, ?, ?, NOW())"
+    ).bind(oldId, userId, targetUserId).run();
     await db.prepare(
       "INSERT INTO chat_daily_stats (chat_id, stat_date, total_messages, text_messages, caption_messages, unique_users) " +
       "VALUES (?, CURRENT_DATE, 1, 1, 0, 1)"
@@ -98,10 +105,27 @@ test("Telegram group migration cascades all dependent state and resumes a blocke
     assert.ok(await db.prepare("SELECT chat_id FROM authorized_chats WHERE chat_id = ? AND chat_type = 'supergroup'").bind(newId).first());
     assert.ok(await db.prepare("SELECT chat_id FROM participant_interaction_journal_state WHERE chat_id = ?").bind(newId).first(),
       "the interaction journal coverage boundary must follow the migrated chat ID");
+    const migratedInteraction = await db.prepare(
+      "SELECT chat_id::text AS chat_id, source_message_id::text AS source_message_id, " +
+      "target_message_id::text AS target_message_id, actor_user_id::text AS actor_user_id, " +
+      "target_user_id::text AS target_user_id FROM participant_interaction_events " +
+      "WHERE chat_id = ? AND source_message_id = 101"
+    ).bind(newId).first();
+    assert.deepEqual(migratedInteraction, {
+      chat_id: newId,
+      source_message_id: "101",
+      target_message_id: "100",
+      actor_user_id: userId,
+      target_user_id: targetUserId,
+    }, "durable interaction events must follow the migrated chat ID");
+    assert.equal(await db.prepare(
+      "SELECT 1 FROM participant_interaction_events WHERE chat_id = ?"
+    ).bind(oldId).first(), null, "the old chat ID must no longer own interaction events");
     for (const table of [
       "messages", "chat_daily_stats", "user_daily_stats", "memory_topics", "memory_topic_messages",
       "chat_memory_state", "participant_profiles", "chat_personality_memory_state",
       "history_analysis_jobs", "history_analysis_job_messages", "history_analysis_topic_selections",
+      "participant_interaction_events",
     ]) {
       assert.ok(await db.prepare(`SELECT 1 FROM ${table} WHERE chat_id = ? LIMIT 1`).bind(newId).first(), table + " must be migrated");
     }
@@ -119,7 +143,7 @@ test("Telegram group migration cascades all dependent state and resumes a blocke
     await db.prepare("DELETE FROM mib_telegram_chat_migrations WHERE old_chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
     await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
     await db.prepare("DELETE FROM authorized_chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
-    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id IN (?, ?)").bind(userId, targetUserId).run().catch(() => {});
     await db.close();
   }
 });

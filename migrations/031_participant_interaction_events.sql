@@ -1,6 +1,6 @@
 -- Each authorized group has an explicit interaction-observation boundary.
--- Telegram message dates have one-second precision, so boundaries are rounded
--- down to that same precision. Older periods are outside the journal's coverage.
+-- Telegram message dates have one-second precision, so the boundary is rounded
+-- forward to the next whole second. Older periods are outside the journal's coverage.
 CREATE TABLE IF NOT EXISTS participant_interaction_journal_state (
   chat_id BIGINT PRIMARY KEY REFERENCES authorized_chats(chat_id) ON UPDATE CASCADE ON DELETE CASCADE,
   started_at TIMESTAMPTZ NOT NULL,
@@ -35,7 +35,7 @@ FOR EACH ROW EXECUTE FUNCTION start_participant_interaction_journal_for_authoriz
 -- Source message IDs deliberately have no FK to messages: ordinary retention
 -- may remove message text while the observed reply edge remains historically true.
 CREATE TABLE IF NOT EXISTS participant_interaction_events (
-  chat_id BIGINT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
+  chat_id BIGINT NOT NULL REFERENCES chats(chat_id) ON UPDATE CASCADE ON DELETE CASCADE,
   source_message_id BIGINT NOT NULL,
   target_message_id BIGINT NOT NULL,
   actor_user_id BIGINT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
