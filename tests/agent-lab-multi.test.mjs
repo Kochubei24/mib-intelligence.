@@ -1518,7 +1518,7 @@ test("citation validation accepts ellipsis excerpts and checks the cited author 
 
 test("adequate multi-source evidence is complete even when only one investigator found the aspect", async () => {
   const question = "Найди обсуждение игрового помощника.";
-  const ids = ["401", "402", "403", "404", "405", "406"];
+  const ids = ["401", "402", "403", "404", "405", "406", "407"];
   const runAgentFn = async options => {
     if (options.stage.endsWith("coordinator")) {
       await options.modelRunner({}, { messages: [] }, { stage: options.stage });
@@ -1549,12 +1549,13 @@ test("adequate multi-source evidence is complete even when only one investigator
         return {
           query_results: [{
             query: args.queries[0],
-            matched_count: isArchivist ? 6 : 0,
+            matched_count: isArchivist ? ids.length : 0,
             returned_message_ids: isArchivist ? ids : [],
           }],
           messages: isArchivist ? ids.map((id, index) => ({
             message_id: id,
-            author: "@participant" + index,
+            author: index === 6 ? "MIB" : "@participant" + index,
+            sender_type: index === 6 ? "bot" : "user",
             text: "Полное сообщение об игровом помощнике " + id,
             matched_queries: [args.queries[0]],
           })) : [],
@@ -1562,11 +1563,15 @@ test("adequate multi-source evidence is complete even when only one investigator
       }
       if (name === "get_chat_message_contexts") {
         return {
-          messages: args.message_ids.map(id => ({
-            message_id: String(id),
-            author: "@participant" + ids.indexOf(String(id)),
-            text: "Полное сообщение об игровом помощнике " + id,
-          })),
+          messages: args.message_ids.map(id => {
+            const index = ids.indexOf(String(id));
+            return {
+              message_id: String(id),
+              author: index === 6 ? "MIB" : "@participant" + index,
+              sender_type: index === 6 ? "bot" : "user",
+              text: "Полное сообщение об игровом помощнике " + id,
+            };
+          }),
         };
       }
       return { messages: [] };
@@ -1577,12 +1582,36 @@ test("adequate multi-source evidence is complete even when only one investigator
   });
 
   assert.deepEqual(result.coverage[0].researchersWithHits, ["archivist"]);
-  assert.equal(result.coverage[0].verifiedSourceCount, 6);
+  assert.equal(result.coverage[0].verifiedSourceCount, 7);
   assert.equal(result.coverage[0].distinctAuthorCount, 6);
+  assert.equal(result.coverage[0].distinctHumanAuthorCount, 6);
+  assert.equal(result.coverage[0].verifiedHumanSourceCount, 6);
+  assert.equal(result.coverage[0].verifiedBotSourceCount, 1);
   assert.equal(result.coverage[0].hasIndependentAuthorSupport, true);
   assert.equal(result.coverage[0].evidenceDepth, "multiple_sources");
   assert.equal(result.coverage[0].requiresFollowUp, false);
   assert.equal(result.completeness.evidenceCompleteAspectCount, 1);
+});
+
+test("coordinator evidence selection prefers independent human authors over a bot message", () => {
+  const evidence = new Map([
+    ["101", { message_id: "101", author: "@alice", sender_type: "user", text: "Human source A", verified: true }],
+    ["102", { message_id: "102", author: "MIB", sender_type: "bot", text: "Bot source", verified: true }],
+    ["103", { message_id: "103", author: "@bob", sender_type: "user", text: "Human source B", verified: true }],
+  ]);
+  const aspectMap = new Map([
+    ["101", new Set(["scope"])],
+    ["102", new Set(["scope"])],
+    ["103", new Set(["scope"])],
+  ]);
+  const bank = getCoordinatorEvidenceBank(
+    evidence,
+    aspectMap,
+    [{ id: "scope", label: "Тема" }],
+    2,
+  );
+  assert.deepEqual(bank.map(item => item.message_id), ["101", "103"]);
+  assert.ok(bank.every(item => item.sender_type === "user"));
 });
 
 test("coverage exposes evidence depth separately from source verification", async () => {
