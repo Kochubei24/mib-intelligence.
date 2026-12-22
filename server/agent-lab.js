@@ -1,7 +1,7 @@
 import { defineHandler } from "nitro";
 import { getDatabase } from "../src/vercel-runtime.js";
 import { runAgent } from "../src/agent-core.js";
-import { runMultiAgentResearch, buildResearchAspects, buildGapClosureQueries, getCoordinatorEvidenceBank, validateCoordinatorEvidence, ensureAspectCoverage } from "../src/agent-lab-multi.js";
+import { runMultiAgentResearch, buildResearchAspects, buildGapClosureQueries, getCoordinatorEvidenceBank, validateCoordinatorEvidence, ensureAspectCoverage, normalizeSearchAspectMapping } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
 import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
@@ -63,6 +63,7 @@ function createSingleAgentTelemetry() {
     evidenceAspectMap: new Map(),
     coverageSearches: [],
     invalidSearchMappings: 0,
+    invalidSearchMappingDetails: [],
   };
 }
 
@@ -100,50 +101,53 @@ function captureSingleAgentToolEvidence(metrics, name, result, args, aspects) {
   if (name === "search_chat_messages") {
     metrics.searchCalls += 1;
     const queryResults = Array.isArray(value.query_results) ? value.query_results : [];
-    const requestedQueries = Array.isArray(args?.queries)
-      ? args.queries.map(item => String(item || "").trim())
-      : args?.query ? [String(args.query).trim()] : [];
-    const requestedAspectIds = Array.isArray(args?.aspect_ids)
-      ? args.aspect_ids
-      : aspects.map(aspect => aspect.id);
-    const mappedAspects = requestedAspectIds.map(id => aspects.find(aspect => aspect.id === String(id)));
-    const mappingValid = requestedQueries.length > 0 &&
-      requestedQueries.length === mappedAspects.length &&
-      mappedAspects.every(Boolean) &&
-      queryResults.length === requestedQueries.length &&
+    const mapping = normalizeSearchAspectMapping(args || {}, aspects);
+    const mappingValid = mapping.valid &&
+      queryResults.length === mapping.queries.length &&
       queryResults.every((item, index) =>
-        String(item.query || "") === requestedQueries[index]
+        String(item.query || "") === String(mapping.queries[index] || "")
       );
     if (!mappingValid) {
+      const reason = !mapping.valid
+        ? mapping.reason
+        : queryResults.length !== mapping.queries.length
+          ? "normalized_query_count_mismatch"
+          : "normalized_query_order_mismatch";
       metrics.invalidSearchMappings += 1;
+      metrics.invalidSearchMappingDetails.push({
+        reason,
+        requestedQueryCount: mapping.queries.length,
+        returnedQueryCount: queryResults.length,
+      });
       for (const message of Array.isArray(value.messages) ? value.messages : []) {
         recordSingleAgentEvidence(metrics, message, false);
       }
       return;
     }
 
-    const aspectByQuery = new Map();
-    queryResults.forEach((item, index) => {
-      const aspect = mappedAspects[index];
+    for (const item of queryResults) {
       const query = String(item.query || "");
-      aspectByQuery.set(query, aspect.id);
-      metrics.coverageSearches.push({
-        aspectId: aspect.id,
-        query,
-        matchedCount: Number(item.matched_count || 0),
-        returnedMessageIds: (item.returned_message_ids || []).map(String),
-      });
-      for (const idValue of item.returned_message_ids || []) {
-        const id = String(idValue);
-        if (!metrics.evidenceAspectMap.has(id)) metrics.evidenceAspectMap.set(id, new Set());
-        metrics.evidenceAspectMap.get(id).add(aspect.id);
+      const aspectIds = [...(mapping.aspectIdsByQuery.get(query) || [])];
+      for (const aspectId of aspectIds) {
+        metrics.coverageSearches.push({
+          aspectId,
+          query,
+          matchedCount: Number(item.matched_count || 0),
+          returnedMessageIds: (item.returned_message_ids || []).map(String),
+        });
+        for (const idValue of item.returned_message_ids || []) {
+          const id = String(idValue);
+          if (!metrics.evidenceAspectMap.has(id)) metrics.evidenceAspectMap.set(id, new Set());
+          metrics.evidenceAspectMap.get(id).add(aspectId);
+        }
       }
-    });
+    }
+
     for (const message of Array.isArray(value.messages) ? value.messages : []) {
       const id = String(message.message_id);
       for (const query of message.matched_queries || []) {
-        const aspectId = aspectByQuery.get(String(query));
-        if (aspectId) {
+        const aspectIds = mapping.aspectIdsByQuery.get(String(query)) || [];
+        for (const aspectId of aspectIds) {
           if (!metrics.evidenceAspectMap.has(id)) metrics.evidenceAspectMap.set(id, new Set());
           metrics.evidenceAspectMap.get(id).add(aspectId);
         }
@@ -164,10 +168,18 @@ function buildSingleAgentCoverage(metrics, aspects) {
     const attempts = metrics.coverageSearches.filter(item => item.aspectId === aspect.id);
     const matchedCount = attempts.reduce((maximum, item) => Math.max(maximum, item.matchedCount), 0);
     const sampledIds = new Set(attempts.flatMap(item => item.returnedMessageIds));
-    const verifiedSourceIds = [...metrics.evidenceById.values()]
-      .filter(message => message.verified && metrics.evidenceAspectMap.get(message.message_id)?.has(aspect.id))
+    const verifiedMessages = [...metrics.evidenceById.values()]
+      .filter(message => message.verified && metrics.evidenceAspectMap.get(message.message_id)?.has(aspect.id));
+    const verifiedSourceIds = verifiedMessages
       .map(message => message.message_id)
       .sort((left, right) => Number(left) - Number(right));
+    const distinctAuthorCount = new Set(verifiedMessages
+      .map(message => String(message.author || "")
+        .trim()
+        .toLocaleLowerCase("ru")
+        .replace(/^@/u, "")
+        .replace(/[^\p{L}\p{N}_]+/gu, ""))
+      .filter(Boolean)).size;
     const allReturnedMatches = attempts
       .filter(item => item.matchedCount > 0)
       .every(item => item.returnedMessageIds.length >= item.matchedCount);
@@ -180,12 +192,20 @@ function buildSingleAgentCoverage(metrics, aspects) {
       : verifiedSourceIds.length === 1
         ? "single_source"
         : "multiple_sources";
+    const searchDetails = attempts.map(item => ({
+      query: item.query,
+      matchedCount: item.matchedCount,
+      returnedMessageIds: item.returnedMessageIds,
+      verifiedSourceIds: item.returnedMessageIds.filter(id => metrics.evidenceById.get(id)?.verified),
+    }));
     return {
       id: aspect.id,
       label: aspect.label,
       status,
       evidenceDepth,
       thinEvidence: verifiedSourceIds.length < 2,
+      distinctAuthorCount,
+      hasIndependentAuthorSupport: distinctAuthorCount >= 2,
       requiresFollowUp: status === "verified"
         ? !hasAdequateSourceSample({
             matchedCount,
@@ -195,6 +215,7 @@ function buildSingleAgentCoverage(metrics, aspects) {
         : status === "unverified" || status === "no_hits",
       searchAttempts: attempts.length,
       distinctQueryCount: new Set(attempts.map(item => item.query)).size,
+      searchDetails,
       searchedBy: attempts.length ? ["one_agent"] : [],
       researchersWithHits: matchedCount > 0 ? ["one_agent"] : [],
       verifiedByResearchers: [],
@@ -383,6 +404,7 @@ function finalizeSingleAgentTelemetry(result, metrics, aspects, gapClosure = nul
       searchCalls: metrics.searchCalls,
       searchedPhraseCount: metrics.coverageSearches.length,
       invalidSearchMappings: metrics.invalidSearchMappings,
+      invalidSearchMappingDetails: metrics.invalidSearchMappingDetails.slice(0, 10),
       uniqueSearchHitCount: searchedIds.size,
       fullyOpenedSourceCount: verifiedSearchedIds.length,
       truncatedSourceCount: truncatedSearchedIds.length,
