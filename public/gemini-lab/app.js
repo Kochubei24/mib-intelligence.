@@ -49,7 +49,7 @@
 
   async function checkSession() {
     try {
-      const response = await fetch("/api/control/gemini-lab", {
+      const response = await fetch("/api/health?geminiLab=1", {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
@@ -159,7 +159,7 @@
     elements.question.style.height = "auto";
 
     try {
-      const response = await fetch("/api/control/gemini-lab", {
+      const response = await fetch("/api/health?geminiLab=1", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
