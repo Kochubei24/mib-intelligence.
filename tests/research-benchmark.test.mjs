@@ -354,6 +354,14 @@ test("candidate suite validator fails closed on gold promotion, privacy, duplica
   assert.equal(aliasResult.valid, false);
   assert.ok(aliasResult.errors.some(error => error.code === "source_assigned_to_multiple_aliases"));
 
+  const missingAuthorGroup = structuredClone(source);
+  missingAuthorGroup.cases[0].expectedAuthorGroups[0].messageIds = ["44885"];
+  const missingAuthorResult = validateResearchBenchmarkSuite(missingAuthorGroup);
+  assert.equal(missingAuthorResult.valid, false);
+  assert.ok(missingAuthorResult.errors.some(error =>
+    error.code === "required_source_missing_author_group"
+  ));
+
   const missingClaimSource = structuredClone(source);
   missingClaimSource.cases[0].candidateClaims[3].sourceIds = ["999999"];
   const sourceResult = validateResearchBenchmarkSuite(missingClaimSource);
