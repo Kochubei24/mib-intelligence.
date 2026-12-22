@@ -63,7 +63,7 @@ function profileFactsForAgent(profile, categories) {
         ? [...new Set(fact.source_message_ids.map(String).filter(id => /^\d{1,19}$/u.test(id)))]
         : [];
       return {
-        text: String(fact?.text || "").slice(0, 180),
+        text: String(fact?.text || "").slice(0, 540),
         confidence: String(fact?.confidence || "low"),
         basis: String(fact?.basis || "observed_behavior"),
         source_message_count: sourceIds.length,
@@ -207,7 +207,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     },
     {
       name: "get_chat_message_contexts",
-      description: "Пакетно получить до 45 найденных сообщений из общей истории текущей группы (до 500 символов на сообщение). Результат помечает text_truncated для длинных сообщений. Чтобы проверить полную исходную реплику длиной до 4096 символов, открой её через get_chat_message_context с before_count=0 и after_count=0.",
+      description: "Пакетно получить до 45 найденных сообщений из общей истории текущей группы (до 1 500 символов на сообщение). Результат помечает text_truncated для длинных сообщений. Чтобы проверить полную исходную реплику длиной до 4096 символов, открой её через get_chat_message_context с before_count=0 и after_count=0.",
       parameters: {
         type: "object",
         properties: {
@@ -485,7 +485,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
 
             // Keep a short search excerpt; selected IDs can be expanded with a
             // context tool before an agent treats them as evidence.
-            const message = formatMessage(row, 120);
+            const message = formatMessage(row, 360);
             messagesById.set(id, {
               message_id: message.message_id,
               author: message.author,
@@ -530,7 +530,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         requested_count: messageIds.length,
         found_count: rows.length,
         missing_message_ids: messageIds.filter(id => !foundIds.has(id)),
-        messages: rows.map(row => formatMessage(row, 500)),
+        messages: rows.map(row => formatMessage(row, 1500)),
       };
     }
 
@@ -565,7 +565,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           " ORDER BY m.message_id ASC LIMIT ?"
         ).bind(...makeParams(messageId), afterCount).all(),
       ]);
-      const before = (beforeResult.results || []).reverse().map(row => formatMessage(row, 350));
+      const before = (beforeResult.results || []).reverse().map(row => formatMessage(row, 1050));
       const target = (targetResult.results || []).map(row => formatMessage(row, 4096));
       const after = (afterResult.results || []).map(row => formatMessage(row, 350));
       return { found: target.length > 0, scope: selectedOnly ? "только сохранённый набор ID выбранного анализа" : "общая сохранённая история текущей группы", messages: [...before, ...target, ...after] };
@@ -861,7 +861,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         const authorById = new Map(authors.map(author => [String(author.user_id), author]));
         result.third_party_opinions = opinions.flatMap(opinion => {
           const author = authorById.get(String(opinion?.by_user_id || ""));
-          const text = String(opinion?.text || "").trim().slice(0, 240);
+          const text = String(opinion?.text || "").trim().slice(0, 720);
           if (!author || !text) return [];
           return [{
             text,
