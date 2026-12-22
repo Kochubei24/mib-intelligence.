@@ -605,16 +605,16 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
   }
 
   if (name === "get_chat_message_contexts" || name === "get_chat_message_context") {
-    const requestedIds = name === "get_chat_message_contexts"
-      ? (Array.isArray(args.message_ids) ? args.message_ids.map(String) : [])
-      : (args.message_id == null ? [] : [String(args.message_id)]);
-    const inheritedAspectIds = new Set(requestedIds.flatMap(id =>
-      [...(evidenceAspectMap.get(id) || [])]
-    ));
+    const targetId = args.message_id == null ? null : String(args.message_id);
+    const targetAspectIds = new Set(targetId ? [...(evidenceAspectMap.get(targetId) || [])] : []);
     for (const message of Array.isArray(value.messages) ? value.messages : []) {
-      // Neighboring reply context inherits the searched aspect as a candidate,
-      // but the coordinator and semantic audit must still establish relevance.
       const id = String(message?.message_id ?? "");
+      // Batch-context results correspond one-to-one with requested IDs.
+      // A single-message context may include neighbors, which inherit only
+      // the aspect(s) of that one requested anchor message.
+      const inheritedAspectIds = name === "get_chat_message_contexts"
+        ? new Set(evidenceAspectMap.get(id) || [])
+        : targetAspectIds;
       if (id && inheritedAspectIds.size) {
         if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
         for (const aspectId of inheritedAspectIds) evidenceAspectMap.get(id).add(aspectId);
