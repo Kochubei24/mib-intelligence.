@@ -425,6 +425,9 @@ test("thematic indexing finds and reuses an older relevant topic outside the rec
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'supergroup', 'Older topic retrieval test')"
+    ).bind(chatId).run();
+    await db.prepare(
       "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
       "VALUES (?, 'supergroup', 'Older topic retrieval test', ?)"
     ).bind(chatId, userId).run();
