@@ -4,6 +4,7 @@
     ready: false,
     loading: false,
     typingNode: null,
+    labInfo: null,
   };
 
   const elements = {
@@ -49,24 +50,22 @@
 
   async function checkSession() {
     try {
-      const response = await fetch("/api/health?geminiLab=1", {
+      const response = await fetch("/api/agent-lab", {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
       });
       const result = await response.json().catch(() => ({}));
-      if (response.status === 401) {
-        showAccess("Нужна сессия Creator", "Сначала войди в MIB Control Center через Telegram. После входа вернись сюда — лаборатория использует ту же сессию.");
-        return;
-      }
       if (!response.ok || !result.ok) {
-        showAccess("Лаборатория пока недоступна", "Не удалось проверить сессию или соединение с базой. Проверь Preview и повтори попытку.");
+        showAccess("Лаборатория пока недоступна", result.message || "Не удалось проверить доступ к Gemini или read-only базе Arc2. Проверь защищённый Preview.");
         return;
       }
+      state.labInfo = result;
       elements.access.hidden = true;
       elements.thread.hidden = false;
       elements.form.hidden = false;
-      elements.status.textContent = "Vercel Preview защищён · Gemini High готов";
+      const count = Number(result.database?.messageCount || 0).toLocaleString("ru-RU");
+      elements.status.textContent = "Arc2 · " + count + " сообщений · read-only · Gemini High";
       setReady(true);
     } catch {
       showAccess("Не удалось проверить доступ", "Проверь соединение и обнови страницу.");
@@ -142,7 +141,7 @@
   }
 
   function getRequestContext() {
-    const context = state.messages.slice(-16).map(({ role, content }) => ({ role, content }));
+    const context = state.messages.slice(-48).map(({ role, content }) => ({ role, content }));
     while (context.length && context[0].role !== "user") context.shift();
     return context;
   }
@@ -159,7 +158,7 @@
     elements.question.style.height = "auto";
 
     try {
-      const response = await fetch("/api/health?geminiLab=1", {
+      const response = await fetch("/api/agent-lab", {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
@@ -182,14 +181,27 @@
         return;
       }
 
+      const toolLabels = {
+        search_chat_messages: "поиск",
+        get_chat_message_contexts: "проверка источников",
+        get_chat_message_context: "контекст",
+        count_chat_participants: "подсчёт участников",
+        get_chat_pair_interactions: "взаимодействия",
+        get_chat_participant_profile: "профили",
+      };
+      const uniqueTools = [...new Set(result.toolsUsed || [])].map(name => toolLabels[name] || name);
       const metadata = [
         "Gemini · High",
         Number.isFinite(result.durationMs) ? (result.durationMs / 1000).toFixed(1) + " сек" : "",
-        result.usage?.totalTokens ? result.usage.totalTokens + " токенов" : "",
+        Number.isFinite(result.modelCalls) ? result.modelCalls + " вызв. модели" : "",
+        Number.isFinite(result.toolCalls) ? result.toolCalls + " инструм." : "",
+        result.usage?.totalTokens ? Number(result.usage.totalTokens).toLocaleString("ru-RU") + " токенов" : "",
+        uniqueTools.length ? uniqueTools.join(", ") : "",
       ].filter(Boolean).join(" · ");
       state.messages.push({ role: "assistant", content: result.answer, meta: metadata });
       renderMessages();
-      elements.status.textContent = "Ответ получен · Gemini · High";
+      const count = Number(result.group?.messageCount || state.labInfo?.database?.messageCount || 0).toLocaleString("ru-RU");
+      elements.status.textContent = "Arc2 · " + count + " сообщений · ответ готов · Gemini High";
     } catch {
       if (state.typingNode) state.typingNode.remove();
       state.typingNode = null;
