@@ -90,11 +90,7 @@ export function scoreResearchBenchmarkCase({
     return source?.verified === true &&
       normalizeAuthor(source.author) === normalizeAuthor(expectedAuthor)
       ? []
-      : [{
-          messageId: String(id),
-          expectedAuthor: String(expectedAuthor),
-          actualAuthor: source?.author == null ? null : String(source.author),
-        }];
+      : [{ messageId: String(id) }];
   });
 
   const expectedAuthorGroups = Array.isArray(benchmarkCase.expectedAuthorGroups)
