@@ -712,6 +712,12 @@ test("benchmark abstention gates require every expected abstention check before 
   const shared = {
     benchmarkCase: goldCase,
     ...perfectRun,
+    coverage: [{
+      id: "reported_spend",
+      status: "verified",
+      verifiedSourceIds: ["101", "102", "103"],
+      verifiedSourceCount: 3,
+    }],
     expectedClaimAudit: {
       complete: true,
       claims: [{ claimId: "C1", verdict: "supported", sourceIds: ["101", "102", "103"] }],
