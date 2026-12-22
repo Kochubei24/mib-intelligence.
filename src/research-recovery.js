@@ -1,7 +1,7 @@
 import { extractModelText, extractUsageMetrics } from "./ai-runtime.js";
 
 const MAX_RECOVERY_QUERIES = 8;
-const MAX_QUERIES_PER_ASPECT = 3;
+const MAX_QUERIES_PER_ASPECT = 2;
 const MAX_QUERY_LENGTH = 100;
 
 function cleanText(value, maximum = 500) {
