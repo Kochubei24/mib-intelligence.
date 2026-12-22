@@ -98,6 +98,7 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
     "JOIN users AS u ON u.user_id = candidate.user_id " +
     "LEFT JOIN participant_profiles AS p ON p.chat_id = ? AND p.user_id = u.user_id " +
     "AND (p.analyzed_through_message_id IS NULL OR p.analyzed_through_message_id < ?) " +
+    "AND (p.analyzed_through_message_id IS NULL OR p.analyzed_through_message_id < ?) " +
     "LEFT JOIN messages AS m ON m.chat_id = ? AND m.user_id = u.user_id " +
     "AND m.sender_type = 'user' AND m.message_id < ? " +
     "WHERE NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = u.user_id) " +
@@ -109,7 +110,7 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
     "COUNT(DISTINCT m.message_id) DESC LIMIT 6"
   ).bind(
     chatId, messageBoundary, chatId, messageBoundary,
-    chatId, messageBoundary, chatId, messageBoundary,
+    chatId, messageBoundary, messageBoundary, chatId, messageBoundary,
     searchTerm, searchTerm, searchTerm, searchTerm
   ).all();
   return result.results || [];
