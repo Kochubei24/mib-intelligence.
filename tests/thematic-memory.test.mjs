@@ -705,8 +705,9 @@ test("thematic indexing matches an older topic through source messages when its 
     await db.pool.query(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
       "SELECT $1, 100 + n, $2, 'user', TIMESTAMPTZ '2026-12-01 00:00:00+00' + (n * INTERVAL '1 minute'), " +
-      "CASE WHEN n <= 3 THEN 'Возвращаемся к запуску дирижабля и обсуждаем пятницу.' " +
-      "ELSE 'Обычное сообщение новой части разговора номер ' || n END, 'text' " +
+      "CASE WHEN n = 20 THEN 'Возвращаемся к запуску дирижабля и обсуждаем пятницу.' " +
+      "ELSE 'Обычное сообщение из длинного обсуждения без специальных терминов. ' || " +
+      "repeat('Нейтральный текст новой части разговора. ', 18) || n END, 'text' " +
       "FROM generate_series(1, 20) AS n",
       [chatId, userId],
     );
