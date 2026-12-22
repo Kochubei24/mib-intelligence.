@@ -1841,6 +1841,9 @@ export async function runMultiAgentResearch({
   } else if (enableAdaptiveRecovery) {
     adaptiveRecoveryDiagnostics.status = "skipped_deadline";
     adaptiveRecoveryDiagnostics.error = "Недостаточно времени для адаптивного планирования дополнительного поиска.";
+    gapPlannerStats.status = "skipped";
+    gapPlannerStats.planningStatus = "skipped_deadline";
+    gapPlannerStats.error = adaptiveRecoveryDiagnostics.error;
   }
   const deterministicInitialGapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
   const initialGapPlan = mergeRecoveryQueryPlans(
