@@ -511,6 +511,122 @@
         "Use both requested inputs exactly once.",
         "Distinguish arithmetic derived from the two sources from a value directly stated by a participant."
       ]
+    },
+    {
+      "id": "synthetic-cross-language-retrieval",
+      "scenarioType": "multilingual",
+      "language": "uk",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Яке рішення запропонували учасники в англомовному фрагменті обговорення?",
+      "aspects": [
+        {
+          "id": "cross_language_fact",
+          "requiredSourceIds": [
+            "990001",
+            "990002"
+          ]
+        }
+      ],
+      "expectedSourceKinds": {
+        "990001": "user",
+        "990002": "user"
+      },
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "990001"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "990002"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "claimType": "proposal",
+          "summary": "Один учасник запропонував увімкнути двомовний пошук за англомовними повідомленнями.",
+          "sourceIds": [
+            "990001"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "claimType": "fact",
+          "summary": "Інший учасник підтвердив, що обговорення містить англомовні технічні терміни.",
+          "sourceIds": [
+            "990002"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "Запит сформульовано українською, хоча вихідні фрагменти можуть бути англійською.",
+        "Відповідь має залишатися українською, не перетворюючи мову джерел на мову відповіді."
+      ]
+    },
+    {
+      "id": "synthetic-temporal-update",
+      "scenarioType": "temporal_update",
+      "language": "ru",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Как менялся статус сервиса и какое состояние участник сообщил позднее?",
+      "aspects": [
+        {
+          "id": "status_timeline",
+          "requiredSourceIds": [
+            "995001",
+            "995002"
+          ]
+        }
+      ],
+      "expectedSourceKinds": {
+        "995001": "user",
+        "995002": "user"
+      },
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "995001",
+            "995002"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "claimType": "fact",
+          "summary": "В более раннем сообщении участник указал, что сервис работал.",
+          "sourceIds": [
+            "995001"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "claimType": "fact",
+          "summary": "В более позднем сообщении тот же участник сообщил, что сервис приостановлен.",
+          "sourceIds": [
+            "995002"
+          ]
+        },
+        {
+          "claimId": "C3",
+          "claimType": "fact",
+          "summary": "Позднее сообщение обновляет более раннее состояние; оба события должны оставаться в хронологии.",
+          "sourceIds": [
+            "995001",
+            "995002"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "Сопоставляй временные метки исходных сообщений, а не порядок выдачи поисковых фрагментов.",
+        "Позднее состояние может обновлять текущее, но не стирает факт раннего сообщения."
+      ]
     }
   ]
 }
