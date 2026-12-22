@@ -247,7 +247,8 @@ function normalizeGapQuery(value) {
 function getGapClosureCandidates(aspect) {
   const predefined = GAP_CLOSURE_TERMS[aspect.id];
   const description = normalizeGapQuery([aspect.label, aspect.focus].join(" "));
-  if (aspect.id === "scope" && /(?:тем|ветк|миб|тестир)/u.test(description)) {
+  const focus = normalizeGapQuery(aspect.focus);
+  if (aspect.id === "scope" && /(?:ветк|миб|тестир)/u.test(focus)) {
     return [...new Set(["Проверка бота", "Миба тестировать", "ветка", ...(predefined || [])])];
   }
   if (predefined) return predefined;
