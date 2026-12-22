@@ -144,7 +144,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
           ],
           messages: [
             { message_id: "101", author: "@alice", text: "Предложили создать помощника.", matched_queries: ["помощник"] },
-            { message_id: "102", author: "@bob", text: "Обсуждали цену без точной суммы.", matched_queries: ["API"] },
+            { message_id: "102", author: "@bob", text: "Обсуждали цену API, точную сумму не называли.", matched_queries: ["API"] },
           ],
         };
       }
