@@ -983,6 +983,7 @@ async function runFinalSemanticAudit({
     traceable: claim.traceable,
     traceability_failure_reason: claim.traceabilityFailureReason,
     source_ids: claim.sourceIds,
+    verifiedSourceIds: (claim.verifiedSourceIds || []).filter(id => sourceById.has(String(id))),
     verified_source_ids: (claim.verifiedSourceIds || []).filter(id => sourceById.has(String(id))),
   }));
   const input = {
