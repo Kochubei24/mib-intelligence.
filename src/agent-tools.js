@@ -73,6 +73,72 @@ function profileFactsForAgent(profile, categories) {
   return { facts, counts };
 }
 
+function selectRankedSearchCandidates(candidates, budget) {
+  const rows = Array.isArray(candidates) ? candidates : [];
+  const safeBudget = Math.max(0, Math.floor(Number(budget) || 0));
+  if (rows.length <= safeBudget) return { selected: rows, remaining: [] };
+  if (safeBudget === 0) return { selected: [], remaining: rows };
+
+  const selectedIndexes = new Set();
+  const addIndex = index => {
+    if (selectedIndexes.size < safeBudget && Number.isInteger(index) && index >= 0 && index < rows.length) {
+      selectedIndexes.add(index);
+    }
+  };
+  const byRank = rows
+    .map((row, index) => ({
+      index,
+      relevanceRank: Number(row.relevance_rank) || (index + 1),
+      oldestRank: Number(row.oldest_rank) || Number.MAX_SAFE_INTEGER,
+      newestRank: Number(row.newest_rank) || Number.MAX_SAFE_INTEGER,
+    }))
+    .sort((left, right) => left.relevanceRank - right.relevanceRank || left.index - right.index);
+
+  if (safeBudget === 1) {
+    addIndex(byRank[0]?.index);
+  } else {
+    // Keep the highest-ranked semantic candidates while reserving timeline anchors.
+    const includeMiddle = safeBudget >= 5;
+    const relevanceSlots = Math.max(0, safeBudget - (includeMiddle ? 3 : 2));
+    for (const item of byRank.slice(0, relevanceSlots)) addIndex(item.index);
+
+    const oldest = [...byRank].sort((left, right) =>
+      left.oldestRank - right.oldestRank || left.index - right.index
+    );
+    const newest = [...byRank].sort((left, right) =>
+      left.newestRank - right.newestRank || left.index - right.index
+    );
+    addIndex(oldest[0]?.index);
+    addIndex(newest[0]?.index);
+
+    if (includeMiddle) {
+      const matchedCount = Math.max(0, Number(rows[0]?.matched_count) || 0);
+      const middleRank = Math.ceil((matchedCount + 1) / 2);
+      const middle = oldest.find(item =>
+        item.oldestRank === middleRank ||
+        item.oldestRank === Math.floor((matchedCount + 1) / 2)
+      );
+      addIndex(middle?.index);
+    }
+
+    for (const item of byRank) {
+      if (selectedIndexes.size >= safeBudget) break;
+      addIndex(item.index);
+    }
+  }
+
+  const selected = [...selectedIndexes]
+    .sort((left, right) =>
+      (Number(rows[left]?.relevance_rank) || (left + 1)) -
+      (Number(rows[right]?.relevance_rank) || (right + 1)) || left - right
+    );
+  const selectedSet = new Set(selectedIndexes);
+  return {
+    selected: selected.map(index => rows[index]),
+    remaining: rows.filter((_row, index) => !selectedSet.has(index)),
+  };
+}
+
 function textPredicates(queries, params) {
   const clauses = queries.map(query => {
     params.push(query);
@@ -372,19 +438,9 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           continue;
         }
 
-        const selectedIndexes = new Set();
-        for (let sampleIndex = 0; sampleIndex < budget; sampleIndex++) {
-          const index = budget === 1
-            ? Math.floor((candidates.length - 1) / 2)
-            : Math.round(sampleIndex * (candidates.length - 1) / (budget - 1));
-          selectedIndexes.add(index);
-        }
-        sampledCandidatesByQuery.push(
-          [...selectedIndexes].sort((left, right) => left - right).map(index => candidates[index])
-        );
-        remainingCandidatesByQuery.push(
-          candidates.filter((_candidate, index) => !selectedIndexes.has(index))
-        );
+        const allocation = selectRankedSearchCandidates(candidates, budget);
+        sampledCandidatesByQuery.push(allocation.selected);
+        remainingCandidatesByQuery.push(allocation.remaining);
       }
 
       const messagesById = new Map();
