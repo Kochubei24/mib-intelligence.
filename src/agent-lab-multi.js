@@ -450,7 +450,13 @@ function normalizeSearchAspectMapping(args, aspects) {
     : args.query == null
       ? []
       : [args.query];
-  const rawAspectIds = Array.isArray(args.aspect_ids) ? args.aspect_ids : [];
+  const rawAspectIds = Array.isArray(args.aspect_ids)
+    ? args.aspect_ids
+    : rawQueries.length === aspects.length
+      ? aspects.map(aspect => aspect.id)
+      : aspects.length === 1
+        ? rawQueries.map(() => aspects[0].id)
+        : [];
   if (!rawQueries.length) {
     return { valid: false, reason: "missing_queries", queries: [], aspectIdsByQuery: new Map() };
   }
