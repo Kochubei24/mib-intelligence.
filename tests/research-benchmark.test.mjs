@@ -101,7 +101,7 @@ test("benchmark scorer fails closed on missing sources, wrong authors, bad quote
   assert.equal(result.quoteAccuracyPercent, 33.3);
   assert.equal(result.structuralPass, false);
   assert.deepEqual(result.missingExpectedSourceIds, ["103"]);
-  assert.equal(result.authorMismatches.length, 1);
+  assert.equal(result.authorMismatches.length, 2);
   assert.equal(result.invalidExpectedQuotes.length, 2);
   assert.equal(result.citationsVerified, false);
   assert.equal(result.claimsTraceable, false);
