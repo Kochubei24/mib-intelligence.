@@ -1,5 +1,6 @@
 import { runAgent } from "./agent-core.js";
 import { buildFallbackResearchPlan, createResearchPlan, detectResponseLanguage } from "./research-planner.js";
+import { createAdaptiveRecoveryPlan, mergeRecoveryQueryPlans } from "./research-recovery.js";
 import { extractModelText, extractUsageMetrics } from "./ai-runtime.js";
 import { validateSemanticClaimAudit } from "./semantic-claim-audit.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, summarizeAspectCompleteness } from "./research-completeness.js";
@@ -1685,6 +1686,7 @@ export async function runMultiAgentResearch({
   minToolExecutionBudgetMs = 0,
   enableDynamicPlanner = false,
   enableStructuredCoordinator = false,
+  enableAdaptiveRecovery = false,
 }) {
   if (typeof modelRunner !== "function") throw new TypeError("Multi-agent research requires a modelRunner");
   if (typeof executeTool !== "function") throw new TypeError("Multi-agent research requires an executeTool handler");
@@ -1798,11 +1800,70 @@ export async function runMultiAgentResearch({
   const coordinatorStats = createUsageStats("coordinator", "Координатор");
   let attemptedCoordinatorCalls = 0;
   let coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap);
+  const gapPlannerStats = enableAdaptiveRecovery
+    ? createUsageStats("gap_planner", "Планировщик пробелов")
+    : null;
+  let adaptiveRecoveryDiagnostics = {
+    status: enableAdaptiveRecovery ? "not_attempted" : "disabled",
+    attempted: false,
+    providerRequests: 0,
+    queryCount: 0,
+    error: null,
+  };
+  let adaptiveGapPlan = [];
+  if (enableAdaptiveRecovery && deadlineAt - Date.now() > Math.max(5_000, safeToolExecutionHeadroomMs)) {
+    const recovery = await createAdaptiveRecoveryPlan({
+      env,
+      question,
+      researchPlan,
+      aspects,
+      coverage,
+      researcherResults,
+      evidenceById,
+      evidenceAspectMap,
+      modelRunner: createTrackedModelRunner(boundedModelRunner, gapPlannerStats),
+      deadlineAt,
+      signal,
+      stage: "agent-lab-multi-adaptive-gap-planner",
+    });
+    assertResearchRequestActive(signal);
+    adaptiveGapPlan = recovery.queries;
+    adaptiveRecoveryDiagnostics = {
+      ...recovery.diagnostics,
+      providerRequests: gapPlannerStats.providerRequests,
+      queryCount: adaptiveGapPlan.length,
+    };
+    gapPlannerStats.status = recovery.diagnostics.status === "fallback_provider_error" ? "failed" : "completed";
+    gapPlannerStats.modelCalls = Math.min(1, gapPlannerStats.providerRequests);
+    gapPlannerStats.planningStatus = recovery.diagnostics.status;
+    gapPlannerStats.queryCount = adaptiveGapPlan.length;
+    gapPlannerStats.error = recovery.diagnostics.error || null;
+  } else if (enableAdaptiveRecovery) {
+    adaptiveRecoveryDiagnostics.status = "skipped_deadline";
+    adaptiveRecoveryDiagnostics.error = "Недостаточно времени для адаптивного планирования дополнительного поиска.";
+  }
+  const deterministicInitialGapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
+  const initialGapPlan = mergeRecoveryQueryPlans(
+    aspects,
+    adaptiveGapPlan,
+    deterministicInitialGapPlan,
+  );
   const gapClosure = {
     attempted: false,
     searchCalls: 0,
     contextCalls: 0,
-    aspects: coverage.filter(item => item.requiresFollowUp).map(item => item.id),
+    aspects: [...new Set([
+      ...coverage.filter(item => item.requiresFollowUp).map(item => item.id),
+      ...adaptiveGapPlan.map(item => item.aspectId),
+    ])],
+    adaptivePlanner: {
+      status: adaptiveRecoveryDiagnostics.status,
+      attempted: Boolean(adaptiveRecoveryDiagnostics.attempted),
+      providerRequests: Number(adaptiveRecoveryDiagnostics.providerRequests || 0),
+      queryCount: adaptiveGapPlan.length,
+      queries: adaptiveGapPlan,
+      error: adaptiveRecoveryDiagnostics.error || null,
+    },
     openedSourceIds: [],
     error: null,
     takeover: {
@@ -1822,7 +1883,6 @@ export async function runMultiAgentResearch({
 
   const failedResearcherResults = researcherResults.filter(item => item.stats.status !== "completed");
   const backupResearcher = successfulResearchers[0] || null;
-  const initialGapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
 
   // A surviving investigator takes over only the unfinished aspects. The handoff
   // contains the failed role's query ledger, search excerpts, opened sources,
@@ -2012,7 +2072,8 @@ export async function runMultiAgentResearch({
     (!failedResearcherResults.length || !gapClosure.takeover.attempted);
 
   if (shouldRunDeterministicGapClosure) {
-    const gapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
+    const deterministicGapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
+    const gapPlan = mergeRecoveryQueryPlans(aspects, adaptiveGapPlan, deterministicGapPlan);
     const gapQueries = gapPlan.map(item => item.query);
     try {
       if (!gapQueries.length) throw new Error("No unique follow-up search phrases available.");
@@ -2022,7 +2083,10 @@ export async function runMultiAgentResearch({
       gapResearcher.stats.toolsUsed.push("search_chat_messages");
       gapClosure.searchCalls += 1;
       assertResearchRequestActive(signal);
-      const searchResult = await executeTool("search_chat_messages", { queries: gapQueries }, {
+      const searchResult = await executeTool("search_chat_messages", {
+        queries: gapQueries,
+        aspect_ids: gapPlan.map(item => item.aspectId),
+      }, {
         agent: gapResearcher.profile.id,
         gapClosure: true,
       });
@@ -2200,6 +2264,7 @@ export async function runMultiAgentResearch({
 
   const agents = [
     ...(plannerStats ? [plannerStats] : []),
+    ...(gapPlannerStats ? [gapPlannerStats] : []),
     ...researcherResults.map(item => item.stats),
     coordinatorStats,
   ];
