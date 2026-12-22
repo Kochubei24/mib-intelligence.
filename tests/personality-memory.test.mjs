@@ -543,6 +543,101 @@ test("personality memory builds durable profiles from group chat and separates t
       "the new current self-report must be retained",
     );
 
+    // A one-topic self-report still needs to supersede a stale preference:
+    // "prefers coffee" -> "no longer drinks coffee" shares only one topic term.
+    await db.prepare("DELETE FROM authorized_chats WHERE chat_id = ?").bind(temporalChatId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(temporalChatId).run();
+    for (let id = 1; id <= 3; id++) {
+      await storeIncomingMessage(db, {
+        chat: { id: temporalChatId, type: "supergroup", title: "Single-topic temporal reconciliation test" },
+        from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
+        message_id: id,
+        date: nowSeconds - 120 + id,
+        text: "Раньше я предпочитал кофе.",
+      });
+    }
+    await db.prepare(
+      "INSERT INTO authorized_chats (chat_id, chat_type, title, authorized_by) " +
+      "VALUES (?, 'supergroup', 'Single-topic temporal reconciliation test', ?)"
+    ).bind(temporalChatId, aliceId).run();
+    const coffeeProfile = {
+      self_reported: [{
+        text: "Предпочитает кофе",
+        confidence: "high",
+        basis: "self_reported",
+        source_message_ids: ["1", "2", "3"],
+      }],
+      interests: [],
+      communication_style: [],
+      values: [],
+      observed_behaviors: [],
+      personality_traits: [],
+      third_party_opinions: [],
+    };
+    await db.prepare(
+      "INSERT INTO participant_profiles " +
+      "(chat_id, user_id, profile, analyzed_through_message_id, created_at, updated_at) " +
+      "VALUES (?, ?, ?::jsonb, 3, NOW(), NOW())"
+    ).bind(temporalChatId, aliceId, JSON.stringify(coffeeProfile)).run();
+    await db.prepare(
+      "INSERT INTO participant_profile_revisions " +
+      "(chat_id, user_id, revision, profile_snapshot, change_source, change_note) " +
+      "VALUES (?, ?, 1, ?::jsonb, 'baseline', 'Single-topic temporal baseline')"
+    ).bind(temporalChatId, aliceId, JSON.stringify(coffeeProfile)).run();
+    await db.prepare(
+      "INSERT INTO chat_personality_memory_state " +
+      "(chat_id, last_processed_message_id, needs_processing, next_attempt_at) " +
+      "VALUES (?, 3, TRUE, NOW() - INTERVAL '1 minute') " +
+      "ON CONFLICT(chat_id) DO UPDATE SET last_processed_message_id = 3, " +
+      "needs_processing = TRUE, next_attempt_at = NOW() - INTERVAL '1 minute'"
+    ).bind(temporalChatId).run();
+    await storeIncomingMessage(db, {
+      chat: { id: temporalChatId, type: "supergroup", title: "Single-topic temporal reconciliation test" },
+      from: { id: aliceId, username: "profile_alice", first_name: "Alice" },
+      message_id: 4,
+      date: nowSeconds - 60,
+      text: "Раньше я предпочитал кофе, но теперь больше не пью кофе.",
+    });
+    const singleTopicResult = await processChatPersonalityMemory(
+      { DB: db },
+      temporalChatId,
+      {
+        manual: true,
+        modelRunner: async () => ({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                profiles: [{
+                  participant_key: "P1",
+                  updates: {
+                    self_reported: [{
+                      text: "Больше не пьёт кофе",
+                      confidence: "high",
+                      basis: "self_reported",
+                      source_message_ids: ["4"],
+                    }],
+                  },
+                  // The deterministic fallback must reconcile the stale fact.
+                  remove: [],
+                }],
+                third_party_opinions: [],
+              }),
+            },
+          }],
+        }),
+      },
+    );
+    assert.equal(singleTopicResult.processed, 1);
+    const coffeeAfterUpdate = await db.prepare(
+      "SELECT profile FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
+    ).bind(temporalChatId, aliceId).first();
+    assert.ok(coffeeAfterUpdate);
+    assert.deepEqual(
+      coffeeAfterUpdate.profile.self_reported.map(item => item.text),
+      ["Больше не пьёт кофе"],
+      "a single shared topic term must reconcile a short, explicit temporal self-report",
+    );
+
     const deletedEdit = await storeIncomingMessage(db, {
       chat: { id: chatId, type: "supergroup", title: "Personality memory test" },
       from: { id: bobId, username: "profile_bob", first_name: "Bob" },
