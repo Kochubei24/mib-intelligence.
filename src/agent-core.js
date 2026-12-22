@@ -139,7 +139,7 @@ export async function runAgent({
   if (typeof modelRunner !== "function") throw new TypeError("Agent requires a modelRunner");
   if (typeof executeTool !== "function" && tools.length) throw new TypeError("Agent tools require an executeTool handler");
 
-  const safeModelLimit = Math.max(1, Math.min(7, Math.trunc(maxModelCalls) || DEFAULT_MAX_MODEL_CALLS));
+  const safeModelLimit = Math.max(1, Math.min(14, Math.trunc(maxModelCalls) || DEFAULT_MAX_MODEL_CALLS));
   const safeToolLimit = Math.max(0, Math.min(8, Math.trunc(maxToolCalls) || DEFAULT_MAX_TOOL_CALLS));
   const safeModelTimeout = Math.max(1, Math.min(55000,
     Math.trunc(Number(maxModelRequestTimeoutMs)) || 20000
