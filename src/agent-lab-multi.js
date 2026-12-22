@@ -1346,6 +1346,7 @@ async function runFinalSemanticAudit({
       .map(id => sourceById.get(id))
       .filter(Boolean);
     const sourceIdsByClaim = batch.map(claim => ({
+      claimId: String(claim.claimId),
       claim_id: String(claim.claimId),
       text: String(claim.text || ""),
       verified_source_ids: (claim.verifiedSourceIds || [])
@@ -1392,10 +1393,10 @@ async function runFinalSemanticAudit({
         batchErrors.push(validated.error || "Семантический аудитор вернул неполный набор утверждений.");
       } else {
         reviewedBatchCount += 1;
-      }
-      invalidSourceReferenceCount += Number(validated.invalidSourceReferenceCount || 0);
-      for (const claim of validated.claims || []) {
-        reviewedById.set(String(claim.claimId), claim);
+        invalidSourceReferenceCount += Number(validated.invalidSourceReferenceCount || 0);
+        for (const claim of validated.claims || []) {
+          reviewedById.set(String(claim.claimId), claim);
+        }
       }
     } catch (error) {
       failedBatchCount += 1;
@@ -1421,13 +1422,13 @@ async function runFinalSemanticAudit({
   const unsupportedClaimCount = semanticClaims.filter(claim => claim.verdict === "unsupported").length;
   const contradictedClaimCount = semanticClaims.filter(claim => claim.verdict === "contradicted").length;
   const uncertainClaimCount = semanticClaims.filter(claim => claim.verdict === "uncertain").length;
-  const missingClaimIds = semanticClaims
-    .filter(claim => claim.reason === "Semantic review did not complete for this claim." ||
-      String(claim.reason || "").includes("lacks verified source"))
-    .map(claim => claim.claimId);
+  const missingClaimIds = expectedClaims
+    .map(claim => String(claim.claimId))
+    .filter(claimId => !reviewedById.has(claimId));
+  // "uncertain" is a valid completed reviewer verdict; it means the claim was
+  // reviewed but evidence was inconclusive, not that the review was omitted.
   const allClaimsReviewed = missingClaimIds.length === 0 &&
-    semanticClaims.length === expectedClaims.length &&
-    semanticClaims.every(claim => claim.verdict !== "uncertain");
+    semanticClaims.length === expectedClaims.length;
   const allClaimsSupported = allClaimsReviewed &&
     supportedClaimCount === expectedClaims.length &&
     unsupportedClaimCount === 0 &&
