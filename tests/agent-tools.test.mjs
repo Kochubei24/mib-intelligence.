@@ -741,3 +741,51 @@ test("pair interaction lookup refuses ambiguous identities and does not choose a
   assert.equal(result.matches.length, 2);
   assert.equal(queryCount, 1, "do not resolve the second participant or query interactions until the first is disambiguated");
 });
+
+
+test("participant profile candidates include durable profiles after message retention and hide profiles newer than the current message", async () => {
+  const profile = {
+    self_reported: [],
+    interests: [{ text: "Интересуется стратегическими играми", confidence: "high", basis: "self_reported", source_message_ids: ["12"] }],
+    communication_style: [],
+    values: [],
+    observed_behaviors: [],
+    personality_traits: [],
+    third_party_opinions: [],
+  };
+  const db = mockDatabase({
+    allResult: {
+      results: [{
+        user_id: "101",
+        username: "retained_profile",
+        first_name: "Retained",
+        last_name: "Profile",
+        profile,
+        revision: 3,
+        analyzed_through_message_id: "80",
+        profile_updated_at: "2026-12-21T12:00:00.000Z",
+        message_count: 0,
+        last_message_at: null,
+      }],
+    },
+  });
+  const toolset = createChatAgentTools({ db, chatId: "-100123", currentMessageId: 90 });
+  const result = await toolset.execute("get_chat_participant_profile", {
+    participant: "@retained_profile",
+  });
+
+  assert.equal(result.found, true);
+  assert.equal(result.profile_available, true);
+  assert.equal(result.participant.message_count, 0);
+  assert.equal(result.participant.last_message_at, null);
+  assert.match(result.note, /исходных message ID/u);
+  assert.match(db.calls[0].sql, /UNION/u);
+  assert.match(db.calls[0].sql, /FROM participant_profiles/u);
+  assert.match(db.calls[0].sql, /LEFT JOIN messages AS m/u);
+  assert.match(db.calls[0].sql, /p\.analyzed_through_message_id IS NULL OR p\.analyzed_through_message_id < \?/u);
+  assert.deepEqual(db.calls[0].params, [
+    "-100123", 90, "-100123", 90,
+    "-100123", 90, "-100123", 90,
+    "retained_profile", "retained_profile", "retained_profile", "retained_profile",
+  ]);
+});
