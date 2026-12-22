@@ -207,17 +207,17 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
     .slice(0, 8000);
   const batchSearchTerms = [...new Set(
     batchSearchText.toLocaleLowerCase("ru-RU").match(/[A-Za-zА-Яа-яЁё0-9]{4,}/g) || []
-  )].slice(0, 40);
-  const batchSearchQuery = batchSearchTerms.map(term => term + ":*").join(" | ");
+  )].filter(term => !["and", "or", "not"].includes(term)).slice(0, 40);
+  const batchSearchQuery = batchSearchTerms.join(" OR ");
   const relatedTopics = batchSearchQuery
     ? await env.DB.prepare(
       "SELECT topic_key, title, summary, GREATEST(" +
-      "ts_rank_cd(to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')), to_tsquery('russian', ?)), " +
-      "ts_rank_cd(to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')), to_tsquery('simple', ?))" +
+      "ts_rank_cd(to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')), websearch_to_tsquery('russian', ?)), " +
+      "ts_rank_cd(to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')), websearch_to_tsquery('simple', ?))" +
       ") AS relevance FROM memory_topics " +
       "WHERE chat_id = ? AND status = 'active' AND (" +
-      "to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ to_tsquery('russian', ?) OR " +
-      "to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ to_tsquery('simple', ?)) " +
+      "to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ websearch_to_tsquery('russian', ?) OR " +
+      "to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ websearch_to_tsquery('simple', ?)) " +
       "ORDER BY relevance DESC, updated_at DESC LIMIT 30"
     ).bind(batchSearchQuery, batchSearchQuery, chatId, batchSearchQuery, batchSearchQuery).all()
     : { results: [] };
@@ -574,17 +574,17 @@ export async function getRelevantTopicMemory(db, chatId, question) {
   const topics = await db.prepare(
     "SELECT id, title, summary, " +
     "GREATEST(" +
-    "ts_rank_cd(to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')), to_tsquery('russian', ?)), " +
-    "ts_rank_cd(to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')), to_tsquery('simple', ?))" +
+    "ts_rank_cd(to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')), websearch_to_tsquery('russian', ?)), " +
+    "ts_rank_cd(to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')), websearch_to_tsquery('simple', ?))" +
     ") AS rank " +
     "FROM memory_topics WHERE chat_id = ? AND status = 'active' AND (" +
-    "to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ to_tsquery('russian', ?) OR " +
-    "to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ to_tsquery('simple', ?) OR " +
+    "to_tsvector('russian', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ websearch_to_tsquery('russian', ?) OR " +
+    "to_tsvector('simple', COALESCE(title, '') || ' ' || COALESCE(summary, '')) @@ websearch_to_tsquery('simple', ?) OR " +
     "EXISTS (SELECT 1 FROM memory_topic_messages AS source_link " +
     "JOIN messages AS source_message ON source_message.chat_id = source_link.chat_id AND source_message.message_id = source_link.message_id " +
     "WHERE source_link.chat_id = memory_topics.chat_id AND source_link.topic_id = memory_topics.id AND (" +
-    "to_tsvector('russian', source_message.text) @@ to_tsquery('russian', ?) OR " +
-    "to_tsvector('simple', source_message.text) @@ to_tsquery('simple', ?)))) " +
+    "to_tsvector('russian', source_message.text) @@ websearch_to_tsquery('russian', ?) OR " +
+    "to_tsvector('simple', source_message.text) @@ websearch_to_tsquery('simple', ?)))) " +
     "ORDER BY rank DESC, updated_at DESC LIMIT 5"
   ).bind(query, query, chatId, query, query, query, query).all();
 
