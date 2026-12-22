@@ -2128,9 +2128,9 @@ export async function runMultiAgentResearch({
     deadlineAt,
     signal,
     maxModelRequestTimeoutMs: 18_000,
-    // The researchers already consumed most of the available Gemini budget.
-    // Repeating a coordinator 429 cannot restore quota; fall back to verified excerpts.
-    maxModelRetries: 0,
+    // A transient provider 5xx should not discard all gathered research.
+    // 429 is retried only when Gemini supplies an explicit Retry-After hint.
+    maxModelRetries: 1,
     beforeModelCall: () => { attemptedCoordinatorCalls += 1; },
   }).catch(error => {
     coordinatorStats.status = "failed";
