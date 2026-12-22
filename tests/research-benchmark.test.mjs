@@ -217,9 +217,17 @@ test("benchmark scorer never serializes raw author identities", () => {
       { alias: "participant_B", messageIds: ["102", "103"] },
     ],
   };
+  const privateRun = {
+    ...perfectRun,
+    verifiedSources: [
+      { message_id: "101", author: "@alice", text: "Предложили создать игровой помощник.", verified: true },
+      { message_id: "102", author: "@bob", text: "Обсуждали стоимость API.", verified: true },
+      { message_id: "103", author: "@bob", text: "Обсуждали оплату токенов.", verified: true },
+    ],
+  };
   const result = scoreResearchBenchmarkCase({
     benchmarkCase: privateCase,
-    ...perfectRun,
+    ...privateRun,
   });
 
   assert.deepEqual(result.authorMismatches, [
