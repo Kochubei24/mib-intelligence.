@@ -265,7 +265,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
           messages: [
             { message_id: "101", author: "@alice", text: "Предложили создать помощника.", matched_queries: ["помощник"] },
             { message_id: "102", author: "@bob", text: "Обсуждали цену API, точную сумму не называли.", matched_queries: ["API"] },
-            { message_id: "103", author: "MIB", text: "Философские рассуждения об уничтожении человечества и космосе.", matched_queries: ["Философские"] },
+            { message_id: "103", author: "MIB", sender_type: "bot", text: "Философские рассуждения об уничтожении человечества и космосе.", matched_queries: ["Философские"] },
           ],
         };
       }
@@ -273,7 +273,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
         return { messages: [
           { message_id: "101", author: "@alice", text: "Предложили создать помощника." },
           { message_id: "102", author: "@bob", text: "Обсуждали цену API, точную сумму не называли." },
-          { message_id: "103", author: "MIB", text: "Философские рассуждения об уничтожении человечества и космосе." },
+          { message_id: "103", author: "MIB", sender_type: "bot", text: "Философские рассуждения об уничтожении человечества и космосе." },
         ] };
       }
       return { messages: [] };
@@ -303,6 +303,9 @@ test("final Auditor reviews every factual claim against the exact cited source I
   assert.match(semanticInput.messages[0].content, /отвечает ли само утверждение на исходный вопрос/);
   assert.match(semanticInput.messages[0].content, /его собственные ответы, сводки и рассуждения о других темах не подтверждают утверждения об отзывах/);
   assert.match(semanticInput.messages[1].content, /Философские рассуждения об уничтожении человечества и космосе/);
+  assert.match(semanticInput.messages[0].content, /sender_type=bot/);
+  const semanticPayload = JSON.parse(semanticInput.messages[1].content);
+  assert.equal(semanticPayload.verified_sources.find(source => source.message_id === "103").sender_type, "bot");
   assert.equal(result.semanticAudit.status, "needs_revision");
   assert.equal(result.semanticAudit.expectedClaimCount, 3);
   assert.equal(result.semanticAudit.checkedClaimCount, 3);
