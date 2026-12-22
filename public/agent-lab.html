@@ -280,7 +280,8 @@
         for (const mapping of data.sourceDiagnostics.invalidSearchMappingDetails) {
           items.push("Отклонённая привязка поиска (" + (mapping.researcher || "один агент") + "): " +
             (mapping.reason || "причина не указана") + " · запросов: " +
-            mapping.requestedQueryCount + " · результатов: " + mapping.returnedQueryCount);
+            mapping.requestedQueryCount + " · ID аспектов: " +
+            (mapping.providedAspectIdCount ?? "не указано") + " · результатов: " + mapping.returnedQueryCount);
         }
       }
     }
