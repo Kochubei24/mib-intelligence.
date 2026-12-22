@@ -33,6 +33,17 @@ const SYSTEM_PROMPT = [
   "Создай от одного до восьми аспектов. Для каждого аспекта укажи от двух до шести поисковых формулировок и от одного до пяти критериев завершения.",
 ].join(" ");
 
+export function detectResponseLanguage(value) {
+  const text = String(value || "");
+  const ukrainian = (text.match(/[іїєґ]/giu) || []).length;
+  const cyrillic = (text.match(/[\p{Script=Cyrillic}]/gu) || []).length;
+  const latin = (text.match(/[\p{Script=Latin}]/gu) || []).length;
+  if (ukrainian >= 2) return "uk";
+  if (cyrillic > latin) return "ru";
+  if (latin > 0) return "en";
+  return "ru";
+}
+
 function cleanText(value, maximum = MAX_PLAN_TEXT) {
   return String(value ?? "")
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/gu, " ")
@@ -112,7 +123,7 @@ export function buildFallbackResearchPlan(question, fallbackAspects = []) {
   return {
     taskType: "history_research",
     goal: source,
-    responseLanguage: "ru",
+    responseLanguage: detectResponseLanguage(question),
     aspects,
     globalRequirements: [
       "Не выдавать отсутствие совпадений по буквальному запросу за доказательство отсутствия обсуждения.",
@@ -190,7 +201,10 @@ export function normalizeResearchPlan(value, {
   return {
     taskType: TASK_TYPES.has(taskTypeCandidate) ? taskTypeCandidate : "history_research",
     goal: cleanText(parsed.goal || question, 500) || cleanText(question, 500),
-    responseLanguage: cleanText(parsed.response_language ?? parsed.responseLanguage ?? "ru", 24),
+    responseLanguage: cleanText(
+      parsed.response_language ?? parsed.responseLanguage ?? detectResponseLanguage(question),
+      24,
+    ),
     aspects,
     globalRequirements: cleanStringArray(
       parsed.global_requirements ?? parsed.globalRequirements,
