@@ -32,6 +32,213 @@ function toSourceMap(value) {
  * semantic entailment. A structurally complete result is not a full accuracy
  * pass until a semantic claim-support evaluator has been implemented.
  */
+/**
+ * Validates the privacy-safe candidate benchmark manifest before any scoring.
+ * This validator intentionally accepts only human-review candidates; changing
+ * a case to gold requires a separate, explicit human approval workflow.
+ *
+ * Returned diagnostics contain schema paths and error codes only. They never
+ * echo author identities or raw source content.
+ */
+export function validateResearchBenchmarkSuite(suite) {
+  const errors = [];
+  const fail = (code, path) => errors.push({ code, path });
+
+  if (!suite || typeof suite !== "object" || Array.isArray(suite)) {
+    return { valid: false, errors: [{ code: "invalid_suite", path: "$" }] };
+  }
+
+  if (suite.schemaVersion !== 1) fail("unsupported_schema_version", "schemaVersion");
+  if (typeof suite.suiteId !== "string" || !suite.suiteId.trim()) fail("missing_suite_id", "suiteId");
+  if (suite.reviewStatus !== "candidate_needs_human_review") {
+    fail("human_review_required", "reviewStatus");
+  }
+
+  const privacy = suite.privacy;
+  for (const key of ["includesRawMessageText", "includesUsernames", "includesTelegramUserIds"]) {
+    if (privacy?.[key] !== false) fail("privacy_flag_must_be_false", `privacy.${key}`);
+  }
+  if (privacy?.authorGroupsAreAnonymousAliases !== true) {
+    fail("anonymous_author_aliases_required", "privacy.authorGroupsAreAnonymousAliases");
+  }
+
+  const policy = suite.scoringPolicy;
+  if (policy?.goldStatusRequiresHumanApproval !== true) {
+    fail("human_gold_approval_required", "scoringPolicy.goldStatusRequiresHumanApproval");
+  }
+  if (policy?.assistantSourceReviewDoesNotConferGoldStatus !== true) {
+    fail("assistant_review_cannot_grant_gold", "scoringPolicy.assistantSourceReviewDoesNotConferGoldStatus");
+  }
+
+  if (!Array.isArray(suite.cases) || suite.cases.length === 0) {
+    fail("cases_required", "cases");
+    return {
+      valid: false,
+      caseCount: 0,
+      expectedAspectCount: 0,
+      expectedClaimCount: 0,
+      expectedSourceReferenceCount: 0,
+      errors,
+    };
+  }
+
+  const caseIds = new Set();
+  let expectedAspectCount = 0;
+  let expectedClaimCount = 0;
+  let expectedSourceReferenceCount = 0;
+
+  for (const [caseIndex, benchmarkCase] of suite.cases.entries()) {
+    const base = `cases[${caseIndex}]`;
+    if (!benchmarkCase || typeof benchmarkCase !== "object" || Array.isArray(benchmarkCase)) {
+      fail("invalid_case", base);
+      continue;
+    }
+
+    const caseId = typeof benchmarkCase.id === "string" ? benchmarkCase.id.trim() : "";
+    if (!caseId) fail("missing_case_id", `${base}.id`);
+    else if (caseIds.has(caseId)) fail("duplicate_case_id", `${base}.id`);
+    else caseIds.add(caseId);
+
+    if (benchmarkCase.reviewStatus !== "candidate_needs_human_review") {
+      fail("human_review_required", `${base}.reviewStatus`);
+    }
+    if (typeof benchmarkCase.question !== "string" || !benchmarkCase.question.trim()) {
+      fail("missing_question", `${base}.question`);
+    }
+
+    const aspectSourceIds = new Set();
+    const aspectIds = new Set();
+    if (!Array.isArray(benchmarkCase.aspects) || benchmarkCase.aspects.length === 0) {
+      fail("aspects_required", `${base}.aspects`);
+    } else {
+      expectedAspectCount += benchmarkCase.aspects.length;
+      for (const [aspectIndex, aspect] of benchmarkCase.aspects.entries()) {
+        const aspectPath = `${base}.aspects[${aspectIndex}]`;
+        const aspectId = typeof aspect?.id === "string" ? aspect.id.trim() : "";
+        if (!aspectId) fail("missing_aspect_id", `${aspectPath}.id`);
+        else if (aspectIds.has(aspectId)) fail("duplicate_aspect_id", `${aspectPath}.id`);
+        else aspectIds.add(aspectId);
+
+        if (!Array.isArray(aspect?.requiredSourceIds) || aspect.requiredSourceIds.length === 0) {
+          fail("aspect_sources_required", `${aspectPath}.requiredSourceIds`);
+          continue;
+        }
+        const localIds = new Set();
+        for (const rawId of aspect.requiredSourceIds) {
+          const id = String(rawId);
+          if (!/^\\d+$/u.test(id)) fail("invalid_source_id", `${aspectPath}.requiredSourceIds`);
+          if (localIds.has(id)) fail("duplicate_aspect_source_id", `${aspectPath}.requiredSourceIds`);
+          localIds.add(id);
+          aspectSourceIds.add(id);
+          expectedSourceReferenceCount += 1;
+        }
+      }
+    }
+
+    const aliasSet = new Set();
+    const groupSourceOwners = new Map();
+    if (!Array.isArray(benchmarkCase.expectedAuthorGroups) || benchmarkCase.expectedAuthorGroups.length === 0) {
+      fail("author_groups_required", `${base}.expectedAuthorGroups`);
+    } else {
+      for (const [groupIndex, group] of benchmarkCase.expectedAuthorGroups.entries()) {
+        const groupPath = `${base}.expectedAuthorGroups[${groupIndex}]`;
+        const alias = typeof group?.alias === "string" ? group.alias : "";
+        if (!/^participant_[A-Z]$/u.test(alias)) fail("invalid_author_alias", `${groupPath}.alias`);
+        if (aliasSet.has(alias)) fail("duplicate_author_alias", `${groupPath}.alias`);
+        aliasSet.add(alias);
+
+        if (!Array.isArray(group?.messageIds) || group.messageIds.length === 0) {
+          fail("author_group_sources_required", `${groupPath}.messageIds`);
+          continue;
+        }
+
+        const localIds = new Set();
+        for (const rawId of group.messageIds) {
+          const id = String(rawId);
+          if (!/^\\d+$/u.test(id)) fail("invalid_source_id", `${groupPath}.messageIds`);
+          if (localIds.has(id)) fail("duplicate_author_group_source_id", `${groupPath}.messageIds`);
+          localIds.add(id);
+          expectedSourceReferenceCount += 1;
+          if (!aspectSourceIds.has(id)) fail("author_source_not_required_by_aspect", `${groupPath}.messageIds`);
+          const priorAlias = groupSourceOwners.get(id);
+          if (priorAlias && priorAlias !== alias) fail("source_assigned_to_multiple_aliases", `${groupPath}.messageIds`);
+          else groupSourceOwners.set(id, alias);
+        }
+      }
+    }
+
+    const claimedSourceIds = new Set();
+    const claimIds = new Set();
+    if (!Array.isArray(benchmarkCase.candidateClaims) || benchmarkCase.candidateClaims.length === 0) {
+      fail("candidate_claims_required", `${base}.candidateClaims`);
+    } else {
+      expectedClaimCount += benchmarkCase.candidateClaims.length;
+      for (const [claimIndex, claim] of benchmarkCase.candidateClaims.entries()) {
+        const claimPath = `${base}.candidateClaims[${claimIndex}]`;
+        const claimId = typeof claim?.claimId === "string" ? claim.claimId.trim() : "";
+        if (!claimId) fail("missing_claim_id", `${claimPath}.claimId`);
+        else if (claimIds.has(claimId)) fail("duplicate_claim_id", `${claimPath}.claimId`);
+        else claimIds.add(claimId);
+
+        if (typeof claim?.summary !== "string" || !claim.summary.trim()) {
+          fail("missing_claim_summary", `${claimPath}.summary`);
+        }
+        if (!Array.isArray(claim?.sourceIds) || claim.sourceIds.length === 0) {
+          fail("claim_sources_required", `${claimPath}.sourceIds`);
+          continue;
+        }
+        const localIds = new Set();
+        for (const rawId of claim.sourceIds) {
+          const id = String(rawId);
+          if (!/^\\d+$/u.test(id)) fail("invalid_source_id", `${claimPath}.sourceIds`);
+          if (localIds.has(id)) fail("duplicate_claim_source_id", `${claimPath}.sourceIds`);
+          localIds.add(id);
+          claimedSourceIds.add(id);
+          if (!aspectSourceIds.has(id)) fail("claim_source_not_required_by_aspect", `${claimPath}.sourceIds`);
+        }
+      }
+    }
+
+    for (const id of aspectSourceIds) {
+      if (!claimedSourceIds.has(id)) fail("required_source_missing_from_claims", `${base}.candidateClaims`);
+    }
+    for (const id of groupSourceOwners.keys()) {
+      if (!claimedSourceIds.has(id)) fail("author_source_missing_from_claims", `${base}.candidateClaims`);
+    }
+
+    if (!Array.isArray(benchmarkCase.reviewNotes) || benchmarkCase.reviewNotes.length === 0 ||
+        benchmarkCase.reviewNotes.some(note => typeof note !== "string" || !note.trim())) {
+      fail("review_notes_required", `${base}.reviewNotes`);
+    }
+
+    if (benchmarkCase.abstentionChecks != null) {
+      if (!Array.isArray(benchmarkCase.abstentionChecks)) {
+        fail("invalid_abstention_checks", `${base}.abstentionChecks`);
+      } else {
+        const abstentionIds = new Set();
+        for (const [checkIndex, check] of benchmarkCase.abstentionChecks.entries()) {
+          const checkPath = `${base}.abstentionChecks[${checkIndex}]`;
+          const checkId = typeof check?.id === "string" ? check.id.trim() : "";
+          if (!checkId || abstentionIds.has(checkId)) fail("invalid_or_duplicate_abstention_id", `${checkPath}.id`);
+          abstentionIds.add(checkId);
+          if (typeof check?.expectedBehavior !== "string" || !check.expectedBehavior.trim()) {
+            fail("missing_abstention_expectation", `${checkPath}.expectedBehavior`);
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    caseCount: suite.cases.length,
+    expectedAspectCount,
+    expectedClaimCount,
+    expectedSourceReferenceCount,
+    errors,
+  };
+}
+
 export function scoreResearchBenchmarkCase({
   benchmarkCase,
   coverage = [],
