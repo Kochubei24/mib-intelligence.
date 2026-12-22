@@ -97,6 +97,49 @@ export function scoreResearchBenchmarkCase({
         }];
   });
 
+  const expectedAuthorGroups = Array.isArray(benchmarkCase.expectedAuthorGroups)
+    ? benchmarkCase.expectedAuthorGroups
+    : [];
+  const authorGroupResults = expectedAuthorGroups.map(group => {
+    const expectedIds = [...new Set((Array.isArray(group.messageIds) ? group.messageIds : []).map(String))];
+    const missingIds = expectedIds.filter(id => sourceById.get(id)?.verified !== true);
+    const authors = expectedIds
+      .map(id => sourceById.get(id))
+      .filter(source => source?.verified === true)
+      .map(source => normalizeAuthor(source.author))
+      .filter(Boolean);
+    const distinctAuthors = new Set(authors);
+    return {
+      alias: String(group.alias || "participant"),
+      expectedMessageCount: expectedIds.length,
+      foundMessageCount: expectedIds.length - missingIds.length,
+      missingMessageIds: missingIds,
+      withinGroupConsistent: expectedIds.length > 0 &&
+        authors.length === expectedIds.length &&
+        distinctAuthors.size === 1,
+      actualAuthorKey: distinctAuthors.size === 1 ? [...distinctAuthors][0] : null,
+    };
+  });
+  const actualAuthorKeys = authorGroupResults.map(group => group.actualAuthorKey).filter(Boolean);
+  const duplicateActualAuthors = new Set(actualAuthorKeys.filter((author, index) =>
+    actualAuthorKeys.indexOf(author) !== index
+  ));
+  const authorGroupMismatches = authorGroupResults.flatMap(group => {
+    const crossGroupConflict = group.actualAuthorKey && duplicateActualAuthors.has(group.actualAuthorKey);
+    return group.withinGroupConsistent && !crossGroupConflict
+      ? []
+      : [{
+          alias: group.alias,
+          missingMessageIds: group.missingMessageIds,
+          withinGroupConsistent: group.withinGroupConsistent,
+          conflictsWithAnotherGroup: Boolean(crossGroupConflict),
+        }];
+  });
+  const validAuthorGroupCount = authorGroupResults.length - authorGroupMismatches.length;
+  const authorGroupAccuracyPercent = authorGroupResults.length
+    ? Math.round(validAuthorGroupCount / authorGroupResults.length * 1_000) / 10
+    : null;
+
   const expectedQuotes = benchmarkCase.expectedQuotesBySource &&
     typeof benchmarkCase.expectedQuotesBySource === "object"
     ? Object.entries(benchmarkCase.expectedQuotesBySource).flatMap(([id, quotes]) =>
@@ -150,6 +193,7 @@ export function scoreResearchBenchmarkCase({
     completeAspectCount === expectedAspectCount &&
     (!expectedSourceCount || foundExpectedSourceCount === expectedSourceCount) &&
     authorMismatches.length === 0 &&
+    authorGroupMismatches.length === 0 &&
     invalidExpectedQuotes.length === 0 &&
     citationsVerified &&
     claimsTraceable;
@@ -176,6 +220,10 @@ export function scoreResearchBenchmarkCase({
     authorCheckCount: expectedAuthors.length,
     authorAccuracyPercent,
     authorMismatches,
+    expectedAuthorGroupCount: expectedAuthorGroups.length,
+    validAuthorGroupCount,
+    authorGroupAccuracyPercent,
+    authorGroupMismatches,
     quoteCheckCount: expectedQuotes.length,
     quoteAccuracyPercent,
     invalidExpectedQuotes,

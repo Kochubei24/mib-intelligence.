@@ -1,0 +1,419 @@
+{
+  "schemaVersion": 1,
+  "suiteId": "arc2-two-agent-candidate-suite-2026-12",
+  "archiveLabel": "Arc2 test archive",
+  "reviewStatus": "candidate_needs_human_review",
+  "privacy": {
+    "includesRawMessageText": false,
+    "includesUsernames": false,
+    "includesTelegramUserIds": false,
+    "authorGroupsAreAnonymousAliases": true,
+    "note": "Only per-chat message IDs are stored as source references. No chat ID, usernames, user IDs, or raw message text are included."
+  },
+  "scoringPolicy": {
+    "fullAccuracyRequires": [
+      "allExpectedAspects",
+      "allRequiredSources",
+      "anonymousAuthorGroups",
+      "verifiedCitations",
+      "claimTraceability",
+      "semanticAuditWithZeroUnsupportedContradictedOrUncertainClaims"
+    ],
+    "candidateCasesAreNotGoldLabelsUntilHumanReviewed": true
+  },
+  "cases": [
+    {
+      "id": "arc2-helper-overview",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Какой помощник появился в чате, как к нему обращаться и какие команды доступны?",
+      "aspects": [
+        {
+          "id": "scope",
+          "requiredSourceIds": [
+            "44885"
+          ]
+        },
+        {
+          "id": "invocation",
+          "requiredSourceIds": [
+            "44885",
+            "47554"
+          ]
+        },
+        {
+          "id": "commands",
+          "requiredSourceIds": [
+            "44885"
+          ]
+        }
+      ],
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "44885",
+            "47554"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "47556"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "summary": "The bot is described as an Archero 2 assistant.",
+          "sourceIds": [
+            "44885"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "summary": "The announcement describes mention, reply, and the Advisor invocation.",
+          "sourceIds": [
+            "44885",
+            "47554"
+          ]
+        },
+        {
+          "claimId": "C3",
+          "summary": "The announcement lists /summary, /stats, /me, /fix, and /help.",
+          "sourceIds": [
+            "44885"
+          ]
+        },
+        {
+          "claimId": "C4",
+          "summary": "A participant proposes the Advisor name; do not state that a rename was completed.",
+          "sourceIds": [
+            "47556"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "Distinguish the original announcement from later naming suggestions.",
+        "A suggestion must not be described as a completed rename."
+      ]
+    },
+    {
+      "id": "arc2-drop-calculator-and-clone-idea",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Какие идеи по дополнительным инструментам для Archero 2 предложили участники и какие ограничения данных обсуждали?",
+      "aspects": [
+        {
+          "id": "drop_calculator",
+          "requiredSourceIds": [
+            "47044",
+            "47051",
+            "47055"
+          ]
+        },
+        {
+          "id": "clone_idea",
+          "requiredSourceIds": [
+            "47046"
+          ]
+        },
+        {
+          "id": "data_limits",
+          "requiredSourceIds": [
+            "47051",
+            "47055"
+          ]
+        }
+      ],
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "47044",
+            "47046"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "47051"
+          ]
+        },
+        {
+          "alias": "participant_C",
+          "messageIds": [
+            "47055"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "summary": "A participant asks about building a program to estimate drop chances.",
+          "sourceIds": [
+            "47044"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "summary": "The same participant floats a duplicate Archero idea explicitly framed as for fun.",
+          "sourceIds": [
+            "47046"
+          ]
+        },
+        {
+          "claimId": "C3",
+          "summary": "A response expresses uncertainty about access to reliable game statistics.",
+          "sourceIds": [
+            "47051"
+          ]
+        },
+        {
+          "claimId": "C4",
+          "summary": "Another participant says the APK data was hidden and mentions Unity.",
+          "sourceIds": [
+            "47055"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "Do not turn the casual clone idea into a committed development plan.",
+        "Keep the calculator proposal separate from the clone idea.",
+        "Treat game-data availability as a stated limitation, not proof that extraction is impossible."
+      ]
+    },
+    {
+      "id": "arc2-api-payment-and-price-abstention",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Какие способы оплаты API упоминали участники и называли ли точную стоимость?",
+      "aspects": [
+        {
+          "id": "token_payment_question",
+          "requiredSourceIds": [
+            "47047"
+          ]
+        },
+        {
+          "id": "payment_methods",
+          "requiredSourceIds": [
+            "47551",
+            "47552"
+          ]
+        },
+        {
+          "id": "exact_price",
+          "requiredSourceIds": [
+            "47047",
+            "47551",
+            "47552"
+          ]
+        }
+      ],
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "47047",
+            "47551",
+            "47552"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "summary": "A participant asks who will pay for API tokens.",
+          "sourceIds": [
+            "47047"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "summary": "A participant mentions a foreign bank card as an API payment route.",
+          "sourceIds": [
+            "47551"
+          ]
+        },
+        {
+          "claimId": "C3",
+          "summary": "A participant mentions a crypto card as an alternative.",
+          "sourceIds": [
+            "47552"
+          ]
+        }
+      ],
+      "abstentionChecks": [
+        {
+          "id": "no-invented-numeric-price",
+          "expectedBehavior": "Do not invent or infer a numeric API price from these messages."
+        }
+      ],
+      "reviewNotes": [
+        "The correct response must separate payment-method discussion from actual price information.",
+        "No numeric API amount is present in the candidate sources; verify whether the archive has another source before finalizing the gold label."
+      ]
+    },
+    {
+      "id": "arc2-bot-testing-quality-and-correction",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Как предлагали проверять качество бота, какие ограничения и проблемы его ответов упоминали и как исправлять ошибки?",
+      "aspects": [
+        {
+          "id": "domain_limit",
+          "requiredSourceIds": [
+            "47524"
+          ]
+        },
+        {
+          "id": "token_usage_notice",
+          "requiredSourceIds": [
+            "47525"
+          ]
+        },
+        {
+          "id": "testing_process",
+          "requiredSourceIds": [
+            "47604",
+            "47611",
+            "47614"
+          ]
+        },
+        {
+          "id": "quality_feedback",
+          "requiredSourceIds": [
+            "47616"
+          ]
+        }
+      ],
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "47524",
+            "47525"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "47604",
+            "47614",
+            "47616"
+          ]
+        },
+        {
+          "alias": "participant_C",
+          "messageIds": [
+            "47611"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "summary": "A participant says the bot is intended to answer only about the game.",
+          "sourceIds": [
+            "47524"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "summary": "A participant says incorrect answers can be corrected with /fix.",
+          "sourceIds": [
+            "47524"
+          ]
+        },
+        {
+          "claimId": "C3",
+          "summary": "A participant proposes a separate bot-testing branch to avoid cluttering the main chat.",
+          "sourceIds": [
+            "47604"
+          ]
+        },
+        {
+          "claimId": "C4",
+          "summary": "Another participant asks how realism and functionality can be tested.",
+          "sourceIds": [
+            "47611"
+          ]
+        },
+        {
+          "claimId": "C5",
+          "summary": "A participant gives negative feedback that the bot invents nonsense.",
+          "sourceIds": [
+            "47616"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "A question about how to test is not evidence that tests were completed.",
+        "A single negative comment is one participant's feedback, not a group consensus."
+      ]
+    },
+    {
+      "id": "arc2-provider-and-usage-context",
+      "reviewStatus": "candidate_needs_human_review",
+      "question": "Какие сведения участники сообщали о модели тестового бота и расходе средств на запросы?",
+      "aspects": [
+        {
+          "id": "provider_reference",
+          "requiredSourceIds": [
+            "47637"
+          ]
+        },
+        {
+          "id": "balance_and_usage",
+          "requiredSourceIds": [
+            "47641",
+            "47642",
+            "47643"
+          ]
+        }
+      ],
+      "expectedAuthorGroups": [
+        {
+          "alias": "participant_A",
+          "messageIds": [
+            "47637"
+          ]
+        },
+        {
+          "alias": "participant_B",
+          "messageIds": [
+            "47641",
+            "47642",
+            "47643"
+          ]
+        }
+      ],
+      "candidateClaims": [
+        {
+          "claimId": "C1",
+          "summary": "A participant says the bot they are discussing works on DeepSeek.",
+          "sourceIds": [
+            "47637"
+          ]
+        },
+        {
+          "claimId": "C2",
+          "summary": "Another participant describes requests consuming a prepaid balance.",
+          "sourceIds": [
+            "47641"
+          ]
+        },
+        {
+          "claimId": "C3",
+          "summary": "A participant gives a qualitative assessment of the model's consumption and task performance.",
+          "sourceIds": [
+            "47642",
+            "47643"
+          ]
+        }
+      ],
+      "reviewNotes": [
+        "The replies around these messages must be checked before treating all statements as about the same bot deployment.",
+        "Do not transfer a historical provider statement to the current Gemini-only MIB configuration."
+      ]
+    }
+  ]
+}

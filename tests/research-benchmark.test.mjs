@@ -145,6 +145,91 @@ test("benchmark scorer enables full accuracy only with an explicit clean semanti
   assert.equal(withUnsupportedClaim.fullAccuracyPass, false);
 });
 
+test("benchmark scorer checks anonymous author groups without storing usernames", () => {
+  const groupedCase = {
+    ...benchmarkCase,
+    expectedAuthors: {},
+    expectedQuotesBySource: {},
+    expectedAuthorGroups: [
+      { alias: "participant_A", messageIds: ["101"] },
+      { alias: "participant_B", messageIds: ["102", "103"] },
+    ],
+  };
+  const groupedRun = {
+    ...perfectRun,
+    verifiedSources: [
+      { message_id: "101", author: "@alice", text: "Предложили создать игровой помощник.", verified: true },
+      { message_id: "102", author: "@bob", text: "Обсуждали стоимость API.", verified: true },
+      { message_id: "103", author: "@bob", text: "Обсуждали оплату токенов.", verified: true },
+    ],
+  };
+  const valid = scoreResearchBenchmarkCase({
+    benchmarkCase: groupedCase,
+    ...groupedRun,
+    semanticAudit: {
+      allClaimsSupported: true,
+      checkedClaimCount: 3,
+      unsupportedClaimCount: 0,
+      contradictedClaimCount: 0,
+      uncertainClaimCount: 0,
+    },
+  });
+  assert.equal(valid.authorGroupAccuracyPercent, 100);
+  assert.equal(valid.validAuthorGroupCount, 2);
+  assert.deepEqual(valid.authorGroupMismatches, []);
+  assert.equal(valid.structuralPass, true);
+
+  const wrongGrouping = scoreResearchBenchmarkCase({
+    benchmarkCase: groupedCase,
+    ...groupedRun,
+    verifiedSources: [
+      ...groupedRun.verifiedSources.slice(0, 2),
+      { message_id: "103", author: "@mallory", text: "Обсуждали оплату токенов.", verified: true },
+    ],
+  });
+  assert.equal(wrongGrouping.authorGroupAccuracyPercent, 50);
+  assert.equal(wrongGrouping.structuralPass, false);
+  assert.equal(wrongGrouping.authorGroupMismatches[0].alias, "participant_B");
+
+  const samePersonAcrossAliases = scoreResearchBenchmarkCase({
+    benchmarkCase: groupedCase,
+    ...groupedRun,
+    verifiedSources: [
+      { message_id: "101", author: "@alice", text: "Предложили создать игровой помощник.", verified: true },
+      { message_id: "102", author: "@alice", text: "Обсуждали стоимость API.", verified: true },
+      { message_id: "103", author: "@alice", text: "Обсуждали оплату токенов.", verified: true },
+    ],
+  });
+  assert.equal(samePersonAcrossAliases.authorGroupAccuracyPercent, 0);
+  assert.equal(samePersonAcrossAliases.structuralPass, false);
+});
+
+test("Arc2 benchmark candidate manifest is anonymized and clearly marked for human review", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const path = fileURLToPath(new URL("../benchmarks/arc2-candidate-suite.json", import.meta.url));
+  const suite = JSON.parse(await readFile(path, "utf8"));
+
+  assert.equal(suite.reviewStatus, "candidate_needs_human_review");
+  assert.equal(suite.privacy.includesRawMessageText, false);
+  assert.equal(suite.privacy.includesUsernames, false);
+  assert.equal(suite.privacy.includesTelegramUserIds, false);
+  assert.ok(suite.cases.length >= 5);
+  for (const benchmarkCase of suite.cases) {
+    assert.equal(benchmarkCase.reviewStatus, "candidate_needs_human_review");
+    assert.ok(benchmarkCase.aspects.length > 0);
+    assert.ok(benchmarkCase.expectedAuthorGroups.length > 0);
+    assert.ok(benchmarkCase.expectedAuthorGroups.every(group =>
+      /^participant_[A-Z]$/u.test(group.alias)
+    ));
+    assert.ok(benchmarkCase.expectedAuthorGroups.every(group =>
+      Array.isArray(group.messageIds) && group.messageIds.length > 0
+    ));
+  }
+  assert.doesNotMatch(JSON.stringify(suite), /@(?:CABBA1|mullerproduct|Vlados44|DivineWukong)/iu);
+  assert.doesNotMatch(JSON.stringify(suite), /"text"\s*:/u);
+});
+
 test("benchmark scorer rejects missing benchmark definitions instead of returning a fake score", () => {
   assert.throws(
     () => scoreResearchBenchmarkCase({ benchmarkCase: null }),
