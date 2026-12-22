@@ -237,3 +237,59 @@ test("invalid coordinator prose is rejected instead of being treated as structur
   assert.equal(result.valid, false);
   assert.equal(result.error, "coordinator_output_not_valid_json");
 });
+
+test("MIB-authored sources can only support explicit bot_statement claims", () => {
+  const botAspect = [{ id: "mib", label: "Ответ MIB", focus: "Что ответил бот." }];
+  const botPlan = {
+    aspects: [{
+      id: "mib",
+      acceptanceCriteria: ["Установить, что именно сообщил MIB."],
+    }],
+  };
+  const result = renderCoordinatorDraft({
+    responseText: JSON.stringify({
+      sections: [{
+        aspect_id: "mib",
+        claims: [{
+          claim_id: "human_opinion",
+          text: "Участники положительно оценили ответ MIB.",
+          source_ids: ["701"],
+          claim_type: "opinion",
+        }, {
+          claim_id: "mib_output",
+          text: "MIB сообщил, что ответил на вопрос.",
+          source_ids: ["701"],
+          claim_type: "bot_statement",
+        }],
+        criterion_checks: [{
+          criterion_index: 0,
+          status: "supported",
+          claim_ids: ["mib_output"],
+        }],
+      }],
+      overall_limitations: [],
+    }),
+    aspects: botAspect,
+    researchPlan: botPlan,
+    evidenceBank: [{
+      message_id: "701",
+      author: "MIB",
+      sender_type: "bot",
+      text: "Я ответил на вопрос.",
+      verified: true,
+      text_truncated: false,
+    }],
+    evidenceAspectMap: new Map([["701", new Set(["mib"])]]),
+    coverage: [{ id: "mib", status: "verified" }],
+  });
+
+  assert.equal(result.valid, true);
+  assert.equal(result.rejectedClaims, 1);
+  assert.equal(result.invalidSourceReferenceCount, 1);
+  assert.equal(result.claims.length, 1);
+  assert.equal(result.claims[0].claimType, "bot_statement");
+  assert.deepEqual(result.claims[0].verifiedSourceIds, ["701"]);
+  assert.match(result.text, /сообщение бота MIB/u);
+  assert.doesNotMatch(result.text, /Участники положительно оценили ответ MIB/u);
+  assert.equal(result.criteriaAudit[0].status, "supported");
+});
