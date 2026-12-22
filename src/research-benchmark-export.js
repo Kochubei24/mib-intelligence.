@@ -39,6 +39,7 @@ export function collectVerifiedBenchmarkSources(
       source?.text_truncated !== true &&
       typeof source?.text === "string" &&
       source.text.trim().length > 0 &&
+      source.text.length <= MAX_BENCHMARK_EXPORT_SOURCE_TEXT &&
       typeof source?.author === "string" &&
       source.author.trim().length > 0
     )
@@ -51,7 +52,7 @@ export function collectVerifiedBenchmarkSources(
         ? source.sender_type
         : "unknown",
       date: source.date == null ? null : String(source.date).slice(0, 60),
-      text: String(source.text).slice(0, MAX_BENCHMARK_EXPORT_SOURCE_TEXT),
+      text: String(source.text),
       verified: true,
       aspectIds: aspectIdsFor(evidenceAspectMap, id),
     }));
@@ -72,7 +73,12 @@ export function buildResearchBenchmarkExport({
     throw new TypeError("A benchmark export requires the original question.");
   }
   const sources = (Array.isArray(verifiedSources) ? verifiedSources : [])
-    .filter(source => source?.verified === true && source?.text_truncated !== true)
+    .filter(source =>
+      source?.verified === true &&
+      source?.text_truncated !== true &&
+      typeof source?.text === "string" &&
+      source.text.length <= MAX_BENCHMARK_EXPORT_SOURCE_TEXT
+    )
     .slice(0, MAX_BENCHMARK_EXPORT_SOURCES);
 
   return {
