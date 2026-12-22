@@ -160,6 +160,54 @@
       items.push(data.group.messageCount + " сообщений");
       items.push(data.group.participantCount + " участников");
     }
+    if (data.taskPlan) {
+      const plan = data.taskPlan;
+      items.push("Планировщик: " + (plan.taskType || "history_research") +
+        " · аспектов: " + (Array.isArray(plan.aspects) ? plan.aspects.length : 0) +
+        (plan.planningStatus ? " · " + plan.planningStatus : ""));
+      for (const aspect of (plan.aspects || []).slice(0, 8)) {
+        items.push("План [" + aspect.id + "] " + aspect.label +
+          (aspect.searchTerms?.length ? " · поиск: " + aspect.searchTerms.join(" / ") : ""));
+        for (const criterion of (aspect.acceptanceCriteria || []).slice(0, 5)) {
+          items.push("Критерий [" + aspect.id + "]: " + criterion);
+        }
+      }
+    }
+    if (data.plannerDiagnostics) {
+      items.push("Планирование Gemini: " + data.plannerDiagnostics.status +
+        " · вызовов: " + data.plannerDiagnostics.providerRequests +
+        (data.plannerDiagnostics.error ? " · " + data.plannerDiagnostics.error : ""));
+    }
+    if (data.coordinatorOutputDiagnostics) {
+      const diagnostics = data.coordinatorOutputDiagnostics;
+      items.push("Структура координатора: " + (diagnostics.valid ? "валидна" : "ошибка") +
+        " · отклонено утверждений: " + (diagnostics.rejectedClaims || 0) +
+        " · цитат: " + (diagnostics.rejectedQuotes || 0) +
+        " · ссылок: " + (diagnostics.invalidSourceReferenceCount || 0));
+      for (const note of (diagnostics.notes || []).slice(0, 8)) {
+        items.push("Ограничение [" + note.aspectId + "]: " + note.note);
+      }
+      for (const note of (diagnostics.overallLimitations || []).slice(0, 8)) {
+        items.push("Общее ограничение: " + note);
+      }
+    }
+    if (Array.isArray(data.criteriaAudit)) {
+      const statusLabels = {
+        supported: "подтверждено",
+        partially_supported: "частично подтверждено",
+        not_found: "нет совпадений по проверенным формулировкам",
+        not_checked: "не проверено",
+        unsupported: "не подтверждено",
+        contradicted: "противоречит источникам",
+        uncertain: "неопределённо",
+        conflicting: "источники противоречат друг другу",
+      };
+      for (const item of data.criteriaAudit.slice(0, 24)) {
+        items.push("Критерий [" + item.aspectId + "] " + item.criterion +
+          " · " + (statusLabels[item.status] || item.status) +
+          (item.sourceIds?.length ? " · ID: " + item.sourceIds.join(", ") : ""));
+      }
+    }
     if (data.modelCalls != null) items.push(data.modelCalls + " вызова Gemini");
     if (data.providerRequests != null) items.push(data.providerRequests + " запросов к API");
     if (data.modelBudget) {
