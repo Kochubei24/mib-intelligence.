@@ -134,7 +134,7 @@ async function runZaiModel(env, input, stage, timeoutMs = 20000) {
   throw error;
 }
 
-async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
+async function runGeminiModel(env, input, stage, timeoutMs = 20000, requestSignal = null) {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
   const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: input.reasoning_effort || "low" };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
@@ -144,6 +144,10 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
 
   let response;
   const requestStartedAt = Date.now();
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const fetchSignal = requestSignal
+    ? AbortSignal.any([timeoutSignal, requestSignal])
+    : timeoutSignal;
   try {
     response = await fetch(GEMINI_ENDPOINT, {
       method: "POST",
@@ -152,14 +156,14 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
-      // Do not let a stalled provider hold the Telegram webhook indefinitely.
-      // A timeout is treated as a Gemini provider failure and reported to the caller.
-      signal: AbortSignal.timeout(timeoutMs),
+      // A client cancellation aborts the in-flight provider request as well.
+      signal: fetchSignal,
     });
   } catch (cause) {
     const error = new Error("Gemini network request failed");
     error.name = "GeminiNetworkError";
     error.provider = "gemini";
+    error.requestAborted = requestSignal?.aborted === true;
     error.cause = cause;
     error.networkDetails = {
       causeName: String(cause?.name || "UnknownError").slice(0, 80),
@@ -239,7 +243,13 @@ export async function runChatModel(env, input, options = {}) {
     throw new Error("Gemini API key is not configured");
   }
   try {
-    return await runGeminiModel(env, normalizedInput, stage, options.timeoutMs ?? 20000);
+    return await runGeminiModel(
+      env,
+      normalizedInput,
+      stage,
+      options.timeoutMs ?? 20000,
+      options.signal || null,
+    );
   } catch (error) {
     console.error("[MIB AI] Gemini inference failed", JSON.stringify({
       stage, model: GEMINI_MODEL, failure: classifyProviderFailure(error), ...safeErrorDetails(error),
