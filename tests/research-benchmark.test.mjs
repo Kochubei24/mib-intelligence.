@@ -261,6 +261,15 @@ test("Arc2 benchmark candidate manifest is anonymized and clearly marked for hum
   assert.equal(suite.scoringPolicy.assistantSourceReviewDoesNotConferGoldStatus, true);
   assert.ok(suite.cases.some(item => item.id === "arc2-bot-testing-quality-and-correction"));
   assert.ok(suite.cases.some(item => item.id === "arc2-mib-testing-feedback-and-status"));
+  const archiveMessageIds = new Set([
+    "44885",
+    "47044", "47046", "47051", "47055",
+    "47047", "47529", "47531", "47534", "47551", "47552",
+    "47524", "47525",
+    "47604", "47611", "47614", "47616",
+    "47637", "47641", "47642", "47643",
+  ]);
+  assert.equal(archiveMessageIds.size, 22);
   for (const benchmarkCase of suite.cases) {
     assert.equal(benchmarkCase.reviewStatus, "candidate_needs_human_review");
     const claimedSourceIds = new Set(
@@ -270,6 +279,16 @@ test("Arc2 benchmark candidate manifest is anonymized and clearly marked for hum
       ...benchmarkCase.aspects.flatMap(aspect => aspect.requiredSourceIds.map(String)),
       ...benchmarkCase.expectedAuthorGroups.flatMap(group => group.messageIds.map(String)),
     ]);
+    const allReferencedIds = new Set([
+      ...expectedSourceIds,
+      ...benchmarkCase.candidateClaims.flatMap(claim => claim.sourceIds.map(String)),
+    ]);
+    for (const sourceId of allReferencedIds) {
+      assert.ok(
+        archiveMessageIds.has(sourceId),
+        `Source ${sourceId} is not in the reviewed archive-message allowlist for ${benchmarkCase.id}`
+      );
+    }
     for (const sourceId of expectedSourceIds) {
       assert.ok(
         claimedSourceIds.has(sourceId),
