@@ -95,6 +95,9 @@ function recordSingleAgentEvidence(metrics, message, verified = false) {
     message_id: id,
     date: message.date || existing.date || null,
     author: message.author || existing.author || "Автор не установлен",
+    sender_type: message.sender_type === "bot" || message.sender_type === "user"
+      ? message.sender_type
+      : (existing.sender_type || "unknown"),
     text,
     text_length: Number(message.text_length ?? existing.text_length ?? text.length),
     text_truncated: !isVerified && incomingTruncated,
@@ -181,13 +184,16 @@ export function buildSingleAgentCoverage(metrics, aspects) {
     const verifiedSourceIds = verifiedMessages
       .map(message => message.message_id)
       .sort((left, right) => Number(left) - Number(right));
-    const distinctAuthorCount = new Set(verifiedMessages
+    const humanMessages = verifiedMessages.filter(message => message.sender_type !== "bot");
+    const distinctAuthorCount = new Set(humanMessages
       .map(message => String(message.author || "")
         .trim()
         .toLocaleLowerCase("ru")
         .replace(/^@/u, "")
         .replace(/[^\p{L}\p{N}_]+/gu, ""))
       .filter(Boolean)).size;
+    const verifiedHumanSourceCount = humanMessages.length;
+    const verifiedBotSourceCount = verifiedMessages.filter(message => message.sender_type === "bot").length;
     const allReturnedMatches = attempts
       .filter(item => item.matchedCount > 0)
       .every(item => item.returnedMessageIds.length >= item.matchedCount);
@@ -213,6 +219,9 @@ export function buildSingleAgentCoverage(metrics, aspects) {
       evidenceDepth,
       thinEvidence: verifiedSourceIds.length < 2,
       distinctAuthorCount,
+      distinctHumanAuthorCount: distinctAuthorCount,
+      verifiedHumanSourceCount,
+      verifiedBotSourceCount,
       hasIndependentAuthorSupport: distinctAuthorCount >= 2,
       requiresFollowUp: status === "verified"
         ? !hasAdequateSourceSample({
