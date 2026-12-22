@@ -685,6 +685,7 @@ export default defineHandler(async event => {
           signal: requestSignal,
           enableDynamicPlanner: true,
           enableStructuredCoordinator: true,
+          enableAdaptiveRecovery: true,
         });
       } else {
         const trackedExecuteTool = historyMetrics
