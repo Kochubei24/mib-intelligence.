@@ -269,7 +269,7 @@ test("Arc2 benchmark candidate manifest is anonymized and clearly marked for hum
     "47604", "47611", "47614", "47616",
     "47637", "47641", "47642", "47643",
   ]);
-  assert.equal(archiveMessageIds.size, 22);
+  assert.equal(archiveMessageIds.size, 21);
   for (const benchmarkCase of suite.cases) {
     assert.equal(benchmarkCase.reviewStatus, "candidate_needs_human_review");
     const claimedSourceIds = new Set(
