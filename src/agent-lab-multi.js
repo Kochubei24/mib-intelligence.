@@ -830,7 +830,7 @@ export function ensureAspectCoverage(answer, aspects = [], coverage = [], { requ
   const coverageById = new Map(coverage.map(item => [String(item.id), item]));
   const isHeading = line => /^[ \t]{0,3}#{1,6}[ \t]+\S/u.test(String(line || ""));
   const isGeneratedPlaceholder = line =>
-    /^(?:этот обязательный пункт|по проверенным буквальным формулировкам|совпадения найдены, но|этот пункт не удалось|исходные сообщения проверены, но|фактические утверждения этого раздела)/iu
+    /^(?:этот обязательный пункт|по проверенным буквальным формулировкам|совпадения найдены, но|этот пункт не удалось|исходные сообщения (?:проверены|открыты), но|источники (?:проверены|открыты), но|в проверенных источниках не сформулировано|фактические утверждения этого раздела)/iu
       .test(String(line || "").trim());
   const hasMeaningfulBody = bodyLines => bodyLines.some(line => {
     const value = String(line || "").trim();
@@ -1182,8 +1182,8 @@ export function buildAspectAnswerFromClaims(aspects = [], coverage = [], claims 
       emptyNote = "Этот аспект не удалось полноценно исследовать.";
     } else if (ledger?.status === "verified") {
       emptyNote = supported
-        ? "Исходные сообщения открыты, но ни одно утверждение по этому аспекту не прошло независимую смысловую проверку."
-        : "Источники открыты, но агент не сформулировал вывод с точной привязкой к этому аспекту.";
+        ? "Исходные сообщения проверены, но ни одно утверждение по этому аспекту не прошло независимую смысловую проверку."
+        : "Источники проверены, но агент не сформулировал вывод с точной привязкой к этому аспекту.";
     }
     sections.push(
       "### [" + String(aspect.id) + "] " + String(aspect.label || aspect.id) + "\n" +
