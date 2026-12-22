@@ -81,6 +81,24 @@ function textPredicates(queries, params) {
   return "(" + clauses.join(" OR ") + ")";
 }
 
+async function findChatParticipantCandidates(db, chatId, messageBoundary, searchTerm) {
+  const result = await db.prepare(
+    "SELECT u.user_id::text AS user_id, u.username, u.first_name, u.last_name, " +
+    "COUNT(DISTINCT m.message_id)::integer AS message_count, MAX(m.message_date)::text AS last_message_at " +
+    "FROM users AS u " +
+    "JOIN messages AS m ON m.user_id = u.user_id AND m.chat_id = ? " +
+    "AND m.sender_type = 'user' AND m.message_id < ? " +
+    "WHERE NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id = u.user_id) " +
+    "AND (strpos(lower(COALESCE(u.username, '')), lower(?)) > 0 " +
+    "OR strpos(lower(CONCAT_WS(' ', u.first_name, u.last_name)), lower(?)) > 0) " +
+    "GROUP BY u.user_id, u.username, u.first_name, u.last_name " +
+    "ORDER BY CASE WHEN lower(COALESCE(u.username, '')) = lower(?) THEN 0 " +
+    "WHEN lower(trim(CONCAT_WS(' ', u.first_name, u.last_name))) = lower(?) THEN 1 ELSE 2 END, " +
+    "COUNT(DISTINCT m.message_id) DESC LIMIT 6"
+  ).bind(chatId, messageBoundary, searchTerm, searchTerm, searchTerm, searchTerm).all();
+  return result.results || [];
+}
+
 export function createChatAgentTools({ db, chatId, currentMessageId, analysisJobId = null, topicSourceIds = [] }) {
   const tools = [
     {
@@ -150,6 +168,22 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
   ];
 
   if (!analysisJobId) {
+    tools.push(
+      {
+        name: "get_chat_pair_interactions",
+        description: "Проверить прямые ответы между двумя участниками текущей группы. Возвращает точное число сохранённых Telegram-ответов в каждом направлении и выборку ранних/поздних примеров. Это только явные reply-связи в сохранённой истории: они не доказывают дружбу, близость, конфликт или личные чувства. Для понимания смысла проверяй исходные сообщения.",
+        parameters: {
+          type: "object",
+          properties: {
+            participant_a: { type: "string", minLength: 2, maxLength: 80 },
+            participant_b: { type: "string", minLength: 2, maxLength: 80 },
+          },
+          required: ["participant_a", "participant_b"],
+          additionalProperties: false,
+        },
+      }
+    );
+
     tools.push(
       {
         name: "get_chat_participant_profile",
@@ -429,6 +463,141 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       const target = (targetResult.results || []).map(row => formatMessage(row, 4096));
       const after = (afterResult.results || []).map(row => formatMessage(row, 350));
       return { found: target.length > 0, scope: selectedOnly ? "только сохранённый набор ID выбранного анализа" : "общая сохранённая история текущей группы", messages: [...before, ...target, ...after] };
+    }
+
+    if (name === "get_chat_pair_interactions") {
+      const participantASearch = normalizeParticipantSearchTerm(args.participant_a);
+      const participantBSearch = normalizeParticipantSearchTerm(args.participant_b);
+      const messageBoundary = currentMessageId ?? Number.MAX_SAFE_INTEGER;
+      const participantAResults = await findChatParticipantCandidates(db, chatId, messageBoundary, participantASearch);
+      if (!participantAResults.length) {
+        return { found: false, unresolved_participant: "participant_a", search: participantASearch };
+      }
+      if (participantAResults.length > 1) {
+        return {
+          found: false,
+          ambiguous: true,
+          unresolved_participant: "participant_a",
+          matches: participantAResults.map(row => ({
+            name: [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник",
+            username: row.username ? "@" + row.username : null,
+            message_count: Number(row.message_count || 0),
+          })),
+        };
+      }
+      const participantBResults = await findChatParticipantCandidates(db, chatId, messageBoundary, participantBSearch);
+      if (!participantBResults.length) {
+        return { found: false, unresolved_participant: "participant_b", search: participantBSearch };
+      }
+      if (participantBResults.length > 1) {
+        return {
+          found: false,
+          ambiguous: true,
+          unresolved_participant: "participant_b",
+          matches: participantBResults.map(row => ({
+            name: [row.first_name, row.last_name].filter(Boolean).join(" ") || "Участник",
+            username: row.username ? "@" + row.username : null,
+            message_count: Number(row.message_count || 0),
+          })),
+        };
+      }
+
+      const participantA = participantAResults[0];
+      const participantB = participantBResults[0];
+      if (String(participantA.user_id) === String(participantB.user_id)) {
+        return { found: false, same_participant: true, note: "Для сравнения нужны два разных участника." };
+      }
+
+      const participantIds = [String(participantA.user_id), String(participantB.user_id)];
+      const interactionCte =
+        "WITH interactions AS (" +
+        "SELECT m.message_id, m.message_date, m.text, m.user_id::text AS replier_user_id, " +
+        "m.reply_to_message_id, parent.message_id AS parent_message_id, " +
+        "parent.message_date AS parent_message_date, parent.text AS parent_text, " +
+        "parent.user_id::text AS parent_user_id " +
+        "FROM messages AS m " +
+        "JOIN messages AS parent ON parent.chat_id = m.chat_id AND parent.message_id = m.reply_to_message_id " +
+        "WHERE m.chat_id = ? AND m.sender_type = 'user' AND parent.sender_type = 'user' " +
+        "AND m.message_id < ? AND parent.message_id < ? AND m.user_id <> parent.user_id " +
+        "AND NOT EXISTS (SELECT 1 FROM blocked_users AS blocked WHERE blocked.user_id IN (m.user_id, parent.user_id)) " +
+        "AND ((m.user_id = ? AND parent.user_id = ?) OR (m.user_id = ? AND parent.user_id = ?))" +
+        ") ";
+      const pairParams = [
+        chatId, messageBoundary, messageBoundary,
+        participantIds[0], participantIds[1], participantIds[1], participantIds[0],
+      ];
+      const stats = await db.prepare(
+        interactionCte +
+        "SELECT COUNT(*)::integer AS total_direct_replies, " +
+        "COUNT(*) FILTER (WHERE replier_user_id = ?)::integer AS a_replied_to_b, " +
+        "COUNT(*) FILTER (WHERE replier_user_id = ?)::integer AS b_replied_to_a " +
+        "FROM interactions"
+      ).bind(...pairParams, participantIds[0], participantIds[1]).first();
+      const examples = await db.prepare(
+        interactionCte +
+        ", ranked AS (" +
+        "SELECT interactions.*, " +
+        "ROW_NUMBER() OVER (ORDER BY message_date ASC, message_id ASC) AS oldest_rank, " +
+        "ROW_NUMBER() OVER (ORDER BY message_date DESC, message_id DESC) AS newest_rank " +
+        "FROM interactions" +
+        ") " +
+        "SELECT ranked.*, " +
+        "replier.username AS replier_username, replier.first_name AS replier_first_name, replier.last_name AS replier_last_name, " +
+        "parent_author.username AS parent_username, parent_author.first_name AS parent_first_name, parent_author.last_name AS parent_last_name " +
+        "FROM ranked " +
+        "LEFT JOIN users AS replier ON replier.user_id::text = ranked.replier_user_id " +
+        "LEFT JOIN users AS parent_author ON parent_author.user_id::text = ranked.parent_user_id " +
+        "WHERE oldest_rank <= 5 OR newest_rank <= 5 " +
+        "ORDER BY message_date ASC, message_id ASC"
+      ).bind(...pairParams).all();
+      const interactionExamples = (examples.results || []).map(row => ({
+        direction: String(row.replier_user_id) === participantIds[0] ? "a_replied_to_b" : "b_replied_to_a",
+        message: formatMessage({
+          message_id: row.message_id,
+          message_date: row.message_date,
+          text: row.text,
+          sender_type: "user",
+          username: row.replier_username,
+          first_name: row.replier_first_name,
+          last_name: row.replier_last_name,
+          reply_to_message_id: row.reply_to_message_id,
+        }, 350),
+        replied_to: formatMessage({
+          message_id: row.parent_message_id,
+          message_date: row.parent_message_date,
+          text: row.parent_text,
+          sender_type: "user",
+          username: row.parent_username,
+          first_name: row.parent_first_name,
+          last_name: row.parent_last_name,
+        }, 350),
+      }));
+      const total = Number(stats?.total_direct_replies || 0);
+      return {
+        found: true,
+        participants: {
+          a: {
+            name: [participantA.first_name, participantA.last_name].filter(Boolean).join(" ") || "Участник",
+            username: participantA.username ? "@" + participantA.username : null,
+          },
+          b: {
+            name: [participantB.first_name, participantB.last_name].filter(Boolean).join(" ") || "Участник",
+            username: participantB.username ? "@" + participantB.username : null,
+          },
+        },
+        direct_reply_counts: {
+          a_replied_to_b: Number(stats?.a_replied_to_b || 0),
+          b_replied_to_a: Number(stats?.b_replied_to_a || 0),
+          total,
+        },
+        returned_examples: interactionExamples.length,
+        examples: interactionExamples,
+        scope: "Только прямые Telegram-ответы между этими двумя авторами в сохранённых сообщениях текущей группы до текущего сообщения.",
+        interpretation_note: "Это измерение явных reply-связей, а не всех упоминаний или общения. Количество ответов само по себе не доказывает дружбу, близость, конфликт, симпатию или личные чувства. Не делай таких выводов без дополнительного прямого контекста.",
+        sample_note: total > interactionExamples.length
+          ? "Приведены до пяти ранних и пяти поздних примеров; общее число ответов точное для доступной сохранённой истории."
+          : "Показаны все найденные прямые ответы в пределах доступной сохранённой истории.",
+      };
     }
 
     if (name === "get_chat_participant_profile") {
