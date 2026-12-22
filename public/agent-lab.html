@@ -73,6 +73,13 @@
         </div>
       </div>
     </div>
+    <div class="field" id="benchmarkExportField" hidden>
+      <label>
+        <input id="includeBenchmarkEvidence" type="checkbox">
+        Включить проверенные исходные сообщения в пакет benchmark
+      </label>
+      <div class="hint">Это отдельное явное действие: при включении сервер вернёт в эту вкладку полные тексты проверенных источников. Они не сохраняются и не отправляются в Telegram или сторонние сервисы. Экспортируй пакет только в приватное место.</div>
+    </div>
     <div class="field">
       <label for="question">Вопрос MIB</label>
       <textarea id="question" maxlength="1500" placeholder="Например: Что участники говорили о выборе скинов и кто аргументировал свои рекомендации?"></textarea>
@@ -87,6 +94,7 @@
   <section class="panel">
     <div class="actions" style="margin-bottom:12px">
       <button class="secondary" id="copyResult" type="button" disabled>Скопировать ответ и метаданные</button>
+      <button class="secondary" id="copyBenchmarkExport" type="button" disabled>Скопировать пакет benchmark JSON</button>
       <span class="status" id="copyStatus" aria-live="polite"></span>
     </div>
     <div class="meta" id="meta"></div>
@@ -111,7 +119,10 @@
   const answer = $("answer");
   const meta = $("meta");
   const copyResult = $("copyResult");
+  const copyBenchmarkExport = $("copyBenchmarkExport");
   const copyStatus = $("copyStatus");
+  const benchmarkExportField = $("benchmarkExportField");
+  const includeBenchmarkEvidence = $("includeBenchmarkEvidence");
   let lastRun = null;
 
   const MODE_LABELS = {
@@ -455,6 +466,20 @@
     }
   });
 
+  copyBenchmarkExport.addEventListener("click", async () => {
+    if (!lastRun?.benchmarkExport) return;
+    copyBenchmarkExport.disabled = true;
+    copyStatus.textContent = "Копирую пакет оценки с проверенными исходными сообщениями…";
+    try {
+      await copyToClipboard(JSON.stringify(lastRun.benchmarkExport, null, 2));
+      copyStatus.textContent = "Пакет benchmark JSON скопирован. Храни его приватно.";
+    } catch (error) {
+      copyStatus.textContent = error.message || "Не удалось скопировать пакет benchmark.";
+    } finally {
+      copyBenchmarkExport.disabled = !lastRun?.benchmarkExport;
+    }
+  });
+
   async function loadTopics() {
     if (!secret.value.trim()) throw new Error("Сначала введи ключ доступа.");
     setBusy(true, "Загружаю активный каталог тем…");
@@ -481,9 +506,14 @@
     }
   }
 
-  mode.addEventListener("change", () => {
+  function updateModeFields() {
     topicField.hidden = mode.value !== "topic";
-  });
+    const canExport = mode.value === "history" || mode.value === "multi_history";
+    benchmarkExportField.hidden = !canExport;
+    if (!canExport) includeBenchmarkEvidence.checked = false;
+  }
+  mode.addEventListener("change", updateModeFields);
+  updateModeFields();
   refresh.addEventListener("click", () => loadTopics().catch(error => {
     status.textContent = error.message;
   }));
@@ -499,6 +529,10 @@
       return;
     }
     const payload = {mode:selectedMode, question:prompt};
+    if (includeBenchmarkEvidence.checked &&
+        (selectedMode === "history" || selectedMode === "multi_history")) {
+      payload.includeBenchmarkEvidence = true;
+    }
     if (selectedMode === "topic") {
       if (!topic.value) {
         status.textContent = "Загрузи каталог и выбери тему.";
@@ -509,6 +543,7 @@
     meta.replaceChildren();
     lastRun = null;
     copyResult.disabled = true;
+    copyBenchmarkExport.disabled = true;
     copyStatus.textContent = "";
     answer.className = "answer empty";
     answer.textContent = "Gemini исследует исходные сообщения…";
@@ -518,16 +553,23 @@
       answer.className = "answer";
       answer.textContent = data.answer || "Пустой ответ.";
       renderMeta(data);
-      lastRun = { mode: selectedMode, answer: data.answer || "Пустой ответ.", metadata: data };
+      lastRun = {
+        mode: selectedMode,
+        answer: data.answer || "Пустой ответ.",
+        metadata: data,
+        benchmarkExport: data.benchmarkExport || null,
+      };
       copyResult.disabled = false;
+      copyBenchmarkExport.disabled = !data.benchmarkExport;
       status.textContent = "Готово.";
     } catch (error) {
       answer.className = "answer danger";
       answer.textContent = error.message;
       const errorMetadata = error.payload || {};
       renderMeta(errorMetadata);
-      lastRun = { mode: selectedMode, answer: error.message, metadata: errorMetadata };
+      lastRun = { mode: selectedMode, answer: error.message, metadata: errorMetadata, benchmarkExport: null };
       copyResult.disabled = false;
+      copyBenchmarkExport.disabled = true;
       status.textContent = error.status === 401 ? "Ключ доступа не принят." : "Испытание не завершилось.";
     } finally {
       setBusy(false, "");
