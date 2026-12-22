@@ -455,13 +455,15 @@ test("participant memory lookup returns curated facts but withholds third-party 
                 username: "alice",
                 first_name: "Alice",
                 last_name: null,
-                profile,
-                revision: 4,
-                analyzed_through_message_id: "500",
-                profile_updated_at: "2026-12-21T12:00:00.000Z",
                 message_count: 33,
                 last_message_at: "2026-12-21T11:00:00.000Z",
               }],
+            }),
+            first: async () => ({
+              profile,
+              revision: 4,
+              analyzed_through_message_id: "500",
+              profile_updated_at: "2026-12-21T12:00:00.000Z",
             }),
           };
         },
@@ -492,14 +494,17 @@ test("participant memory lookup returns curated facts but withholds third-party 
   assert.deepEqual(result.facts.interests[0].source_message_ids, ["103"]);
   assert.equal("third_party_opinions" in result, false);
   assert.doesNotMatch(JSON.stringify(result), /creator note|by_user_id|user_id|7001/u);
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].sql, /FROM participant_profiles WHERE chat_id = \?/u);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].sql, /WITH participant_ids/u);
   assert.match(calls[0].sql, /blocked_users/u);
   assert.match(calls[0].sql, /message_id < \?/u);
-  assert.deepEqual(calls[0].params.slice(0, 7), [
-    "-100123", 501, "-100123", 501, "-100123", "-100123", 501,
+  assert.deepEqual(calls[0].params, [
+    "-100123", 501, "-100123", 501, "-100123", 501,
+    "alice", "alice", "alice", "alice",
   ]);
-  assert.equal(calls[0].params[7], "alice");
+  assert.match(calls[1].sql, /FROM participant_profiles WHERE chat_id = \?/u);
+  assert.match(calls[1].sql, /analyzed_through_message_id IS NULL OR analyzed_through_message_id < \?/u);
+  assert.deepEqual(calls[1].params, ["-100123", "101", 501]);
 });
 
 test("participant memory lookup includes third-party opinions only on explicit request and resolves their authors", async () => {
@@ -531,10 +536,6 @@ test("participant memory lookup includes third-party opinions only on explicit r
                   username: "alice",
                   first_name: "Alice",
                   last_name: null,
-                  profile,
-                  revision: 2,
-                  analyzed_through_message_id: "500",
-                  profile_updated_at: null,
                   message_count: 4,
                   last_message_at: null,
                 }] };
@@ -546,6 +547,12 @@ test("participant memory lookup includes third-party opinions only on explicit r
                 last_name: null,
               }] };
             },
+            first: async () => ({
+              profile,
+              revision: 2,
+              analyzed_through_message_id: "500",
+              profile_updated_at: null,
+            }),
           };
         },
       };
@@ -557,9 +564,9 @@ test("participant memory lookup includes third-party opinions only on explicit r
     include_third_party_opinions: true,
   });
 
-  assert.equal(calls.length, 2);
-  assert.match(calls[1].sql, /blocked_users/u);
-  assert.deepEqual(calls[1].params, [["202"]]);
+  assert.equal(calls.length, 3);
+  assert.match(calls[2].sql, /blocked_users/u);
+  assert.deepEqual(calls[2].params, [["202"]]);
   assert.deepEqual(result.third_party_opinions, [{
     text: "Надёжный партнёр по игре",
     author: "@bob",
@@ -660,7 +667,7 @@ test("pair interaction lookup returns direct reply counts and sourced examples w
           return {
             all: async () => {
               if (sql.includes("FROM participant_ids AS candidate")) {
-                const search = params[8];
+                const search = params[6];
                 const participant = search === "alice"
                   ? { user_id: "101", username: "alice", first_name: "Alice", last_name: null, message_count: 20 }
                   : { user_id: "102", username: "bob", first_name: "Bob", last_name: null, message_count: 17 };
@@ -760,13 +767,15 @@ test("participant profile candidates include durable profiles after message rete
         username: "retained_profile",
         first_name: "Retained",
         last_name: "Profile",
-        profile,
-        revision: 3,
-        analyzed_through_message_id: "80",
-        profile_updated_at: "2026-12-21T12:00:00.000Z",
         message_count: 0,
         last_message_at: null,
       }],
+    },
+    firstResult: {
+      profile,
+      revision: 3,
+      analyzed_through_message_id: "80",
+      profile_updated_at: "2026-12-21T12:00:00.000Z",
     },
   });
   const toolset = createChatAgentTools({ db, chatId: "-100123", currentMessageId: 90 });
@@ -780,12 +789,13 @@ test("participant profile candidates include durable profiles after message rete
   assert.equal(result.participant.last_message_at, null);
   assert.match(result.note, /message ID/u);
   assert.match(db.calls[0].sql, /UNION/u);
-  assert.match(db.calls[0].sql, /FROM participant_profiles/u);
+  assert.match(db.calls[0].sql, /FROM participant_profiles WHERE chat_id = \?/u);
   assert.match(db.calls[0].sql, /LEFT JOIN messages AS m/u);
-  assert.match(db.calls[0].sql, /p\.analyzed_through_message_id IS NULL OR p\.analyzed_through_message_id < \?/u);
   assert.deepEqual(db.calls[0].params, [
     "-100123", 90, "-100123", 90,
-    "-100123", 90, "-100123", 90,
+    "-100123", 90,
     "retained_profile", "retained_profile", "retained_profile", "retained_profile",
   ]);
+  assert.deepEqual(db.calls[1].params, ["-100123", "101", 90]);
+  assert.match(db.calls[1].sql, /analyzed_through_message_id IS NULL OR analyzed_through_message_id < \?/u);
 });
