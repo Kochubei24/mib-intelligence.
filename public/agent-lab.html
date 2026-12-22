@@ -242,6 +242,22 @@
         data.semanticAudit.uncertainClaimCount + " неопределённых · статус: " +
         (data.semanticAudit.status || "unknown"));
     }
+    if (Array.isArray(data.semanticAudit?.claims)) {
+      for (const claim of data.semanticAudit.claims.slice(0, 12)) {
+        items.push("Смысловой аудит " + (claim.claimId || claim.claim_id || "?") + ": " +
+          (claim.verdict || "uncertain") + " · " +
+          String(claim.reason || "причина не указана").slice(0, 220) +
+          (claim.sourceIds?.length ? " · источники: " + claim.sourceIds.join(", ") : ""));
+      }
+    }
+    if (Array.isArray(data.claimAudit?.claims)) {
+      for (const claim of data.claimAudit.claims.slice(0, 12)) {
+        items.push("Проверяемое утверждение " + claim.claimId + ": " +
+          String(claim.text || "").slice(0, 240) +
+          " · привязка: " + (claim.traceable ? "подтверждена" : (claim.traceabilityFailureReason || "нет")) +
+          (claim.verifiedSourceIds?.length ? " · ID: " + claim.verifiedSourceIds.join(", ") : ""));
+      }
+    }
     if (data.sourceDiagnostics) {
       items.push("Поиск: " + data.sourceDiagnostics.searchCalls + " вызовов · " +
         data.sourceDiagnostics.searchedPhraseCount + " поисковых фраз");
@@ -252,6 +268,13 @@
         (data.sourceDiagnostics.invalidSearchMappings
           ? " · " + data.sourceDiagnostics.invalidSearchMappings + " поисковых привязок отклонено"
           : ""));
+      if (Array.isArray(data.sourceDiagnostics.invalidSearchMappingDetails)) {
+        for (const mapping of data.sourceDiagnostics.invalidSearchMappingDetails) {
+          items.push("Отклонённая привязка поиска (" + (mapping.researcher || "роль") + "): " +
+            (mapping.reason || "причина не указана") + " · запросов: " +
+            mapping.requestedQueryCount + " · результатов: " + mapping.returnedQueryCount);
+        }
+      }
     }
     if (data.gapClosure) {
       items.push("Закрытие пробелов: " + (data.gapClosure.attempted ? "запущено" : "не запускалось") +
