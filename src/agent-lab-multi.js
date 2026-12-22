@@ -2067,7 +2067,7 @@ export async function runMultiAgentResearch({
     ? backupResearcher
     : researcherResults.find(item => item.profile.id === "auditor") || backupResearcher;
   const shouldRunDeterministicGapClosure = gapResearcher &&
-    coverage.some(item => item.requiresFollowUp) &&
+    (coverage.some(item => item.requiresFollowUp) || adaptiveGapPlan.length > 0) &&
     deadlineAt - Date.now() > Math.max(4_000, safeToolExecutionHeadroomMs) &&
     (!failedResearcherResults.length || !gapClosure.takeover.attempted);
 
