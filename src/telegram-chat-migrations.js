@@ -48,10 +48,13 @@ async function destinationHasData(tx,id){
     "EXISTS(SELECT 1 FROM participant_profiles WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM participant_profile_revisions WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM daily_learning_chat_snapshots WHERE chat_id=?) OR "+
+    "EXISTS(SELECT 1 FROM mib_control_message_requests WHERE chat_id=?) OR "+
+    "EXISTS(SELECT 1 FROM control_audit_events WHERE chat_id=?) OR "+
+    "EXISTS(SELECT 1 FROM mib_operation_events WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM participant_interaction_journal_state WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM participant_interaction_events WHERE chat_id=?) OR "+
     "EXISTS(SELECT 1 FROM chat_personality_memory_state WHERE chat_id=?)) AS has_data"
-  ).bind(id,id,id,id,id,id,id,id,id,id,id,id,id,id).first();
+  ).bind(id,id,id,id,id,id,id,id,id,id,id,id,id,id,id,id,id).first();
   return Boolean(r?.has_data);
 }
 export async function migrateTelegramGroupChat(db,oldValue,newValue,{
@@ -100,6 +103,20 @@ export async function migrateTelegramGroupChat(db,oldValue,newValue,{
       "(status IN ('completed','sending') AND delivery_deadline_at>NOW())) LIMIT 1"
     ).bind(oldId,newId).first();
     if(activeJob){await saveMigrationError(tx,oldId,"Migration deferred: a history Workflow is active");return {status:"busy",reason:"active_history_workflow"};}
+    // Serialize against Creator Control Center operations, which claim their own
+    // per-community send request and do not use the webhook's global MIB lock.
+    await tx.prepare(
+      "SELECT chat_id FROM authorized_chats WHERE chat_id IN (?,?) ORDER BY chat_id FOR UPDATE"
+    ).bind(oldId,newId).all();
+    const activeManualRequest=await tx.prepare(
+      "SELECT request_id::text AS request_id FROM mib_control_message_requests " +
+      "WHERE chat_id IN (?,?) AND status='sending' " +
+      "AND updated_at>NOW()-INTERVAL '90 seconds' LIMIT 1"
+    ).bind(oldId,newId).first();
+    if(activeManualRequest){
+      await saveMigrationError(tx,oldId,"Migration deferred: a Creator manual message is still being sent");
+      return {status:"busy",reason:"active_manual_message"};
+    }
     const dest=await tx.prepare("SELECT chat_id FROM chats WHERE chat_id=? FOR UPDATE").bind(newId).first();
     const src=await tx.prepare("SELECT chat_id FROM chats WHERE chat_id=? FOR UPDATE").bind(oldId).first();
     if(dest&&await destinationHasData(tx,newId)){
@@ -123,6 +140,12 @@ export async function migrateTelegramGroupChat(db,oldValue,newValue,{
       "UPDATE authorized_chats SET chat_id=?,chat_type='supergroup',title=COALESCE(?,title) WHERE chat_id=?"
     ).bind(newId,title,oldId).run();
     else if(oldAuth&&newAuth)await tx.prepare("DELETE FROM authorized_chats WHERE chat_id=?").bind(oldId).run();
+
+    // These metadata-only Control Center records are not FK children; move their
+    // community association explicitly so idempotency and operational history survive.
+    await tx.prepare("UPDATE mib_control_message_requests SET chat_id=? WHERE chat_id=?").bind(newId,oldId).run();
+    await tx.prepare("UPDATE control_audit_events SET chat_id=? WHERE chat_id=?").bind(newId,oldId).run();
+    await tx.prepare("UPDATE mib_operation_events SET chat_id=? WHERE chat_id=?").bind(newId,oldId).run();
 
     await tx.prepare("UPDATE mib_telegram_update_tasks SET chat_id=? WHERE chat_id=?").bind(newId,oldId).run();
     await tx.prepare("UPDATE history_analysis_topic_selections SET chat_id=? WHERE chat_id=?").bind(newId,oldId).run();
