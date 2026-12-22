@@ -106,6 +106,17 @@ test("migration runner applies ordered migrations once under a transaction", asy
   const profileEvidenceMigration = await readFile(new URL("../migrations/030_profile_evidence_reconciliation.sql", import.meta.url), "utf8");
   assert.match(profileEvidenceMigration, /source_message_edited/);
   assert.match(profileEvidenceMigration, /source_message_removed/);
+  const participantInteractionMigration = await readFile(new URL("../migrations/031_participant_interaction_events.sql", import.meta.url), "utf8");
+  assert.match(participantInteractionMigration, /CREATE TABLE IF NOT EXISTS participant_interaction_events/);
+  assert.match(participantInteractionMigration, /PRIMARY KEY \(chat_id, source_message_id, interaction_type\)/);
+  assert.match(participantInteractionMigration, /actor_user_id BIGINT NOT NULL REFERENCES users\(user_id\) ON DELETE CASCADE/);
+  assert.match(participantInteractionMigration, /target_user_id BIGINT NOT NULL REFERENCES users\(user_id\) ON DELETE CASCADE/);
+  assert.doesNotMatch(participantInteractionMigration, /\btext\s+(?:TEXT|VARCHAR)/iu,
+    "the durable interaction journal must not store message content");
+  assert.doesNotMatch(participantInteractionMigration, /REFERENCES messages/i,
+    "message retention must not cascade-delete durable interaction metadata");
+  assert.match(participantInteractionMigration, /trg_purge_blocked_participant_interaction_events/);
+  assert.match(participantInteractionMigration, /DELETE FROM participant_interaction_events AS event/);
   const communityCommandsMigration = await readFile(new URL("../migrations/027_per_community_slash_commands.sql", import.meta.url), "utf8");
   assert.match(communityCommandsMigration, /ADD COLUMN IF NOT EXISTS slash_commands_enabled BOOLEAN NOT NULL DEFAULT FALSE/);
   assert.match(communityCommandsMigration, /UPDATE authorized_chats\s+SET slash_commands_enabled = TRUE/);
