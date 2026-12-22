@@ -1,5 +1,5 @@
 import { runAgent } from "./agent-core.js";
-import { buildFallbackResearchPlan, createResearchPlan } from "./research-planner.js";
+import { buildFallbackResearchPlan, createResearchPlan, detectResponseLanguage } from "./research-planner.js";
 import { extractModelText, extractUsageMetrics } from "./ai-runtime.js";
 import { validateSemanticClaimAudit } from "./semantic-claim-audit.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, summarizeAspectCompleteness } from "./research-completeness.js";
@@ -432,15 +432,33 @@ export function buildResearchAspects(question) {
     label: "Основная тема и границы исследования",
     focus: scope.slice(0, 220),
   }];
+  const matchedDefinitions = ASPECT_DEFINITIONS.filter(definition => definition.pattern.test(source));
 
-  for (const definition of ASPECT_DEFINITIONS) {
-    if (!definition.pattern.test(source)) continue;
-    const matchingClause = clauses.find(clause => definition.pattern.test(clause)) || source;
-    aspects.push({
-      id: definition.id,
-      label: definition.label,
-      focus: matchingClause.slice(0, 220),
-    });
+  if (matchedDefinitions.length) {
+    for (const definition of matchedDefinitions) {
+      const matchingClause = clauses.find(clause => definition.pattern.test(clause)) || source;
+      aspects.push({
+        id: definition.id,
+        label: definition.label,
+        focus: matchingClause.slice(0, 220),
+      });
+    }
+  } else if (clauses.length > 1) {
+    // In provider-outage fallback, preserve unfamiliar multi-part questions
+    // as individual obligations rather than forcing them into fixed categories.
+    const language = detectResponseLanguage(source);
+    const labels = language === "uk"
+      ? ["Основне питання", "Підпитання"]
+      : language === "en"
+        ? ["Main question", "Subquestion"]
+        : ["Основной вопрос", "Подвопрос"];
+    for (let index = 1; index < clauses.length && aspects.length < 8; index++) {
+      aspects.push({
+        id: "question_" + (index + 1),
+        label: labels[1] + " " + (index + 1),
+        focus: clauses[index].slice(0, 220),
+      });
+    }
   }
 
   return aspects.slice(0, 8);
