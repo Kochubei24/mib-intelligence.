@@ -1668,3 +1668,97 @@ test("truncated batch excerpts remain unverified until a full single-message con
   assert.equal(result.citationValidation.checkedSourceCount, 2);
   assert.ok(coordinatorInput.includes(longSource));
 });
+
+test("multi-agent search mapping follows tool normalization and preserves duplicate-query aspect links", async () => {
+  const question = [
+    "Проверь два пункта.",
+    "1. Отдельная ветка Миба.",
+    "2. Состояние Миба.",
+  ].join("\n");
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return {
+        text: [
+          "### requested_1: Отдельная ветка Миба",
+          "### requested_2: Состояние Миба",
+        ].join("\n"),
+        modelCalls: 1,
+        modelRetries: 0,
+      };
+    }
+
+    await options.executeTool("search_chat_messages", {
+      queries: [" тест ", "тест", "офлайн"],
+      aspect_ids: ["requested_1", "requested_2", "requested_2"],
+    }, {});
+    await options.executeTool("get_chat_message_contexts", { message_ids: [101, 102] }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Независимый отчёт исследователя.", modelCalls: 1, modelRetries: 0 };
+  };
+
+  const result = await runMultiAgentResearch({
+    question,
+    chat: { title: "Arc2" },
+    tools,
+    executeTool: async (name, args) => {
+      if (name === "search_chat_messages") {
+        assert.deepEqual(args.queries, [" тест ", "тест", "офлайн"]);
+        return {
+          query_results: [
+            { query: "тест", matched_count: 2, returned_message_ids: ["101", "102"] },
+            { query: "офлайн", matched_count: 1, returned_message_ids: ["102"] },
+          ],
+          messages: [
+            {
+              message_id: "101",
+              author: "@alice",
+              text: "Предложили проверить отдельную ветку.",
+              matched_queries: ["тест"],
+            },
+            {
+              message_id: "102",
+              author: "@bob",
+              text: "Бот был офлайн.",
+              matched_queries: ["тест", "офлайн"],
+            },
+          ],
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        return {
+          messages: [
+            { message_id: "101", author: "@alice", text: "Предложили проверить отдельную ветку.", text_truncated: false },
+            { message_id: "102", author: "@bob", text: "Бот был офлайн.", text_truncated: false },
+          ],
+        };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+
+  assert.equal(result.sourceDiagnostics.invalidSearchMappings, 0);
+  assert.equal(result.sourceDiagnostics.searchedPhraseCount, 6);
+  assert.deepEqual(result.coverage[0].verifiedSourceIds, ["101", "102"]);
+  assert.deepEqual(result.coverage[1].verifiedSourceIds, ["101", "102"]);
+  assert.equal(result.coverage[0].distinctAuthorCount, 2);
+  assert.equal(result.coverage[1].distinctAuthorCount, 2);
+  assert.match(result.text, /Исходные сообщения проверены, но в разделе нет вывода/);
+});
+
+test("aspect coverage treats headings emptied by semantic redaction as missing content", () => {
+  const aspects = [{ id: "scope", label: "Обсуждение", focus: "Проверка бота" }];
+  const coverage = [{ id: "scope", status: "verified" }];
+  const first = ensureAspectCoverage("### [scope] Обсуждение", aspects, coverage);
+
+  assert.deepEqual(first.missingAspectIds, ["scope"]);
+  assert.match(first.text, /Исходные сообщения проверены, но в разделе нет вывода/);
+
+  const second = ensureAspectCoverage(first.text, aspects, coverage);
+  assert.deepEqual(second.missingAspectIds, ["scope"]);
+  assert.equal((second.text.match(/Исходные сообщения проверены, но в разделе нет вывода/g) || []).length, 1);
+});
+
