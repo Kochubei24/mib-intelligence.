@@ -5,6 +5,7 @@ import { enforceMessageRetention, getRecentDialogueContext, hasStoredBotReply, s
 import { createHistoryAnalysisJob } from "../src/history-analysis-jobs.js";
 import { claimTelegramUpdate } from "../src/telegram-update-receipts.js";
 import { claimTelegramUpdateTask, prepareTelegramUpdateResponse, claimTelegramUpdateTaskDelivery, getTelegramUpdateTask } from "../src/telegram-update-tasks.js";
+import { processChatMemory } from "../src/thematic-memory.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
