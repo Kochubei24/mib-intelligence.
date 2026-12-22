@@ -791,7 +791,7 @@ function isClaimAuditExempt(value) {
   if (!sentence || sentence.length < 12 || !/\p{L}/u.test(sentence)) return true;
   if (/^(?:⚠|примечание\b|источники\b|\[проверка\b|\[id не подтверждён\])/iu.test(sentence)) return true;
   if (/^(?:этот обязательный пункт|это пробел ответа|по проверенным буквальным формулировкам|совпадения найдены, но|вывод пока не подтверждён|исходные сообщения проверены, но|этот пункт не удалось полноценно исследовать|проверь id источников|по проверенным формулировкам|в проверенных сообщениях|в проверенной выборке|по доступным источникам не удалось найти)/iu.test(sentence)) return true;
-  if (/^(?:нельзя заключать|не позволяет сделать вывод|не доказывает|нельзя установить)\b/iu.test(sentence)) return true;
+  if (/^(?:нельзя заключать|не позволяет сделать вывод|не доказывает|нельзя установить)(?=$|[\s,:;.!?])/iu.test(sentence)) return true;
   return false;
 }
 
@@ -1566,14 +1566,6 @@ export async function runMultiAgentResearch({
     ...researcherResults.map(item => item.stats),
     coordinatorStats,
   ];
-  const tokenUsage = {
-    inputTokens: agents.reduce((sum, item) => sum + item.tokenUsage.inputTokens, 0),
-    outputTokens: agents.reduce((sum, item) => sum + item.tokenUsage.outputTokens, 0),
-    totalTokens: agents.reduce((sum, item) => sum + item.tokenUsage.totalTokens, 0),
-    cachedInputTokens: agents.reduce((sum, item) => sum + item.tokenUsage.cachedInputTokens, 0),
-    available: agents.some(item => item.tokenUsage.available),
-  };
-
   const sectionCompleteness = ensureAspectCoverage(
     String(coordinated.text || ""),
     aspects,
@@ -1605,6 +1597,14 @@ export async function runMultiAgentResearch({
     auditorStats,
     deadlineAt,
   });
+
+  const tokenUsage = {
+    inputTokens: agents.reduce((sum, item) => sum + item.tokenUsage.inputTokens, 0),
+    outputTokens: agents.reduce((sum, item) => sum + item.tokenUsage.outputTokens, 0),
+    totalTokens: agents.reduce((sum, item) => sum + item.tokenUsage.totalTokens, 0),
+    cachedInputTokens: agents.reduce((sum, item) => sum + item.tokenUsage.cachedInputTokens, 0),
+    available: agents.some(item => item.tokenUsage.available),
+  };
   const failedResearchers = researcherResults
     .filter(item => item.stats.status !== "completed")
     .map(item => ({ id: item.profile.id, label: item.profile.label, error: item.stats.error || null }));
