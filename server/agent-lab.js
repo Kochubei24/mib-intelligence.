@@ -378,7 +378,11 @@ function finalizeSingleAgentTelemetry(result, metrics, aspects, gapClosure = nul
   );
   // Keep the single-agent mode as the control baseline: it uses deterministic
   // citation/author traceability and does not claim independent semantic review.
-  const structuredText = buildAspectAnswerFromClaims(aspects, coverage, claimAudit.claims);
+  const structuredText = buildAspectAnswerFromClaims(aspects, coverage, claimAudit.claims, {
+    evidenceBank,
+    evidenceAspectMap: metrics.evidenceAspectMap,
+    fallbackToSources: true,
+  });
   const sectionCompleteness = ensureAspectCoverage(
     structuredText,
     aspects,
