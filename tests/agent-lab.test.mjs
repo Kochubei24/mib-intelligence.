@@ -143,7 +143,7 @@ test("single-agent gap closure searches checklist aliases and fairly opens more 
   assert.equal(result.contextCalls, 1);
   assert.equal(searchArgs.queries.length, 6);
   assert.deepEqual(searchArgs.aspect_ids, [
-    "requested_1", "requested_1", "requested_2", "requested_2", "requested_3", "requested_3",
+    "requested_1", "requested_2", "requested_3", "requested_1", "requested_2", "requested_3",
   ]);
   assert.equal(new Set(searchArgs.queries).size, 6);
   assert.equal(openedIds.length, 14);
