@@ -155,9 +155,21 @@ try {
     "027_per_community_slash_commands.sql",
     "028_history_analysis_topic_catalog.sql",
     "029_history_analysis_topic_selections.sql",
+    "030_profile_evidence_reconciliation.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
+  }
+
+  const profileRevisionConstraint = await smokePool.query(
+    "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint " +
+    "WHERE conrelid = 'participant_profile_revisions'::regclass " +
+    "AND conname = 'participant_profile_revisions_change_source_check'"
+  );
+  const profileRevisionDefinition = profileRevisionConstraint.rows[0]?.definition || "";
+  if (!profileRevisionDefinition.includes("source_message_edited") ||
+      !profileRevisionDefinition.includes("source_message_removed")) {
+    throw new Error("Nitro preview did not install profile evidence revision sources");
   }
 
   const controlSchema = await smokePool.query(
