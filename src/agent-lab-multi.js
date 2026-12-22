@@ -1547,7 +1547,7 @@ function safeErrorMessage(error) {
     .slice(0, 180);
 }
 
-function constrainSearchToolAspectIds(tool, aspects) {
+export function constrainSearchToolAspectIds(tool, aspects) {
   if (tool?.name !== "search_chat_messages" || !tool.parameters) return tool;
   const aspectIds = aspects.map(aspect => String(aspect.id));
   const properties = { ...(tool.parameters.properties || {}) };
