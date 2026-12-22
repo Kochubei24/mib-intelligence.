@@ -96,16 +96,23 @@ async function rebuildStaleTopics(env, chatId, token, modelRunner, maxMessageId,
   for (const topic of stale.results || []) {
     await renewLease(env.DB, chatId, token);
     const sources = await env.DB.prepare(
-      "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, m.edited_at::text AS edited_at, " +
-      "parent.text AS reply_text, u.username, u.first_name, u.last_name " +
+      "WITH ranked_sources AS (" +
+      "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
+      "m.edited_at::text AS edited_at, parent.text AS reply_text, " +
+      "u.username, u.first_name, u.last_name, " +
+      "NTILE(?::integer) OVER (ORDER BY m.message_date ASC, m.message_id ASC) AS sample_bucket " +
       "FROM memory_topic_messages AS link " +
       "JOIN messages AS m ON m.chat_id = link.chat_id AND m.message_id = link.message_id " +
       "LEFT JOIN messages AS parent ON parent.chat_id = m.chat_id AND parent.message_id = m.reply_to_message_id " +
       "LEFT JOIN users AS u ON u.user_id = m.user_id " +
       "WHERE link.chat_id = ? AND link.topic_id = ? " +
-      "AND (?::bigint IS NULL OR m.message_id <= ?::bigint) " +
-      "ORDER BY m.message_date ASC, m.message_id ASC LIMIT ?"
-    ).bind(chatId, topic.id, maxMessageId, maxMessageId, MAX_TOPIC_SOURCES).all();
+      "AND (?::bigint IS NULL OR m.message_id <= ?::bigint)" +
+      "), sampled_sources AS (" +
+      "SELECT DISTINCT ON (sample_bucket) message_id, message_date, text, sender_type, " +
+      "reply_to_message_id, edited_at, reply_text, username, first_name, last_name " +
+      "FROM ranked_sources ORDER BY sample_bucket ASC, message_date ASC, message_id ASC" +
+      ") SELECT * FROM sampled_sources ORDER BY message_date ASC, message_id ASC"
+    ).bind(MAX_TOPIC_SOURCES, chatId, topic.id, maxMessageId, maxMessageId).all();
 
     if (!sources.results?.length) {
       const deleted = await env.DB.transaction(async tx => {
@@ -324,24 +331,6 @@ async function indexNewMessages(env, chatId, token, state, modelRunner, maxMessa
         ).bind(chatId, topicId, messageId).run();
       }
 
-      const pruned = await tx.prepare(
-        "WITH ranked AS (" +
-        " SELECT link.chat_id, link.topic_id, link.message_id, " +
-        "ROW_NUMBER() OVER (ORDER BY message.message_date DESC, message.message_id DESC) AS position " +
-        "FROM memory_topic_messages AS link " +
-        "JOIN messages AS message ON message.chat_id = link.chat_id AND message.message_id = link.message_id " +
-        "WHERE link.chat_id = ? AND link.topic_id = ?" +
-        ") DELETE FROM memory_topic_messages AS link USING ranked " +
-        "WHERE link.chat_id = ranked.chat_id AND link.topic_id = ranked.topic_id " +
-        "AND link.message_id = ranked.message_id AND ranked.position > ?"
-      ).bind(chatId, topicId, MAX_TOPIC_SOURCES).run();
-
-      if (pruned.meta?.changes) {
-        needsRebuild = true;
-        await tx.prepare(
-          "UPDATE memory_topics SET status = 'stale', updated_at = NOW() WHERE chat_id = ? AND id = ?"
-        ).bind(chatId, topicId).run();
-      }
     }
 
     const lastMessageId = rows.reduce((max, row) => {
