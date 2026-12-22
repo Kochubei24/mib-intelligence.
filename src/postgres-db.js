@@ -1,4 +1,5 @@
 import pg from "pg";
+import { attachDatabasePool } from "@vercel/functions";
 import { readFile } from "node:fs/promises";
 
 const { Pool } = pg;
@@ -82,7 +83,10 @@ class PostgresStatement {
   }
 }
 
-export function createPostgresDatabase(env = process.env, { PoolClass = Pool } = {}) {
+export function createPostgresDatabase(env = process.env, {
+  PoolClass = Pool,
+  attachDatabasePoolImpl = attachDatabasePool,
+} = {}) {
   const socketPath = env.INSTANCE_CONNECTION_NAME
     ? `/cloudsql/${env.INSTANCE_CONNECTION_NAME}`
     : undefined;
@@ -101,12 +105,18 @@ export function createPostgresDatabase(env = process.env, { PoolClass = Pool } =
           password: env.DB_PASS,
         }),
     max: Number(env.DB_POOL_MAX || 5),
-    idleTimeoutMillis: 30000,
+    // Close idle connections promptly; Fluid Compute is given this window
+    // to let the pool retire them before suspending the function instance.
+    idleTimeoutMillis: 5000,
     connectionTimeoutMillis: 10000,
     // Bound server-side query execution so a stalled statement cannot outlive
     // the Vercel invocation or the request's durable processing deadline.
     statement_timeout: statementTimeout,
   });
+
+  if (env.VERCEL === "1" || env.VERCEL_ENV) {
+    attachDatabasePoolImpl(pool);
+  }
 
   // Idle clients can fail outside an active query (for example, after a
   // database restart or network partition). Without this listener EventEmitter

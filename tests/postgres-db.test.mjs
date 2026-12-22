@@ -7,6 +7,23 @@ import { createPostgresDatabase, initializePostgresDatabase, toPostgresSql } fro
 
 const databaseUrl = process.env.DATABASE_URL;
 
+test("Vercel PostgreSQL pools attach to Fluid lifecycle management with a short idle timeout", async () => {
+  const client = { async query() { return { rows: [] }; } };
+  const attachedPools = [];
+  const db = createPostgresDatabase(
+    { DATABASE_URL: "postgres://test.invalid/database", VERCEL_ENV: "preview" },
+    {
+      PoolClass: createPoolClass(client),
+      attachDatabasePoolImpl(pool) { attachedPools.push(pool); },
+    },
+  );
+
+  assert.deepEqual(attachedPools, [db.pool]);
+  assert.equal(db.pool.options.idleTimeoutMillis, 5000);
+  assert.equal(db.pool.options.connectionTimeoutMillis, 10000);
+  await db.close();
+});
+
 function createPoolClass(client) {
   return class TestPool {
     constructor(options) {
