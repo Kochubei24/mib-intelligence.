@@ -392,6 +392,28 @@ export function scoreResearchBenchmarkCase({
     if (!id || !expectedClaimIdSet.has(id) || expectedClaimVerdicts.has(id)) continue;
     expectedClaimVerdicts.set(id, String(claim?.verdict || ""));
   }
+  const expectedClaimSourcesById = new Map(expectedClaims.map(claim => [
+    String(claim?.claimId || ""),
+    new Set((Array.isArray(claim?.sourceIds) ? claim.sourceIds : []).map(String)),
+  ]));
+  let expectedClaimSourceIssueCount = 0;
+  let expectedClaimSourceValidatedCount = 0;
+  for (const claim of reviewedExpectedClaims) {
+    const id = String(claim?.claimId || "");
+    if (!expectedClaimIdSet.has(id)) continue;
+    const sourceIds = Array.isArray(claim?.sourceIds) ? claim.sourceIds.map(String) : [];
+    const allowedSourceIds = expectedClaimSourcesById.get(id) || new Set();
+    const uniqueSourceIds = new Set();
+    let claimSourceIssues = 0;
+    if (sourceIds.length === 0) claimSourceIssues += 1;
+    for (const sourceId of sourceIds) {
+      if (!allowedSourceIds.has(sourceId)) claimSourceIssues += 1;
+      if (uniqueSourceIds.has(sourceId)) claimSourceIssues += 1;
+      uniqueSourceIds.add(sourceId);
+    }
+    expectedClaimSourceIssueCount += claimSourceIssues;
+    if (claimSourceIssues === 0 && sourceIds.length > 0) expectedClaimSourceValidatedCount += 1;
+  }
   const expectedClaimSupportedCount = expectedClaimIds.filter(id => expectedClaimVerdicts.get(id) === "supported").length;
   const expectedClaimUnsupportedCount = expectedClaimIds.filter(id => expectedClaimVerdicts.get(id) === "unsupported").length;
   const expectedClaimContradictedCount = expectedClaimIds.filter(id => expectedClaimVerdicts.get(id) === "contradicted").length;
@@ -404,6 +426,8 @@ export function scoreResearchBenchmarkCase({
       expectedClaimDuplicateCount === 0 &&
       expectedClaimUnexpectedCount === 0 &&
       expectedClaimMissingCount === 0 &&
+      expectedClaimSourceIssueCount === 0 &&
+      expectedClaimSourceValidatedCount === expectedClaims.length &&
       expectedClaimSupportedCount === expectedClaims.length;
 
   const configuredMinimumClaimCount = Number(benchmarkCase.minimumClaimCount ?? 1);
@@ -412,11 +436,13 @@ export function scoreResearchBenchmarkCase({
     Number.isFinite(configuredMinimumClaimCount) ? configuredMinimumClaimCount : 1,
     expectedClaims.length,
   );
-  const goldLabelApproved = expectedClaims.length === 0 ||
-    (benchmarkCase.reviewStatus === "gold" &&
+  const goldLabelApproved = benchmarkCase.reviewStatus == null
+    ? expectedClaims.length === 0
+    : expectedClaims.length > 0 &&
+      benchmarkCase.reviewStatus === "gold" &&
       benchmarkCase.humanApproval?.approved === true &&
       typeof benchmarkCase.humanApproval?.reviewedAt === "string" &&
-      benchmarkCase.humanApproval.reviewedAt.length > 0);
+      benchmarkCase.humanApproval.reviewedAt.length > 0;
 
   const checkedClaimCount = Number(claimAudit?.checkedClaimCount ?? 0);
   const unlinkedClaimCount = Number(claimAudit?.unlinkedClaimCount ?? 0);
@@ -500,6 +526,8 @@ export function scoreResearchBenchmarkCase({
     expectedClaimMissingCount,
     expectedClaimDuplicateCount,
     expectedClaimUnexpectedCount,
+    expectedClaimSourceIssueCount,
+    expectedClaimSourceValidatedCount,
     expectedClaimsCovered,
     goldLabelApproved,
     fullAccuracyPass: structuralPass && semanticEntailmentVerified && expectedClaimsCovered && goldLabelApproved,
