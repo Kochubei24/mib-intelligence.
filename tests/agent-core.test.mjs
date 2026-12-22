@@ -353,6 +353,25 @@ test("agent does not retry authentication or malformed-request failures", async 
   }
 });
 
+test("agent retries HTTP 429 only when the provider supplies Retry-After", async () => {
+  let calls = 0;
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Research" }],
+      maxModelRetries: 1,
+      deadlineAt: Date.now() + 10_000,
+      modelRunner: async () => {
+        calls += 1;
+        const error = new Error("Rate limited without retry guidance");
+        error.status = 429;
+        throw error;
+      },
+    }),
+    /Rate limited without retry guidance/,
+  );
+  assert.equal(calls, 1);
+});
+
 test("agent does not retry a transient failure after its absolute deadline", async () => {
   let calls = 0;
   await assert.rejects(
