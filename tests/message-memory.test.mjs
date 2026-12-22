@@ -487,16 +487,16 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "INSERT INTO users (user_id, username, first_name) VALUES (?, 'retention_reply_actor', 'Actor'), (?, 'retention_reply_target', 'Target')"
     ).bind(interactionActorId, interactionTargetId).run();
     await db.prepare(
-      "UPDATE messages SET sender_type = 'user', user_id = ? WHERE chat_id = ? AND message_id = 1"
+      "UPDATE messages SET sender_type = 'user', user_id = ? WHERE chat_id = ? AND message_id = 4"
     ).bind(interactionTargetId, chatId).run();
     await db.prepare(
-      "UPDATE messages SET sender_type = 'user', user_id = ?, reply_to_message_id = 1 " +
-      "WHERE chat_id = ? AND message_id = 2"
+      "UPDATE messages SET sender_type = 'user', user_id = ?, reply_to_message_id = 4 " +
+      "WHERE chat_id = ? AND message_id = 5"
     ).bind(interactionActorId, chatId).run();
     await db.prepare(
       "INSERT INTO participant_interaction_events " +
       "(chat_id, source_message_id, target_message_id, actor_user_id, target_user_id, occurred_at) " +
-      "SELECT ?, 2, 1, ?, ?, message_date FROM messages WHERE chat_id = ? AND message_id = 2"
+      "SELECT ?, 5, 4, ?, ?, message_date FROM messages WHERE chat_id = ? AND message_id = 5"
     ).bind(chatId, interactionActorId, interactionTargetId, chatId).run();
     await db.prepare(
       "UPDATE messages SET reply_to_message_id = 3 WHERE chat_id = ? AND message_id = 26999"
@@ -542,7 +542,7 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
     assert.equal(Number(count.newest), 27000);
     const expiredReplyMessages = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM messages " +
-      "WHERE chat_id = ? AND message_id IN (1, 2)"
+      "WHERE chat_id = ? AND message_id IN (4, 5)"
     ).bind(chatId).first();
     assert.equal(Number(expiredReplyMessages.count), 0);
     const retainedInteraction = await db.prepare(
@@ -550,8 +550,8 @@ test("per-chat retention trims 2,000 oldest rows at the 27,000 high-water mark",
       "FROM participant_interaction_events WHERE chat_id = ? AND actor_user_id = ? AND target_user_id = ?"
     ).bind(chatId, interactionActorId, interactionTargetId).first();
     assert.deepEqual(retainedInteraction, {
-      source_message_id: "2",
-      target_message_id: "1",
+      source_message_id: "5",
+      target_message_id: "4",
     }, "the actual 27,000-message retention operation must not erase text-free reply metadata");
 
     const jobs = await db.prepare(
