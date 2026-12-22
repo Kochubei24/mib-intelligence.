@@ -38,6 +38,7 @@ export function scoreResearchBenchmarkCase({
   verifiedSources = [],
   citationValidation = null,
   claimAudit = null,
+  semanticAudit = null,
 }) {
   if (!benchmarkCase || !Array.isArray(benchmarkCase.aspects) || !benchmarkCase.aspects.length) {
     throw new TypeError("benchmarkCase.aspects must contain at least one expected aspect.");
@@ -153,6 +154,14 @@ export function scoreResearchBenchmarkCase({
     citationsVerified &&
     claimsTraceable;
 
+  const semanticCheckedClaimCount = Number(semanticAudit?.checkedClaimCount ?? 0);
+  const semanticUnsupportedClaimCount = Number(semanticAudit?.unsupportedClaimCount ?? NaN);
+  const semanticContradictedClaimCount = Number(semanticAudit?.contradictedClaimCount ?? NaN);
+  const semanticEntailmentVerified = semanticAudit?.allClaimsSupported === true &&
+    semanticCheckedClaimCount >= Number(benchmarkCase.minimumClaimCount ?? 1) &&
+    semanticUnsupportedClaimCount === 0 &&
+    semanticContradictedClaimCount === 0;
+
   return {
     benchmarkCaseId: String(benchmarkCase.id || "unnamed"),
     expectedAspectCount,
@@ -177,8 +186,11 @@ export function scoreResearchBenchmarkCase({
     claimTraceabilityPercent: claimAudit?.traceabilityPercent ?? null,
     claimsTraceable,
     structuralPass,
-    semanticEntailmentVerified: false,
-    fullAccuracyPass: false,
+    semanticCheckedClaimCount,
+    semanticUnsupportedClaimCount: Number.isFinite(semanticUnsupportedClaimCount) ? semanticUnsupportedClaimCount : null,
+    semanticContradictedClaimCount: Number.isFinite(semanticContradictedClaimCount) ? semanticContradictedClaimCount : null,
+    semanticEntailmentVerified,
+    fullAccuracyPass: structuralPass && semanticEntailmentVerified,
     aspectResults,
   };
 }

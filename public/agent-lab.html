@@ -210,6 +210,7 @@
         items.push(aspect.label + ": " + (labels[aspect.status] || aspect.status) +
           " · " + (aspect.maxMatchedCount ?? 0) + " совп. · " +
           (aspect.verifiedSourceCount ?? aspect.verifiedSourceIds?.length ?? 0) + " провер. источн." +
+          " · " + (aspect.distinctAuthorCount ?? 0) + " автор(а)" +
           (aspect.evidenceDepth ? " · " + (depthLabels[aspect.evidenceDepth] || aspect.evidenceDepth) : "") +
           (aspect.requiresFollowUp ? " · нужен доп. поиск" : ""));
       }

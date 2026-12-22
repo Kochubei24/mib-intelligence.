@@ -107,6 +107,42 @@ test("benchmark scorer fails closed on missing sources, wrong authors, bad quote
   assert.equal(result.claimsTraceable, false);
 });
 
+test("benchmark scorer enables full accuracy only with an explicit clean semantic audit", () => {
+  const structuralOnly = scoreResearchBenchmarkCase({
+    benchmarkCase,
+    ...perfectRun,
+  });
+  assert.equal(structuralOnly.structuralPass, true);
+  assert.equal(structuralOnly.semanticEntailmentVerified, false);
+  assert.equal(structuralOnly.fullAccuracyPass, false);
+
+  const semanticallyVerified = scoreResearchBenchmarkCase({
+    benchmarkCase,
+    ...perfectRun,
+    semanticAudit: {
+      allClaimsSupported: true,
+      checkedClaimCount: 3,
+      unsupportedClaimCount: 0,
+      contradictedClaimCount: 0,
+    },
+  });
+  assert.equal(semanticallyVerified.semanticEntailmentVerified, true);
+  assert.equal(semanticallyVerified.fullAccuracyPass, true);
+
+  const withUnsupportedClaim = scoreResearchBenchmarkCase({
+    benchmarkCase,
+    ...perfectRun,
+    semanticAudit: {
+      allClaimsSupported: true,
+      checkedClaimCount: 3,
+      unsupportedClaimCount: 1,
+      contradictedClaimCount: 0,
+    },
+  });
+  assert.equal(withUnsupportedClaim.semanticEntailmentVerified, false);
+  assert.equal(withUnsupportedClaim.fullAccuracyPass, false);
+});
+
 test("benchmark scorer rejects missing benchmark definitions instead of returning a fake score", () => {
   assert.throws(
     () => scoreResearchBenchmarkCase({ benchmarkCase: null }),

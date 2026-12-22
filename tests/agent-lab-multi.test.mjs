@@ -1065,6 +1065,8 @@ test("adequate multi-source evidence is complete even when only one investigator
 
   assert.deepEqual(result.coverage[0].researchersWithHits, ["archivist"]);
   assert.equal(result.coverage[0].verifiedSourceCount, 6);
+  assert.equal(result.coverage[0].distinctAuthorCount, 6);
+  assert.equal(result.coverage[0].hasIndependentAuthorSupport, true);
   assert.equal(result.coverage[0].evidenceDepth, "multiple_sources");
   assert.equal(result.coverage[0].requiresFollowUp, false);
   assert.equal(result.completeness.evidenceCompleteAspectCount, 1);
@@ -1114,6 +1116,8 @@ test("coverage exposes evidence depth separately from source verification", asyn
   assert.deepEqual(result.coverage.map(item => item.status), ["verified", "verified"]);
   assert.deepEqual(result.coverage.map(item => item.evidenceDepth), ["single_source", "single_source"]);
   assert.deepEqual(result.coverage.map(item => item.verifiedSourceCount), [1, 1]);
+  assert.deepEqual(result.coverage.map(item => item.distinctAuthorCount), [1, 1]);
+  assert.deepEqual(result.coverage.map(item => item.hasIndependentAuthorSupport), [false, false]);
   assert.deepEqual(result.coverage.map(item => item.thinEvidence), [true, true]);
   assert.deepEqual(result.coverage.map(item => item.verifiedByResearchers.length), [2, 2]);
   assert.equal(result.sourceDiagnostics.searchCalls, 3);
