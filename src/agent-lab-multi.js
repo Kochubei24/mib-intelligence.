@@ -626,24 +626,6 @@ function replaceIncorrectAuthorAttribution(text, attribution, sourceAuthor) {
   }
   return updated;
 }
-export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank = null) {");
-}
-
-function replaceIncorrectAuthorAttribution(text, attribution, sourceAuthor) {
-  const id = String(attribution.messageId);
-  const claimed = escapeRegexLiteral(attribution.claimedAuthor);
-  let updated = String(text || "");
-  const patterns = [
-    new RegExp(`(\\bID\\s*[:#]?\\s*${id}\\b[^.!?\\n]{0,100}?\\bавтор(?:\\s+сообщения)?\\s*[:—-]\\s*)${claimed}`, "giu"),
-    new RegExp(`(\\bавтор(?:\\s+сообщения)?\\s*[:—-]\\s*)${claimed}([^.!?\\n]{0,100}?\\bID\\s*[:#]?\\s*${id}\\b)`, "giu"),
-    new RegExp(`(${claimed})(\\s*\\(\\s*ID\\s*[:#]?\\s*${id}\\s*\\))`, "giu"),
-  ];
-  for (const pattern of patterns) {
-    updated = updated.replace(pattern, (_match, before, after = "") => before + sourceAuthor + after);
-  }
-  return updated;
-}
-
 export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank = null) {
   const verifiedSources = evidenceBank || getCoordinatorEvidenceBank(evidenceById);
   const sourceById = new Map(verifiedSources.map(message => [String(message.message_id), message]));
