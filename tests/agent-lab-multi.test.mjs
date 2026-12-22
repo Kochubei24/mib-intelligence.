@@ -616,7 +616,7 @@ test("multi-agent coordinator quota failure returns a verified-source fallback a
     "a coordinator quota error should not spend another request on a guaranteed retry");
   assert.equal(result.coordinatorFallbackUsed, true);
   assert.match(result.text, /Координатор не завершил синтез/u);
-  assert.match(result.text, /исходные сообщения, сгруппированные по обязательным аспектам/u);
+  assert.match(result.text, /показаны проверенные исходные сообщения без аналитического объединения/u);
   assert.equal(result.researchStatus, "partial");
   assert.deepEqual(result.agents.map(agent => agent.status), ["completed", "completed", "failed"]);
   assert.equal(result.agents[2].modelCalls, 1);
