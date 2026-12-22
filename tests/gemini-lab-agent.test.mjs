@@ -8,7 +8,7 @@ import {
   GEMINI_LAB_REPLY_CHARACTER_LIMIT,
 } from "../src/gemini-lab-agent.js";
 
-test("accepts an alternating private lab dialogue with up to 48 messages", () => {
+test("accepts an alternating private lab dialogue with up to 48 previous messages plus the current question", () => {
   const messages = [];
   for (let index = 0; index < GEMINI_LAB_MAX_MESSAGES; index++) {
     messages.push({
@@ -17,9 +17,9 @@ test("accepts an alternating private lab dialogue with up to 48 messages", () =>
     });
   }
   const normalized = normalizeGeminiLabMessages(messages);
-  assert.equal(normalized.length, 48);
+  assert.equal(normalized.length, 49);
   assert.equal(normalized[0].role, "user");
-  assert.equal(normalized.at(-1).role, "assistant");
+  assert.equal(normalized.at(-1).role, "user");
 });
 
 test("requires the current question to be the final user turn and applies the 4,500-character ceiling", () => {
@@ -43,7 +43,7 @@ test("rejects client-injected system messages, invalid ordering and oversized hi
     { role: "user", content: "Неверная последовательность" },
   ]), /неверный порядок/);
 
-  const oversized = Array.from({ length: 48 }, (_, index) => ({
+  const oversized = Array.from({ length: 49 }, (_, index) => ({
     role: index % 2 === 0 ? "user" : "assistant",
     content: "x".repeat(1_600),
   }));
