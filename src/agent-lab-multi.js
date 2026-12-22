@@ -173,7 +173,7 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
   const chosen = new Set();
   const plan = [];
   const maxQueries = 8;
-  const isExplicitChecklist = aspects.length > 0 && aspects.every(aspect => /^requested_\\d+$/u.test(String(aspect.id)));
+  const isExplicitChecklist = aspects.length > 0 && aspects.every(aspect => /^requested_\d+$/u.test(String(aspect.id)));
 
   const pickCandidate = candidates => candidates.find(query => {
     const normalized = normalizeGapQuery(query);
