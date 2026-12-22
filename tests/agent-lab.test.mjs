@@ -441,3 +441,43 @@ test("single-agent evidence mapping rejects ambiguous aspect associations with a
   assert.equal(metrics.evidenceById.get("101").verified, false);
 });
 
+
+test("single-agent mapping diagnostics preserve raw query and aspect ID counts", () => {
+  const aspects = [
+    { id: "scope", label: "Основная тема", focus: "Ветка тестирования" },
+    { id: "outcomes", label: "Результаты", focus: "Состояние и обратная связь" },
+  ];
+  const metrics = {
+    searchCalls: 0,
+    toolsUsed: [],
+    coverageSearches: [],
+    invalidSearchMappings: 0,
+    invalidSearchMappingDetails: [],
+    evidenceById: new Map(),
+    evidenceAspectMap: new Map(),
+  };
+
+  captureSingleAgentToolEvidence(metrics, "search_chat_messages", {
+    query_results: [
+      { query: "бот", matched_count: 1, returned_message_ids: ["101"] },
+      { query: "офлайн", matched_count: 1, returned_message_ids: ["102"] },
+      { query: "выдумывает", matched_count: 1, returned_message_ids: ["103"] },
+    ],
+    messages: [
+      { message_id: "101", author: "@alice", text: "Тестирование бота.", matched_queries: ["бот"] },
+      { message_id: "102", author: "@bob", text: "Он офлайн.", matched_queries: ["офлайн"] },
+      { message_id: "103", author: "@carol", text: "Он выдумывает.", matched_queries: ["выдумывает"] },
+    ],
+  }, {
+    queries: ["бот", "офлайн", "выдумывает"],
+    aspect_ids: ["outcomes"],
+  }, aspects);
+
+  assert.equal(metrics.invalidSearchMappings, 1);
+  assert.equal(metrics.invalidSearchMappingDetails[0].reason, "aspect_id_count_mismatch");
+  assert.equal(metrics.invalidSearchMappingDetails[0].requestedQueryCount, 3);
+  assert.equal(metrics.invalidSearchMappingDetails[0].providedAspectIdCount, 1);
+  assert.equal(metrics.invalidSearchMappingDetails[0].returnedQueryCount, 3);
+  assert.equal(metrics.coverageSearches.length, 0);
+  assert.equal(metrics.evidenceById.size, 3);
+});
