@@ -132,13 +132,16 @@ test("source edits and removals create durable profile revisions without resetti
     assert.equal(Number(current.revision), 3);
     assert.match(current.profile.self_reported[0].text, /гибко выбирать шаги/u);
 
+    const sourceBeforeRemoval = await db.prepare(
+      "SELECT message_id FROM messages WHERE chat_id = ? AND message_id = 102"
+    ).bind(chatId).first();
+    assert.ok(sourceBeforeRemoval, "the second source message must exist before removal");
     const removedResult = await storeIncomingMessage(db, {
-      ...firstMessage,
+      chat: firstMessage.chat,
       message_id: 102,
       date: nowSeconds + 2,
-      text: undefined,
     }, true);
-    assert.equal(removedResult.removed, true);
+    assert.deepEqual(removedResult, { stored: false, removed: true }, JSON.stringify(removedResult));
 
     current = await db.prepare(
       "SELECT profile, revision FROM participant_profiles WHERE chat_id = ? AND user_id = ?"
