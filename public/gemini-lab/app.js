@@ -141,7 +141,7 @@
   }
 
   function getRequestContext() {
-    const context = state.messages.slice(-48).map(({ role, content }) => ({ role, content }));
+    const context = state.messages.slice(-49).map(({ role, content }) => ({ role, content }));
     while (context.length && context[0].role !== "user") context.shift();
     return context;
   }
