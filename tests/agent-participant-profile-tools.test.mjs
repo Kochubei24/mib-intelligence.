@@ -146,6 +146,12 @@ test("group agent retrieves another participant's source-linked profile and filt
     // durable participant profile must remain independently discoverable.
     await db.prepare("DELETE FROM messages WHERE chat_id = ? AND user_id = ?")
       .bind(chatId, bobId).run();
+    const unavailableSource = await toolset.execute("get_chat_message_contexts", {
+      message_ids: [2],
+    });
+    assert.equal(unavailableSource.found_count, 0);
+    assert.deepEqual(unavailableSource.missing_message_ids, ["2"],
+      "the removed source must be reported as unavailable rather than fabricated");
     const retainedProfile = await toolset.execute("get_chat_participant_profile", {
       participant: "@profile_subject_bob",
     });
