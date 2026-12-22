@@ -379,17 +379,15 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "u.username, u.first_name, u.last_name, " +
         "CASE WHEN strpos(lower(m.text), lower(terms.query)) > 0 THEN 'exact' ELSE 'full_text' END AS match_type, " +
         "(CASE WHEN strpos(lower(m.text), lower(terms.query)) > 0 THEN 1.0 ELSE 0.0 END + " +
-        "ts_rank_cd(search_data.search_vector, terms.normalized_query))::real AS relevance_score " +
+        "ts_rank_cd((to_tsvector('russian', COALESCE(m.text, '')) || " +
+        "to_tsvector('english', COALESCE(m.text, ''))), terms.normalized_query))::real AS relevance_score " +
         "FROM search_terms AS terms " +
         "JOIN messages AS m ON m.chat_id = ? AND m.message_id < ? AND m.text IS NOT NULL " +
         "LEFT JOIN users AS u ON u.user_id = m.user_id " +
-        "CROSS JOIN LATERAL (" +
-        "SELECT (to_tsvector('russian', COALESCE(m.text, '')) || " +
-        "to_tsvector('english', COALESCE(m.text, ''))) AS search_vector" +
-        ") AS search_data " +
         "WHERE 1 = 1" + filters +
         " AND (strpos(lower(m.text), lower(terms.query)) > 0 " +
-        "OR search_data.search_vector @@ terms.normalized_query)" +
+        "OR (to_tsvector('russian', COALESCE(m.text, '')) || " +
+        "to_tsvector('english', COALESCE(m.text, ''))) @@ terms.normalized_query)" +
         "), ranked_matches AS (" +
         "SELECT matching_rows.*, " +
         "COUNT(*) OVER (PARTITION BY search_ordinal)::integer AS matched_count, " +
