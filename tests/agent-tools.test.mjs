@@ -109,7 +109,7 @@ test("ordinary chat search accepts multiple phrases and remains scoped to the ac
   assert.match(db.calls[0].sql, /to_tsvector\('english'/);
   assert.match(db.calls[0].sql, /plainto_tsquery\('russian'/);
   assert.match(db.calls[0].sql, /relevance_rank <= 20/);
-  assert.match(db.calls[0].sql, /search_vector @@ terms\.normalized_query/);
+  assert.match(db.calls[0].sql, /to_tsvector\(\x27english\x27, COALESCE\(m\.text, \x27\x27\)\)\) @@ terms\.normalized_query/);
   assert.match(db.calls[0].sql, /m\.chat_id = \?/);
   assert.match(db.calls[0].sql, /m\.message_id < \?/);
   assert.match(db.calls[0].sql, /oldest_rank/);
