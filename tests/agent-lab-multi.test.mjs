@@ -901,6 +901,73 @@ test("citation validation accepts ellipsis excerpts and checks the cited author 
   assert.equal(result.allCitationsVerified, false);
 });
 
+test("adequate multi-source evidence is complete even when only one investigator found the aspect", async () => {
+  const question = "Найди обсуждение игрового помощника.";
+  const ids = ["401", "402", "403", "404", "405", "406"];
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("coordinator")) {
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return { text: "Есть шесть проверенных сообщений.", modelCalls: 1 };
+    }
+
+    const isArchivist = options.stage.endsWith("archivist");
+    await options.executeTool("search_chat_messages", {
+      queries: ["найди обсуждение игрового помощника"],
+      aspect_ids: ["scope"],
+    }, {});
+    if (isArchivist) {
+      await options.executeTool("get_chat_message_contexts", {
+        message_ids: ids.map(Number),
+      }, {});
+    }
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Независимый отчёт.", modelCalls: 1 };
+  };
+
+  const result = await runMultiAgentResearch({
+    question,
+    chat: {},
+    tools,
+    executeTool: async (name, args, metadata = {}) => {
+      if (name === "search_chat_messages") {
+        const isArchivist = metadata.agent === "archivist";
+        return {
+          query_results: [{
+            query: args.queries[0],
+            matched_count: isArchivist ? 6 : 0,
+            returned_message_ids: isArchivist ? ids : [],
+          }],
+          messages: isArchivist ? ids.map((id, index) => ({
+            message_id: id,
+            author: "@participant" + index,
+            text: "Полное сообщение об игровом помощнике " + id,
+            matched_queries: [args.queries[0]],
+          })) : [],
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        return {
+          messages: args.message_ids.map(id => ({
+            message_id: String(id),
+            author: "@participant" + ids.indexOf(String(id)),
+            text: "Полное сообщение об игровом помощнике " + id,
+          })),
+        };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+
+  assert.deepEqual(result.coverage[0].researchersWithHits, ["archivist"]);
+  assert.equal(result.coverage[0].verifiedSourceCount, 6);
+  assert.equal(result.coverage[0].evidenceDepth, "multiple_sources");
+  assert.equal(result.coverage[0].requiresFollowUp, false);
+  assert.equal(result.completeness.evidenceCompleteAspectCount, 1);
+});
+
 test("coverage exposes evidence depth separately from source verification", async () => {
   const question = "Найди создание ботов. Какие задачи им хотели поручить?";
   const ids = ["201", "202"];
