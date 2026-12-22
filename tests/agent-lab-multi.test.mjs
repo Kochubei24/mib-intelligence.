@@ -620,8 +620,8 @@ test("multi-agent coordinator quota failure returns a verified-source fallback a
     runAgentFn,
   });
 
-  assert.equal(receivedCoordinatorOptions.maxModelRetries, 0,
-    "a coordinator quota error should not spend another request on a guaranteed retry");
+  assert.equal(receivedCoordinatorOptions.maxModelRetries, 1,
+    "the coordinator gets one bounded retry for transient 5xx errors; 429 without Retry-After is not retried");
   assert.equal(result.coordinatorFallbackUsed, true);
   assert.match(result.text, /Координатор не завершил синтез/u);
   assert.match(result.text, /показаны проверенные исходные сообщения без аналитического объединения/u);
