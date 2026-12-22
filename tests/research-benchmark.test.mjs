@@ -124,6 +124,7 @@ test("benchmark scorer enables full accuracy only with an explicit clean semanti
       checkedClaimCount: 3,
       unsupportedClaimCount: 0,
       contradictedClaimCount: 0,
+      uncertainClaimCount: 0,
     },
   });
   assert.equal(semanticallyVerified.semanticEntailmentVerified, true);
@@ -137,6 +138,7 @@ test("benchmark scorer enables full accuracy only with an explicit clean semanti
       checkedClaimCount: 3,
       unsupportedClaimCount: 1,
       contradictedClaimCount: 0,
+      uncertainClaimCount: 0,
     },
   });
   assert.equal(withUnsupportedClaim.semanticEntailmentVerified, false);

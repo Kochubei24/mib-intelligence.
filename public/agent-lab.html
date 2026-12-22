@@ -229,6 +229,14 @@
         data.claimAudit.linkedClaimCount + "/" + data.claimAudit.checkedClaimCount +
         " · " + rate + " · " + data.claimAudit.unlinkedClaimCount + " без проверенной ссылки");
     }
+    if (data.semanticAudit) {
+      items.push("Смысловая проверка: " +
+        data.semanticAudit.supportedClaimCount + "/" + data.semanticAudit.expectedClaimCount +
+        " подтверждено · " + data.semanticAudit.unsupportedClaimCount + " не подтверждено · " +
+        data.semanticAudit.contradictedClaimCount + " противоречий · " +
+        data.semanticAudit.uncertainClaimCount + " неопределённых · статус: " +
+        (data.semanticAudit.status || "unknown"));
+    }
     if (data.sourceDiagnostics) {
       items.push("Поиск: " + data.sourceDiagnostics.searchCalls + " вызовов · " +
         data.sourceDiagnostics.searchedPhraseCount + " поисковых фраз");

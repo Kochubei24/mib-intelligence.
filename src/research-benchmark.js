@@ -157,10 +157,12 @@ export function scoreResearchBenchmarkCase({
   const semanticCheckedClaimCount = Number(semanticAudit?.checkedClaimCount ?? 0);
   const semanticUnsupportedClaimCount = Number(semanticAudit?.unsupportedClaimCount ?? NaN);
   const semanticContradictedClaimCount = Number(semanticAudit?.contradictedClaimCount ?? NaN);
+  const semanticUncertainClaimCount = Number(semanticAudit?.uncertainClaimCount ?? NaN);
   const semanticEntailmentVerified = semanticAudit?.allClaimsSupported === true &&
     semanticCheckedClaimCount >= Number(benchmarkCase.minimumClaimCount ?? 1) &&
     semanticUnsupportedClaimCount === 0 &&
-    semanticContradictedClaimCount === 0;
+    semanticContradictedClaimCount === 0 &&
+    semanticUncertainClaimCount === 0;
 
   return {
     benchmarkCaseId: String(benchmarkCase.id || "unnamed"),
@@ -189,6 +191,7 @@ export function scoreResearchBenchmarkCase({
     semanticCheckedClaimCount,
     semanticUnsupportedClaimCount: Number.isFinite(semanticUnsupportedClaimCount) ? semanticUnsupportedClaimCount : null,
     semanticContradictedClaimCount: Number.isFinite(semanticContradictedClaimCount) ? semanticContradictedClaimCount : null,
+    semanticUncertainClaimCount: Number.isFinite(semanticUncertainClaimCount) ? semanticUncertainClaimCount : null,
     semanticEntailmentVerified,
     fullAccuracyPass: structuralPass && semanticEntailmentVerified,
     aspectResults,

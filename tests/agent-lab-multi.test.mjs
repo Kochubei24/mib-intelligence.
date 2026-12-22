@@ -96,18 +96,94 @@ test("multi-agent research runs two distinct investigators concurrently and coor
   assert.match(prompts[0], /Архивист/);
   assert.match(prompts[1], /Аудитор/);
   assert.match(result.text, /Единый ответ/);
-  assert.equal(result.modelCalls, 3);
+  assert.equal(result.modelCalls, 4);
   assert.equal(result.toolCalls, 5);
   assert.equal(result.gapClosure.attempted, true);
   assert.equal(result.gapClosure.searchCalls, 1);
-  assert.equal(result.providerRequests, 3);
-  assert.equal(modelRequests, 3);
+  assert.equal(result.providerRequests, 4);
+  assert.equal(modelRequests, 4);
   assert.equal(result.completeness.evidenceCompleteAspectCount, 0);
   assert.deepEqual(result.completeness.evidenceIncompleteAspectIds, ["scope"]);
-  assert.equal(result.tokenUsage.totalTokens, 360);
-  assert.equal(result.tokenUsage.cachedInputTokens, 30);
+  assert.equal(result.tokenUsage.totalTokens, 480);
+  assert.equal(result.tokenUsage.cachedInputTokens, 40);
   assert.deepEqual(result.agents.map(agent => agent.status), ["completed", "completed", "completed"]);
   assert.deepEqual(result.toolNames, ["search_chat_messages", "get_chat_message_contexts"]);
+});
+
+test("final Auditor reviews every factual claim against the exact cited source IDs", async () => {
+  const answer = [
+    "Участник предложил создать помощника: ID 101, автор: @alice — «создать помощника».",
+    "Участник сообщил, что API стоил 20 долларов: ID 102, автор: @bob.",
+  ].join("\n");
+  const stages = [];
+  const runAgentFn = async options => {
+    stages.push(options.stage);
+    if (options.stage.endsWith("coordinator")) {
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return { text: answer, modelCalls: 1, modelRetries: 0 };
+    }
+    await options.executeTool("search_chat_messages", {
+      queries: ["помощник", "API"],
+      aspect_ids: ["tasks", "costs"],
+    }, {});
+    await options.executeTool("get_chat_message_contexts", { message_ids: [101, 102] }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return { text: "Исследовательский отчёт.", modelCalls: 1, modelRetries: 0 };
+  };
+  let semanticInput = null;
+  const result = await runMultiAgentResearch({
+    question: "Кто предложил помощника и сколько стоил API?",
+    chat: {},
+    tools,
+    executeTool: async name => {
+      if (name === "search_chat_messages") {
+        return {
+          query_results: [
+            { query: "помощник", matched_count: 1, returned_message_ids: ["101"] },
+            { query: "API", matched_count: 1, returned_message_ids: ["102"] },
+          ],
+          messages: [
+            { message_id: "101", author: "@alice", text: "Предложили создать помощника.", matched_queries: ["помощник"] },
+            { message_id: "102", author: "@bob", text: "Обсуждали цену без точной суммы.", matched_queries: ["API"] },
+          ],
+        };
+      }
+      if (name === "get_chat_message_contexts") {
+        return { messages: [
+          { message_id: "101", author: "@alice", text: "Предложили создать помощника." },
+          { message_id: "102", author: "@bob", text: "Обсуждали цену API, точную сумму не называли." },
+        ] };
+      }
+      return { messages: [] };
+    },
+    modelRunner: async (_env, input, options) => {
+      if (options.stage === "agent-lab-multi-auditor-semantic-review") {
+        semanticInput = input;
+        return {
+          choices: [{ message: { content: JSON.stringify({ claims: [
+            { claim_id: "C1", verdict: "supported", source_ids: ["101"], reason: "The message states the proposal." },
+            { claim_id: "C2", verdict: "unsupported", source_ids: ["102"], reason: "The source gives no exact amount." },
+          ] }) } }],
+          usage: { prompt_tokens: 200, completion_tokens: 60, total_tokens: 260 },
+        };
+      }
+      return usageResult();
+    },
+    runAgentFn,
+    deadlineAt: Date.now() + 10_000,
+  });
+
+  assert.ok(semanticInput);
+  assert.match(semanticInput.messages[1].content, /Обсуждали цену API, точную сумму не называли/);
+  assert.equal(result.semanticAudit.status, "needs_revision");
+  assert.equal(result.semanticAudit.expectedClaimCount, 2);
+  assert.equal(result.semanticAudit.checkedClaimCount, 2);
+  assert.equal(result.semanticAudit.supportedClaimCount, 1);
+  assert.equal(result.semanticAudit.unsupportedClaimCount, 1);
+  assert.equal(result.semanticAudit.allClaimsSupported, false);
+  assert.equal(result.researchStatus, "partial");
+  assert.match(result.text, /смысловая проверка не подтвердила все утверждения/);
+  assert.equal(result.agents.find(agent => agent.id === "auditor").modelCalls, 2);
 });
 
 test("multi-agent coordinator marks a failed researcher as incomplete instead of hiding it", async () => {

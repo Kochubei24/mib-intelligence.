@@ -626,6 +626,7 @@ export default defineHandler(async event => {
       coverage: result.coverage || undefined,
       citationValidation: result.citationValidation || undefined,
       claimAudit: result.claimAudit || undefined,
+      semanticAudit: result.semanticAudit || undefined,
       sourceDiagnostics: result.sourceDiagnostics || undefined,
       gapClosure: result.gapClosure || undefined,
       group: {
