@@ -198,12 +198,15 @@
         {
           "id": "token_payment_question",
           "requiredSourceIds": [
+            "47045",
             "47047"
           ]
         },
         {
           "id": "payment_methods",
           "requiredSourceIds": [
+            "47534",
+            "47540",
             "47551",
             "47552"
           ]
@@ -233,6 +236,18 @@
             "47529",
             "47531"
           ]
+        },
+        {
+          "alias": "participant_C",
+          "messageIds": [
+            "47045"
+          ]
+        },
+        {
+          "alias": "participant_D",
+          "messageIds": [
+            "47540"
+          ]
         }
       ],
       "candidateClaims": [
@@ -240,6 +255,7 @@
           "claimId": "C1",
           "summary": "A participant asks whether another participant will pay for tokens, replying to a message that mentions GPT Astra 6.3; the question itself does not mention API or identify the deployment.",
           "sourceIds": [
+            "47045",
             "47047"
           ]
         },
@@ -247,6 +263,8 @@
           "claimId": "C2",
           "summary": "A participant mentions a foreign bank card as an API payment route.",
           "sourceIds": [
+            "47534",
+            "47540",
             "47551"
           ]
         },
