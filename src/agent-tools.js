@@ -187,7 +187,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     tools.push(
       {
         name: "get_chat_pair_interactions",
-        description: "Проверить прямые ответы между двумя участниками текущей группы. Возвращает точное число сохранённых Telegram-ответов в каждом направлении и выборку ранних/поздних примеров. Это только явные reply-связи в сохранённой истории: они не доказывают дружбу, близость, конфликт или личные чувства. Для понимания смысла проверяй исходные сообщения.",
+        description: "Проверить долговременную историю прямых Telegram-ответов между двумя участниками текущей группы. Журнал сохраняет только метаданные reply-связей и переживает обычное удаление исходных сообщений по retention; он не копирует текст переписки и не импортирует связи, возникшие до включения функции. Примеры показывают текст только если исходные сообщения ещё доступны. Это не все формы общения и не доказательство дружбы, близости, конфликта или личных чувств.",
         parameters: {
           type: "object",
           properties: {
@@ -574,7 +574,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         const message = formatMessage({
           message_id: row.message_id,
           message_date: row.message_date,
-          text: row.source_text,
+          text: row.source_text ?? row.text,
           sender_type: "user",
           username: row.replier_username,
           first_name: row.replier_first_name,
