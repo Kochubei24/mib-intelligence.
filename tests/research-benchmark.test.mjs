@@ -639,7 +639,7 @@ test("Arc2 human review guide stays in sync with every candidate case and its co
   const guidePath = fileURLToPath(new URL("../benchmarks/arc2-review-guide.md", import.meta.url));
   const suite = JSON.parse(await readFile(manifestPath, "utf8"));
   const guide = await readFile(guidePath, "utf8");
-  const sections = [...guide.matchAll(/^##\\s+(\\d+)\\.\\s+(.+)$/gmu)];
+  const sections = [...guide.matchAll(/^##\s+(\d+)\.\s+(.+)$/gmu)];
 
   assert.equal(
     sections.length,
@@ -659,9 +659,9 @@ test("Arc2 human review guide stays in sync with every candidate case and its co
     assert.ok(section.includes("**Evidence:**"));
     assert.ok(section.includes("**Review caution:**"));
 
-    const evidenceLine = section.match(/^\\*\\*Evidence:\\*\\*\\s*(.+)$/mu);
+    const evidenceLine = section.match(/^\*\*Evidence:\*\*\s*(.+)$/mu);
     assert.ok(evidenceLine, `Missing evidence line for ${benchmarkCase.id}`);
-    const documentedSourceIds = new Set(evidenceLine[1].match(/\\b\\d+\\b/gu) ?? []);
+    const documentedSourceIds = new Set(evidenceLine[1].match(/\b\d+\b/gu) ?? []);
     const manifestSourceIds = new Set([
       ...benchmarkCase.aspects.flatMap(aspect => aspect.requiredSourceIds.map(String)),
       ...benchmarkCase.expectedAuthorGroups.flatMap(group => group.messageIds.map(String)),
