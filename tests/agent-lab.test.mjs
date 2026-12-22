@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { buildResearchAspects } from "../src/agent-lab-multi.js";
 import { runSingleAgentGapClosure } from "../server/agent-lab.js";
 
@@ -10,6 +10,37 @@ test("Agent Lab compares access tokens without accepting empty values", () => {
   assert.equal(agentLabTokenMatches("", "secret-token"), false);
   assert.equal(agentLabTokenMatches("secret-token", ""), false);
   assert.equal(agentLabTokenMatches(null, "secret-token"), false);
+});
+
+test("Agent Lab is enabled only on its exact protected Preview branch", () => {
+  const allowedEnvironment = {
+    VERCEL_ENV: "preview",
+    VERCEL_GIT_COMMIT_REF: "feat/agent-core-preview-lab",
+    AGENT_LAB_ENABLED: "1",
+  };
+
+  assert.equal(isAgentLabEnvironmentEnabled(allowedEnvironment), true);
+  assert.equal(isAgentLabEnvironmentEnabled({
+    ...allowedEnvironment,
+    VERCEL_GIT_COMMIT_REF: "feat/another-branch",
+  }), false);
+  assert.equal(isAgentLabEnvironmentEnabled({
+    ...allowedEnvironment,
+    VERCEL_ENV: "production",
+  }), false);
+  assert.equal(isAgentLabEnvironmentEnabled({
+    ...allowedEnvironment,
+    VERCEL_ENV: "development",
+  }), false);
+  assert.equal(isAgentLabEnvironmentEnabled({
+    ...allowedEnvironment,
+    AGENT_LAB_ENABLED: "0",
+  }), false);
+  assert.equal(isAgentLabEnvironmentEnabled({
+    VERCEL_ENV: "preview",
+    AGENT_LAB_ENABLED: "1",
+  }), false, "missing branch metadata must fail closed");
+  assert.equal(isAgentLabEnvironmentEnabled(null), false);
 });
 
 test("Agent Lab extracts bearer tokens from HTTP authorization headers", () => {

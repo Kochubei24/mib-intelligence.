@@ -4,7 +4,7 @@ import { runAgent } from "../src/agent-core.js";
 import { runMultiAgentResearch, buildResearchAspects, buildGapClosureQueries, getCoordinatorEvidenceBank, validateCoordinatorEvidence, ensureAspectCoverage } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
-import { extractAgentLabBearerToken, agentLabTokenMatches, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
 
 const JSON_HEADERS = {
@@ -435,7 +435,7 @@ export default defineHandler(async event => {
   if (request.method !== "POST") {
     return json(405, { ok: false, error: "method_not_allowed" }, { allow: "POST" });
   }
-  if (env.VERCEL_ENV !== "preview" || env.AGENT_LAB_ENABLED !== "1") {
+  if (!isAgentLabEnvironmentEnabled(env)) {
     return json(404, { ok: false, error: "not_found" });
   }
 

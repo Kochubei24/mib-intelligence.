@@ -3,6 +3,17 @@ import { timingSafeEqual } from "node:crypto";
 const MAX_BODY_BYTES = 5_000;
 const MAX_QUESTION_CHARS = 1_500;
 
+const AGENT_LAB_BRANCH = "feat/agent-core-preview-lab";
+
+export function isAgentLabEnvironmentEnabled(env) {
+  return Boolean(
+    env &&
+    env.VERCEL_ENV === "preview" &&
+    env.VERCEL_GIT_COMMIT_REF === AGENT_LAB_BRANCH &&
+    env.AGENT_LAB_ENABLED === "1"
+  );
+}
+
 export function agentLabTokenMatches(provided, expected) {
   if (typeof provided !== "string" || typeof expected !== "string" || !provided || !expected) {
     return false;
