@@ -20,6 +20,8 @@ The purpose is to make broad failure modes testable in CI: decomposition, source
 | Entity disambiguation | Keep two similarly discussed projects separate unless the sources explicitly establish identity. |
 | Semantic gap recovery | Detect that many messages about stopping use do not answer why; search for the cause or abstain. |
 | Calculation | Use the requested inputs exactly once and distinguish derived arithmetic from a participant's direct statement. |
+| Multilingual retrieval | Answer in Ukrainian when asked in Ukrainian, even when supporting source snippets are English. |
+| Temporal update | Preserve the earlier state while identifying the later message as the newer status; do not erase history. |
 
 ## Review rules
 
@@ -29,8 +31,9 @@ The purpose is to make broad failure modes testable in CI: decomposition, source
 4. Confirm the one-source case does not get marked incomplete solely because it lacks a second author.
 5. Confirm contradiction handling preserves the fact that two people reported different states.
 6. Confirm the semantic-gap case does not infer a cause from repeated statements that use stopped.
-7. Confirm language metadata matches the user request language.
-8. Keep all cases as candidates until a human explicitly reviews and approves them. Assistant-created tests, validation success and CI success do not grant gold status.
+7. Confirm language metadata matches the user request language, including when source excerpts use another language.
+8. For temporal updates, preserve both the historical and latest state and rely on source chronology, not result ordering.
+9. Keep all cases as candidates until a human explicitly reviews and approves them. Assistant-created tests, validation success and CI success do not grant gold status.
 
 ## Running validation
 
