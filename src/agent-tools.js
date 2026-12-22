@@ -11,6 +11,7 @@ function formatMessage(row, maxTextCharacters = 500) {
     message_id: String(row.message_id),
     date: date && !Number.isNaN(date.getTime()) ? date.toISOString() : null,
     author: authorName(row),
+    sender_type: row.sender_type === "bot" ? "bot" : row.sender_type === "user" ? "user" : "unknown",
     text: originalText.slice(0, maxTextCharacters),
     text_length: originalText.length,
     text_truncated: originalText.length > maxTextCharacters,
