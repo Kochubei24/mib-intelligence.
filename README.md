@@ -17,6 +17,19 @@ Telegram community assistant running on Vercel with the Nitro v3 Vercel preset, 
 
 Cloudflare Workers and D1 are not part of the target runtime architecture. The existing Cloudflare deployment remains active until the Telegram webhook is deliberately switched.
 
+## Agent Core Preview lab
+
+PR #55 adds an isolated laboratory for validating the Agent Core before any Production rollout. It is deliberately separate from the normal Telegram runtime:
+
+- The lab is available only on the exact `feat/agent-core-preview-lab` Vercel Preview branch when `AGENT_LAB_ENABLED=1`; it is protected by Preview access control and a separate bearer secret.
+- The browser console is `/agent-lab.html`; its API is POST-only at `/api/agent-lab`. The Preview Nitro deployment exposes the health check and Agent Lab routes, not the Telegram webhook, Control Center APIs, or maintenance handlers.
+- It uses a dedicated Neon branch and the isolated Arc2 test-group dataset. The lab calls the real Agent Core, Gemini runtime, and typed read-only history tools, but does not call the Telegram Bot API or write prompts/results to the ordinary `messages` table.
+- Supported experiments include single-agent history research, two-researcher multi-agent research with coordinator synthesis, ordinary conversation, and follow-up within a selected historical-topic snapshot.
+- Lab request budgets are intentionally different from live Telegram requests: up to seven model calls; history mode allows up to seven evidence-tool calls, while other lab modes allow up to five. These experimental limits do not change the normal Telegram route, which explicitly retains its four-model-call / three-tool-call budget.
+- The lab uses a branch-scoped Gemini model override. Production does not receive that Preview-only override or the Agent Lab execution-lease migration.
+
+A successful CI build validates code and migration behavior, not live Gemini research quality. Agent Core A/B testing, source/author/quotation review, evidence-coverage review, and provider-reliability checks must be completed against a protected Preview deployment before the candidate can pass its release gates. PR #55 remains unmerged during this laboratory phase.
+
 ## Capabilities
 
 - Natural-language conversation with a stable MIB identity.
