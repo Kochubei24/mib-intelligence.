@@ -93,6 +93,15 @@ export async function migrateTelegramGroupChat(db,oldValue,newValue,{
       }
       if(!owns){await saveMigrationError(tx,oldId,"Migration deferred: global MIB response slot is active");return {status:"busy",reason:"global_processing_slot"};}
     }
+    const activeMemoryLease=await tx.prepare(
+      "SELECT chat_id FROM chat_memory_state WHERE chat_id IN (?,?) "+
+      "AND processing_token IS NOT NULL AND processing_until>NOW() "+
+      "ORDER BY chat_id LIMIT 1 FOR UPDATE"
+    ).bind(oldId,newId).first();
+    if(activeMemoryLease){
+      await saveMigrationError(tx,oldId,"Migration deferred: thematic or personality memory is processing this community");
+      return {status:"busy",reason:"active_memory_worker"};
+    }
     const activeTask=await tx.prepare(
       "SELECT update_id FROM mib_telegram_update_tasks WHERE chat_id IN (?,?) "+
       "AND status IN ('processing','prepared','delivering') AND lease_until>NOW() "+

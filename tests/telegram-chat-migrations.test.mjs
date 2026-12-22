@@ -438,3 +438,39 @@ test("Telegram group migration refuses destination task state even without a des
     await db.close();
   }
 });
+
+
+test("Telegram group migration waits for an active shared thematic/personality memory lease", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const suffix = BigInt(Date.now()) * 100n;
+  const oldId = String(-(suffix + 71n));
+  const newId = String(-(suffix + 7_000_000_000_000n + 71n));
+  const token = randomUUID();
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM mib_telegram_chat_migrations WHERE old_chat_id IN (?, ?)").bind(oldId, newId).run();
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run();
+    await db.prepare("INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'group', 'Memory lease race')").bind(oldId).run();
+    await db.prepare(
+      "INSERT INTO chat_memory_state (chat_id, processing_token, processing_until, needs_rebuild) " +
+      "VALUES (?, ?, NOW() + INTERVAL '5 minutes', TRUE)"
+    ).bind(oldId, token).run();
+
+    const result = await migrateTelegramGroupChat(db, oldId, newId);
+    assert.deepEqual(result, { status: "busy", reason: "active_memory_worker" });
+    assert.ok(await db.prepare("SELECT 1 FROM chats WHERE chat_id = ?").bind(oldId).first());
+    assert.equal(await db.prepare("SELECT 1 FROM chats WHERE chat_id = ?").bind(newId).first(), null);
+    const lease = await db.prepare(
+      "SELECT processing_token, (processing_until > NOW()) AS active FROM chat_memory_state WHERE chat_id = ?"
+    ).bind(oldId).first();
+    assert.deepEqual(lease, { processing_token: token, active: true },
+      "the active memory lease must remain attached to the original chat until the worker finishes");
+    assert.ok(await getPendingTelegramChatMigration(db, oldId));
+  } finally {
+    await db.prepare("DELETE FROM mib_telegram_chat_migrations WHERE old_chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(oldId, newId).run().catch(() => {});
+    await db.close();
+  }
+});
