@@ -18,7 +18,7 @@ Example for one source-reviewed Arc2 case:
 npm run benchmark:score -- benchmarks/arc2-candidate-suite.json arc2-helper-overview /private/path/agent-lab-export.json
 ```
 
-The command reports source recall, aspect completeness, author grouping, quote accuracy, sender provenance, citation/claim traceability, semantic-audit status and whether the case can pass the complete accuracy gates. It does not print author names or source texts.
+The command reports global source recall separately from aspect completeness. Global recall checks whether each unique required message was exported as a verified source; aspect completeness additionally requires an explicit review mapping from each benchmark aspect to the runtime aspect(s) that actually investigated it. Unmapped aspects are reported as unmapped, not scored as zero or silently inferred from source overlap. The command also reports author grouping, quote accuracy, sender provenance, citation/claim traceability, semantic-audit status and whether the case can pass the complete accuracy gates. It does not print author names or source texts.
 
 A missing export, incomplete source bank, unsupported answer claim, incorrect author attribution or wrong question cannot be silently treated as success.
 
@@ -31,6 +31,7 @@ npm run benchmark:review-template -- benchmarks/arc2-candidate-suite.json arc2-h
 ```
 
 Edit the file locally:
+- For each benchmark aspect, fill `aspectMappings` with the exact runtime aspect ID(s) shown in the export's `coverage` / `taskPlan.aspects`. Compare the labels and focus. Do not infer an aspect mapping only because a message ID appears in both places. Leave `agentAspectIds` empty if the runtime did not separately investigate that expected aspect. One runtime aspect must not be mapped to multiple benchmark aspects.
 - For every expected claim, set exactly one verdict: `supported`, `unsupported`, `contradicted` or `uncertain`.
 - For a supported claim, list only source IDs allowlisted for that claim in the manifest.
 - Set `expectedClaimAudit.complete=true` only after all expected claims have been reviewed.

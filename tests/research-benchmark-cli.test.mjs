@@ -32,6 +32,10 @@ test("benchmark CLI creates a private review template and scores a real-export-s
     assert.equal(review.benchmarkCaseId, benchmarkCase.id);
     assert.equal(review.expectedClaimAudit.complete, false);
     assert.equal(review.expectedClaimAudit.claims.length, benchmarkCase.candidateClaims.length);
+    assert.equal(review.aspectMappings.length, benchmarkCase.aspects.length);
+    assert.deepEqual(review.aspectMappings.map(mapping => mapping.expectedAspectId),
+      benchmarkCase.aspects.map(aspect => aspect.id));
+    assert.ok(review.aspectMappings.every(mapping => Array.isArray(mapping.agentAspectIds) && mapping.agentAspectIds.length === 0));
 
     review.expectedClaimAudit.complete = true;
     review.expectedClaimAudit.claims = review.expectedClaimAudit.claims.map(claim => ({

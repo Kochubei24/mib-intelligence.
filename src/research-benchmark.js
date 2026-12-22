@@ -345,6 +345,7 @@ export function scoreResearchBenchmarkCase({
   semanticAudit = null,
   expectedClaimAudit = null,
   abstentionAudit = null,
+  aspectMappings = [],
 }) {
   if (!benchmarkCase || !Array.isArray(benchmarkCase.aspects) || !benchmarkCase.aspects.length) {
     throw new TypeError("benchmarkCase.aspects must contain at least one expected aspect.");
@@ -353,40 +354,127 @@ export function scoreResearchBenchmarkCase({
   const coverageById = new Map((Array.isArray(coverage) ? coverage : [])
     .map(item => [String(item.id), item]));
   const sourceById = toSourceMap(verifiedSources);
-  const expectedSourceIds = [];
-  const foundExpectedSourceIds = [];
-  const missingExpectedSourceIds = [];
-  const aspectResults = [];
+  const expectedSourceIds = [...new Set(benchmarkCase.aspects.flatMap(aspect =>
+    (Array.isArray(aspect.requiredSourceIds) ? aspect.requiredSourceIds : []).map(String)
+  ))];
+  const foundExpectedSourceIds = expectedSourceIds.filter(id =>
+    sourceById.get(id)?.verified === true
+  );
+  const missingExpectedSourceIds = expectedSourceIds.filter(id =>
+    !foundExpectedSourceIds.includes(id)
+  );
+  const expectedAspectIds = new Set(benchmarkCase.aspects.map(aspect => String(aspect.id)));
+  const explicitAspectMappings = new Map();
+  const invalidAspectMappings = [];
+  const invalidMappingExpectedIds = new Set();
+  const runtimeAspectOwners = new Map();
 
+  if (aspectMappings != null && !Array.isArray(aspectMappings)) {
+    invalidAspectMappings.push({ code: "aspect_mappings_must_be_array" });
+  } else {
+    for (const [index, mapping] of (Array.isArray(aspectMappings) ? aspectMappings : []).entries()) {
+      const expectedAspectId = String(mapping?.expectedAspectId ?? "").trim();
+      const rawAgentIds = Array.isArray(mapping?.agentAspectIds)
+        ? mapping.agentAspectIds
+        : [];
+      const agentAspectIds = [...new Set(rawAgentIds.map(value => String(value).trim()).filter(Boolean))];
+      if (!expectedAspectIds.has(expectedAspectId)) {
+        invalidAspectMappings.push({ code: "unknown_expected_aspect", index, expectedAspectId });
+        continue;
+      }
+      if (explicitAspectMappings.has(expectedAspectId)) {
+        invalidMappingExpectedIds.add(expectedAspectId);
+        invalidAspectMappings.push({ code: "duplicate_expected_aspect_mapping", index, expectedAspectId });
+        continue;
+      }
+      const knownAgentIds = [];
+      for (const agentAspectId of agentAspectIds) {
+        if (!coverageById.has(agentAspectId)) {
+          invalidMappingExpectedIds.add(expectedAspectId);
+          invalidAspectMappings.push({
+            code: "unknown_agent_aspect",
+            index,
+            expectedAspectId,
+            agentAspectId,
+          });
+          continue;
+        }
+        knownAgentIds.push(agentAspectId);
+      }
+      explicitAspectMappings.set(expectedAspectId, knownAgentIds);
+      for (const agentAspectId of knownAgentIds) {
+        if (!runtimeAspectOwners.has(agentAspectId)) runtimeAspectOwners.set(agentAspectId, []);
+        runtimeAspectOwners.get(agentAspectId).push(expectedAspectId);
+      }
+    }
+  }
+
+  for (const [agentAspectId, owners] of runtimeAspectOwners) {
+    if (owners.length < 2) continue;
+    for (const expectedAspectId of owners) invalidMappingExpectedIds.add(expectedAspectId);
+    invalidAspectMappings.push({
+      code: "agent_aspect_mapped_to_multiple_expected_aspects",
+      agentAspectId,
+      expectedAspectIds: owners,
+    });
+  }
+
+  const aspectResults = [];
   for (const aspect of benchmarkCase.aspects) {
     const aspectId = String(aspect.id);
     const expectedIds = [...new Set((Array.isArray(aspect.requiredSourceIds)
       ? aspect.requiredSourceIds
       : []).map(String))];
-    const ledger = coverageById.get(aspectId);
-    const linkedIds = new Set((ledger?.verifiedSourceIds || []).map(String));
-    const foundIds = expectedIds.filter(id => {
-      const source = sourceById.get(id);
-      return linkedIds.has(id) && source?.verified === true;
-    });
+    const hasExplicitMapping = explicitAspectMappings.has(aspectId);
+    const agentAspectIds = hasExplicitMapping
+      ? explicitAspectMappings.get(aspectId)
+      : coverageById.has(aspectId)
+        ? [aspectId]
+        : [];
+    const mappingValid = !invalidMappingExpectedIds.has(aspectId);
+    const mapped = agentAspectIds.length > 0 && mappingValid;
+    const linkedIds = new Set(agentAspectIds.flatMap(agentAspectId =>
+      (coverageById.get(agentAspectId)?.verifiedSourceIds || []).map(String)
+    ));
+    const foundIds = expectedIds.filter(id =>
+      linkedIds.has(id) && sourceById.get(id)?.verified === true
+    );
     const missingIds = expectedIds.filter(id => !foundIds.includes(id));
-
-    expectedSourceIds.push(...expectedIds);
-    foundExpectedSourceIds.push(...foundIds);
-    missingExpectedSourceIds.push(...missingIds);
-
-    const aspectComplete = expectedIds.length
-      ? missingIds.length === 0
-      : Boolean(ledger && ledger.status === "verified" && Number(ledger.verifiedSourceCount) > 0);
+    const aspectComplete = mapped && missingIds.length === 0;
 
     aspectResults.push({
       id: aspectId,
+      agentAspectIds,
+      mappingStatus: !mappingValid ? "invalid" : mapped ? "mapped" : "unmapped",
       expectedSourceCount: expectedIds.length,
       foundExpectedSourceCount: foundIds.length,
       missingSourceIds: missingIds,
       complete: aspectComplete,
     });
   }
+
+  const expectedAspectCount = benchmarkCase.aspects.length;
+  const mappedAspectCount = aspectResults.filter(item => item.mappingStatus === "mapped").length;
+  const unmappedAspectIds = aspectResults
+    .filter(item => item.mappingStatus !== "mapped")
+    .map(item => item.id);
+  const aspectMappingComplete = mappedAspectCount === expectedAspectCount &&
+    invalidAspectMappings.length === 0;
+  const completeAspectCount = aspectResults.filter(item => item.complete).length;
+  const aspectCompletenessPercent = aspectMappingComplete
+    ? Math.round(completeAspectCount / expectedAspectCount * 1_000) / 10
+    : null;
+  const mappedAspectCompletenessPercent = mappedAspectCount
+    ? Math.round(aspectResults.filter(item => item.mappingStatus === "mapped" && item.complete).length /
+      mappedAspectCount * 1_000) / 10
+    : null;
+  const aspectMappingDiagnostics = {
+    complete: aspectMappingComplete,
+    expectedAspectCount,
+    mappedAspectCount,
+    unmappedAspectIds,
+    invalidMappings: invalidAspectMappings,
+  };
 
   const expectedAuthors = benchmarkCase.expectedAuthors && typeof benchmarkCase.expectedAuthors === "object"
     ? Object.entries(benchmarkCase.expectedAuthors)
@@ -604,14 +692,11 @@ export function scoreResearchBenchmarkCase({
     checkedClaimCount >= minimumClaimCountRequired &&
     unlinkedClaimCount === 0;
 
-  const expectedAspectCount = benchmarkCase.aspects.length;
-  const completeAspectCount = aspectResults.filter(item => item.complete).length;
   const expectedSourceCount = expectedSourceIds.length;
   const foundExpectedSourceCount = foundExpectedSourceIds.length;
   const sourceRecallPercent = expectedSourceCount
     ? Math.round(foundExpectedSourceCount / expectedSourceCount * 1_000) / 10
     : null;
-  const aspectCompletenessPercent = Math.round(completeAspectCount / expectedAspectCount * 1_000) / 10;
   const authorAccuracyPercent = expectedAuthors.length
     ? Math.round((expectedAuthors.length - authorMismatches.length) / expectedAuthors.length * 1_000) / 10
     : null;
@@ -620,6 +705,7 @@ export function scoreResearchBenchmarkCase({
     : null;
 
   const structuralPass =
+    aspectMappingComplete &&
     completeAspectCount === expectedAspectCount &&
     (!expectedSourceCount || foundExpectedSourceCount === expectedSourceCount) &&
     authorMismatches.length === 0 &&
@@ -642,8 +728,12 @@ export function scoreResearchBenchmarkCase({
   return {
     benchmarkCaseId: String(benchmarkCase.id || "unnamed"),
     expectedAspectCount,
+    mappedAspectCount,
     completeAspectCount,
+    aspectMappingComplete,
     aspectCompletenessPercent,
+    mappedAspectCompletenessPercent,
+    aspectMappingDiagnostics,
     expectedSourceCount,
     foundExpectedSourceCount,
     sourceRecallPercent,

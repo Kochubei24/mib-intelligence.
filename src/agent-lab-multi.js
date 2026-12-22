@@ -993,22 +993,60 @@ function replaceIncorrectAuthorAttribution(text, attribution, sourceAuthor) {
   for (const pattern of patterns) updated = updated.replace(pattern.regex, pattern.replace);
   return updated;
 }
+function quoteCloser(character) {
+  if (character === "«") return "»";
+  if (character === "“") return "”";
+  if (character === '"') return '"';
+  return null;
+}
+
+function advanceQuoteStack(stack, character) {
+  if (stack.length && character === stack[stack.length - 1]) {
+    stack.pop();
+    return true;
+  }
+  const closer = quoteCloser(character);
+  if (closer) {
+    stack.push(closer);
+    return true;
+  }
+  return false;
+}
+
+function collectQuotedSpans(value) {
+  const source = String(value || "");
+  const spans = [];
+  const stack = [];
+  let outerStart = -1;
+  for (let index = 0; index < source.length; index++) {
+    const character = source[index];
+    if (stack.length && character === stack[stack.length - 1]) {
+      stack.pop();
+      if (!stack.length && outerStart >= 0) {
+        const quote = source.slice(outerStart, index);
+        if (quote.trim().length >= 5) spans.push({ start: outerStart, end: index, quote });
+        outerStart = -1;
+      }
+      continue;
+    }
+    const closer = quoteCloser(character);
+    if (!closer) continue;
+    if (!stack.length) outerStart = index + 1;
+    stack.push(closer);
+  }
+  return spans;
+}
+
 function getSentenceContext(text, targetOffset) {
   const source = String(text || "");
   const target = Math.max(0, Math.min(source.length, Number(targetOffset) || 0));
   let start = 0;
-  let closer = null;
+  let stack = [];
 
-  for (let index = 0; index < source.length; index++) {
-    if (index === target) break;
+  for (let index = 0; index < target; index++) {
     const character = source[index];
-    if (closer) {
-      if (character === closer) closer = null;
-      continue;
-    }
-    if (character === "«") { closer = "»"; continue; }
-    if (character === "“") { closer = "”"; continue; }
-    if (character === '"') { closer = '"'; continue; }
+    if (advanceQuoteStack(stack, character)) continue;
+    if (stack.length) continue;
     if (character === "\n") {
       start = index + 1;
       continue;
@@ -1021,16 +1059,11 @@ function getSentenceContext(text, targetOffset) {
   }
 
   let end = source.length;
-  closer = null;
+  stack = [];
   for (let index = start; index < source.length; index++) {
     const character = source[index];
-    if (closer) {
-      if (character === closer) closer = null;
-      continue;
-    }
-    if (character === "«") { closer = "»"; continue; }
-    if (character === "“") { closer = "”"; continue; }
-    if (character === '"') { closer = '"'; continue; }
+    if (advanceQuoteStack(stack, character)) continue;
+    if (stack.length) continue;
     if (character === "\n" ||
         (/[.!?]/u.test(character) &&
          (index + 1 >= source.length || /\s/u.test(source[index + 1])))) {
@@ -1055,20 +1088,21 @@ export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank =
     return "[ID не подтверждён]";
   });
 
-  const quotePattern = /«([^»\n]{5,})»|“([^”\n]{5,})”|"([^"\n]{5,})"/gu;
-  text = text.replace(quotePattern, (whole, guillemet, curly, straight, offset, fullText) => {
-    const quote = guillemet || curly || straight || "";
-    const sentence = getSentenceContext(fullText, offset);
+  const quoteSpans = collectQuotedSpans(text);
+  for (const span of quoteSpans.sort((left, right) => right.start - left.start)) {
+    const sentence = getSentenceContext(text, span.start);
     const citedIds = [...sentence.matchAll(/\bID\s*[:#]?\s*(\d{1,20})\b/giu)]
       .map(match => String(match[1]));
     const found = citedIds.some(id => {
       const source = sourceById.get(id);
-      return Boolean(source && quoteMatchesSource(quote, source.text));
+      return Boolean(source && quoteMatchesSource(span.quote, source.text));
     });
-    if (found) return whole;
-    invalidQuotes.push(quote);
-    return "[цитата не подтверждена источником с указанным ID]";
-  });
+    if (found) continue;
+    invalidQuotes.push(span.quote);
+    text = text.slice(0, span.start - 1) +
+      "[цитата не подтверждена источником с указанным ID]" +
+      text.slice(span.end + 1);
+  }
 
   for (const attribution of extractAuthorAttributions(originalText)) {
     const source = sourceById.get(attribution.messageId);
@@ -1103,23 +1137,48 @@ export function validateCoordinatorEvidence(answer, evidenceById, evidenceBank =
   };
 }
 
-function splitClaimAuditUnits(answer) {
-  return String(answer || "").split(/\r?\n/u).flatMap(line => {
+function normalizeAspectHeading(value) {
+  return String(value || "")
+    .replace(/^\[[^\]]+\]\s*/u, "")
+    .toLocaleLowerCase("ru")
+    .replace(/ё/gu, "е")
+    .replace(/[\p{P}\p{S}\s]+/gu, "");
+}
+
+function splitClaimAuditUnits(answer, aspects = []) {
+  const labelOwners = new Map();
+  for (const aspect of Array.isArray(aspects) ? aspects : []) {
+    const label = normalizeAspectHeading(aspect?.label);
+    if (!label) continue;
+    if (!labelOwners.has(label)) labelOwners.set(label, []);
+    labelOwners.get(label).push(String(aspect.id));
+  }
+  let currentAspectId = null;
+  const units = [];
+  for (const line of String(answer || "").split(/\r?\n/u)) {
+    const heading = line.match(/^\s{0,3}#{1,6}\s+(.+?)\s*$/u);
+    if (heading) {
+      const owners = labelOwners.get(normalizeAspectHeading(heading[1])) || [];
+      currentAspectId = owners.length === 1 ? owners[0] : null;
+      continue;
+    }
     const cleaned = line
       .replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+)/u, "")
       .trim();
-    if (!cleaned || /^#{1,6}\s/u.test(cleaned) || /^[-|:\s]+$/u.test(cleaned)) return [];
-    return cleaned
+    if (!cleaned || /^[-|:\s]+$/u.test(cleaned)) continue;
+    const sentences = cleaned
       .split(/(?<=[.!?])\s+(?=[\p{Lu}\p{N}«„"'([{])/u)
       .map(value => value.trim())
       .filter(Boolean);
-  });
+    for (const text of sentences) units.push({ text, aspectId: currentAspectId });
+  }
+  return units;
 }
 
 function isClaimAuditExempt(value) {
   const sentence = String(value || "").trim();
   if (!sentence || sentence.length < 12 || !/\p{L}/u.test(sentence)) return true;
-  if (/^(?:⚠|примечание\b|источники\b|\[проверка\b|\[id не подтверждён\])/iu.test(sentence)) return true;
+  if (/^(?:⚠|примечание(?=$|[\s:;,.)!?])|источники(?=$|[\s:;,.)!?])|\[проверка(?=$|[\s:;,.)!?])|\[id не подтверждён\])/iu.test(sentence)) return true;
   if (/^(?:этот обязательный пункт|это пробел ответа|это не доказывает|это не свидетельствует|это не означает|по проверенным буквальным формулировкам|совпадения найдены, но|вывод пока не подтверждён|исходные сообщения проверены, но|этот пункт не удалось полноценно исследовать|проверь id источников|по проверенным формулировкам|в проверенных сообщениях|в проверенной выборке|по доступным источникам не удалось найти|в проверенных источниках пока нет утверждения|нет утверждения, которое удалось связать с этим аспектом)/iu.test(sentence)) return true;
   if (/^(?:нельзя заключать|не позволяет сделать вывод|не доказывает|нельзя установить)(?=$|[\s,:;.!?])/iu.test(sentence)) return true;
   return false;
@@ -1131,16 +1190,18 @@ function isClaimAuditExempt(value) {
  * sentence. A later semantic-support stage must still assess whether the source
  * actually entails the claim.
  */
-export function auditClaimTraceability(answer, evidenceById, evidenceBank = null, evidenceAspectMap = null) {
+export function auditClaimTraceability(answer, evidenceById, evidenceBank = null, evidenceAspectMap = null, aspects = []) {
   const verifiedSources = evidenceBank || getCoordinatorEvidenceBank(evidenceById);
   const sourceById = new Map(verifiedSources.map(message => [String(message.message_id), message]));
-  const claims = splitClaimAuditUnits(answer).filter(sentence => !isClaimAuditExempt(sentence));
+  const claims = splitClaimAuditUnits(answer, aspects)
+    .filter(unit => !isClaimAuditExempt(unit.text));
   const unlinkedClaims = [];
   const claimRecords = [];
   let linkedClaimCount = 0;
 
   for (let index = 0; index < claims.length; index++) {
-    const sentence = claims[index];
+    const unit = claims[index];
+    const sentence = unit.text;
     const ids = [...new Set([...sentence.matchAll(/\bID\s*[:#]?\s*(\d{1,20})\b/giu)]
       .map(match => String(match[1])))];
     const verifiedSourceIds = [];
@@ -1172,9 +1233,11 @@ export function auditClaimTraceability(answer, evidenceById, evidenceBank = null
     } else {
       unlinkedClaims.push({ reason: failureReason || "source_not_verified", text: sentence.slice(0, 180) });
     }
-    const aspectIds = [...new Set(verifiedSourceIds.flatMap(id =>
-      [...(evidenceAspectMap?.get(String(id)) || [])]
-    ))];
+    const aspectIds = unit.aspectId
+      ? [unit.aspectId]
+      : [...new Set(verifiedSourceIds.flatMap(id =>
+          [...(evidenceAspectMap?.get(String(id)) || [])]
+        ))];
     claimRecords.push({
       claimId: "C" + (index + 1),
       text: sentence,
@@ -2364,6 +2427,7 @@ export async function runMultiAgentResearch({
         coordinatorEvidenceById,
         coordinatorEvidenceBank,
         evidenceAspectMap,
+        aspects,
       );
   const auditorStats = researcherResults.find(item => item.profile.id === "auditor")?.stats ||
     createUsageStats("auditor", "Аудитор");

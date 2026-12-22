@@ -91,6 +91,7 @@ if (!suitePath || !caseId || !packetPath) {
       semanticAudit: packet.semanticAudit,
       expectedClaimAudit: review?.expectedClaimAudit || null,
       abstentionAudit: review?.abstentionAudit || null,
+      aspectMappings: review?.aspectMappings || [],
     });
 
     const report = {
@@ -105,6 +106,8 @@ if (!suitePath || !caseId || !packetPath) {
       sourceDiagnostics: packet.sourceExport || null,
       metrics: {
         aspectCompletenessPercent: result.aspectCompletenessPercent,
+        mappedAspectCompletenessPercent: result.mappedAspectCompletenessPercent,
+        aspectMappingComplete: result.aspectMappingComplete,
         sourceRecallPercent: result.sourceRecallPercent,
         authorAccuracyPercent: result.authorAccuracyPercent,
         authorGroupAccuracyPercent: result.authorGroupAccuracyPercent,
@@ -120,6 +123,7 @@ if (!suitePath || !caseId || !packetPath) {
       },
       counts: {
         expectedAspects: result.expectedAspectCount,
+        mappedAspects: result.mappedAspectCount,
         completeAspects: result.completeAspectCount,
         expectedSources: result.expectedSourceCount,
         foundExpectedSources: result.foundExpectedSourceCount,
@@ -140,6 +144,8 @@ if (!suitePath || !caseId || !packetPath) {
       },
       diagnostics: {
         missingExpectedSourceIds: result.missingExpectedSourceIds,
+        aspectMapping: result.aspectMappingDiagnostics,
+        aspectResults: result.aspectResults,
         authorMismatches: result.authorMismatches,
         authorGroupMismatches: result.authorGroupMismatches,
         sourceKindMismatches: result.sourceKindMismatches,

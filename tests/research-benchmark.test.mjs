@@ -68,6 +68,79 @@ test("benchmark scorer reports source, aspect, author, quote and traceability me
   assert.equal(result.fullAccuracyPass, false);
 });
 
+test("benchmark scoring separates global source recall from explicitly mapped aspect coverage", () => {
+  const mappedCase = {
+    id: "dynamic-aspect-mapping-regression",
+    aspects: [
+      { id: "scope", requiredSourceIds: ["101"] },
+      { id: "invocation", requiredSourceIds: ["102"] },
+    ],
+  };
+  const mappedSources = [
+    { message_id: "101", author: "@alice", text: "Помощник по игре.", verified: true },
+    { message_id: "102", author: "@bob", text: "Обращаться как Советник.", verified: true },
+  ];
+  const dynamicCoverage = [
+    { id: "aspect_1", status: "verified", verifiedSourceIds: ["101"], verifiedSourceCount: 1 },
+    { id: "aspect_2", status: "verified", verifiedSourceIds: ["102"], verifiedSourceCount: 1 },
+  ];
+  const unmapped = scoreResearchBenchmarkCase({
+    benchmarkCase: mappedCase,
+    coverage: dynamicCoverage,
+    verifiedSources: mappedSources,
+  });
+
+  assert.equal(unmapped.sourceRecallPercent, 100);
+  assert.equal(unmapped.expectedSourceCount, 2);
+  assert.equal(unmapped.foundExpectedSourceCount, 2);
+  assert.equal(unmapped.aspectCompletenessPercent, null);
+  assert.equal(unmapped.mappedAspectCompletenessPercent, null);
+  assert.deepEqual(unmapped.aspectMappingDiagnostics.unmappedAspectIds, ["scope", "invocation"]);
+  assert.equal(unmapped.structuralPass, false);
+
+  const reviewed = scoreResearchBenchmarkCase({
+    benchmarkCase: mappedCase,
+    coverage: dynamicCoverage,
+    verifiedSources: mappedSources,
+    aspectMappings: [
+      { expectedAspectId: "scope", agentAspectIds: ["aspect_1"] },
+      { expectedAspectId: "invocation", agentAspectIds: ["aspect_2"] },
+    ],
+  });
+  assert.equal(reviewed.sourceRecallPercent, 100);
+  assert.equal(reviewed.aspectCompletenessPercent, 100);
+  assert.equal(reviewed.mappedAspectCompletenessPercent, 100);
+  assert.equal(reviewed.aspectMappingComplete, true);
+  assert.equal(reviewed.structuralPass, true);
+});
+
+test("benchmark scoring rejects ambiguous one-to-many runtime aspect mappings", () => {
+  const result = scoreResearchBenchmarkCase({
+    benchmarkCase: {
+      id: "ambiguous-aspect-mapping-regression",
+      aspects: [
+        { id: "scope", requiredSourceIds: ["101"] },
+        { id: "commands", requiredSourceIds: ["101"] },
+      ],
+    },
+    coverage: [
+      { id: "aspect_1", status: "verified", verifiedSourceIds: ["101"], verifiedSourceCount: 1 },
+    ],
+    verifiedSources: [
+      { message_id: "101", author: "@alice", text: "Общее описание помощника.", verified: true },
+    ],
+    aspectMappings: [
+      { expectedAspectId: "scope", agentAspectIds: ["aspect_1"] },
+      { expectedAspectId: "commands", agentAspectIds: ["aspect_1"] },
+    ],
+  });
+  assert.equal(result.aspectCompletenessPercent, null);
+  assert.deepEqual(result.aspectMappingDiagnostics.unmappedAspectIds.sort(), ["commands", "scope"]);
+  assert.equal(result.aspectMappingDiagnostics.invalidMappings[0].code,
+    "agent_aspect_mapped_to_multiple_expected_aspects");
+  assert.equal(result.structuralPass, false);
+});
+
 test("benchmark scorer fails closed on missing sources, wrong authors, bad quotes and untraceable claims", () => {
   const run = {
     ...perfectRun,

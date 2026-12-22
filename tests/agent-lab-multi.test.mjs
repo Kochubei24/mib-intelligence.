@@ -1304,6 +1304,23 @@ test("coordinator citation validation rejects IDs and quotes absent from opened 
   assert.equal(result.allCitationsVerified, false);
 });
 
+test("coordinator citation validation handles nested guillemets without rejecting a valid source quote", () => {
+  const sources = new Map([
+    ["101", {
+      message_id: "101",
+      author: "@alice",
+      text: "Спросить: «Советник, «можешь помочь» или через @archero_helper_bot».",
+      verified: true,
+    }],
+  ]);
+  const answer = "В объявлении указано: ID 101, автор: @alice — «Спросить: «Советник, «можешь помочь» или через @archero_helper_bot»».";
+  const result = validateCoordinatorEvidence(answer, sources);
+  assert.equal(result.invalidIds.length, 0);
+  assert.equal(result.invalidQuoteCount, 0);
+  assert.equal(result.allCitationsVerified, true);
+  assert.ok(result.text.includes("«Советник, «можешь помочь»"));
+});
+
 test("claim traceability requires a verified ID and exact author in the same factual sentence", () => {
   const sources = new Map([
     ["101", { message_id: "101", author: "@alice", text: "Предложили игрового помощника.", verified: true }],
@@ -1341,6 +1358,16 @@ test("claim audit does not exempt an unsupported negative statement as a search 
   assert.equal(result.checkedClaimCount, 1);
   assert.equal(result.unlinkedClaimCount, 1);
   assert.equal(result.unlinkedClaims[0].reason, "missing_source_id");
+});
+
+test("Russian validation notes are excluded from factual claim traceability", () => {
+  const result = auditClaimTraceability(
+    "Примечание: неподтверждённые ссылки или цитаты помечены; они не прошли сверку с открытыми исходными сообщениями.",
+    new Map(),
+  );
+  assert.equal(result.checkedClaimCount, 0);
+  assert.equal(result.unlinkedClaimCount, 0);
+  assert.equal(result.allClaimsTraceable, true);
 });
 
 test("coordinator quote validation rejects a quote found only in a different cited message", () => {
@@ -2148,6 +2175,46 @@ test("claim traceability accepts Markdown-decorated usernames and maps claims to
   assert.equal(result.linkedClaimCount, 2);
   assert.equal(result.unlinkedClaimCount, 0);
   assert.deepEqual(result.claims.map(claim => claim.aspectIds), [["scope"], ["feedback"]]);
+});
+
+test("claim traceability keeps each sentence in its answer section instead of fanning out across source aspect tags", () => {
+  const sources = new Map([
+    ["101", {
+      message_id: "101",
+      author: "@alice",
+      text: "Помощник Archero 2. Обращаться к нему можно словом Советник.",
+      verified: true,
+    }],
+  ]);
+  const aspects = [
+    { id: "scope", label: "Появление помощника" },
+    { id: "invocation", label: "Способ обращения" },
+    { id: "commands", label: "Доступные команды" },
+  ];
+  const sourceAspectMap = new Map([
+    ["101", new Set(["scope", "invocation", "commands"])],
+  ]);
+  const answer = [
+    "### Появление помощника",
+    "В чате появился помощник Archero 2: ID 101, автор: @alice.",
+    "### Способ обращения",
+    "К нему можно обратиться словом Советник: ID 101, автор: @alice.",
+  ].join(String.fromCharCode(10));
+  const audit = auditClaimTraceability(answer, sources, null, sourceAspectMap, aspects);
+
+  assert.deepEqual(audit.claims.map(claim => claim.aspectIds), [["scope"], ["invocation"]]);
+  const built = buildAspectAnswerFromClaims(aspects, [
+    { id: "scope", status: "verified" },
+    { id: "invocation", status: "verified" },
+    { id: "commands", status: "verified" },
+  ], audit.claims);
+  assert.ok(built.includes("### [scope] Появление помощника"));
+  assert.ok(built.includes("появился помощник Archero 2"));
+  assert.ok(built.includes("### [invocation] Способ обращения"));
+  assert.ok(built.includes("словом Советник"));
+  const commandsSection = built.slice(built.indexOf("### [commands]"));
+  assert.ok(!commandsSection.includes("появился помощник Archero 2"));
+  assert.ok(!commandsSection.includes("словом Советник"));
 });
 
 test("deterministic aspect answer builder keeps only traceable claims and supports semantic allowlisting", () => {
