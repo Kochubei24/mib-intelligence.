@@ -316,7 +316,7 @@ test("single-agent gap closure adaptively searches for criterion gaps missed by 
           query_results: args.queries.map(query => ({
             query,
             matched_count: query === "что вызвало прекращение использования" ? 1 : 0,
-            returned_message_ids: query === "что вызвало прекращение использования" ? ["102"] : [],
+            returned_message_ids: query === "что вызвало прекращение использования" ? ["105"] : [],
           })),
           messages: [{
             message_id: "105",
