@@ -1,5 +1,5 @@
 const CLAIM_TYPES = new Set(["fact","proposal","question","opinion","hypothesis","joke","decision","action","result"]);
-const CRITERION_STATUSES = new Set(["supported","partially_supported","not_found","not_checked","conflicting"]);
+const CRITERION_STATUSES = new Set(["supported","partially_supported","not_found","not_checked","conflicting","unsupported","contradicted","uncertain"]);
 
 function cleanText(value, maximum = 700) {
   return String(value ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, maximum);
@@ -79,8 +79,10 @@ export function renderCoordinatorDraft({responseText, aspects = [], researchPlan
         if (source && quoteMatchesSource(quote, source.text)) verifiedQuote = quote;
         else rejectedQuotes++;
       }
-      const renderedText = plainText.replace(/[.!?]+$/u, "") + " (" + validSources.map(authorCitation).join("; ") + ")." +
-        (verifiedQuote ? " Цитата: «" + verifiedQuote + "»." : "");
+      const quoteSource = verifiedQuote ? validSources.find(item => String(item.message_id) === quoteSourceId) : null;
+      const renderedText = plainText.replace(/[.!?]+$/u, "") +
+        (verifiedQuote && quoteSource ? " — цитата «" + verifiedQuote + "» (ID " + String(quoteSource.message_id) + ", автор: " + String(quoteSource.author || "Автор не установлен") + ")" : "") +
+        " (" + validSources.map(authorCitation).join("; ") + ").";
       claims.push({
         claimId,text:renderedText,plainText,aspectIds:[String(aspect.id)],
         sourceIds:validSources.map(item=>String(item.message_id)),
@@ -147,6 +149,8 @@ export function finalizeCoordinatorCriteriaAudit(criteriaAudit = [], semanticAud
     else if(supported===linked.length) status="supported";
     else if(supported>0) status="partially_supported";
     else if(contradicted>0) status="conflicting";
+    else if(linked.includes("unsupported")) status="unsupported";
+    else if(linked.includes("uncertain")) status="uncertain";
     else status="not_checked";
     return {...item,status,semanticVerdicts:linked};
   });
