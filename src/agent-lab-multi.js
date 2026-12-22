@@ -148,7 +148,7 @@ function getGapClosureCandidates(aspect) {
     },
     {
       pattern: /(?:gemini|api|токен|оплат|стоим|расход|карт|санкц|бюджет)/u,
-      queries: ["зарубежной карты", "оплата api", "стоимость токенов"],
+      queries: ["зарубежной карты", "криптокарточка", "оплата api", "стоимость токенов"],
     },
     {
       pattern: /(?:тест|качеств|ошиб|провер|реалистич|фикс|ответ)/u,
@@ -173,6 +173,7 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
   const chosen = new Set();
   const plan = [];
   const maxQueries = 8;
+  const isExplicitChecklist = aspects.length > 0 && aspects.every(aspect => /^requested_\\d+$/u.test(String(aspect.id)));
 
   const pickCandidate = candidates => candidates.find(query => {
     const normalized = normalizeGapQuery(query);
@@ -202,13 +203,13 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
   // complete account of the discussion. Spend spare slots on a second,
   // meaningfully different phrase for those thin aspects. The search tool
   // accepts at most eight phrases in one request, so this adds no extra call.
-  for (let index = 0; index < aspects.length && plan.length < maxQueries; index++) {
+  for (let index = 0; isExplicitChecklist && index < aspects.length && plan.length < maxQueries; index++) {
     const aspect = aspects[index];
     const ledger = coverage[index];
     if (!ledger?.requiresFollowUp) continue;
-    const matchedCount = Number(ledger.maxMatchedCount ?? ledger.matchedCount ?? 0);
+    const matchedCount = Number(ledger.maxMatchedCount ?? ledger.matchedCount ?? NaN);
     const verifiedSourceCount = Number(ledger.verifiedSourceCount ?? 0);
-    const thinSingleHit = matchedCount <= 1 || ledger.evidenceDepth === "single_source" || verifiedSourceCount === 1;
+    const thinSingleHit = matchedCount === 1 || ledger.evidenceDepth === "single_source" || verifiedSourceCount === 1;
     if (!thinSingleHit) continue;
     const query = pickCandidate(getGapClosureCandidates(aspect));
     const normalized = normalizeGapQuery(query);
@@ -876,7 +877,7 @@ export async function runMultiAgentResearch({
     takeover.attempted = true;
     takeover.status = "running";
     takeover.assignedTo = backupResearcher.profile.id;
-    takeover.searchedAspectIds = initialGapPlan.map(item => item.aspectId);
+    takeover.searchedAspectIds = [...new Set(initialGapPlan.map(item => item.aspectId))];
     const beforeProviderRequests = backupResearcher.stats.providerRequests;
     const beforeToolCalls = backupResearcher.stats.toolCalls;
     let attemptedTakeoverCalls = 0;
@@ -1115,11 +1116,12 @@ export async function runMultiAgentResearch({
 
       const selectedMessageIds = [];
       const selectedIds = new Set();
+      const gapAspectIds = [...new Set(gapPlan.map(item => item.aspectId))];
       let foundCandidate = true;
       while (selectedMessageIds.length < 15 && foundCandidate) {
         foundCandidate = false;
-        for (const planItem of gapPlan) {
-          const queue = candidateIdsByAspect.get(planItem.aspectId) || [];
+        for (const aspectId of gapAspectIds) {
+          const queue = candidateIdsByAspect.get(aspectId) || [];
           while (queue.length) {
             const id = queue.shift();
             if (selectedIds.has(id) || evidenceById.get(id)?.verified) continue;
