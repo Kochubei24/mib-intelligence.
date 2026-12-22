@@ -49,7 +49,7 @@
 
   async function checkSession() {
     try {
-      const response = await fetch("/api/control/session", {
+      const response = await fetch("/api/control/gemini-lab", {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
@@ -66,7 +66,7 @@
       elements.access.hidden = true;
       elements.thread.hidden = false;
       elements.form.hidden = false;
-      elements.status.textContent = "Сессия Creator подтверждена · диалог изолирован";
+      elements.status.textContent = "Vercel Preview защищён · Gemini High готов";
       setReady(true);
     } catch {
       showAccess("Не удалось проверить доступ", "Проверь соединение и обнови страницу.");
@@ -172,7 +172,7 @@
       if (response.status === 401) {
         state.messages.pop();
         renderMessages();
-        showAccess("Сессия Creator истекла", "Войди повторно через MIB Control Center, затем вернись в лабораторию.");
+        showAccess("Preview-доступ не подтверждён", "Проверь вход в Vercel и открой Preview-адрес заново.");
         return;
       }
       if (!response.ok || !result.ok || typeof result.answer !== "string") {
