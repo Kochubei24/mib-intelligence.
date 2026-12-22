@@ -52,7 +52,7 @@ export function renderCoordinatorDraft({responseText, aspects = [], researchPlan
     .map(section => [String(section.aspect_id ?? section.aspectId ?? ""), section]));
   const coverageById = new Map((Array.isArray(coverage) ? coverage : []).map(item => [String(item.id), item]));
   const planAspectById = new Map((Array.isArray(researchPlan?.aspects) ? researchPlan.aspects : []).map(item => [String(item.id), item]));
-  const claims = []; const rawClaimIdMap = new Map(); const sections = []; const criteriaAudit = [];
+  const claims = []; const rawClaimIdMap = new Map(); const sections = []; const criteriaAudit = []; const notes = [];
   let rejectedClaims = 0; let rejectedQuotes = 0; let invalidSourceReferenceCount = 0;
 
   for (const aspect of aspects) {
@@ -123,19 +123,19 @@ export function renderCoordinatorDraft({responseText, aspects = [], researchPlan
       });
     }
     const note=cleanText(section.note,500);
+    if(note) notes.push({aspectId:String(aspect.id),note});
     sections.push([
       "### ["+String(aspect.id)+"] "+String(aspect.label||aspect.id),
       renderedClaims.length?renderedClaims.map(claim=>"- "+claim).join("\n"):
         "В проверенных источниках пока нет утверждения, которое удалось связать с этим аспектом и его исходными сообщениями.",
-      note?"Ограничение: "+note:"",
-    ].filter(Boolean).join("\n\n"));
+    ].join("\n\n"));
   }
   const known=new Set(aspects.map(item=>String(item.id)));
   const overall=Array.isArray(parsed.overall_limitations)?parsed.overall_limitations.map(item=>cleanText(item,220)).filter(Boolean).slice(0,8):[];
   return {
     valid:true,error:null,
-    text:sections.join("\n\n")+(overall.length?"\n\n### Общие ограничения\n"+overall.map(item=>"- "+item).join("\n"):""),
-    claims,criteriaAudit,rejectedClaims,rejectedQuotes,invalidSourceReferenceCount,
+    text:sections.join("\n\n"),
+    claims,criteriaAudit,notes,overallLimitations:overall,rejectedClaims,rejectedQuotes,invalidSourceReferenceCount,
     missingSectionIds:aspects.map(item=>String(item.id)).filter(id=>!sectionById.has(id)),
     unknownSectionIds:[...sectionById.keys()].filter(id=>id&&!known.has(id)),
   };
