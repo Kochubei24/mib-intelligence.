@@ -9,8 +9,9 @@ export const MULTI_AGENT_TOOL_NAMES = Object.freeze([
   "get_chat_message_context",
 ]);
 
-export const MULTI_AGENT_MAX_PROVIDER_REQUESTS = 19;
+export const MULTI_AGENT_MAX_PROVIDER_REQUESTS = 38;
 export const MULTI_AGENT_MAX_CONCURRENT_REQUESTS = 2;
+export const MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES = 8;
 const MULTI_AGENT_MAX_REQUEST_TIMEOUT_MS = 18_000;
 
 function providerBudgetError(code, message) {
@@ -1365,7 +1366,7 @@ async function runFinalSemanticAudit({
 
   const reviewedById = new Map();
   const batchSize = 4;
-  const maxBatches = 4;
+  const maxBatches = MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES;
   let reviewedBatchCount = 0;
   let failedBatchCount = 0;
   let invalidSourceReferenceCount = 0;
@@ -1416,7 +1417,7 @@ async function runFinalSemanticAudit({
       // Gemini's OpenAI-compatible endpoint supports JSON mode. Keep batches
       // small as well, so output stays comfortably below the completion limit.
       response_format: { type: "json_object" },
-      max_tokens: 1_200,
+      max_tokens: 2_400,
       reasoning_effort: "low",
     };
 
@@ -1678,9 +1679,9 @@ export async function runMultiAgentResearch({
         stage: "agent-lab-multi-" + profile.id,
         // Researchers need a continuation turn after a long source-backed report.
         // The previous four-call ceiling repeatedly failed on finish_reason=length.
-        maxModelCalls: 5,
+        maxModelCalls: 10,
         maxToolCalls: 4,
-        maxTokens: 1_600,
+        maxTokens: 3_200,
         reasoningEffort: "low",
         requireToolCallOnFirstStep: true,
         deadlineAt,
@@ -1873,9 +1874,9 @@ export async function runMultiAgentResearch({
         executeTool: handoffExecuteTool,
         modelRunner: createTrackedModelRunner(boundedModelRunner, backupResearcher.stats),
         stage: "agent-lab-multi-" + backupResearcher.profile.id + "-handoff",
-        maxModelCalls: 3,
+        maxModelCalls: 6,
         maxToolCalls: 2,
-        maxTokens: 1_000,
+        maxTokens: 2_000,
         reasoningEffort: "low",
         requireToolCallOnFirstStep: true,
         deadlineAt,
@@ -2084,9 +2085,9 @@ export async function runMultiAgentResearch({
     executeTool: async () => null,
     modelRunner: createTrackedModelRunner(boundedModelRunner, coordinatorStats),
     stage: "agent-lab-multi-coordinator",
-    maxModelCalls: 2,
+    maxModelCalls: 4,
     maxToolCalls: 0,
-    maxTokens: 2_400,
+    maxTokens: 4_800,
     reasoningEffort: "low",
     deadlineAt,
     signal,
