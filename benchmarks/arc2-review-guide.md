@@ -43,7 +43,7 @@
 - The `0.56 USD` is reported accumulated spend at that point; it is not described as a per-token or per-request tariff.
 - The payment-route statements are historical participant claims, not independently verified or current universal payment guidance.
 
-**Evidence:** 47047, 47529, 47531, 47534, 47551, 47552.  
+**Evidence:** 47045, 47047, 47529, 47531, 47534, 47540, 47551, 47552.  
 **Review caution:** do not silently merge the GPT Astra token question (47047) with the later API payment/spend exchange. Never convert the reported spend into a unit price.
 
 ## 4. Archero assistant scope, corrections, and token use
