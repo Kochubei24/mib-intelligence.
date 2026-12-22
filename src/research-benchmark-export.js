@@ -13,7 +13,8 @@ function aspectIdsFor(evidenceAspectMap, messageId) {
 /**
  * Return only complete source messages that were explicitly opened and verified.
  * Search snippets, truncated texts, unknown message IDs and user/chat identifiers
- * are intentionally excluded from the export.
+ * are intentionally excluded as structured records. Source text itself is kept
+ * verbatim and may contain identifiers; the resulting packet remains private.
  */
 export function collectVerifiedBenchmarkSources(
   evidenceById,
@@ -114,7 +115,7 @@ export function buildResearchBenchmarkExport({
     sourceExport: {
       includedVerifiedSourceCount: sources.length,
       maxSourceCount: MAX_BENCHMARK_EXPORT_SOURCES,
-      note: "Only complete, fully opened and verified source messages are included. The packet contains no chat ID or Telegram user ID.",
+      note: "Only complete, fully opened and verified source messages are included. No structured chat_id or Telegram user_id fields are added; message text may itself contain identifiers, so keep the packet private.",
     },
   };
 }
