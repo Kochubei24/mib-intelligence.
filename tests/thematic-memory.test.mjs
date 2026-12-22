@@ -497,6 +497,7 @@ test("thematic rebuild transcript preserves the first and last of 200 sampled so
   const rows = Array.from({ length: 200 }, (_, index) => ({
     message_id: String(index + 1),
     sender_type: "user",
+    message_date: new Date(Date.UTC(2026, 0, 1, 0, index)),
     username: "timeline_member",
     first_name: "Timeline",
     text: "Исходное длинное сообщение номер " + (index + 1) + ". " + "Текст обсуждения. ".repeat(55),
@@ -511,6 +512,8 @@ test("thematic rebuild transcript preserves the first and last of 200 sampled so
     "the shared character budget must not silently discard the tail of the timeline");
   assert.equal(sourceIds[0], "1");
   assert.equal(sourceIds.at(-1), "200");
+  assert.ok(transcript.includes("2026-01-01 00:00"));
+  assert.ok(transcript.includes("2026-01-01 03:19"));
   assert.ok(transcript.includes("Исходное длинное сообщение номер 1."));
   assert.ok(transcript.includes("Исходное длинное сообщение номер 200."));
 });
