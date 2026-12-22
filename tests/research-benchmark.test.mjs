@@ -1,0 +1,115 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { scoreResearchBenchmarkCase } from "../src/research-benchmark.js";
+
+const benchmarkCase = {
+  id: "synthetic-six-aspect-regression",
+  minimumClaimCount: 1,
+  aspects: [
+    { id: "tasks", requiredSourceIds: ["101"] },
+    { id: "costs", requiredSourceIds: ["102", "103"] },
+  ],
+  expectedAuthors: {
+    "101": "@alice",
+    "102": "@bob",
+    "103": "@carol",
+  },
+  expectedQuotesBySource: {
+    "101": ["создать игровой помощник"],
+    "102": ["стоимость API"],
+    "103": ["оплата токенов"],
+  },
+};
+
+const perfectRun = {
+  coverage: [
+    { id: "tasks", status: "verified", verifiedSourceIds: ["101"], verifiedSourceCount: 1 },
+    { id: "costs", status: "verified", verifiedSourceIds: ["102", "103"], verifiedSourceCount: 2 },
+  ],
+  verifiedSources: [
+    { message_id: "101", author: "@alice", text: "Предложили создать игровой помощник.", verified: true },
+    { message_id: "102", author: "@bob", text: "Обсуждали стоимость API.", verified: true },
+    { message_id: "103", author: "@carol", text: "Обсуждали оплату токенов.", verified: true },
+  ],
+  citationValidation: {
+    allCitationsVerified: true,
+    invalidIds: [],
+    invalidQuoteCount: 0,
+    invalidAuthors: [],
+  },
+  claimAudit: {
+    checkedClaimCount: 3,
+    linkedClaimCount: 3,
+    unlinkedClaimCount: 0,
+    traceabilityPercent: 100,
+    allClaimsTraceable: true,
+    semanticSupportVerified: false,
+  },
+};
+
+test("benchmark scorer reports source, aspect, author, quote and traceability metrics independently", () => {
+  const result = scoreResearchBenchmarkCase({
+    benchmarkCase,
+    ...perfectRun,
+  });
+
+  assert.equal(result.benchmarkCaseId, "synthetic-six-aspect-regression");
+  assert.equal(result.aspectCompletenessPercent, 100);
+  assert.equal(result.sourceRecallPercent, 100);
+  assert.equal(result.authorAccuracyPercent, 100);
+  assert.equal(result.quoteAccuracyPercent, 100);
+  assert.equal(result.claimTraceabilityPercent, 100);
+  assert.equal(result.structuralPass, true);
+  assert.equal(result.semanticEntailmentVerified, false);
+  assert.equal(result.fullAccuracyPass, false);
+});
+
+test("benchmark scorer fails closed on missing sources, wrong authors, bad quotes and untraceable claims", () => {
+  const run = {
+    ...perfectRun,
+    coverage: [
+      { id: "tasks", status: "verified", verifiedSourceIds: ["101"], verifiedSourceCount: 1 },
+      { id: "costs", status: "verified", verifiedSourceIds: ["102"], verifiedSourceCount: 1 },
+    ],
+    verifiedSources: [
+      { message_id: "101", author: "@mallory", text: "Предложили создать игровой помощник.", verified: true },
+      { message_id: "102", author: "@bob", text: "Обсуждали другую тему.", verified: true },
+    ],
+    citationValidation: {
+      allCitationsVerified: false,
+      invalidIds: ["999"],
+      invalidQuoteCount: 1,
+      invalidAuthors: [{ messageId: "101", claimedAuthor: "@alice", sourceAuthor: "@mallory" }],
+    },
+    claimAudit: {
+      checkedClaimCount: 3,
+      linkedClaimCount: 2,
+      unlinkedClaimCount: 1,
+      traceabilityPercent: 66.7,
+      allClaimsTraceable: false,
+      semanticSupportVerified: false,
+    },
+  };
+  const result = scoreResearchBenchmarkCase({
+    benchmarkCase,
+    ...run,
+  });
+
+  assert.equal(result.aspectCompletenessPercent, 50);
+  assert.equal(result.sourceRecallPercent, 33.3);
+  assert.equal(result.authorAccuracyPercent, 66.7);
+  assert.equal(result.quoteAccuracyPercent, 33.3);
+  assert.equal(result.structuralPass, false);
+  assert.deepEqual(result.missingExpectedSourceIds, ["103"]);
+  assert.equal(result.authorMismatches.length, 1);
+  assert.equal(result.invalidExpectedQuotes.length, 2);
+  assert.equal(result.citationsVerified, false);
+  assert.equal(result.claimsTraceable, false);
+});
+
+test("benchmark scorer rejects missing benchmark definitions instead of returning a fake score", () => {
+  assert.throws(
+    () => scoreResearchBenchmarkCase({ benchmarkCase: null }),
+    /benchmarkCase\.aspects/,
+  );
+});
