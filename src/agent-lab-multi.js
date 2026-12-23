@@ -362,7 +362,6 @@ function getGapClosureCandidates(aspect) {
 }
 
 export function buildGapClosureQueries(aspects, coverage, researcherResults, settings = {}) {
-  const maxQueries = Math.max(1, Math.min(8, Math.trunc(Number(settings.maxQueries)) || 8));
   const maxQueriesPerAspect = Math.max(1, Math.min(4, Math.trunc(Number(settings.maxQueriesPerAspect)) || 4));
   const used = new Set(researcherResults.flatMap(item =>
     item.stats.coverageSearches.map(search => normalizeGapQuery(search.query))
@@ -431,6 +430,8 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults, set
     const verifiedSourceCount = Number(ledger.verifiedSourceCount ?? 0);
     const thinSingleHit = matchedCount === 1 || ledger.evidenceDepth === "single_source" || verifiedSourceCount === 1;
     if (!thinSingleHit) continue;
+    const aspectQueryCount = plan.filter(item => item.aspectId === aspect.id).length;
+    if (aspectQueryCount >= maxQueriesPerAspect) continue;
     const query = pickCandidate(getGapClosureCandidates(aspect));
     const normalized = normalizeGapQuery(query);
     if (!normalized) continue;
@@ -2162,7 +2163,10 @@ function parseJsonObjectFromModelText(value) {
   }
 }
 
-export function normalizeJudgeEvaluation(value, aspects = [], coverage = [], threshold = MULTI_AGENT_JUDGE_THRESHOLD) {
+export function normalizeJudgeEvaluation(value, aspects = [], coverage = [], threshold = MULTI_AGENT_JUDGE_THRESHOLD, settings = {}) {
+  const judgeSettings = settings && typeof settings === "object" ? settings : {};
+  const maxQueriesPerAspect = Math.max(1, Math.min(4, Math.trunc(Number(judgeSettings.maxQueriesPerAspect)) || 2));
+  const maxQueryLength = Math.max(10, Math.min(200, Math.trunc(Number(judgeSettings.maxQueryLength)) || 100));
   const parsed = typeof value === "string" ? parseJsonObjectFromModelText(value) :
     value && typeof value === "object" && !Array.isArray(value) ? value : null;
   if (!parsed) return { valid: false, error: "judge_invalid_json", score: null, gaps: [] };
@@ -2178,8 +2182,8 @@ export function normalizeJudgeEvaluation(value, aspects = [], coverage = [], thr
       aspectId: String(item.aspect_id ?? item.aspectId),
       reason: String(item.reason || "").trim().slice(0, 500),
       queries: [...new Set((Array.isArray(item.queries) ? item.queries : [])
-        .map(query => String(query || "").trim().slice(0, 100))
-        .filter(query => query.length >= 2))].slice(0, 6),
+        .map(query => String(query || "").trim().slice(0, maxQueryLength))
+        .filter(query => query.length >= 2))].slice(0, maxQueriesPerAspect),
       missingEvidence: String(item.missing_evidence || item.missingEvidence || "").trim().slice(0, 400),
     }));
   const unresolvedAspectIds = coverage
@@ -2205,9 +2209,14 @@ export function normalizeJudgeEvaluation(value, aspects = [], coverage = [], thr
   };
 }
 
-export function buildJudgeQueryPlan(evaluation, aspects, coverage, researcherResults = []) {
+export function buildJudgeQueryPlan(evaluation, aspects, coverage, researcherResults = [], settings = {}) {
+  const judgeSettings = settings && typeof settings === "object" ? settings : {};
+  const maxQueries = Math.max(1, Math.min(8, Math.trunc(Number(judgeSettings.maxQueriesPerRound)) || 6));
+  const maxQueriesPerAspect = Math.max(1, Math.min(4, Math.trunc(Number(judgeSettings.maxQueriesPerAspect)) || 2));
+  const maxQueryLength = Math.max(10, Math.min(200, Math.trunc(Number(judgeSettings.maxQueryLength)) || 100));
   const known = new Set(aspects.map(aspect => String(aspect.id)));
   const plan = [];
+  const perAspectCounts = new Map();
   const used = new Set(researcherResults.flatMap(item =>
     (item?.stats?.coverageSearches || []).map(search => normalizeGapQuery(search.query))
   ));
@@ -2216,18 +2225,26 @@ export function buildJudgeQueryPlan(evaluation, aspects, coverage, researcherRes
     if (!known.has(aspectId)) continue;
     for (const query of gap.queries || []) {
       const normalized = normalizeGapQuery(query);
-      if (!normalized || used.has(normalized) || plan.length >= 8) continue;
+      if (!normalized || used.has(normalized) || plan.length >= maxQueries ||
+          (perAspectCounts.get(aspectId) || 0) >= maxQueriesPerAspect) continue;
       used.add(normalized);
-      plan.push({ aspectId, query: String(query).trim().slice(0, 100) });
+      perAspectCounts.set(aspectId, (perAspectCounts.get(aspectId) || 0) + 1);
+      plan.push({ aspectId, query: String(query).trim().slice(0, maxQueryLength) });
     }
   }
-  if (plan.length < 8) {
-    const fallback = buildGapClosureQueries(aspects, coverage, researcherResults);
+  if (plan.length < maxQueries) {
+    const fallback = buildGapClosureQueries(aspects, coverage, researcherResults, {
+      maxQueries,
+      maxQueriesPerAspect,
+    });
     for (const item of fallback) {
+      const aspectId = String(item.aspectId);
       const normalized = normalizeGapQuery(item.query);
-      if (!normalized || used.has(normalized) || plan.length >= 8) continue;
+      if (!normalized || used.has(normalized) || plan.length >= maxQueries ||
+          (perAspectCounts.get(aspectId) || 0) >= maxQueriesPerAspect) continue;
       used.add(normalized);
-      plan.push(item);
+      perAspectCounts.set(aspectId, (perAspectCounts.get(aspectId) || 0) + 1);
+      plan.push({ ...item, query: String(item.query).slice(0, maxQueryLength) });
     }
   }
   // A sub-99 Judge score must trigger another archive pass even if the Judge
@@ -2235,7 +2252,8 @@ export function buildJudgeQueryPlan(evaluation, aspects, coverage, researcherRes
   // Use one fresh aspect-bound conversational probe per aspect as a last resort.
   if (!plan.length) {
     for (const aspect of aspects) {
-      if (plan.length >= 8) break;
+      if (plan.length >= maxQueries) break;
+      if ((perAspectCounts.get(String(aspect.id)) || 0) >= maxQueriesPerAspect) continue;
       const label = String(aspect.label || aspect.focus || aspect.id).trim();
       const candidates = [
         ...getGapClosureCandidates(aspect),
@@ -2249,7 +2267,8 @@ export function buildJudgeQueryPlan(evaluation, aspects, coverage, researcherRes
       });
       if (!query) continue;
       used.add(normalizeGapQuery(query));
-      plan.push({ aspectId: String(aspect.id), query: String(query).slice(0, 100) });
+      perAspectCounts.set(String(aspect.id), (perAspectCounts.get(String(aspect.id)) || 0) + 1);
+      plan.push({ aspectId: String(aspect.id), query: String(query).slice(0, maxQueryLength) });
     }
   }
   return plan;
@@ -2927,7 +2946,7 @@ export async function runMultiAgentResearch({
       "Проверь каждый аспект отдельно и каждый acceptance criterion: найдены ли прямые источники, открыты ли полные тексты, релевантны ли они аспекту, есть ли точные ID и авторы, достаточно ли независимых авторов/сообщений, сохранены ли хронология, уточнения и противоречия.",
       `Оценка ${judgeThreshold}–100 допустима только если вся работа практически безупречна: ни один обязательный аспект или критерий не пропущен, источники открыты и релевантны, существенные утверждения трассируются к ID/авторам, а противоречия и ограничения учтены. При любом существенном пробеле ставь не выше ${judgeThreshold - 1}.`,
       "Баллы — рубрика качества работы по шкале 0–100, а не вероятность истинности. Не награждай красивый текст, если доказательная база неполна.",
-      `Если оценка ниже ${judgeThreshold}, перечисли конкретные пробелы по aspect_id и предложи до шести коротких поисковых фраз для повторного поиска в архиве. Запросы должны быть отличимы от уже использованных и приближены к разговорным формулировкам участников.`,
+      `Если оценка ниже ${judgeThreshold}, перечисли конкретные пробелы по aspect_id и предложи не более ${judgeConfig.maxQueriesPerRound ?? 6} коротких поисковых фраз суммарно и не более ${judgeConfig.maxQueriesPerAspect ?? 2} на аспект; длина каждой — не более ${judgeConfig.maxQueryLength ?? 100} символов. Запросы должны быть отличимы от уже использованных и приближены к разговорным формулировкам участников.`,
       "Верни только JSON без Markdown и без текста до или после объекта, строго по схеме: { \"score\": 0, \"summary\": \"...\", \"dimension_scores\": { \"coverage\": 0, \"source_quality\": 0, \"traceability\": 0, \"criteria\": 0, \"chronology_and_conflicts\": 0 }, \"strengths\": [], \"gaps\": [ { \"aspect_id\": \"точный ID аспекта\", \"reason\": \"конкретный пробел\", \"missing_evidence\": \"что требуется найти или проверить\", \"queries\": [\"поисковая фраза\"] } ] }",
     ].join("\n"),
       String(promptConfig.judgeAppend || "").trim(),
@@ -2961,7 +2980,8 @@ export async function runMultiAgentResearch({
         .reduce((sum, ids) => sum + (ids instanceof Set ? ids.size : 0), 0);
       const safePlan = plan
         .filter(item => aspects.some(aspect => String(aspect.id) === String(item.aspectId)))
-        .slice(0, 8);
+        .slice(0, judgeConfig.maxQueriesPerRound ?? 6)
+        .map(item => ({ ...item, query: String(item.query || "").slice(0, judgeConfig.maxQueryLength ?? 100) }));
       if (!safePlan.length) return { status: "no_queries", openedSourceIds: [], newVerifiedSourceCount: 0 };
       if (deadlineAt - Date.now() <= Math.max(8_000, safeToolExecutionHeadroomMs)) {
         return { status: "skipped_deadline", openedSourceIds: [], newVerifiedSourceCount: 0 };
@@ -3164,6 +3184,10 @@ export async function runMultiAgentResearch({
           aspects,
           coverage,
           judgeThreshold,
+          {
+            maxQueriesPerAspect: judgeConfig.maxQueriesPerAspect,
+            maxQueryLength: judgeConfig.maxQueryLength,
+          },
         );
         if (!evaluation.valid) {
           judgeDiagnostics.status = "invalid_evaluation";
@@ -3199,7 +3223,7 @@ export async function runMultiAgentResearch({
         }
 
         const planningResults = judgeResearchResults();
-        const queryPlan = buildJudgeQueryPlan(evaluation, aspects, coverage, planningResults);
+        const queryPlan = buildJudgeQueryPlan(evaluation, aspects, coverage, planningResults, judgeConfig);
         if (!queryPlan.length) {
           judgeDiagnostics.status = "below_threshold_no_queries";
           break;
