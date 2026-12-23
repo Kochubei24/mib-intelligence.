@@ -1667,7 +1667,20 @@ async function runFinalSemanticAudit({
   auditorStats,
   deadlineAt,
   signal = null,
+  settings = {},
 }) {
+  const semanticSettings = settings && typeof settings === "object" ? settings : {};
+  const batchSize = Math.max(1, Math.min(20, Math.trunc(Number(semanticSettings.batchSize)) || 12));
+  const maxBatches = Math.max(1, Math.min(MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES, Math.trunc(Number(semanticSettings.maxBatches)) || MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES));
+  const maxTransientRetries = Math.max(0, Math.min(3, Math.trunc(Number(semanticSettings.maxRetries)) || 0));
+  const maxRequestTimeoutMs = Math.max(3_500, Math.min(30_000, Math.trunc(Number(semanticSettings.requestTimeoutMs)) || 14_000));
+  const maxTokens = Math.max(128, Math.min(8_192, Math.trunc(Number(semanticSettings.maxTokens)) || 3_200));
+  const reasoningEffort = ["minimal", "low", "medium", "high"].includes(semanticSettings.reasoningEffort)
+    ? semanticSettings.reasoningEffort
+    : "medium";
+  const maxClaims = Math.max(1, Math.min(80, Math.trunc(Number(semanticSettings.maxClaims)) || 40));
+  const promptOverride = String(semanticSettings.systemPromptOverride || "").slice(0, 12_000);
+  const promptAppend = String(semanticSettings.systemPromptAppend || "").slice(0, 6_000);
   const expectedClaims = Array.isArray(claimAudit?.claims) ? claimAudit.claims : [];
   const emptyResult = {
     auditAttempted: false,
@@ -1695,7 +1708,7 @@ async function runFinalSemanticAudit({
   if (!expectedClaims.length) {
     return { ...emptyResult, status: "no_claims", expectedClaimCount: 0, uncertainClaimCount: 0, claims: [], missingClaimIds: [], error: "Нет проверяемых фактических утверждений." };
   }
-  if (expectedClaims.length > 40) {
+  if (expectedClaims.length > maxClaims) {
     return { ...emptyResult, status: "skipped", error: "Количество утверждений превышает безопасный лимит одного прохода." };
   }
 
@@ -1727,9 +1740,7 @@ async function runFinalSemanticAudit({
   }
 
   const reviewedById = new Map();
-  // One compact verdict per claim: batches of twelve reduce repeated API overhead.
-  const batchSize = 12;
-  const maxBatches = MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES;
+  // Batch size and total batches are bounded and editable for Lab runs.
   let reviewedBatchCount = 0;
   let failedBatchCount = 0;
   let invalidSourceReferenceCount = 0;
@@ -1743,7 +1754,7 @@ async function runFinalSemanticAudit({
       batchErrors.push("Достигнут лимит пакетных проверок; оставшиеся утверждения не проверены.");
       break;
     }
-    const remainingMs = deadlineAt == null ? 14_000 : deadlineAt - Date.now();
+    const remainingMs = deadlineAt == null ? maxRequestTimeoutMs : deadlineAt - Date.now();
     if (remainingMs < 3_500) {
       batchErrors.push("Недостаточно времени для проверки оставшихся утверждений.");
       break;
@@ -1768,7 +1779,7 @@ async function runFinalSemanticAudit({
     }));
     const input = {
       messages: [
-        { role: "system", content: SEMANTIC_REVIEW_SYSTEM_PROMPT },
+        { role: "system", content: [promptOverride || SEMANTIC_REVIEW_SYSTEM_PROMPT, promptAppend].filter(Boolean).join("\n\n") },
         {
           role: "user",
           content: JSON.stringify({
@@ -1781,17 +1792,16 @@ async function runFinalSemanticAudit({
       // Gemini's OpenAI-compatible endpoint supports JSON mode. Keep batches
       // small as well, so output stays comfortably below the completion limit.
       response_format: { type: "json_object" },
-      max_tokens: 3_200,
-      reasoning_effort: "medium",
+      max_tokens: maxTokens,
+      reasoning_effort: reasoningEffort,
     };
 
     auditorStats.modelCalls += 1;
     modelCallCount += 1;
     let transientRetryCount = 0;
-    const maxTransientRetries = 2;
     let batchCompleted = false;
     while (!batchCompleted) {
-      const attemptRemainingMs = deadlineAt == null ? 14_000 : deadlineAt - Date.now();
+      const attemptRemainingMs = deadlineAt == null ? maxRequestTimeoutMs : deadlineAt - Date.now();
       if (attemptRemainingMs < 3_500) {
         failedBatchCount += 1;
         batchErrors.push("Недостаточно времени для повторной проверки оставшихся утверждений.");
@@ -1803,7 +1813,7 @@ async function runFinalSemanticAudit({
           input,
           {
             stage: "agent-lab-multi-auditor-semantic-review",
-            timeoutMs: Math.max(1_000, Math.min(14_000, attemptRemainingMs - 500)),
+            timeoutMs: Math.max(1_000, Math.min(maxRequestTimeoutMs, attemptRemainingMs - 500)),
           },
         );
         const validated = validateSemanticClaimAudit({
@@ -3318,6 +3328,7 @@ export async function runMultiAgentResearch({
   const auditorStats = researcherResults.find(item => item.profile.id === "auditor")?.stats ||
     createUsageStats("auditor", "Аудитор");
   assertResearchRequestActive(signal);
+  const semanticAuditEnabled = researchConfig.semanticAuditEnabled !== false;
   const semanticAudit = coordinatorFallbackUsed
     ? {
         status: "skipped",
@@ -3343,19 +3354,50 @@ export async function runMultiAgentResearch({
         providerQuotaLimited: providerQuotaExhausted || /quota|limit/iu.test(String(coordinatorFallbackReason || "")),
         error: "Отдельная смысловая проверка не выполнялась: использован резервный синтез из отчётов исследователей и полностью открытых источников.",
       }
-    : await runFinalSemanticAudit({
-        env,
-        question,
-        claimAudit,
-        evidenceBank: coordinatorEvidenceBank,
-        modelRunner: boundedModelRunner,
-        auditorStats,
-        deadlineAt,
-        signal,
-      });
+    : semanticAuditEnabled
+      ? await runFinalSemanticAudit({
+          env,
+          question,
+          claimAudit,
+          evidenceBank: coordinatorEvidenceBank,
+          modelRunner: boundedModelRunner,
+          auditorStats,
+          deadlineAt,
+          signal,
+          settings: {
+            batchSize: researchConfig.semanticAuditBatchSize,
+            maxBatches: researchConfig.semanticAuditMaxBatches,
+            maxRetries: researchConfig.semanticAuditMaxRetries,
+            requestTimeoutMs: researchConfig.semanticAuditRequestTimeoutMs,
+            maxTokens: researchConfig.semanticAuditMaxTokens,
+            maxClaims: researchConfig.semanticAuditMaxClaims,
+            reasoningEffort: researchConfig.semanticAuditReasoningEffort,
+            systemPromptOverride: promptConfig.semanticAuditSystemOverride,
+            systemPromptAppend: promptConfig.semanticAuditAppend,
+          },
+        })
+      : {
+          auditAttempted: false,
+          status: "disabled",
+          expectedClaimCount: Array.isArray(claimAudit?.claims) ? claimAudit.claims.length : 0,
+          checkedClaimCount: 0,
+          supportedClaimCount: 0,
+          unsupportedClaimCount: 0,
+          contradictedClaimCount: 0,
+          uncertainClaimCount: Array.isArray(claimAudit?.claims) ? claimAudit.claims.length : 0,
+          allClaimsReviewed: false,
+          allClaimsSupported: false,
+          claims: [],
+          missingClaimIds: (Array.isArray(claimAudit?.claims) ? claimAudit.claims : []).map(claim => String(claim.claimId)),
+          invalidSourceReferenceCount: 0,
+          failedBatchCount: 0,
+          reviewedBatchCount: 0,
+          providerQuotaLimited: false,
+          error: "Финальный смысловой аудит отключён настройками лаборатории.",
+        };
   assertResearchRequestActive(signal);
   coordinatorCriteriaAudit = finalizeCoordinatorCriteriaAudit(coordinatorCriteriaAudit, semanticAudit);
-  const semanticRedaction = coordinatorFallbackUsed
+  const semanticRedaction = coordinatorFallbackUsed || !semanticAuditEnabled
     ? { text: citationValidation.text, removedClaimIds: [], removedClaimCount: 0 }
     : applySemanticAuditVerdicts(
         citationValidation.text,
