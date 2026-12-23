@@ -1116,6 +1116,32 @@ test("Agent Lab can cap selected-topic source IDs before database retrieval", as
   assert.equal(result.source_coverage.requested_source_count, 1);
 });
 
+test("selected-topic source cap marks the result incomplete even when excluded messages still exist", async () => {
+  const db = mockDatabase({
+    allResult: { results: [
+      { message_id: "101", text: "первый источник", sender_type: "user" },
+      { message_id: "102", text: "второй источник", sender_type: "user" },
+    ] },
+  });
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-100123",
+    currentMessageId: 900,
+    analysisJobId: "job-uuid",
+    topicSourceIds: ["101", "102"],
+    toolSettings: { selectedTopicSourceMaxMessages: 1 },
+  });
+  const result = await toolset.execute("get_selected_topic_sources", {});
+  assert.deepEqual(db.calls[0].params, [["101"], "-100123", 900]);
+  assert.deepEqual(db.calls[1].params, [["101", "102"], "-100123", 900]);
+  assert.equal(result.source_count, 1);
+  assert.equal(result.source_coverage.requested_source_count, 2);
+  assert.equal(result.source_coverage.available_source_count, 2);
+  assert.equal(result.source_coverage.excluded_by_limit_count, 1);
+  assert.deepEqual(result.source_coverage.excluded_by_limit_ids, ["102"]);
+  assert.equal(result.source_coverage.complete, false);
+});
+
 test("Agent Lab tool settings remain within hard safety ceilings", async () => {
   const db = mockDatabase();
   const toolset = createChatAgentTools({
