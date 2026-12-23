@@ -110,8 +110,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
   assert.match(geminiGateMigration, /generate_series\(1, 5\)/);
   const creatorFailureNotificationMigration = await readFile(new URL("../migrations/031_notify_creator_on_history_workflow_start_failure.sql", import.meta.url), "utf8");
   assert.match(creatorFailureNotificationMigration, /CREATE OR REPLACE FUNCTION enqueue_history_analysis_failure_notification/);
-  assert.match(creatorFailureNotificationMigration, /error_code, ''\) <> 'empty_history'/);
-  assert.doesNotMatch(creatorFailureNotificationMigration, /workflow_start_failed/);
+  assert.match(creatorFailureNotificationMigration, /error_code, ''\) NOT IN \('empty_history', 'workflow_start_failed'\)/);
   const communityCommandsMigration = await readFile(new URL("../migrations/027_per_community_slash_commands.sql", import.meta.url), "utf8");
   assert.match(communityCommandsMigration, /ADD COLUMN IF NOT EXISTS slash_commands_enabled BOOLEAN NOT NULL DEFAULT FALSE/);
   assert.match(communityCommandsMigration, /UPDATE authorized_chats\s+SET slash_commands_enabled = TRUE/);
