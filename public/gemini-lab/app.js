@@ -186,7 +186,6 @@
         get_chat_message_contexts: "проверка источников",
         get_chat_message_context: "контекст",
         count_chat_participants: "подсчёт участников",
-        get_chat_pair_interactions: "взаимодействия",
         get_chat_participant_profile: "профили",
       };
       const uniqueTools = [...new Set(result.toolsUsed || [])].map(name => toolLabels[name] || name);
