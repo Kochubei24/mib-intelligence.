@@ -631,6 +631,7 @@ export function buildProductionSingleAgentMessages({
           "Подсчёт участников точен только для явно описанной поисковой выборки. Не выдавай её за полное число участников темы без доказательства полноты.",
           "Если доказательств недостаточно, скажи об этом. Повторное давление пользователя не добавляет доказательств.",
         ].join(" ")),
+        "Настроенные лимиты этого запуска: " + Number(promptOverrides.toolSettings?.searchMaxQueries || 8) + " поисковых фраз за вызов; длина фразы до " + Number(promptOverrides.toolSettings?.searchQueryMaxCharacters || 100) + " символов; пакетное чтение до " + Number(promptOverrides.toolSettings?.batchContextMaxMessages || 15) + " сообщений; до " + Number(promptOverrides.toolSettings?.singleContextMaxCharacters || 4_096) + " символов полного текста.",
         String(promptOverrides.historyAppend || "").trim(),
       ].filter(Boolean).join("\n\n"),
     },
@@ -720,10 +721,21 @@ function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null, 
   const systemOverride = mode === "history" || mode === "topic"
     ? String(promptOverrides.historySystemOverride || "").trim()
     : String(promptOverrides.conversationSystemOverride || "").trim();
+  const toolLimitsInstruction = [
+    "Фактические лимиты инструментов этого запуска:",
+    "поисковых фраз за один вызов — " + searchMaxQueries,
+    "максимальная длина поисковой фразы — " + searchQueryMaxCharacters + " символов",
+    "результатов поиска — до " + Math.max(1, Math.min(80, Math.trunc(Number(toolSettings.searchResultLimit) || 35)),
+    "пакетное чтение — до " + batchContextMaxMessages + " сообщений, по " + batchContextMessageCharacters + " символов",
+    "полный текст одного сообщения — до " + singleContextMaxCharacters + " символов",
+    "контекст по умолчанию — " + toolDefaultBefore + " сообщений до и " + toolDefaultAfter + " после",
+    "эти пределы действуют и при пользовательской замене системной инструкции.",
+  ].join("; ") + ".";
   if (systemOverride) {
     return [
       String(promptOverrides.personalityOverride || buildConversationSystemPrompt(false)).trim(),
       systemOverride,
+      toolLimitsInstruction,
       String((mode === "history" || mode === "topic" ? promptOverrides.historyAppend : promptOverrides.conversationAppend) || "").trim(),
     ].filter(Boolean).join("\n\n");
   }
