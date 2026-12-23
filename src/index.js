@@ -1,4 +1,4 @@
-import { checkGeminiConnection, extractModelText, formatAIProviderFailure, runChatModel } from "./ai-runtime.js";
+import { checkGeminiConnection, extractModelText, runChatModel } from "./ai-runtime.js";
 import { runAgent } from "./agent-core.js";
 import { createChatAgentTools } from "./agent-tools.js";
 import { isCreator } from "./identity.js";
