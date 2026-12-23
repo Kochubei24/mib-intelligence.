@@ -86,9 +86,9 @@ export function getDefaultAgentLabSettings(mode = "history") {
   return {
     model: {
       name: "",
-      reasoningEffort: agent.reasoningEffort,
-      requestTimeoutMs: productionSingle ? 20_000 : 35_000,
-      retryDelaysMs: productionSingle ? [2_000, 5_000, 10_000] : [],
+      reasoningEffort: "inherit",
+      requestTimeoutMs: productionSingle || conversation ? 20_000 : 35_000,
+      retryDelaysMs: productionSingle || conversation ? [2_000, 5_000, 10_000] : [],
     },
     agent,
     runtime: {
@@ -142,6 +142,7 @@ export function getDefaultAgentLabSettings(mode = "history") {
         minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
       },
       judge: {
+        enabled: mode === "multi_judge",
         maxModelCalls: 1, maxToolCalls: 0, maxTokens: 2_200, reasoningEffort: "low",
         requireToolCallOnFirstStep: false, maxModelRequestTimeoutMs: 15_000, maxModelRetries: 1,
         minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
@@ -203,7 +204,7 @@ export function normalizeAgentLabSettings(value, mode = "history") {
         }
         return name;
       })(),
-      reasoningEffort: ["minimal", "low", "medium", "high"].includes(model.reasoningEffort)
+      reasoningEffort: ["inherit", "minimal", "low", "medium", "high"].includes(model.reasoningEffort)
         ? model.reasoningEffort
         : defaults.model.reasoningEffort,
       requestTimeoutMs: boundedInteger(model.requestTimeoutMs, defaults.model.requestTimeoutMs, 1_000, 55_000),
@@ -225,9 +226,13 @@ export function normalizeAgentLabSettings(value, mode = "history") {
       dynamicPlanner: ["auto", "on", "off"].includes(research.dynamicPlanner) ? research.dynamicPlanner : defaults.research.dynamicPlanner,
       plannerThresholdCharacters: boundedInteger(research.plannerThresholdCharacters, defaults.research.plannerThresholdCharacters, 100, 10_000),
       adaptiveRecovery: ["auto", "on", "off"].includes(research.adaptiveRecovery) ? research.adaptiveRecovery : defaults.research.adaptiveRecovery,
-      researcherIds: Array.isArray(research.researcherIds)
-        ? [...new Set(research.researcherIds.map(String).filter(id => ["archivist", "auditor"].includes(id)))]
-        : [...defaults.research.researcherIds],
+      researcherIds: (() => {
+        const selected = Array.isArray(research.researcherIds)
+          ? [...new Set(research.researcherIds.map(String).filter(id => ["archivist", "auditor"].includes(id)))]
+          : [...defaults.research.researcherIds];
+        if (!selected.length) throw new Error("Включи хотя бы одного исследователя: Архивиста или Аудитора.");
+        return selected;
+      })(),
       gapClosure: booleanValue(research.gapClosure, defaults.research.gapClosure),
       structuredCoordinator: booleanValue(research.structuredCoordinator, defaults.research.structuredCoordinator),
       researcherHandoff: booleanValue(research.researcherHandoff, defaults.research.researcherHandoff),
@@ -244,6 +249,7 @@ export function normalizeAgentLabSettings(value, mode = "history") {
       coordinator: normalizeRoleSettings(roles.coordinator, defaults.roles.coordinator, { maxModelCalls: 6 }),
       judge: {
         ...normalizeRoleSettings(roles.judge, defaults.roles.judge, { maxModelCalls: 6 }),
+        enabled: booleanValue(settingsObject(roles.judge).enabled, defaults.roles.judge.enabled),
         threshold: boundedInteger(settingsObject(roles.judge).threshold, defaults.roles.judge.threshold, 70, 100),
         maxRetrievalRounds: boundedInteger(settingsObject(roles.judge).maxRetrievalRounds, defaults.roles.judge.maxRetrievalRounds, 0, 3),
       },
