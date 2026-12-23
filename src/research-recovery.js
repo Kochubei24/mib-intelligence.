@@ -165,6 +165,7 @@ export function normalizeAdaptiveRecoveryQueries(value, {
   previousQueries = [],
   maxQueries = MAX_RECOVERY_QUERIES,
   maxPerAspect = MAX_QUERIES_PER_ASPECT,
+  maxQueryLength = MAX_QUERY_LENGTH,
 } = {}) {
   const parsed = typeof value === "string" ? parseJsonObject(value) : value;
   if (!parsed || !Array.isArray(parsed.queries)) return [];
@@ -177,6 +178,7 @@ export function normalizeAdaptiveRecoveryQueries(value, {
   const result = [];
   const queryLimit = Math.max(0, Math.min(MAX_RECOVERY_QUERIES, Math.trunc(Number(maxQueries)) || 0));
   const perAspectLimit = Math.max(1, Math.min(MAX_QUERIES_PER_ASPECT, Math.trunc(Number(maxPerAspect)) || MAX_QUERIES_PER_ASPECT));
+  const queryCharacterLimit = Math.max(10, Math.min(200, Math.trunc(Number(maxQueryLength)) || MAX_QUERY_LENGTH));
 
   for (const item of parsed.queries) {
     if (!item || typeof item !== "object") continue;
@@ -329,7 +331,11 @@ export async function createAdaptiveRecoveryPlan({
   });
   const input = {
     messages: [
-      { role: "system", content: [systemPrompt, systemPromptAppend].filter(Boolean).join("\n\n") },
+      { role: "system", content: [
+        systemPrompt,
+        "Лимиты текущей задачи: не более " + maxQueries + " новых запросов суммарно, не более " + maxQueriesPerAspect + " на аспект и не более " + maxQueryLength + " символов на поисковую фразу.",
+        systemPromptAppend,
+      ].filter(Boolean).join("\n\n") },
       { role: "user", content: JSON.stringify(inputData) },
     ],
     response_format: { type: "json_object" },
@@ -364,6 +370,7 @@ export async function createAdaptiveRecoveryPlan({
       previousQueries: inputData.previous_searches.map(item => item.query),
       maxQueries,
       maxPerAspect: maxQueriesPerAspect,
+      maxQueryLength,
     });
     diagnostics.status = queries.length ? "planned" : "no_new_queries";
     diagnostics.queryCount = queries.length;
