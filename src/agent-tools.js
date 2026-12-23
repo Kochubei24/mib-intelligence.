@@ -172,7 +172,7 @@ async function loadTopicSourceCoverage(db, chatId, sourceIds, currentMessageId) 
     "SELECT selected.message_id::text AS message_id " +
     "FROM unnest(?::bigint[]) WITH ORDINALITY AS selected(message_id, ordinal) " +
     "JOIN messages AS m ON m.chat_id = ? AND m.message_id = selected.message_id AND m.message_id < ? " +
-    "WHERE TRUE " +
+    "WHERE m.text IS NOT NULL AND BTRIM(m.text) <> '' " +
     "ORDER BY selected.ordinal"
   ).bind(sourceIds, chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER).all();
   return summarizeTopicSourceCoverage(sourceIds, result.results || []);
