@@ -228,7 +228,6 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
 }
 
 export function createChatAgentTools({ db, chatId, currentMessageId, analysisJobId = null, topicSourceIds = [], toolSettings = {} }) {
-  const safeTopicSourceIds = normalizeTopicSourceIds(topicSourceIds, toolSettings.selectedTopicSourceMaxMessages ?? 80);
   const boundedSetting = (value, fallback, minimum, maximum) => {
     const number = Number(value);
     return Number.isFinite(number)
@@ -252,6 +251,17 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     selectedTopicSourceMaxMessages: boundedSetting(toolSettings.selectedTopicSourceMaxMessages, 80, 1, 80),
     selectedTopicSourceMessageCharacters: boundedSetting(toolSettings.selectedTopicSourceMessageCharacters, 500, 50, 4_096),
   };
+  const allTopicSourceIds = normalizeTopicSourceIds(topicSourceIds, 80);
+  const safeTopicSourceIds = allTopicSourceIds.slice(0, limits.selectedTopicSourceMaxMessages);
+  const omittedTopicSourceIds = allTopicSourceIds.slice(limits.selectedTopicSourceMaxMessages);
+  const applyTopicSourceLimit = coverage => ({
+    ...coverage,
+    included_source_count: safeTopicSourceIds.length,
+    configured_source_limit: limits.selectedTopicSourceMaxMessages,
+    excluded_by_limit_count: omittedTopicSourceIds.length,
+    excluded_by_limit_ids: omittedTopicSourceIds,
+    complete: coverage.complete === true && omittedTopicSourceIds.length === 0,
+  });
   const tools = [
     {
       name: "search_chat_messages",
@@ -978,8 +988,10 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       if (!safeTopicSourceIds.length) {
         return {
           source_count: 0,
-          source_coverage: summarizeTopicSourceCoverage(safeTopicSourceIds, []),
-          coverage_note: "У выбранной темы нет сохранённых исходных message ID.",
+          source_coverage: applyTopicSourceLimit(summarizeTopicSourceCoverage(allTopicSourceIds, [])),
+          coverage_note: allTopicSourceIds.length
+            ? "Все исходные ID исключены текущим лимитом лаборатории."
+            : "У выбранной темы нет сохранённых исходных message ID.",
           messages: [],
         };
       }
@@ -993,20 +1005,23 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         "ORDER BY selected.ordinal"
       ).bind(safeTopicSourceIds, chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER).all();
       const rows = result.results || [];
+      const fullCoverage = await loadTopicSourceCoverage(db, chatId, allTopicSourceIds, currentMessageId);
       const messages = rows.map(row => formatMessage(row, limits.selectedTopicSourceMessageCharacters));
       return {
         source_count: messages.length,
-        source_coverage: summarizeTopicSourceCoverage(safeTopicSourceIds, rows),
-        coverage_note: "Проверены только отобранные source_ids каталога. Даже при полной доступности этого списка он не гарантирует полный перечень всей дискуссии.",
+        source_coverage: applyTopicSourceLimit(fullCoverage),
+        coverage_note: omittedTopicSourceIds.length
+          ? "Часть исходных source_ids каталога исключена настраиваемым лимитом лаборатории. Выборка неполная; не делай выводов о пропущенных источниках."
+          : "Проверены только отобранные source_ids каталога. Даже при полной доступности этого списка он не гарантирует полный перечень всей дискуссии.",
         messages,
       };
     }
 
     if (name === "search_selected_topic_messages" || name === "count_selected_topic_participants") {
       const queries = normalizeQueries(args.queries, limits.searchMaxQueries, limits.searchQueryMaxCharacters);
-      const sourceCoverage = await loadTopicSourceCoverage(
-        db, chatId, safeTopicSourceIds, currentMessageId,
-      );
+      const sourceCoverage = applyTopicSourceLimit(await loadTopicSourceCoverage(
+        db, chatId, allTopicSourceIds, currentMessageId,
+      ));
       if (!safeTopicSourceIds.length) {
         return name === "count_selected_topic_participants"
           ? {
