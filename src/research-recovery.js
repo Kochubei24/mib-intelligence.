@@ -184,7 +184,7 @@ export function normalizeAdaptiveRecoveryQueries(value, {
     if (!item || typeof item !== "object") continue;
     const aspectId = String(item.aspect_id ?? item.aspectId ?? "");
     if (!allowed.has(aspectId)) continue;
-    const query = cleanText(item.query, MAX_QUERY_LENGTH).replace(/^["'«»]+|["'«»]+$/gu, "").trim();
+    const query = cleanText(item.query, queryCharacterLimit).replace(/^["'«»]+|["'«»]+$/gu, "").trim();
     const normalized = canonicalQuery(query);
     if (query.length < 3 || !normalized || previous.has(normalized) || chosen.has(normalized)) continue;
     const count = counts.get(aspectId) || 0;
@@ -210,13 +210,14 @@ export function mergeRecoveryQueryPlans(aspects, ...input) {
     ? input.slice(0, -1)
     : input;
   const maxMergedQueries = Math.max(1, Math.min(MAX_RECOVERY_QUERIES, Math.trunc(Number(possibleSettings.maxQueries)) || MAX_RECOVERY_QUERIES));
+  const maxMergedQueryLength = Math.max(10, Math.min(200, Math.trunc(Number(possibleSettings.maxQueryLength)) || MAX_QUERY_LENGTH));
   const byAspect = new Map((Array.isArray(aspects) ? aspects : [])
     .map(aspect => [String(aspect.id), []]));
   for (const plan of plans) {
     for (const item of Array.isArray(plan) ? plan : []) {
       const aspectId = String(item?.aspectId ?? item?.aspect_id ?? "");
       const queue = byAspect.get(aspectId);
-      const query = cleanText(item?.query, MAX_QUERY_LENGTH);
+      const query = cleanText(item?.query, maxMergedQueryLength);
       if (!queue || !query) continue;
       const key = canonicalQuery(query);
       if (queue.some(existing => canonicalQuery(existing.query) === key)) continue;
