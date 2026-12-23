@@ -69,8 +69,8 @@ test("selected-topic search reads only catalog source IDs and remains scoped to 
   assert.equal(db.calls.length, 2);
   assert.deepEqual(db.calls[0].params, [["101", "102"], "-100123", 900]);
   assert.deepEqual(db.calls[1].params.slice(0, 4), [["101", "102"], "-100123", 900, "космос"]);
-  assert.match(db.calls[1].sql, /m\\.chat_id = \\?/);
-  assert.match(db.calls[1].sql, /selected\\.message_id/);
+  assert.match(db.calls[1].sql, /m\.chat_id = \?/);
+  assert.match(db.calls[1].sql, /selected\.message_id/);
   assert.doesNotMatch(db.calls[1].sql, /history_analysis_job_messages/);
   assert.equal(result.source_coverage.requested_source_count, 2);
 });
@@ -97,7 +97,7 @@ test("selected-topic participant count uses the same catalog source IDs and repo
   assert.deepEqual(db.calls[0].params, [["101", "102"], "-100123", 900]);
   assert.deepEqual(db.calls[1].params, [["101", "102"], "-100123", 900, "астероид", "космос"]);
   assert.doesNotMatch(db.calls[1].sql, /history_analysis_job_messages/);
-  assert.match(db.calls[1].sql, /selected\\.message_id/);
+  assert.match(db.calls[1].sql, /selected\.message_id/);
 });
 
 test("ordinary chat search remains scoped to the active group and current message", async () => {
@@ -250,8 +250,8 @@ test("selected-topic source retrieval is pinned to catalog IDs after newer messa
     missing_source_ids: ["51323"],
     complete: false,
   });
-  assert.match(db.calls[0].sql, /unnest\\(\\?::bigint\\[\\]\\)/);
-  assert.match(db.calls[0].sql, /m\\.chat_id = \\?/);
+  assert.match(db.calls[0].sql, /unnest\(\?::bigint\[\]\)/);
+  assert.match(db.calls[0].sql, /m\.chat_id = \?/);
   assert.doesNotMatch(db.calls[0].sql, /history_analysis_job_messages/);
   assert.deepEqual(db.calls[0].params, [sourceIds, "-1003730904025", 51532]);
 });
