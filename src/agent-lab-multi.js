@@ -2797,6 +2797,8 @@ export async function runMultiAgentResearch({
     };
 
     const runJudgeGapClosure = async (plan, round) => {
+      const beforeAspectLinkCount = [...evidenceAspectMap.values()]
+        .reduce((sum, ids) => sum + (ids instanceof Set ? ids.size : 0), 0);
       const safePlan = plan
         .filter(item => aspects.some(aspect => String(aspect.id) === String(item.aspectId)))
         .slice(0, 8);
@@ -2905,10 +2907,13 @@ export async function runMultiAgentResearch({
       gapClosure.openedSourceIds = [...new Set([...gapClosure.openedSourceIds, ...openedSourceIds])];
       gapClosure.aspects = [...new Set([...gapClosure.aspects, ...aspectIds])];
       coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap, [judgeStats]);
+      const afterAspectLinkCount = [...evidenceAspectMap.values()]
+        .reduce((sum, ids) => sum + (ids instanceof Set ? ids.size : 0), 0);
       return {
         status: messageIds.length ? "sources_opened" : "no_unopened_candidates",
         openedSourceIds,
         newVerifiedSourceCount,
+        newAspectLinkCount: Math.max(0, afterAspectLinkCount - beforeAspectLinkCount),
       };
     };
 
@@ -2982,7 +2987,9 @@ export async function runMultiAgentResearch({
         }
         const retrieval = await runJudgeGapClosure(queryPlan, round);
         judgeDiagnostics.retrievalRounds += 1;
-        if (!retrieval.openedSourceIds.length && retrieval.newVerifiedSourceCount === 0) {
+        if (!retrieval.openedSourceIds.length &&
+            retrieval.newVerifiedSourceCount === 0 &&
+            retrieval.newAspectLinkCount === 0) {
           judgeDiagnostics.status = retrieval.status === "skipped_deadline"
             ? "incomplete_deadline"
             : "below_threshold_no_new_evidence";
