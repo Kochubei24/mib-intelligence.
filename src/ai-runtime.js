@@ -1,4 +1,4 @@
-import { getDatabase } from "./vercel-runtime.js";
+import { getGeminiRequestGateDatabase } from "./vercel-runtime.js";
 import { withGeminiRequestSlot } from "./gemini-request-gate.js";
 
 const ZAI_MODEL = "glm-4.7-flash";
@@ -198,9 +198,9 @@ const GEMINI_RETRY_DELAYS_MS = Object.freeze([2000, 5000, 10000]);
 const RETRYABLE_GEMINI_STATUSES = new Set([429, 500, 502, 503, 504]);
 
 async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
-  const db = env?.DB?.pool?.connect
-    ? env.DB
-    : await getDatabase(env || process.env);
+  const db = env?.GEMINI_GATE_DB?.pool?.connect
+    ? env.GEMINI_GATE_DB
+    : getGeminiRequestGateDatabase(env || process.env);
 
   return withGeminiRequestSlot(db, async () => {
     for (let retry = 0; ; retry++) {
