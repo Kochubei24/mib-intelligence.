@@ -209,6 +209,7 @@
   const importSettings = $("importSettings");
   const settingsFile = $("settingsFile");
   let activeSettings = null;
+  let activeSettingsMode = null;
   let modeDefaultsByName = {};
   let settingsJsonDirty = false;
   let lastRun = null;
@@ -706,6 +707,7 @@
   function applySettingsProfile(value,selectedMode=mode.value) {
     const defaults=modeDefaultsByName[selectedMode]||{};
     activeSettings=mergeWithDefaults(defaults,value||{});
+    activeSettingsMode=selectedMode;
     renderSettingsForm(activeSettings);
     syncAdvancedJson();
   }
@@ -714,7 +716,9 @@
       const parsed=parseSettingsText();
       applySettingsProfile(parsed,mode.value);
     }
-    if(!activeSettings)throw new Error("Сначала загрузите стандартный профиль режима.");
+    if(!activeSettings||activeSettingsMode!==mode.value){
+      throw new Error("Загрузка настроек выбранного режима ещё не завершена. Повтори действие после появления полей.");
+    }
     return deepClone(activeSettings);
   }
   function syncAdvancedJson() {
@@ -748,6 +752,8 @@
     if(!modeDefaultsByName[selectedMode]){
       await loadDefaultSettings(selectedMode);
       if(!modeDefaultsByName[selectedMode])return;
+    }else{
+      applySettingsProfile(modeDefaultsByName[selectedMode],selectedMode);
     }
     try{
       const saved=localStorage.getItem(settingsStorageKey(selectedMode));
@@ -1244,6 +1250,11 @@
     }
   });
   mode.addEventListener("change", () => {
+    activeSettings=null;
+    activeSettingsMode=null;
+    settingsJson.value="";
+    settingsJsonDirty=false;
+    settingsForm.replaceChildren(makeElement("div","settings-placeholder","Загружаю настройки выбранного режима…"));
     updateModeFields();
     loadSettingsForMode(mode.value);
   });
