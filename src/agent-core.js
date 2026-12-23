@@ -54,9 +54,15 @@ function incompleteAnswerError() {
   return error;
 }
 
-function getRetryDelayMs(error, retryNumber) {
-  const exponentialDelay = Math.min(4_000, 1_000 * (2 ** Math.max(0, retryNumber - 1)));
-  const jitterLimit = Math.min(500, Math.floor(exponentialDelay * 0.25));
+function getRetryDelayMs(error, retryNumber, {
+  baseDelayMs = 1_000,
+  maxDelayMs = 4_000,
+  jitterEnabled = true,
+} = {}) {
+  const safeBase = Math.max(100, Math.min(10_000, Math.trunc(Number(baseDelayMs)) || 1_000));
+  const safeMaximum = Math.max(safeBase, Math.min(30_000, Math.trunc(Number(maxDelayMs)) || 4_000));
+  const exponentialDelay = Math.min(safeMaximum, safeBase * (2 ** Math.max(0, retryNumber - 1)));
+  const jitterLimit = jitterEnabled ? Math.min(500, Math.floor(exponentialDelay * 0.25)) : 0;
   const jitter = jitterLimit > 0 ? Math.floor(Math.random() * (jitterLimit + 1)) : 0;
   const retryAfterMs = Number(error?.retryAfterMs);
   const providerDelay = Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? Math.ceil(retryAfterMs) : 0;
@@ -134,6 +140,9 @@ export async function runAgent({
   minToolExecutionBudgetMs = 0,
   maxModelRequestTimeoutMs = 20000,
   maxModelRetries = 0,
+  retryBaseDelayMs = 1_000,
+  retryMaxDelayMs = 4_000,
+  retryJitter = true,
   beforeModelCall = null,
 }) {
   if (typeof modelRunner !== "function") throw new TypeError("Agent requires a modelRunner");
@@ -235,7 +244,11 @@ export async function runAgent({
         );
         const retryBudgetMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
         const retryNumber = modelRetriesUsed + 1;
-        const retryDelayMs = getRetryDelayMs(error, retryNumber);
+        const retryDelayMs = getRetryDelayMs(error, retryNumber, {
+          baseDelayMs: retryBaseDelayMs,
+          maxDelayMs: retryMaxDelayMs,
+          jitterEnabled: retryJitter,
+        });
         // Keep at least one second for the next provider request. A provider's
         // Retry-After hint is honored only when it fits inside the original deadline.
         if (!retryable || modelRetriesRemaining <= 0 || retryBudgetMs <= retryDelayMs + 1_000) {
