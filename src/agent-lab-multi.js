@@ -2301,6 +2301,10 @@ export async function runMultiAgentResearch({
   const researchConfig = config.research && typeof config.research === "object" ? config.research : {};
   const roleConfig = config.roles && typeof config.roles === "object" ? config.roles : {};
   const promptConfig = config.prompts && typeof config.prompts === "object" ? config.prompts : {};
+  const toolSettings = config.tools && typeof config.tools === "object" ? config.tools : {};
+  const toolSearchMaxQueries = Math.max(1, Math.min(8, Math.trunc(Number(toolSettings.searchMaxQueries)) || 8));
+  const toolSearchQueryMaxCharacters = Math.max(20, Math.min(100, Math.trunc(Number(toolSettings.searchQueryMaxCharacters)) || 100));
+  const toolBatchContextMaxMessages = Math.max(1, Math.min(50, Math.trunc(Number(toolSettings.batchContextMaxMessages)) || 15));
   const archivistConfig = roleConfig.archivist || {};
   const auditorConfig = roleConfig.auditor || {};
   const backupResearcherConfig = roleConfig.backupResearcher || {};
@@ -2877,7 +2881,7 @@ export async function runMultiAgentResearch({
       const selectedIds = new Set();
       const gapAspectIds = [...new Set(gapPlan.map(item => item.aspectId))];
       let foundCandidate = true;
-      while (selectedMessageIds.length < Math.max(1, Math.min(50, Number(config.tools?.batchContextMaxMessages) || 15)) && foundCandidate) {
+      while (selectedMessageIds.length < toolBatchContextMaxMessages && foundCandidate) {
         foundCandidate = false;
         for (const aspectId of gapAspectIds) {
           const queue = candidateIdsByAspect.get(aspectId) || [];
@@ -2889,7 +2893,7 @@ export async function runMultiAgentResearch({
             foundCandidate = true;
             break;
           }
-          if (selectedMessageIds.length >= Math.max(1, Math.min(50, Number(config.tools?.batchContextMaxMessages) || 15))) break;
+          if (selectedMessageIds.length >= toolBatchContextMaxMessages) break;
         }
       }
       const messageIds = selectedMessageIds
@@ -2987,8 +2991,8 @@ export async function runMultiAgentResearch({
         .reduce((sum, ids) => sum + (ids instanceof Set ? ids.size : 0), 0);
       const safePlan = plan
         .filter(item => aspects.some(aspect => String(aspect.id) === String(item.aspectId)))
-        .slice(0, judgeConfig.maxQueriesPerRound ?? 6)
-        .map(item => ({ ...item, query: String(item.query || "").slice(0, judgeConfig.maxQueryLength ?? 100) }));
+        .slice(0, Math.min(judgeConfig.maxQueriesPerRound ?? 6, toolSearchMaxQueries))
+        .map(item => ({ ...item, query: String(item.query || "").slice(0, Math.min(judgeConfig.maxQueryLength ?? 100, toolSearchQueryMaxCharacters)) }));
       if (!safePlan.length) return { status: "no_queries", openedSourceIds: [], newVerifiedSourceCount: 0 };
       if (deadlineAt - Date.now() <= Math.max(8_000, safeToolExecutionHeadroomMs)) {
         return { status: "skipped_deadline", openedSourceIds: [], newVerifiedSourceCount: 0 };
@@ -3025,8 +3029,8 @@ export async function runMultiAgentResearch({
       for (const assignment of searchAssignments) {
         if (!assignment.plan.length || deadlineAt - Date.now() <= Math.max(5_000, safeToolExecutionHeadroomMs)) continue;
         const roleStats = assignment.researcher.stats;
-        const queries = assignment.plan.map(item => String(item.query).trim().slice(0, 100));
-        const aspectIds = assignment.plan.map(item => String(item.aspectId));
+        const queries = assignment.plan.slice(0, toolSearchMaxQueries).map(item => String(item.query).trim().slice(0, toolSearchQueryMaxCharacters));
+        const aspectIds = assignment.plan.slice(0, toolSearchMaxQueries).map(item => String(item.aspectId));
         roleStats.searchCalls += 1;
         roleStats.toolCalls += 1;
         roleStats.toolsUsed.push("search_chat_messages");
@@ -3069,7 +3073,7 @@ export async function runMultiAgentResearch({
       const selectedSet = new Set();
       const candidateAspectIds = [...candidateIdsByAspect.keys()];
       let added = true;
-      while (selectedIds.length < Math.max(1, Math.min(50, Number(config.tools?.batchContextMaxMessages) || 15)) && added) {
+      while (selectedIds.length < toolBatchContextMaxMessages && added) {
         added = false;
         for (const aspectId of candidateAspectIds) {
           const queue = candidateIdsByAspect.get(aspectId) || [];
@@ -3081,7 +3085,7 @@ export async function runMultiAgentResearch({
             added = true;
             break;
           }
-          if (selectedIds.length >= Math.max(1, Math.min(50, Number(config.tools?.batchContextMaxMessages) || 15))) break;
+          if (selectedIds.length >= toolBatchContextMaxMessages) break;
         }
       }
 
