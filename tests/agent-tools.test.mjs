@@ -1064,6 +1064,7 @@ test("Agent Lab can configure safe history-search and message-context tool limit
     topicSourceIds: ["101", "102"],
     toolSettings: {
       searchMaxQueries: 3,
+      searchQueryMaxCharacters: 24,
       searchPerSideLimit: 4,
       searchResultLimit: 45,
       searchExcerptMaxCharacters: 240,
@@ -1084,14 +1085,15 @@ test("Agent Lab can configure safe history-search and message-context tool limit
   const topicSearch = toolset.tools.find(item => item.name === "search_selected_topic_messages");
 
   assert.equal(search.parameters.properties.queries.maxItems, 3);
+  assert.equal(search.parameters.properties.queries.items.maxLength, 24);
   assert.equal(search.parameters.properties.per_side_limit.maximum, 4);
   assert.equal(batch.parameters.properties.message_ids.maxItems, 20);
   assert.match(context.parameters.properties.before_count.description, /по умолчанию 1/u);
   assert.match(context.parameters.properties.after_count.description, /по умолчанию 4/u);
   assert.equal(topicSearch.parameters.properties.limit.maximum, 25);
 
-  await toolset.execute("search_chat_messages", { queries: ["игры"] });
-  assert.deepEqual(db.calls[0].params, [["игры"], "-100123", 900, 45, 4, 4]);
+  await toolset.execute("search_chat_messages", { queries: ["abcdefghijklmnopqrstuvwx-extra"] });
+  assert.deepEqual(db.calls[0].params, [["abcdefghijklmnopqrstuvwx"], "-100123", 900, 45, 4, 4]);
 });
 
 test("Agent Lab tool settings remain within hard safety ceilings", async () => {
