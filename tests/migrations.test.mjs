@@ -30,7 +30,7 @@ test("text-only memory migration consolidates human and MIB messages", async () 
 test("migration assets enumerate every versioned SQL file for Nitro bundling", () => {
   assert.deepEqual(
     MIGRATION_ASSETS.map(asset => asset.version),
-    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql", "023_control_center_security_settings.sql", "024_personality_profile_revisions.sql", "025_daily_learning.sql", "026_manual_memory_learning.sql", "027_per_community_slash_commands.sql", "028_history_analysis_topic_catalog.sql", "029_history_analysis_topic_selections.sql", "030_profile_evidence_reconciliation.sql", "031_participant_interaction_events.sql", "032_chat_scoped_memory_migration_cascades.sql", "033_agent_lab_execution_leases.sql", "034_agent_lab_full_text_search.sql", "035_agent_lab_trigram_search.sql"],
+    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql", "023_control_center_security_settings.sql", "024_personality_profile_revisions.sql", "025_daily_learning.sql", "026_manual_memory_learning.sql", "027_per_community_slash_commands.sql", "028_history_analysis_topic_catalog.sql", "029_history_analysis_topic_selections.sql", "030_profile_evidence_reconciliation.sql", "031_participant_interaction_events.sql", "032_chat_scoped_memory_migration_cascades.sql", "033_agent_lab_execution_leases.sql", "034_agent_lab_full_text_search.sql", "035_agent_lab_trigram_search.sql", "036_agent_lab_gemini_dispatcher.sql"],
   );
 });
 
@@ -56,6 +56,7 @@ test("Agent Lab lease and search migrations are applied only on its protected Pr
   assert.equal(applied.has("033_agent_lab_execution_leases.sql"), false);
   assert.equal(applied.has("034_agent_lab_full_text_search.sql"), false);
   assert.equal(applied.has("035_agent_lab_trigram_search.sql"), false);
+  assert.equal(applied.has("036_agent_lab_gemini_dispatcher.sql"), false);
 
   await initializePostgresDatabase(db, {
     VERCEL_ENV: "preview",
@@ -65,6 +66,7 @@ test("Agent Lab lease and search migrations are applied only on its protected Pr
   assert.equal(applied.has("033_agent_lab_execution_leases.sql"), true);
   assert.equal(applied.has("034_agent_lab_full_text_search.sql"), true);
   assert.equal(applied.has("035_agent_lab_trigram_search.sql"), true);
+  assert.equal(applied.has("036_agent_lab_gemini_dispatcher.sql"), true);
 
   await initializePostgresDatabase(db, {
     VERCEL_ENV: "preview",
@@ -189,4 +191,48 @@ test("migration runner applies ordered migrations once under a transaction", asy
   assert.equal(migrationScripts.length, appliedScriptCount, "already applied migrations must not execute again");
   assert.equal(statements.filter(statement => statement === "BEGIN").length, 2);
   assert.equal(statements.filter(statement => statement === "COMMIT").length, 2);
+});
+
+
+test("Gemini dispatcher migration stays confined to the protected Agent Lab Preview branch", async () => {
+  const sql = await readFile(
+    new URL("../migrations/036_agent_lab_gemini_dispatcher.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS agent_lab_gemini_dispatch_requests/);
+  assert.match(sql, /estimated_input_tokens INTEGER NOT NULL/);
+  assert.match(sql, /actual_input_tokens INTEGER/);
+  assert.match(sql, /lease_expires_at TIMESTAMPTZ/);
+  assert.doesNotMatch(sql, /prompt_text|message_text|api_key|authorization/i);
+
+  const applied = new Set();
+  const client = {
+    async query(statement, params = []) {
+      const query = String(statement).trim();
+      if (query.startsWith("SELECT version FROM schema_migrations")) {
+        return { rowCount: applied.has(params[0]) ? 1 : 0, rows: [] };
+      }
+      if (query.startsWith("INSERT INTO schema_migrations")) {
+        applied.add(params[0]);
+        return { rowCount: 1, rows: [] };
+      }
+      return { rowCount: 0, rows: [] };
+    },
+    release() {},
+  };
+  const db = { pool: { async connect() { return client; } } };
+
+  await initializePostgresDatabase(db, {
+    VERCEL_ENV: "production",
+    VERCEL_GIT_COMMIT_REF: "feat/agent-core-preview-lab",
+    AGENT_LAB_ENABLED: "1",
+  });
+  assert.equal(applied.has("036_agent_lab_gemini_dispatcher.sql"), false);
+
+  await initializePostgresDatabase(db, {
+    VERCEL_ENV: "preview",
+    VERCEL_GIT_COMMIT_REF: "feat/agent-core-preview-lab",
+    AGENT_LAB_ENABLED: "1",
+  });
+  assert.equal(applied.has("036_agent_lab_gemini_dispatcher.sql"), true);
 });
