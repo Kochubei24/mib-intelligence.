@@ -14,7 +14,7 @@ export const PRODUCTION_SINGLE_AGENT_CONFIG = Object.freeze({
   maxModelCalls: 4,
   maxToolCalls: 3,
   maxTokens: 800,
-  reasoningEffort: "low",
+  reasoningEffort: "medium",
   requireToolCallOnFirstStep: true,
   maxModelRequestTimeoutMs: 20_000,
   maxModelRetries: 0,
@@ -106,6 +106,7 @@ export function getDefaultAgentLabSettings(mode = "history") {
       dynamicPlanner: "auto",
       plannerThresholdCharacters: 700,
       adaptiveRecovery: mode === "multi_history" || mode === "multi_judge" ? "auto" : "off",
+      researcherIds: ["archivist", "auditor"],
       gapClosure: true,
       structuredCoordinator: true,
       researcherHandoff: true,
@@ -224,6 +225,9 @@ export function normalizeAgentLabSettings(value, mode = "history") {
       dynamicPlanner: ["auto", "on", "off"].includes(research.dynamicPlanner) ? research.dynamicPlanner : defaults.research.dynamicPlanner,
       plannerThresholdCharacters: boundedInteger(research.plannerThresholdCharacters, defaults.research.plannerThresholdCharacters, 100, 10_000),
       adaptiveRecovery: ["auto", "on", "off"].includes(research.adaptiveRecovery) ? research.adaptiveRecovery : defaults.research.adaptiveRecovery,
+      researcherIds: Array.isArray(research.researcherIds)
+        ? [...new Set(research.researcherIds.map(String).filter(id => ["archivist", "auditor"].includes(id)))]
+        : [...defaults.research.researcherIds],
       gapClosure: booleanValue(research.gapClosure, defaults.research.gapClosure),
       structuredCoordinator: booleanValue(research.structuredCoordinator, defaults.research.structuredCoordinator),
       researcherHandoff: booleanValue(research.researcherHandoff, defaults.research.researcherHandoff),
