@@ -420,7 +420,10 @@ export async function runSingleAgentGapClosure({
       aspectIds: [...new Set(gapPlan.map(item => item.aspectId))],
       candidateIdsByAspect,
       verifiedSourceIds: verifiedIds,
-      limit: 15,
+      limit: Math.max(1, Math.min(
+        50,
+        Math.trunc(Number(recoverySettings.batchContextMaxMessages)) || 15,
+      )),
     }).map(Number).filter(Number.isSafeInteger);
 
     if (messageIds.length && deadlineAt - Date.now() > Math.max(1_500, safeToolHeadroomMs)) {
@@ -1196,6 +1199,8 @@ export default defineHandler(async event => {
               maxQueryLength: settings.research?.recoveryMaxQueryLength,
               maxPriorSearches: settings.research?.recoveryMaxPriorSearches,
               maxResearcherReports: settings.research?.recoveryMaxResearcherReports,
+              maxReportCharacters: settings.research?.recoveryMaxReportCharacters,
+              batchContextMaxMessages: settings.tools?.batchContextMaxMessages,
               maxEvidenceSamplesPerAspect: settings.research?.recoveryMaxEvidenceSamplesPerAspect,
               maxEvidenceCharacters: settings.research?.recoveryMaxEvidenceCharacters,
               maxSearchTermsPerAspect: settings.research?.recoveryMaxSearchTermsPerAspect,
