@@ -183,7 +183,7 @@ test("history reader author filter remains within the current chat and rejects c
 
   await toolset.execute("read_chat_history_page", { author: "@tester", limit: 5 });
   assert.match(db.calls[0].sql, /u\.username, u\.first_name, u\.last_name/);
-  assert.deepEqual(db.calls[0].params, ["-100123", "900", "@tester", 6]);
+  assert.deepEqual(db.calls[0].params, ["-100123", "900", "tester", 6]);
 
   db.calls.length = 0;
   await assert.rejects(
@@ -191,4 +191,19 @@ test("history reader author filter remains within the current chat and rejects c
     /Курсор должен указывать/,
   );
   assert.equal(db.calls.length, 0);
+});
+
+
+test("history reader exposes only the active-chat scope and a hard page-size cap", () => {
+  const toolset = createChatAgentTools({
+    db: mockDatabase(),
+    chatId: "-100123",
+    currentMessageId: 900,
+  });
+  const reader = toolset.tools.find(tool => tool.name === "read_chat_history_page");
+  assert.ok(reader);
+  assert.equal(reader.parameters.properties.limit.maximum, 10);
+  assert.equal(reader.parameters.properties.limit.description.includes("по умолчанию 8"), true);
+  assert.equal(Object.hasOwn(reader.parameters.properties, "chat_id"), false);
+  assert.equal(Object.hasOwn(reader.parameters.properties, "chatId"), false);
 });

@@ -50,12 +50,14 @@ This PR adapts the described pagination approach and does not copy Vusan source 
 
 ## Validation
 
-The new tests cover:
+The automated test suite covers:
 - chat and current-request isolation;
 - bounded page size and chronological ordering;
 - continuation from the previous page's cursor;
 - detection of additional older messages;
-- author filtering; and
-- rejection of a cursor at or after the current request.
+- author filtering, including `@username` and username without `@`;
+- rejection of a cursor at or after the current request;
+- real PostgreSQL 16 integration coverage for multi-page traversal, chat isolation, the exclusive request boundary, page-size caps, empty results, and author filters; and
+- an agent-loop test that consumes three real database-backed pages using the same 4-model-call / 3-tool-call budget used by MIB's chat path.
 
-The tests do not replace a live integration check against Neon. CI results are reported by the pull request checks and must pass before the PR is considered ready.
+The PostgreSQL integration test runs only against the disposable PostgreSQL service in GitHub Actions, or an explicitly supplied `MIB_TEST_DATABASE_URL`; it does not use the production Neon URL. The agent loop is exercised with a deterministic test runner, not a live Gemini request. No live Neon, Gemini, or Telegram integration test is implied.

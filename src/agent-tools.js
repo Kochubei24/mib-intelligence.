@@ -181,7 +181,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       let where = "m.chat_id = ? AND m.message_id < ? AND m.text IS NOT NULL";
 
       if (args.author != null && String(args.author).trim()) {
-        const author = String(args.author).trim().slice(0, 80);
+        const author = String(args.author).trim().slice(0, 80).replace(/^@+/, "");
         if (author.length < 2) throw new Error("Имя автора слишком короткое.");
         params.push(author);
         where += " AND strpos(lower(CONCAT_WS(' ', u.username, u.first_name, u.last_name)), lower(?)) > 0";
