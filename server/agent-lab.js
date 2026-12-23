@@ -755,7 +755,7 @@ function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null, 
     : promptOverrides.conversationAppend;
   const personalityBase = String(promptOverrides.personalityOverride || "").trim();
   const additions = [promptOverrides.personalityAppend, promptAppend].map(value => String(value || "").trim()).filter(Boolean);
-  return [personalityBase || base.join(" "), ...additions].join("\n\n");
+  return [personalityBase, base.join(" "), ...additions].filter(Boolean).join("\n\n");
 }
 
 export default defineHandler(async event => {
@@ -1047,13 +1047,15 @@ export default defineHandler(async event => {
           toolNames: [...new Set(productionSingleMetrics.toolsUsed)],
           tokenUsage: productionSingleMetrics.tokenUsage,
           productionSingleProfile: {
-            modelCalls: PRODUCTION_SINGLE_AGENT_CONFIG.maxModelCalls,
-            toolCalls: PRODUCTION_SINGLE_AGENT_CONFIG.maxToolCalls,
-            maxTokens: PRODUCTION_SINGLE_AGENT_CONFIG.maxTokens,
-            reasoningEffort: PRODUCTION_SINGLE_AGENT_CONFIG.reasoningEffort,
-            requireToolCallOnFirstStep: PRODUCTION_SINGLE_AGENT_CONFIG.requireToolCallOnFirstStep,
-            perRequestTimeoutMs: PRODUCTION_SINGLE_AGENT_CONFIG.maxModelRequestTimeoutMs,
-            requestDeadlineMs: PRODUCTION_SINGLE_AGENT_REQUEST_DEADLINE_MS,
+            modelCalls: settings.agent?.maxModelCalls ?? PRODUCTION_SINGLE_AGENT_CONFIG.maxModelCalls,
+            toolCalls: settings.agent?.maxToolCalls ?? PRODUCTION_SINGLE_AGENT_CONFIG.maxToolCalls,
+            maxTokens: settings.agent?.maxTokens ?? PRODUCTION_SINGLE_AGENT_CONFIG.maxTokens,
+            reasoningEffort: settings.agent?.reasoningEffort || PRODUCTION_SINGLE_AGENT_CONFIG.reasoningEffort,
+            requireToolCallOnFirstStep: settings.agent?.requireToolCallOnFirstStep ?? PRODUCTION_SINGLE_AGENT_CONFIG.requireToolCallOnFirstStep,
+            perRequestTimeoutMs: settings.agent?.maxModelRequestTimeoutMs || settings.model?.requestTimeoutMs || PRODUCTION_SINGLE_AGENT_CONFIG.maxModelRequestTimeoutMs,
+            modelRetries: settings.agent?.maxModelRetries ?? 0,
+            providerRetryDelaysMs: settings.model?.retryDelaysMs || [],
+            requestDeadlineMs: settings.runtime?.requestDeadlineMs || PRODUCTION_SINGLE_AGENT_REQUEST_DEADLINE_MS,
             defaultHistoryPeriod: String(settings.history?.defaultPeriodHours || 6) + " часов",
             unavailableLabTool: "get_chat_pair_interactions",
             output: "raw_agent_answer_before_Production_Telegram_compaction",
