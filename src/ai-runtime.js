@@ -418,9 +418,9 @@ export async function runChatModel(env, input, options = {}) {
   try {
     for (let attempt = 0; ; attempt++) {
       const remainingBudgetMs = requestBudgetMs - (Date.now() - startedAt);
-      if (remainingBudgetMs < 3_000) {
+      if (remainingBudgetMs <= 0) {
         if (lastError) throw lastError;
-        throw new Error("Gemini per-call retry budget exhausted before provider generation");
+        throw new Error("Gemini per-call request budget exhausted before provider generation");
       }
       try {
         return await runGeminiModel(
