@@ -35,6 +35,13 @@
     .empty{color:#8e9bad}
     .topicrow{display:flex;gap:8px;align-items:center}
     .topicrow select{flex:1}
+    details>summary{cursor:pointer;font-weight:700;color:#edf1f7;list-style-position:inside}
+    details[open]>summary{margin-bottom:15px}
+    .config-editor{min-height:380px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;tab-size:2}
+    .config-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+    .config-actions button{padding:9px 12px}
+    .config-note{font-size:12px;line-height:1.6;color:#93a2b5;margin:10px 0 0}
+    .config-status{font-size:12px;color:#cbd7e7;min-height:18px;margin-top:8px}
     footer{margin-top:20px;color:#748194;font-size:11px;line-height:1.6}
     @media(max-width:650px){main{padding:24px 13px 44px}.grid{grid-template-columns:1fr;gap:0}header{display:block}.mark{display:inline-block;margin-top:14px}.panel{padding:16px}}
   </style>
@@ -94,6 +101,29 @@
     <div class="hint">Запросы и ответы не записываются в таблицу сообщений и не отправляются в Telegram. Agent Core использует отдельную копию Neon.</div>
   </section>
 
+  <section class="panel" id="configurationPanel">
+    <details open>
+      <summary>Конфигурация агента · все доступные параметры</summary>
+      <p class="config-note">Настраивай модель, лимиты и повторы, дедлайны, состав ролей, исследовательские циклы, инструменты, историю и полные системные инструкции. Изменения применяются только к следующему запуску в лаборатории.</p>
+      <div class="field" style="margin-top:14px">
+        <label for="settingsJson">Полный JSON-профиль выбранного режима</label>
+        <textarea id="settingsJson" class="config-editor" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Нажми «Загрузить стандартный профиль», чтобы получить все поля настройки."></textarea>
+        <div class="hint">Это расширенный редактор: можно менять любое поле структуры, удалять необязательные разделы или добавлять заметки отдельно. Перед запуском сервер проверит типы и безопасные пределы.</div>
+      </div>
+      <div class="config-actions">
+        <button class="secondary" id="loadDefaults" type="button">Стандартный профиль режима</button>
+        <button class="secondary" id="formatSettings" type="button">Проверить и форматировать</button>
+        <button class="secondary" id="saveSettings" type="button">Сохранить профиль</button>
+        <button class="secondary" id="loadSettings" type="button">Загрузить сохранённый</button>
+        <button class="secondary" id="exportSettings" type="button">Экспорт JSON</button>
+        <button class="secondary" id="importSettings" type="button">Импорт JSON</button>
+        <input id="settingsFile" type="file" accept="application/json,.json" hidden>
+      </div>
+      <div class="config-status" id="settingsStatus" aria-live="polite"></div>
+      <p class="config-note">Профили хранятся локально в браузере. Ключ доступа, Gemini API key, DATABASE_URL, Telegram webhook, SSO-защита и Production-конфигурация в JSON не входят и лабораторией не изменяются. Сервер ограничивает числовые значения и разрешает только лабораторные read-only инструменты.</p>
+    </details>
+  </section>
+
   <section class="panel">
     <div class="actions" style="margin-bottom:12px">
       <button class="secondary" id="copyResult" type="button" disabled>Скопировать ответ и метаданные</button>
@@ -127,6 +157,15 @@
   const benchmarkExportField = $("benchmarkExportField");
   const includeBenchmarkEvidence = $("includeBenchmarkEvidence");
   const modeHint = $("modeHint");
+  const settingsJson = $("settingsJson");
+  const settingsStatus = $("settingsStatus");
+  const loadDefaults = $("loadDefaults");
+  const formatSettings = $("formatSettings");
+  const saveSettings = $("saveSettings");
+  const loadSettings = $("loadSettings");
+  const exportSettings = $("exportSettings");
+  const importSettings = $("importSettings");
+  const settingsFile = $("settingsFile");
   let lastRun = null;
 
   const MODE_LABELS = {
@@ -143,6 +182,111 @@
     topic: "Продолжение выбранной темы",
     conversation: "Обычный разговор",
   };
+
+  function settingsStorageKey(selectedMode = mode.value) {
+    return "mib-agent-lab:settings:v1:" + selectedMode;
+  }
+
+  async function loadDefaultSettings(selectedMode = mode.value) {
+    if (!secret.value.trim()) {
+      settingsStatus.textContent = "Сначала введи ключ доступа к лаборатории.";
+      return;
+    }
+    loadDefaults.disabled = true;
+    settingsStatus.textContent = "Получаю стандартную конфигурацию с сервера…";
+    try {
+      const response = await fetch("/api/agent-lab?mode=" + encodeURIComponent(selectedMode), {
+        method: "GET",
+        headers: { "authorization": "Bearer " + secret.value },
+        cache: "no-store",
+      });
+      const data = await response.json().catch(() => ({ok:false,message:"Сервер вернул некорректный JSON."}));
+      if (!response.ok || !data.ok || !data.settings) {
+        throw new Error(data.message || data.error || "Не удалось загрузить настройки.");
+      }
+      settingsJson.value = JSON.stringify(data.settings, null, 2);
+      settingsStatus.textContent = "Стандартный профиль «" + (MODE_LABELS[selectedMode] || selectedMode) + "» загружен.";
+    } catch (error) {
+      settingsStatus.textContent = error.message || "Не удалось загрузить стандартный профиль.";
+    } finally {
+      loadDefaults.disabled = false;
+    }
+  }
+
+  function parseSettingsText() {
+    const parsed = JSON.parse(settingsJson.value || "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Профиль должен быть JSON-объектом.");
+    }
+    return parsed;
+  }
+
+  function downloadJson(filename, value) {
+    const blob = new Blob([JSON.stringify(value, null, 2)], {type:"application/json"});
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+
+  loadDefaults.addEventListener("click", () => loadDefaultSettings(mode.value));
+  formatSettings.addEventListener("click", () => {
+    try {
+      settingsJson.value = JSON.stringify(parseSettingsText(), null, 2);
+      settingsStatus.textContent = "JSON синтаксически корректен. Сервер дополнительно проверит и ограничит параметры при запуске.";
+    } catch (error) {
+      settingsStatus.textContent = "Ошибка JSON: " + error.message;
+    }
+  });
+  saveSettings.addEventListener("click", () => {
+    try {
+      const parsed = parseSettingsText();
+      localStorage.setItem(settingsStorageKey(), JSON.stringify(parsed));
+      settingsStatus.textContent = "Профиль сохранён в этом браузере для режима «" + (MODE_LABELS[mode.value] || mode.value) + "».";
+    } catch (error) {
+      settingsStatus.textContent = error.message || "Не удалось сохранить профиль.";
+    }
+  });
+  loadSettings.addEventListener("click", () => {
+    try {
+      const saved = localStorage.getItem(settingsStorageKey());
+      if (!saved) {
+        settingsStatus.textContent = "Для этого режима ещё нет сохранённого профиля.";
+        return;
+      }
+      settingsJson.value = JSON.stringify(JSON.parse(saved), null, 2);
+      settingsStatus.textContent = "Сохранённый локальный профиль загружен.";
+    } catch (error) {
+      settingsStatus.textContent = "Не удалось прочитать локальный профиль: " + (error.message || "ошибка хранилища");
+    }
+  });
+  exportSettings.addEventListener("click", () => {
+    try {
+      downloadJson("mib-agent-lab-" + mode.value + ".json", parseSettingsText());
+      settingsStatus.textContent = "Профиль экспортирован в JSON.";
+    } catch (error) {
+      settingsStatus.textContent = "Ошибка JSON: " + error.message;
+    }
+  });
+  importSettings.addEventListener("click", () => settingsFile.click());
+  settingsFile.addEventListener("change", async () => {
+    const file = settingsFile.files?.[0];
+    if (!file) return;
+    try {
+      const value = JSON.parse(await file.text());
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Профиль должен быть JSON-объектом.");
+      settingsJson.value = JSON.stringify(value, null, 2);
+      settingsStatus.textContent = "Файл импортирован. Проверь настройки перед запуском.";
+    } catch (error) {
+      settingsStatus.textContent = "Не удалось импортировать профиль: " + (error.message || "ошибка JSON");
+    } finally {
+      settingsFile.value = "";
+    }
+  });
 
   async function call(payload) {
     const response = await fetch("/api/agent-lab", {
@@ -574,7 +718,13 @@
       copyStatus.textContent = "Пакет с исходными текстами удалён из состояния этой вкладки.";
     }
   });
-  mode.addEventListener("change", updateModeFields);
+  mode.addEventListener("change", () => {
+    updateModeFields();
+    settingsStatus.textContent = "Выбран режим «" + (MODE_LABELS[mode.value] || mode.value) + "». Настройки из редактора применятся к следующему запуску.";
+  });
+  secret.addEventListener("change", () => {
+    if (secret.value.trim() && !settingsJson.value.trim()) loadDefaultSettings(mode.value);
+  });
   updateModeFields();
   refresh.addEventListener("click", () => loadTopics().catch(error => {
     status.textContent = error.message;
@@ -590,7 +740,14 @@
       status.textContent = "Напиши вопрос.";
       return;
     }
-    const payload = {mode:selectedMode, question:prompt};
+    let runSettings;
+    try {
+      runSettings = parseSettingsText();
+    } catch (error) {
+      settingsStatus.textContent = "Исправь JSON перед запуском: " + error.message;
+      return;
+    }
+    const payload = {mode:selectedMode, question:prompt, settings:runSettings};
     if (includeBenchmarkEvidence.checked &&
         (selectedMode === "production_single" || selectedMode === "multi_history" || selectedMode === "multi_judge")) {
       payload.includeBenchmarkEvidence = true;
@@ -614,6 +771,7 @@
       const data = await call(payload);
       answer.className = "answer";
       answer.textContent = data.answer || "Пустой ответ.";
+      if (data.answerTruncated) settingsStatus.textContent = "Ответ обрезан по установленному лимиту символов.";
       renderMeta(data);
       lastRun = {
         mode: selectedMode,
