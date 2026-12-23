@@ -241,6 +241,72 @@ test("uses Gemini directly when Z.ai is not configured", async () => {
 
 
 
+test("does not start a Gemini request when the shared task budget is below the minimum", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return jsonResponse({ choices: [{ message: { content: "must not run" } }] });
+  };
+  try {
+    await assert.rejects(
+      () => runChatModel(
+        { GEMINI_API_KEY: "gemini-test-key", GEMINI_GATE_DB: createTestDatabase() },
+        { messages: [{ role: "user", content: "budget exhausted" }] },
+        { timeoutMs: 453, stage: "budget-preflight" },
+      ),
+      error => error.code === "GEMINI_REQUEST_BUDGET_EXHAUSTED",
+    );
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("does not sleep for a transient Gemini retry when too little budget would remain for another attempt", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return jsonResponse({ error: { message: "temporary provider failure", status: "UNAVAILABLE", code: 503 } }, 503);
+  };
+  try {
+    await assert.rejects(
+      () => runChatModel(
+        { GEMINI_API_KEY: "gemini-test-key", GEMINI_GATE_DB: createTestDatabase() },
+        { messages: [{ role: "user", content: "retry budget" }] },
+        { timeoutMs: 4500, stage: "retry-budget" },
+      ),
+      error => error.status === 503,
+    );
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("does not retry a Gemini network timeout", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  };
+  try {
+    await assert.rejects(
+      () => runChatModel(
+        { GEMINI_API_KEY: "gemini-test-key", GEMINI_GATE_DB: createTestDatabase() },
+        { messages: [{ role: "user", content: "network timeout" }] },
+        { timeoutMs: 20_000, stage: "network-timeout" },
+      ),
+      error => error.name === "GeminiNetworkError" && error.networkDetails?.causeName === "TimeoutError",
+    );
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("retries a temporary Gemini 503 response once before succeeding", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
