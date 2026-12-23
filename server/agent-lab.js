@@ -345,6 +345,7 @@ export async function runSingleAgentGapClosure({
       Number(recoverySettings.gapClosureMaxQueries) || 8,
       Number(recoverySettings.recoveryMaxQueries) || 8,
     ),
+    maxQueryLength: recoverySettings.maxQueryLength,
   });
   const gapClosure = {
     attempted: false,
