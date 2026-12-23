@@ -1785,7 +1785,11 @@ async function runFinalSemanticAudit({
     }));
     const input = {
       messages: [
-        { role: "system", content: [promptOverride || SEMANTIC_REVIEW_SYSTEM_PROMPT, promptAppend].filter(Boolean).join("\n\n") },
+        { role: "system", content: [
+          promptOverride || SEMANTIC_REVIEW_SYSTEM_PROMPT,
+          "Настроенные лимиты финальной проверки: до " + maxClaims + " утверждений, до " + batchSize + " утверждений в пакете и до " + maxBatches + " пакетов.",
+          promptAppend,
+        ].filter(Boolean).join("\n\n") },
         {
           role: "user",
           content: JSON.stringify({
@@ -2018,6 +2022,13 @@ function createResearchMessages(profile, question, chat, aspects, promptSettings
   ];
   if (String(promptSettings.researcherCommonOverride || "").trim()) {
     common.splice(0, common.length, String(promptSettings.researcherCommonOverride).trim());
+    common.push(
+      "Фактические ограничения инструментов: до " + Math.max(1, Math.min(8, Number(promptSettings.toolSettings?.searchMaxQueries) || 8)) +
+      " поисковых фраз за вызов, до " + Math.max(20, Math.min(100, Number(promptSettings.toolSettings?.searchQueryMaxCharacters) || 100)) +
+      " символов на фразу, пакетное чтение до " + Math.max(1, Math.min(50, Number(promptSettings.toolSettings?.batchContextMaxMessages) || 15)) +
+      " сообщений и до " + Math.max(50, Math.min(4_096, Number(promptSettings.toolSettings?.batchContextMessageCharacters) || 500)) +
+      " символов на сообщение."
+    );
     common.push(String(promptSettings.researcherAppend || "").trim());
     common.push(String(profile.id === "archivist" ? promptSettings.archivistAppend : profile.id === "auditor" ? promptSettings.auditorAppend : "").trim());
   }
@@ -2972,6 +2983,10 @@ export async function runMultiAgentResearch({
       `Если оценка ниже ${judgeThreshold}, перечисли конкретные пробелы по aspect_id и предложи не более ${judgeConfig.maxQueriesPerRound ?? 6} коротких поисковых фраз суммарно и не более ${judgeConfig.maxQueriesPerAspect ?? 2} на аспект; длина каждой — не более ${judgeConfig.maxQueryLength ?? 100} символов. Запросы должны быть отличимы от уже использованных и приближены к разговорным формулировкам участников.`,
       "Верни только JSON без Markdown и без текста до или после объекта, строго по схеме: { \"score\": 0, \"summary\": \"...\", \"dimension_scores\": { \"coverage\": 0, \"source_quality\": 0, \"traceability\": 0, \"criteria\": 0, \"chronology_and_conflicts\": 0 }, \"strengths\": [], \"gaps\": [ { \"aspect_id\": \"точный ID аспекта\", \"reason\": \"конкретный пробел\", \"missing_evidence\": \"что требуется найти или проверить\", \"queries\": [\"поисковая фраза\"] } ] }",
     ].join("\n"),
+      "Настроенные пределы Судьи: не более " + Math.max(0, Math.min(3, Number(judgeConfig.maxRetrievalRounds) || 0)) +
+        " циклов повторного поиска, не более " + Math.max(1, Math.min(8, Number(judgeConfig.maxQueriesPerRound) || 6)) +
+        " запросов за цикл, до " + Math.max(1, Math.min(4, Number(judgeConfig.maxQueriesPerAspect) || 2)) +
+        " на аспект и до " + Math.max(10, Math.min(200, Number(judgeConfig.maxQueryLength) || 100)) + " символов на фразу.",
       String(promptConfig.judgeAppend || "").trim(),
     ].filter(Boolean).join("\n\n");
 
