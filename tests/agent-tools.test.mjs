@@ -427,15 +427,17 @@ test("selected-topic message context is restricted to catalog source IDs while o
     analysisJobId: "job-uuid",
     topicSourceIds: ["101", "102"],
   });
-  await toolset.execute("get_selected_topic_message_context", {
+  const context = await toolset.execute("get_selected_topic_message_context", {
     message_id: 101,
     before_count: 2,
     after_count: 2,
   });
-  assert.equal(db.calls.length, 3);
-  assert.ok(db.calls.every(call => call.sql.includes("m.message_id = ANY(?::bigint[])")));
+  assert.equal(db.calls.length, 4);
+  assert.ok(db.calls.slice(0, 3).every(call => call.sql.includes("m.message_id = ANY(?::bigint[])")));
   assert.ok(db.calls.every(call => !call.sql.includes("history_analysis_job_messages")));
-  assert.ok(db.calls.every(call => call.params.some(value => Array.isArray(value) && value.join(",") === "101,102")));
+  assert.ok(db.calls.slice(0, 3).every(call => call.params.some(value => Array.isArray(value) && value.join(",") === "101,102")));
+  assert.equal(context.source_coverage.requested_source_count, 2);
+  assert.equal(context.source_coverage.available_source_count, 0);
   db.calls.length = 0;
   await toolset.execute("get_chat_message_context", {
     message_id: 101,
@@ -1027,4 +1029,26 @@ test("selected-topic source coverage reports messages removed by retention", asy
   assert.equal(result.source_coverage.complete, false);
   assert.equal(result.source_coverage.missing_source_count, 1);
   assert.deepEqual(result.source_coverage.missing_source_ids, ["51322"]);
+});
+
+test("selected-topic source ID normalization preserves valid numeric IDs and removes duplicates or invalid values", async () => {
+  const db = mockDatabase({
+    allResult: { results: [
+      { message_id: "51321", text: "первое сообщение", sender_type: "user" },
+      { message_id: "51322", text: "второе сообщение", sender_type: "user" },
+    ] },
+  });
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-1003730904025",
+    currentMessageId: 51572,
+    analysisJobId: "job-uuid",
+    topicSourceIds: ["51321", "51321", "invalid", "-1", "51322"],
+  });
+
+  const result = await toolset.execute("get_selected_topic_sources", {});
+
+  assert.equal(result.source_count, 2);
+  assert.equal(result.source_coverage.complete, true);
+  assert.deepEqual(db.calls[0].params, [["51321", "51322"], "-1003730904025", 51572]);
 });
