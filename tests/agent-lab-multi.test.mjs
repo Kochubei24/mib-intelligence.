@@ -139,7 +139,7 @@ test("shared multi-agent provider budget rejects work after the absolute deadlin
   assert.equal(budget.snapshot().providerRequests, 0);
 });
 
-test("multi-agent research runs two distinct investigators concurrently and coordinates their evidence", async () => {
+test("multi-agent research runs investigators sequentially and coordinates their evidence", async () => {
   const stages = [];
   const prompts = [];
   let activeResearchers = 0;
@@ -149,14 +149,14 @@ test("multi-agent research runs two distinct investigators concurrently and coor
     stages.push(options.stage);
     prompts.push(options.messages[0].content);
     if (!options.stage.endsWith("coordinator")) {
-      assert.equal(options.maxModelCalls, 12);
-      assert.equal(options.maxTokens, 4_800);
-      assert.equal(options.reasoningEffort, "medium");
+      assert.equal(options.maxModelCalls, 8);
+      assert.equal(options.maxTokens, 3_200);
+      assert.equal(options.reasoningEffort, "low");
     }
     if (options.stage.endsWith("coordinator")) {
-      assert.equal(options.maxModelCalls, 5);
-      assert.equal(options.maxTokens, 6_400);
-      assert.equal(options.reasoningEffort, "medium");
+      assert.equal(options.maxModelCalls, 2);
+      assert.equal(options.maxTokens, 4_000);
+      assert.equal(options.reasoningEffort, "low");
       const combinedBrief = options.messages[1].content;
       assert.match(combinedBrief, /ОТЧЁТ АРХИВИСТА/);
       assert.match(combinedBrief, /ОТЧЁТ АУДИТОРА/);
@@ -192,7 +192,7 @@ test("multi-agent research runs two distinct investigators concurrently and coor
     deadlineAt: Date.now() + 10_000,
   });
 
-  assert.equal(peakResearchers, 2);
+  assert.equal(peakResearchers, 1);
   assert.deepEqual(stages, [
     "agent-lab-multi-archivist",
     "agent-lab-multi-auditor",
@@ -220,7 +220,7 @@ test("multi-agent research runs two distinct investigators concurrently and coor
     maxProviderRequests: 54,
     remainingProviderRequests: 51,
     inFlightRequests: 0,
-    peakConcurrentRequests: 2,
+    peakConcurrentRequests: 1,
     maxConcurrentRequests: 2,
     deadlineConfigured: true,
   });
