@@ -128,6 +128,48 @@ test("uses the branch-configured Gemini model when supplied", async () => {
   }
 });
 
+test("Agent Lab can select a Gemini model and configure provider-level retry delays", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSetTimeout = globalThis.setTimeout;
+  const calls = [];
+  const delays = [];
+  globalThis.setTimeout = (callback, delay) => {
+    delays.push(delay);
+    queueMicrotask(callback);
+    return 0;
+  };
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    if (calls.length === 1) {
+      return new Response(JSON.stringify({ error: { code: 503, message: "Temporary service unavailable" } }), {
+        status: 503,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return jsonResponse({ choices: [{ message: { content: "Custom model recovered." } }] });
+  };
+  try {
+    const result = await runChatModel(
+      { GEMINI_API_KEY: "gemini-test-key" },
+      { messages: [{ role: "user", content: "hello" }] },
+      {
+        stage: "lab-configurable-runtime-test",
+        model: "gemini-4-hydrogen",
+        timeoutMs: 5_000,
+        retryDelaysMs: [250],
+      },
+    );
+    assert.equal(result.choices[0].message.content, "Custom model recovered.");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].body.model, "gemini-4-hydrogen");
+    assert.equal(calls[1].body.model, "gemini-4-hydrogen");
+    assert.deepEqual(delays, [250]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.setTimeout = originalSetTimeout;
+  }
+});
+
 test("rejects malformed Gemini model override values", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
