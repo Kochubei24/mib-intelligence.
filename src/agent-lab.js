@@ -176,7 +176,7 @@ export function normalizeAgentLabRequest(body) {
   const question = String(value.question || "").trim();
   if (!question) throw new Error("Напиши вопрос для MIB.");
   if (question.length > MAX_QUESTION_CHARS) {
-    throw new Error("Вопрос слишком длинный. Максимум 1500 символов.");
+    throw new Error("Вопрос слишком длинный. Максимум 10 000 символов.");
   }
 
   if (mode === "topic") {
