@@ -161,7 +161,7 @@ const RESEARCHERS = Object.freeze([
       "Ты — Аудитор MIB. Ты проводишь независимое исследование, а не проверяешь пересказ Архивиста: его отчёт тебе не предоставлен.",
       "Ищи то, что обычно выпадает из основного рассказа: ограничения, проблемы, риски, возражения, сомнения, исправления, негативные отзывы, стоимость, токены, API, способы оплаты, санкционные ограничения, тестирование и результаты.",
       "Адаптируй эти направления к исходному вопросу. Если запрос не об ИИ, не ищи искусственно оплату или ботов: ищи контраргументы, исключения, неудачные попытки, альтернативные объяснения и разногласия, относящиеся к теме.",
-      "Используй обязательную карту аспектов из системного сообщения. Первым поиском передай до восьми коротких буквальных фраз — ровно по одной на каждый аспект и строго в том же порядке. Выбирай разговорные варианты, синонимы, названия моделей и формулировки участников, а не только слова из вопроса. Сверь matched_count и returned_message_ids отдельно для каждого аспекта. Затем одним вызовом get_chat_message_contexts открой полные тексты до 15 важных источников; при необходимости уточняй контекст через get_chat_message_context. Если у аспекта 0–2 источника, явно зафиксируй этот пробел в отчёте: общий адресный Gap Closure после обеих независимых ролей выполнит дополнительный поиск, поэтому не дублируй его внутри своей роли.",
+      "Используй обязательную карту аспектов из системного сообщения. Первым поиском передай по одной короткой буквальной фразе на каждый аспект и не превышай настроенные лимиты. Выбирай разговорные варианты, синонимы, названия моделей и формулировки участников, а не только слова из вопроса. Сверь matched_count и returned_message_ids отдельно для каждого аспекта. Затем одним вызовом get_chat_message_contexts открой полные тексты важных источников в пределах настроенного пакетного лимита; при необходимости уточняй контекст через get_chat_message_context. Если у аспекта 0–2 источника, явно зафиксируй этот пробел в отчёте: общий адресный Gap Closure после обеих независимых ролей выполнит дополнительный поиск, поэтому не дублируй его внутри своей роли.",
       "Проверяй, кто именно высказал мнение или сообщил о проблеме. Не превращай единичную реплику в мнение всей группы. Отделяй установленный факт от личной оценки, шутки и предположения.",
       "Если у аспекта только один полностью открытый источник, зафиксируй единичное свидетельство и не делай вывод о позиции всей группы. Для широкого вывода ищи дополнительные независимые сообщения и альтернативные формулировки.",
       "Для проблем качества ИИ ищи не только «ошибки», но и разговорные варианты: «выдумывает», «выдумывает дичь», «несёт ерунду», «неправильно отвечает», «бред», «врёт», «поправить», «фикс», «тестировать». При запросе об обратной связи приоритетно ищи сообщения участников, а не собственные ответы MIB.",
@@ -2011,6 +2011,7 @@ function createResearchMessages(profile, question, chat, aspects, promptSettings
     "После поиска выбери источники из разных аспектов и одним вызовом get_chat_message_contexts открой до " + Math.max(1, Math.min(50, Number(promptSettings.toolSettings?.batchContextMaxMessages) || 15)) + " сообщений. Проверь text_truncated: если у важного источника стоит true, открой именно его через get_chat_message_context с before_count=0 и after_count=0, чтобы получить исходный текст (до " + Math.max(100, Math.min(4_096, Number(promptSettings.toolSettings?.singleContextMaxCharacters) || 4_096)) + " символов). Не считай усечённый фрагмент полностью проверенным.",
     String(promptSettings.researcherAppend || "").trim(),
     String(profile.id === "archivist" ? promptSettings.archivistAppend : profile.id === "auditor" ? promptSettings.auditorAppend : "").trim(),
+    "Лимиты инструментов: не более " + Math.max(1, Math.min(8, Number(promptSettings.toolSettings?.searchMaxQueries) || 8)) + " поисковых фраз за вызов, не более " + Math.max(20, Math.min(100, Number(promptSettings.toolSettings?.searchQueryMaxCharacters) || 100)) + " символов в фразе, пакетное чтение до " + Math.max(1, Math.min(50, Number(promptSettings.toolSettings?.batchContextMaxMessages) || 15)) + " сообщений и " + Math.max(50, Math.min(4_096, Number(promptSettings.toolSettings?.batchContextMessageCharacters) || 500)) + " символов на сообщение.",
     "Контекст группы: " + String(chat?.title || "группа") +
       "; сообщений: " + Number(chat?.message_count || 0) +
       "; участников: " + Number(chat?.participant_count || 0) + ".",
@@ -2876,7 +2877,7 @@ export async function runMultiAgentResearch({
       const selectedIds = new Set();
       const gapAspectIds = [...new Set(gapPlan.map(item => item.aspectId))];
       let foundCandidate = true;
-      while (selectedMessageIds.length < 15 && foundCandidate) {
+      while (selectedMessageIds.length < Math.max(1, Math.min(50, Number(config.tools?.batchContextMaxMessages) || 15)) && foundCandidate) {
         foundCandidate = false;
         for (const aspectId of gapAspectIds) {
           const queue = candidateIdsByAspect.get(aspectId) || [];
@@ -2888,7 +2889,7 @@ export async function runMultiAgentResearch({
             foundCandidate = true;
             break;
           }
-          if (selectedMessageIds.length >= 15) break;
+          if (selectedMessageIds.length >= Math.max(1, Math.min(50, Number(config.tools?.batchContextMaxMessages) || 15))) break;
         }
       }
       const messageIds = selectedMessageIds
@@ -3068,7 +3069,7 @@ export async function runMultiAgentResearch({
       const selectedSet = new Set();
       const candidateAspectIds = [...candidateIdsByAspect.keys()];
       let added = true;
-      while (selectedIds.length < 15 && added) {
+      while (selectedIds.length < Math.max(1, Math.min(50, Number(config.tools?.batchContextMaxMessages) || 15)) && added) {
         added = false;
         for (const aspectId of candidateAspectIds) {
           const queue = candidateIdsByAspect.get(aspectId) || [];
@@ -3080,7 +3081,7 @@ export async function runMultiAgentResearch({
             added = true;
             break;
           }
-          if (selectedIds.length >= 15) break;
+          if (selectedIds.length >= Math.max(1, Math.min(50, Number(config.tools?.batchContextMaxMessages) || 15))) break;
         }
       }
 
