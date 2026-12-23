@@ -235,6 +235,21 @@
     }
   }
 
+  async function loadSettingsForMode(selectedMode = mode.value) {
+    try {
+      const saved = localStorage.getItem(settingsStorageKey(selectedMode));
+      if (saved) {
+        settingsJson.value = JSON.stringify(JSON.parse(saved), null, 2);
+        settingsStatus.textContent = "Загружен локально сохранённый профиль режима «" + (MODE_LABELS[selectedMode] || selectedMode) + "».";
+        return;
+      }
+    } catch (error) {
+      settingsStatus.textContent = "Локальный профиль не прочитан: " + (error.message || "ошибка хранилища");
+      return;
+    }
+    await loadDefaultSettings(selectedMode);
+  }
+
   function parseSettingsText() {
     const parsed = JSON.parse(settingsJson.value || "{}");
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -743,10 +758,10 @@
   });
   mode.addEventListener("change", () => {
     updateModeFields();
-    settingsStatus.textContent = "Выбран режим «" + (MODE_LABELS[mode.value] || mode.value) + "». Настройки из редактора применятся к следующему запуску.";
+    loadSettingsForMode(mode.value);
   });
   secret.addEventListener("change", () => {
-    if (secret.value.trim() && !settingsJson.value.trim()) loadDefaultSettings(mode.value);
+    if (secret.value.trim() && !settingsJson.value.trim()) loadSettingsForMode(mode.value);
   });
   updateModeFields();
   refresh.addEventListener("click", () => loadTopics().catch(error => {
