@@ -592,7 +592,8 @@
       const copy=makeElement("span");
       copy.append(makeElement("strong","",label),makeElement("small","",description));
       input.addEventListener("change",()=>{
-        const next=options.map(item=>item[0]).filter(item=>item===optionValue?input.checked:selected.includes(item));
+        const current=Array.isArray(getPath(activeSettings,path))?getPath(activeSettings,path):selected;
+        const next=options.map(item=>item[0]).filter(item=>item===optionValue?input.checked:current.includes(item));
         if(info.type==="researchers"&&!next.length){
           input.checked=true;
           settingsStatus.textContent="Нужно оставить включённым хотя бы одного исследователя.";
