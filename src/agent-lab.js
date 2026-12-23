@@ -113,14 +113,8 @@ export function getDefaultAgentLabSettings(mode = "history") {
       judgeGapClosure: true,
       maxProviderRequests: 54,
       maxConcurrentRequests: 2,
-      maxSemanticAuditBatches: 5,
     },
     roles: {
-      researcher: {
-        maxModelCalls: 8, maxToolCalls: 5, maxTokens: 3_200, reasoningEffort: "low",
-        requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 18_000, maxModelRetries: 2,
-        minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
-      },
       backupResearcher: {
         maxModelCalls: 8, maxToolCalls: 4, maxTokens: 3_200, reasoningEffort: "medium",
         requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 12_000, maxModelRetries: 0,
@@ -242,7 +236,6 @@ export function normalizeAgentLabSettings(value, mode = "history") {
       maxSemanticAuditBatches: boundedInteger(research.maxSemanticAuditBatches, defaults.research.maxSemanticAuditBatches, 1, 5),
     },
     roles: {
-      researcher: normalizeRoleSettings(roles.researcher, defaults.roles.researcher),
       archivist: normalizeRoleSettings(roles.archivist, defaults.roles.archivist),
       auditor: normalizeRoleSettings(roles.auditor, defaults.roles.auditor),
       backupResearcher: normalizeRoleSettings(roles.backupResearcher, defaults.roles.backupResearcher),
