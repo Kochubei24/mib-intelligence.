@@ -1951,7 +1951,7 @@ function createTrackedModelRunner(modelRunner, stats) {
   };
 }
 
-function createResearchMessages(profile, question, chat, aspects) {
+function createResearchMessages(profile, question, chat, aspects, promptSettings = {}) {
   const aspectChecklist = aspects.map((aspect, index) => {
     const terms = Array.isArray(aspect.searchTerms) ? aspect.searchTerms : [];
     const criteria = Array.isArray(aspect.acceptanceCriteria) ? aspect.acceptanceCriteria : [];
@@ -1983,6 +1983,8 @@ function createResearchMessages(profile, question, chat, aspects) {
     "Если по самостоятельному аспекту найдено только 1–2 сообщения, прямо назови выборку тонкой и не делай широкий вывод. Дополнительный адресный поиск выполняет общий Gap Closure после обеих независимых ролей; не дублируй его внутри своей роли.",
     "Для каждого автора указывай только действие, которое подтверждено именно его сообщением: разработка, предложение, тестирование, вопрос, использование или критика — разные роли и не взаимозаменяемы.",
     "После поиска выбери источники из разных аспектов и одним вызовом get_chat_message_contexts открой до 15 сообщений. Проверь text_truncated: если у важного источника стоит true, открой именно его через get_chat_message_context с before_count=0 и after_count=0, чтобы получить исходный текст (до 4096 символов). Не считай усечённый фрагмент полностью проверенным.",
+    String(promptSettings.researcherAppend || "").trim(),
+    String(profile.id === "archivist" ? promptSettings.archivistAppend : profile.id === "auditor" ? promptSettings.auditorAppend : "").trim(),
     "Контекст группы: " + String(chat?.title || "группа") +
       "; сообщений: " + Number(chat?.message_count || 0) +
       "; участников: " + Number(chat?.participant_count || 0) + ".",
@@ -2225,10 +2227,26 @@ export async function runMultiAgentResearch({
   enableAdaptiveRecovery = false,
   enableJudge = false,
   includeBenchmarkEvidence = false,
+  settings = {},
 }) {
+  const config = settings && typeof settings === "object" ? settings : {};
+  const researchConfig = config.research && typeof config.research === "object" ? config.research : {};
+  const roleConfig = config.roles && typeof config.roles === "object" ? config.roles : {};
+  const promptConfig = config.prompts && typeof config.prompts === "object" ? config.prompts : {};
+  const researcherConfig = roleConfig.researcher || {};
+  const backupResearcherConfig = roleConfig.backupResearcher || {};
+  const coordinatorConfig = roleConfig.coordinator || {};
+  const judgeConfig = roleConfig.judge || {};
+  const judgeThreshold = Math.max(70, Math.min(100, Math.trunc(Number(judgeConfig.threshold)) || MULTI_AGENT_JUDGE_THRESHOLD));
+  const judgeMaxRetrievalRounds = Math.max(0, Math.min(3, Math.trunc(Number(judgeConfig.maxRetrievalRounds)) || MULTI_AGENT_JUDGE_MAX_RETRIEVAL_ROUNDS));
   if (typeof modelRunner !== "function") throw new TypeError("Multi-agent research requires a modelRunner");
   if (typeof executeTool !== "function") throw new TypeError("Multi-agent research requires an executeTool handler");
-  const providerBudget = createMultiAgentProviderBudget({ deadlineAt, signal });
+  const providerBudget = createMultiAgentProviderBudget({
+    deadlineAt,
+    signal,
+    maxProviderRequests: researchConfig.maxProviderRequests ?? MULTI_AGENT_MAX_PROVIDER_REQUESTS,
+    maxConcurrentRequests: researchConfig.maxConcurrentRequests ?? MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
+  });
   const safeToolExecutionHeadroomMs = Math.max(0, Math.min(
     50_000,
     Math.trunc(Number(minToolExecutionBudgetMs)) || 0,
@@ -2284,23 +2302,26 @@ export async function runMultiAgentResearch({
     try {
       const result = await runAgentFn({
         env,
-        messages: createResearchMessages(profile, question, chat, aspects),
+        messages: createResearchMessages(profile, question, chat, aspects, promptConfig),
         tools: evidenceTools,
         executeTool: roleExecuteTool,
         modelRunner: createTrackedModelRunner(boundedModelRunner, stats),
         stage: "agent-lab-multi-" + profile.id,
         // Researchers need a continuation turn after a long source-backed report.
         // The previous four-call ceiling repeatedly failed on finish_reason=length.
-        maxModelCalls: 8,
-        maxToolCalls: 5,
-        maxTokens: 3_200,
-        reasoningEffort: "low",
-        requireToolCallOnFirstStep: true,
+        maxModelCalls: researcherConfig.maxModelCalls ?? 8,
+        maxToolCalls: researcherConfig.maxToolCalls ?? 5,
+        maxTokens: researcherConfig.maxTokens ?? 3_200,
+        reasoningEffort: researcherConfig.reasoningEffort || "low",
+        requireToolCallOnFirstStep: researcherConfig.requireToolCallOnFirstStep ?? true,
         deadlineAt,
         signal,
-        minToolExecutionBudgetMs: safeToolExecutionHeadroomMs,
-        maxModelRequestTimeoutMs: 18_000,
-        maxModelRetries: 2,
+        minToolExecutionBudgetMs: researcherConfig.minToolExecutionBudgetMs ?? safeToolExecutionHeadroomMs,
+        maxModelRequestTimeoutMs: researcherConfig.maxModelRequestTimeoutMs ?? 18_000,
+        maxModelRetries: researcherConfig.maxModelRetries ?? 2,
+        retryBaseDelayMs: researcherConfig.retryBaseDelayMs ?? 1_000,
+        retryMaxDelayMs: researcherConfig.retryMaxDelayMs ?? 4_000,
+        retryJitter: researcherConfig.retryJitter ?? true,
         beforeModelCall: () => { attemptedModelCalls += 1; },
       });
       stats.status = "completed";
@@ -2585,16 +2606,19 @@ export async function runMultiAgentResearch({
         executeTool: handoffExecuteTool,
         modelRunner: createTrackedModelRunner(boundedModelRunner, backupResearcher.stats),
         stage: "agent-lab-multi-" + backupResearcher.profile.id + "-handoff",
-        maxModelCalls: 8,
-        maxToolCalls: 4,
-        maxTokens: 3_200,
-        reasoningEffort: "medium",
-        requireToolCallOnFirstStep: true,
+        maxModelCalls: backupResearcherConfig.maxModelCalls ?? 8,
+        maxToolCalls: backupResearcherConfig.maxToolCalls ?? 4,
+        maxTokens: backupResearcherConfig.maxTokens ?? 3_200,
+        reasoningEffort: backupResearcherConfig.reasoningEffort || "medium",
+        requireToolCallOnFirstStep: backupResearcherConfig.requireToolCallOnFirstStep ?? true,
         deadlineAt,
         signal,
-        minToolExecutionBudgetMs: safeToolExecutionHeadroomMs,
-        maxModelRequestTimeoutMs: 12_000,
-        maxModelRetries: 0,
+        minToolExecutionBudgetMs: backupResearcherConfig.minToolExecutionBudgetMs ?? safeToolExecutionHeadroomMs,
+        maxModelRequestTimeoutMs: backupResearcherConfig.maxModelRequestTimeoutMs ?? 12_000,
+        maxModelRetries: backupResearcherConfig.maxModelRetries ?? 0,
+        retryBaseDelayMs: backupResearcherConfig.retryBaseDelayMs ?? 1_000,
+        retryMaxDelayMs: backupResearcherConfig.retryMaxDelayMs ?? 4_000,
+        retryJitter: backupResearcherConfig.retryJitter ?? true,
         beforeModelCall: () => { attemptedTakeoverCalls += 1; },
       });
       const completedCalls = Number(handoffResult.modelCalls ?? attemptedTakeoverCalls);
@@ -2774,7 +2798,7 @@ export async function runMultiAgentResearch({
   const judgeStats = enableJudge ? createUsageStats("judge", "Судья") : null;
   const judgeDiagnostics = {
     enabled: Boolean(enableJudge),
-    threshold: MULTI_AGENT_JUDGE_THRESHOLD,
+    threshold: judgeThreshold,
     status: enableJudge ? "running" : "disabled",
     score: null,
     rawScore: null,
@@ -2793,6 +2817,7 @@ export async function runMultiAgentResearch({
       "Оценка 99–100 допустима только если вся работа практически безупречна: ни один обязательный аспект или критерий не пропущен, источники открыты и релевантны, существенные утверждения трассируются к ID/авторам, а противоречия и ограничения учтены. При любом существенном пробеле ставь не выше 98.",
       "Баллы — рубрика качества работы по шкале 0–100, а не вероятность истинности. Не награждай красивый текст, если доказательная база неполна.",
       "Если оценка ниже 99, перечисли конкретные пробелы по aspect_id и предложи до шести коротких поисковых фраз для повторного поиска в архиве. Запросы должны быть отличимы от уже использованных и приближены к разговорным формулировкам участников.",
+      String(promptConfig.judgeAppend || "").trim(),
       "Верни только JSON без Markdown и без текста до или после объекта, строго по схеме: { \"score\": 0, \"summary\": \"...\", \"dimension_scores\": { \"coverage\": 0, \"source_quality\": 0, \"traceability\": 0, \"criteria\": 0, \"chronology_and_conflicts\": 0 }, \"strengths\": [], \"gaps\": [ { \"aspect_id\": \"точный ID аспекта\", \"reason\": \"конкретный пробел\", \"missing_evidence\": \"что требуется найти или проверить\", \"queries\": [\"поисковая фраза\"] } ] }",
     ].join("\n");
 
@@ -3008,14 +3033,17 @@ export async function runMultiAgentResearch({
           executeTool: async () => null,
           modelRunner: createTrackedModelRunner(boundedModelRunner, judgeStats),
           stage: "agent-lab-multi-judge-round-" + round,
-          maxModelCalls: 1,
+          maxModelCalls: judgeConfig.maxModelCalls ?? 1,
           maxToolCalls: 0,
-          maxTokens: 2_200,
-          reasoningEffort: "low",
+          maxTokens: judgeConfig.maxTokens ?? 2_200,
+          reasoningEffort: judgeConfig.reasoningEffort || "low",
           deadlineAt,
           signal,
-          maxModelRequestTimeoutMs: 15_000,
-          maxModelRetries: 1,
+          maxModelRequestTimeoutMs: judgeConfig.maxModelRequestTimeoutMs ?? 15_000,
+          maxModelRetries: judgeConfig.maxModelRetries ?? 1,
+          retryBaseDelayMs: judgeConfig.retryBaseDelayMs ?? 1_000,
+          retryMaxDelayMs: judgeConfig.retryMaxDelayMs ?? 4_000,
+          retryJitter: judgeConfig.retryJitter ?? true,
         });
         judgeStats.modelCalls += Math.max(1, Number(review.modelCalls || (judgeStats.providerRequests - beforeRequests)));
         judgeStats.modelRetries += Math.max(0, Number(review.modelRetries || 0));
@@ -3048,7 +3076,7 @@ export async function runMultiAgentResearch({
           judgeDiagnostics.status = "passed";
           break;
         }
-        if (round > MULTI_AGENT_JUDGE_MAX_RETRIEVAL_ROUNDS) {
+        if (round > judgeMaxRetrievalRounds) {
           judgeDiagnostics.status = "below_threshold";
           break;
         }
@@ -3137,21 +3165,24 @@ export async function runMultiAgentResearch({
     coordinated = await runAgentFn({
       env,
       messages: [
-        { role: "system", content: COORDINATOR_PROMPT },
+        { role: "system", content: [COORDINATOR_PROMPT, String(promptConfig.coordinatorAppend || "").trim()].filter(Boolean).join("\n\n") },
         { role: "user", content: coordinatorInput },
       ],
       tools: [],
       executeTool: async () => null,
       modelRunner: createTrackedModelRunner(boundedModelRunner, coordinatorStats),
       stage: "agent-lab-multi-coordinator",
-      maxModelCalls: 2,
-      maxToolCalls: 0,
-      maxTokens: 4_000,
-      reasoningEffort: "low",
+      maxModelCalls: coordinatorConfig.maxModelCalls ?? 2,
+      maxToolCalls: coordinatorConfig.maxToolCalls ?? 0,
+      maxTokens: coordinatorConfig.maxTokens ?? 4_000,
+      reasoningEffort: coordinatorConfig.reasoningEffort || "low",
       deadlineAt,
       signal,
-      maxModelRequestTimeoutMs: 18_000,
-      maxModelRetries: 1,
+      maxModelRequestTimeoutMs: coordinatorConfig.maxModelRequestTimeoutMs ?? 18_000,
+      maxModelRetries: coordinatorConfig.maxModelRetries ?? 1,
+      retryBaseDelayMs: coordinatorConfig.retryBaseDelayMs ?? 1_000,
+      retryMaxDelayMs: coordinatorConfig.retryMaxDelayMs ?? 4_000,
+      retryJitter: coordinatorConfig.retryJitter ?? true,
       beforeModelCall: () => { attemptedCoordinatorCalls += 1; },
     }).catch(error => createCoordinatorFallback(error));
   }
@@ -3425,7 +3456,7 @@ export async function runMultiAgentResearch({
   const partialReasons = [];
   if (judgeDidNotPass) {
     partialReasons.push(
-      "Судья не подтвердил качество исследования на пороге " + MULTI_AGENT_JUDGE_THRESHOLD +
+      "Судья не подтвердил качество исследования на пороге " + judgeThreshold +
       "/100 (оценка: " + (judgeDiagnostics.score == null ? "не получена" : judgeDiagnostics.score) +
       "; статус: " + judgeDiagnostics.status + ")"
     );
