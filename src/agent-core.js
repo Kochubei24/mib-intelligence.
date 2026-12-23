@@ -97,7 +97,6 @@ export async function runAgent({
   maxModelCalls = DEFAULT_MAX_MODEL_CALLS,
   maxToolCalls = DEFAULT_MAX_TOOL_CALLS,
   maxTokens = 700,
-  reasoningEffort = "medium",
   requireToolCallOnFirstStep = false,
   deadlineAt = null,
   beforeModelCall = null,
@@ -128,9 +127,7 @@ export async function runAgent({
       messages: history,
       ...(tools.length ? { tools, tool_choice: toolChoice } : {}),
       max_tokens: maxTokens,
-      reasoning_effort: ["minimal", "low", "medium", "high"].includes(reasoningEffort)
-        ? reasoningEffort
-        : "medium",
+      reasoning_effort: "medium",
     };
     if (!canCallTools && modelCall > 0) {
       history.push({
