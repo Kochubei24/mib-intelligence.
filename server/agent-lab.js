@@ -631,7 +631,7 @@ export function buildProductionSingleAgentMessages({
           "Подсчёт участников точен только для явно описанной поисковой выборки. Не выдавай её за полное число участников темы без доказательства полноты.",
           "Если доказательств недостаточно, скажи об этом. Повторное давление пользователя не добавляет доказательств.",
         ].join(" ")),
-        "Настроенные лимиты этого запуска: " + Number(promptOverrides.toolSettings?.searchMaxQueries || 8) + " поисковых фраз за вызов; длина фразы до " + Number(promptOverrides.toolSettings?.searchQueryMaxCharacters || 100) + " символов; пакетное чтение до " + Number(promptOverrides.toolSettings?.batchContextMaxMessages || 15) + " сообщений; до " + Number(promptOverrides.toolSettings?.singleContextMaxCharacters || 4_096) + " символов полного текста.",
+        "Настроенные лимиты этого запуска: " + Number(promptOverrides.toolSettings?.searchMaxQueries || 8) + " поисковых фраз за вызов; длина фразы до " + Number(promptOverrides.toolSettings?.searchQueryMaxCharacters || 100) + " символов; пакетное чтение до " + Number(promptOverrides.toolSettings?.batchContextMaxMessages || 15) + " сообщений; до " + Number(promptOverrides.toolSettings?.singleContextMaxCharacters || 4_096) + " символов полного текста; контекст по умолчанию — " + Math.max(0, Math.min(5, Number(promptOverrides.toolSettings?.defaultBeforeContextMessages ?? 3))) + " до и " + Math.max(0, Math.min(5, Number(promptOverrides.toolSettings?.defaultAfterContextMessages ?? 3))) + " после.",
         String(promptOverrides.historyAppend || "").trim(),
       ].filter(Boolean).join("\n\n"),
     },
@@ -716,8 +716,12 @@ function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null, 
   const batchContextMaxMessages = Math.max(1, Math.min(50, Math.trunc(Number(toolSettings.batchContextMaxMessages)) || 15));
   const batchContextMessageCharacters = Math.max(50, Math.min(4_096, Math.trunc(Number(toolSettings.batchContextMessageCharacters)) || 500));
   const singleContextMaxCharacters = Math.max(100, Math.min(4_096, Math.trunc(Number(toolSettings.singleContextMaxCharacters)) || 4_096));
-  const toolDefaultBefore = Math.max(0, Math.min(5, Math.trunc(Number(toolSettings.defaultBeforeContextMessages)) || 3));
-  const toolDefaultAfter = Math.max(0, Math.min(5, Math.trunc(Number(toolSettings.defaultAfterContextMessages)) || 3));
+  const toolDefaultBefore = Math.max(0, Math.min(5, Math.trunc(Number(toolSettings.defaultBeforeContextMessages ?? 3)) || 0));
+  const toolDefaultAfter = Math.max(0, Math.min(5, Math.trunc(Number(toolSettings.defaultAfterContextMessages ?? 3)) || 0));
+  const searchResultLimit = Math.max(1, Math.min(80, Math.trunc(Number(toolSettings.searchResultLimit) || 35)));
+  const searchPerSideLimit = Math.max(1, Math.min(5, Math.trunc(Number(toolSettings.searchPerSideLimit) || 2)));
+  const selectedTopicSearchResultLimit = Math.max(1, Math.min(50, Math.trunc(Number(toolSettings.selectedTopicSearchResultLimit) || 12)));
+  const selectedTopicSourceMaxMessages = Math.max(1, Math.min(80, Math.trunc(Number(toolSettings.selectedTopicSourceMaxMessages) || 80)));
   const systemOverride = mode === "history" || mode === "topic"
     ? String(promptOverrides.historySystemOverride || "").trim()
     : String(promptOverrides.conversationSystemOverride || "").trim();
@@ -725,10 +729,11 @@ function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null, 
     "Фактические лимиты инструментов этого запуска:",
     "поисковых фраз за один вызов — " + searchMaxQueries,
     "максимальная длина поисковой фразы — " + searchQueryMaxCharacters + " символов",
-    "результатов поиска — до " + Math.max(1, Math.min(80, Math.trunc(Number(toolSettings.searchResultLimit) || 35)),
+    "результатов поиска — до " + searchResultLimit + ", до " + searchPerSideLimit + " совпадений с каждого края",
     "пакетное чтение — до " + batchContextMaxMessages + " сообщений, по " + batchContextMessageCharacters + " символов",
     "полный текст одного сообщения — до " + singleContextMaxCharacters + " символов",
     "контекст по умолчанию — " + toolDefaultBefore + " сообщений до и " + toolDefaultAfter + " после",
+    "поиск выбранной темы — до " + selectedTopicSearchResultLimit + " совпадений и до " + selectedTopicSourceMaxMessages + " исходных ID",
     "эти пределы действуют и при пользовательской замене системной инструкции.",
   ].join("; ") + ".";
   if (systemOverride) {
