@@ -1991,6 +1991,8 @@ function createResearchMessages(profile, question, chat, aspects, promptSettings
   ];
   if (String(promptSettings.researcherCommonOverride || "").trim()) {
     common.splice(0, common.length, String(promptSettings.researcherCommonOverride).trim());
+    common.push(String(promptSettings.researcherAppend || "").trim());
+    common.push(String(profile.id === "archivist" ? promptSettings.archivistAppend : profile.id === "auditor" ? promptSettings.auditorAppend : "").trim());
   }
   const rolePromptOverride = profile.id === "archivist"
     ? String(promptSettings.archivistInstructionsOverride || "").trim()
@@ -2243,9 +2245,8 @@ export async function runMultiAgentResearch({
   const researchConfig = config.research && typeof config.research === "object" ? config.research : {};
   const roleConfig = config.roles && typeof config.roles === "object" ? config.roles : {};
   const promptConfig = config.prompts && typeof config.prompts === "object" ? config.prompts : {};
-  const researcherConfig = roleConfig.researcher || {};
-  const archivistConfig = roleConfig.archivist || researcherConfig;
-  const auditorConfig = roleConfig.auditor || researcherConfig;
+  const archivistConfig = roleConfig.archivist || {};
+  const auditorConfig = roleConfig.auditor || {};
   const backupResearcherConfig = roleConfig.backupResearcher || {};
   const coordinatorConfig = roleConfig.coordinator || {};
   const judgeConfig = roleConfig.judge || {};
@@ -2328,19 +2329,19 @@ export async function runMultiAgentResearch({
         stage: "agent-lab-multi-" + profile.id,
         // Researchers need a continuation turn after a long source-backed report.
         // The previous four-call ceiling repeatedly failed on finish_reason=length.
-        maxModelCalls: (profile.id === "archivist" ? archivistConfig : auditorConfig).maxModelCalls ?? researcherConfig.maxModelCalls ?? 8,
-        maxToolCalls: (profile.id === "archivist" ? archivistConfig : auditorConfig).maxToolCalls ?? researcherConfig.maxToolCalls ?? 5,
-        maxTokens: (profile.id === "archivist" ? archivistConfig : auditorConfig).maxTokens ?? researcherConfig.maxTokens ?? 3_200,
-        reasoningEffort: (profile.id === "archivist" ? archivistConfig : auditorConfig).reasoningEffort || researcherConfig.reasoningEffort || "low",
-        requireToolCallOnFirstStep: (profile.id === "archivist" ? archivistConfig : auditorConfig).requireToolCallOnFirstStep ?? researcherConfig.requireToolCallOnFirstStep ?? true,
+        maxModelCalls: (profile.id === "archivist" ? archivistConfig : auditorConfig).maxModelCalls ?? 8,
+        maxToolCalls: (profile.id === "archivist" ? archivistConfig : auditorConfig).maxToolCalls ?? 5,
+        maxTokens: (profile.id === "archivist" ? archivistConfig : auditorConfig).maxTokens ?? 3_200,
+        reasoningEffort: (profile.id === "archivist" ? archivistConfig : auditorConfig).reasoningEffort || "low",
+        requireToolCallOnFirstStep: (profile.id === "archivist" ? archivistConfig : auditorConfig).requireToolCallOnFirstStep ?? true,
         deadlineAt,
         signal,
-        minToolExecutionBudgetMs: (profile.id === "archivist" ? archivistConfig : auditorConfig).minToolExecutionBudgetMs ?? researcherConfig.minToolExecutionBudgetMs ?? safeToolExecutionHeadroomMs,
-        maxModelRequestTimeoutMs: (profile.id === "archivist" ? archivistConfig : auditorConfig).maxModelRequestTimeoutMs ?? researcherConfig.maxModelRequestTimeoutMs ?? 18_000,
-        maxModelRetries: (profile.id === "archivist" ? archivistConfig : auditorConfig).maxModelRetries ?? researcherConfig.maxModelRetries ?? 2,
-        retryBaseDelayMs: (profile.id === "archivist" ? archivistConfig : auditorConfig).retryBaseDelayMs ?? researcherConfig.retryBaseDelayMs ?? 1_000,
-        retryMaxDelayMs: (profile.id === "archivist" ? archivistConfig : auditorConfig).retryMaxDelayMs ?? researcherConfig.retryMaxDelayMs ?? 4_000,
-        retryJitter: (profile.id === "archivist" ? archivistConfig : auditorConfig).retryJitter ?? researcherConfig.retryJitter ?? true,
+        minToolExecutionBudgetMs: (profile.id === "archivist" ? archivistConfig : auditorConfig).minToolExecutionBudgetMs ?? safeToolExecutionHeadroomMs,
+        maxModelRequestTimeoutMs: (profile.id === "archivist" ? archivistConfig : auditorConfig).maxModelRequestTimeoutMs ?? 18_000,
+        maxModelRetries: (profile.id === "archivist" ? archivistConfig : auditorConfig).maxModelRetries ?? 2,
+        retryBaseDelayMs: (profile.id === "archivist" ? archivistConfig : auditorConfig).retryBaseDelayMs ?? 1_000,
+        retryMaxDelayMs: (profile.id === "archivist" ? archivistConfig : auditorConfig).retryMaxDelayMs ?? 4_000,
+        retryJitter: (profile.id === "archivist" ? archivistConfig : auditorConfig).retryJitter ?? true,
         beforeModelCall: () => { attemptedModelCalls += 1; },
       });
       stats.status = "completed";
