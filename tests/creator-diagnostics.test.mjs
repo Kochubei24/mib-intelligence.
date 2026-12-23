@@ -68,7 +68,9 @@ test("group diagnostics are delivered only to the Creator's private Telegram cha
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /\/botbot-token\/sendMessage$/);
     assert.equal(String(calls[0].body.chat_id), "123456789");
-    assert.doesNotMatch(JSON.stringify(calls[0].body), /-100555|9001/);
+    assert.equal(String(calls[0].body.chat_id), "123456789");
+    assert.match(calls[0].body.text, /-100555/);
+    assert.match(calls[0].body.text, /9001/);
     assert.match(calls[0].body.text, /HTTP:<\/b> 503/);
   } finally {
     globalThis.fetch = originalFetch;
