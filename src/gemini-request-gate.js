@@ -57,13 +57,18 @@ async function releaseQueueSlot(db, token) {
 
 async function beginAndTryRequestLock(client) {
   await client.query("BEGIN");
-  const result = await client.query(
-    "SELECT pg_try_advisory_xact_lock($1::bigint) AS acquired",
-    [GEMINI_REQUEST_GATE.lockKey],
-  );
-  if (result.rows?.[0]?.acquired === true) return true;
-  await client.query("ROLLBACK");
-  return false;
+  try {
+    const result = await client.query(
+      "SELECT pg_try_advisory_xact_lock($1::bigint) AS acquired",
+      [GEMINI_REQUEST_GATE.lockKey],
+    );
+    if (result.rows?.[0]?.acquired === true) return true;
+    await client.query("ROLLBACK");
+    return false;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  }
 }
 
 /**
