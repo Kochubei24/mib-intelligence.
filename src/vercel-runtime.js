@@ -9,11 +9,12 @@ export async function getGeminiRequestGateDatabase(env = process.env) {
   await getDatabase(env);
 
   if (!geminiRequestGateDatabase) {
-    // Keep the provider lock on its own one-connection pool. The application
-    // pool remains available for saving Telegram messages during inference.
+    // Keep provider coordination on its own small pool. Two connections allow
+    // queue reservations to be released while the inference lock is held.
+    // The application pool remains available for saving Telegram messages.
     geminiRequestGateDatabase = createPostgresDatabase({
       ...env,
-      DB_POOL_MAX: "1",
+      DB_POOL_MAX: "2",
     });
   }
 
