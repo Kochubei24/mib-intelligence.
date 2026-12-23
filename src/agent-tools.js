@@ -381,12 +381,12 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       },
       {
         name: "get_selected_topic_sources",
-        description: "Получить сообщения по точным ID из source_ids выбранной темы. Результат включает source_coverage и недоступные ID. Это отобранные доказательные источники, а не гарантированно полный перечень всей дискуссии; не выдавай их за полный период.",
+        description: "Получить сообщения по точным ID из source_ids выбранной темы, прошедшим лимит лаборатории. Результат включает source_coverage, недоступные ID и excluded_by_limit_count. Это отобранные доказательные источники, а не гарантированно полный перечень всей дискуссии; не выдавай их за полный период.",
         parameters: { type: "object", properties: {}, additionalProperties: false },
       },
       {
         name: "search_selected_topic_messages",
-        description: "Искать буквальные фразы строго среди точных message ID из source_ids выбранной темы каталога. Не расширяй поиск на общую историю. В source_coverage проверяй доступность всех исходных сообщений; при неполноте прямо сообщи об этом.",
+        description: "Искать буквальные фразы строго среди точных message ID из source_ids выбранной темы каталога, прошедших лимит лаборатории. Не расширяй поиск на общую историю. В source_coverage проверяй отсутствующие ID и excluded_by_limit_count; при любом неполном охвате прямо сообщи об этом.",
         parameters: {
           type: "object",
           properties: {
