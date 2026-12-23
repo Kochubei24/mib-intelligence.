@@ -878,6 +878,10 @@ test("multi-agent mode can use an adaptive planner and passes its plan to both r
   assert.ok(researcherPrompts.every(prompt =>
     prompt.includes("перестали пользоваться") && prompt.includes("критерии завершения")
   ));
+  assert.ok(researcherPrompts.every(prompt =>
+    prompt.includes("общий детерминированный Gap Closure") &&
+    !prompt.includes("сделай дополнительный поиск с альтернативной формулировкой именно для этого аспекта")
+  ));
 });
 
 test("fallback decomposition preserves unfamiliar subquestions when no fixed topic template applies", () => {
