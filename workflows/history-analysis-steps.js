@@ -16,7 +16,6 @@ import {
   formatHistoryTopicCatalog,
 } from "../src/history-analysis.js";
 import { sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
-import { reportCreatorDiagnostic } from "../src/creator-diagnostics.js";
 import { enforceMessageRetention } from "../src/message-memory.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { PROCESSING_LOCK_TTL_MS, extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock, hasCurrentHistoryJobExecutionIdentity, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
@@ -663,7 +662,7 @@ export async function completeHistoryJobDeliveryStep(jobId, executionToken, exec
   return { sent: outcome.sent, alreadySent: Boolean(outcome.alreadySent), inactive: Boolean(outcome.inactive) };
 }
 
-export async function markHistoryJobFailedStep(jobId, executionToken, executionGeneration) {
+export async function markHistoryJobFailedStep(jobId, executionToken, executionGeneration, failure = null) {
   "use step";
   const db = await getDatabase(process.env);
   await db.transaction(async tx => {
@@ -683,25 +682,21 @@ export async function markHistoryJobFailedStep(jobId, executionToken, executionG
     ).bind(jobId, executionToken, Number(executionGeneration)).first();
     if (failed?.id) {
       await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
+      if (failure) {
+        let details = "";
+        try {
+          details = JSON.stringify(failure).slice(0, 1800);
+        } catch {
+          details = JSON.stringify({ name: "Error", message: "History analysis failed" });
+        }
+        await tx.prepare(
+          "UPDATE history_analysis_job_notifications SET last_error = ?, updated_at = NOW() WHERE job_id = ? AND status = 'pending'"
+        ).bind(details, jobId).run();
+      }
     }
   });
 }
 
-export async function reportHistoryJobFailureToCreatorStep(jobId, failure) {
-  "use step";
-  const db = await getDatabase(process.env);
-  const job = await getJob(db, jobId);
-  if (!job || job.status !== "failed") return { delivered: false, reason: "job_not_failed" };
-
-  return reportCreatorDiagnostic(process.env, failure || new Error("History analysis failed"), {
-    stage: "history-analysis-workflow",
-    chatId: job.chat_id,
-    chatType: Number(job.chat_id) < 0 ? "supergroup" : "private",
-    requesterUserId: job.requester_user_id,
-    messageId: job.request_message_id,
-    updateId: job.telegram_update_id,
-  });
-}
 
 export async function releaseHistoryJobProcessingLockStep(jobId, executionToken, executionGeneration) {
   "use step";
