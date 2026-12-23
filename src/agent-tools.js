@@ -249,7 +249,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
   const tools = [
     {
       name: "search_chat_messages",
-      description: "Искать в общей сохранённой истории текущей разрешённой группы по нескольким фразам за один вызов. Использует точное совпадение и полнотекстовую нормализацию русских/английских словоформ; при частых запросах приоритизирует релевантные совпадения и сохраняет ранние, центральные и поздние точки обсуждения. Поиск всё ещё не является смысловым доказательством: проверяй полный текст и контекст через get_chat_message_contexts и get_chat_message_context.",
+      description: "Искать в общей сохранённой истории текущей разрешённой группы по нескольким фразам за один вызов. Использует точное совпадение и полнотекстовую нормализацию русских/английских словоформ; выборка ограничена настройками лаборатории. Поиск всё ещё не является смысловым доказательством: проверяй полный текст и контекст через get_chat_message_contexts и get_chat_message_context.",
       parameters: {
         type: "object",
         properties: {
@@ -566,7 +566,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       // Overlapping search phrases may have selected the same message. Use
       // leftover candidates to fill the unused slots without losing fairness
       // in the first pass.
-      if (messagesById.size < 35) consumeCandidateQueues(remainingCandidatesByQuery);
+      if (messagesById.size < limits.searchResultLimit) consumeCandidateQueues(remainingCandidatesByQuery);
       const messages = [...messagesById.values()]
         .sort((left, right) => Number(left.message_id) - Number(right.message_id));
       return {
@@ -957,7 +957,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     }
 
     if (name === "count_chat_participants") {
-      const queries = normalizeQueries(args.queries ?? args.query);
+      const queries = normalizeQueries(args.queries ?? args.query, limits.searchMaxQueries);
       const params = [chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER];
       const predicate = textPredicates(queries, params);
       const row = await db.prepare(
