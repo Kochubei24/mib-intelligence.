@@ -42,6 +42,41 @@
     .config-actions button{padding:9px 12px}
     .config-note{font-size:12px;line-height:1.6;color:#93a2b5;margin:10px 0 0}
     .config-status{font-size:12px;color:#cbd7e7;min-height:18px;margin-top:8px}
+    .settings-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 8px}
+    .settings-form{display:grid;gap:12px;margin-top:16px}
+    .settings-section{border:1px solid #2e3b4c;border-radius:13px;background:#111923;overflow:hidden}
+    .settings-section>summary{padding:15px 16px;margin:0!important;font-size:14px;list-style-position:inside}
+    .settings-section[open]>summary{border-bottom:1px solid #2e3b4c;margin-bottom:0!important}
+    .settings-section-body{padding:14px;display:grid;gap:14px}
+    .settings-intro{font-size:12px;color:#92a2b5;line-height:1.55;margin:0}
+    .settings-group{border:1px solid #263344;border-radius:11px;padding:13px;background:rgba(8,13,20,.35)}
+    .settings-group-title{font-size:13px;font-weight:700;color:#dce7f5;margin:0 0 5px}
+    .settings-group-help{font-size:11px;line-height:1.5;color:#8192a7;margin:0 0 12px}
+    .settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+    .setting-field{min-width:0;border-top:1px solid rgba(65,82,102,.38);padding-top:11px}
+    .setting-field:first-child,.settings-grid>.setting-field:nth-child(2){border-top:0;padding-top:0}
+    .setting-label{display:block;font-size:12px;font-weight:700;line-height:1.4;color:#d8e3f1;margin-bottom:4px}
+    .setting-help{font-size:11px;line-height:1.5;color:#8999ad;margin:0 0 8px}
+    .setting-control{min-height:40px}
+    .setting-control input,.setting-control select,.setting-control textarea{padding:10px 11px;font-size:13px}
+    .setting-control textarea{min-height:100px}
+    .setting-suffix{font-size:10px;color:#7f91a7;margin-top:5px}
+    .setting-toggle{display:flex;align-items:center;gap:10px;min-height:38px;padding:8px 10px;border:1px solid #334356;border-radius:9px;background:#0d151e}
+    .setting-toggle input{width:18px;height:18px;min-width:18px;margin:0;accent-color:#9dbbe0}
+    .setting-toggle span{font-size:12px;color:#ced9e7}
+    .setting-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+    .setting-option{display:flex;gap:8px;align-items:flex-start;padding:9px 10px;border:1px solid #2f4053;border-radius:9px;background:#0d151e}
+    .setting-option input{width:16px;height:16px;min-width:16px;margin:1px 0 0;accent-color:#9dbbe0}
+    .setting-option strong{display:block;font-size:11px;color:#dce7f5;line-height:1.35}
+    .setting-option small{display:block;font-size:10px;color:#8394a8;line-height:1.4;margin-top:3px}
+    .setting-array{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+    .setting-array label{font-size:10px;color:#8999ad}
+    .settings-placeholder{padding:18px;border:1px dashed #405168;border-radius:10px;color:#8fa1b7;font-size:12px;line-height:1.5}
+    .advanced-settings{margin-top:16px;padding-top:13px;border-top:1px solid #2d3948}
+    .advanced-settings>summary{font-size:12px;color:#aebdd0}
+    .advanced-settings .config-editor{min-height:260px;margin-top:10px}
+    .settings-toolbar button{padding:9px 12px}
+    @media(max-width:650px){.settings-grid,.setting-options{grid-template-columns:1fr}.settings-section-body{padding:10px}.settings-group{padding:11px}.setting-field:nth-child(2){border-top:1px solid rgba(65,82,102,.38);padding-top:11px}}
     footer{margin-top:20px;color:#748194;font-size:11px;line-height:1.6}
     @media(max-width:650px){main{padding:24px 13px 44px}.grid{grid-template-columns:1fr;gap:0}header{display:block}.mark{display:inline-block;margin-top:14px}.panel{padding:16px}}
   </style>
@@ -103,46 +138,30 @@
 
   <section class="panel" id="configurationPanel">
     <details open>
-      <summary>Конфигурация агента · все доступные параметры</summary>
-      <p class="config-note">Настраивай модель, лимиты и повторы, дедлайны, состав ролей, исследовательские циклы, инструменты, историю и полные системные инструкции. Изменения применяются только к следующему запуску в лаборатории.</p>
-      <div class="field" style="margin-top:14px">
-        <label for="settingsJson">Полный JSON-профиль выбранного режима</label>
-        <textarea id="settingsJson" class="config-editor" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Нажми «Загрузить стандартный профиль», чтобы получить все поля настройки."></textarea>
-        <div class="hint">Это расширенный редактор: можно менять любое поле структуры, удалять необязательные разделы или добавлять заметки отдельно. Перед запуском сервер проверит типы и безопасные пределы.</div>
+      <summary>Настройки MIB · понятные поля вместо кода</summary>
+      <p class="config-note">У каждого параметра есть название и пояснение, за что он отвечает. Меняй нужные значения ниже — они автоматически попадут в профиль следующего запуска.</p>
+      <div class="settings-toolbar">
+        <button class="secondary" id="loadDefaults" type="button">Вернуть стандартные настройки</button>
+        <button class="secondary" id="saveSettings" type="button">Сохранить мой профиль</button>
+        <button class="secondary" id="loadSettings" type="button">Загрузить мой профиль</button>
       </div>
-      <div class="config-actions">
-        <button class="secondary" id="loadDefaults" type="button">Стандартный профиль режима</button>
-        <button class="secondary" id="formatSettings" type="button">Проверить и форматировать</button>
-        <button class="secondary" id="saveSettings" type="button">Сохранить профиль</button>
-        <button class="secondary" id="loadSettings" type="button">Загрузить сохранённый</button>
-        <button class="secondary" id="exportSettings" type="button">Экспорт JSON</button>
-        <button class="secondary" id="importSettings" type="button">Импорт JSON</button>
-        <input id="settingsFile" type="file" accept="application/json,.json" hidden>
+      <div class="config-status" id="settingsStatus" aria-live="polite">Введи ключ доступа, чтобы загрузить настройки режима.</div>
+      <div id="settingsForm" class="settings-form">
+        <div class="settings-placeholder">Настройки появятся после загрузки профиля.</div>
       </div>
-      <details style="margin-top:14px">
-        <summary>Справочник всех настроек и ограничений</summary>
-        <div class="config-note">
-          **model** — **name** (пусто = модель окружения; допустимы только ID gemini-*), **reasoningEffort** (inherit/minimal/low/medium/high), **requestTimeoutMs** (1000–55000), **retryDelaysMs** (до трёх пауз 250–30000 мс).
-
-          **agent** — **maxModelCalls** (1–18), **maxToolCalls** (0–8), **maxTokens** (128–8192), **reasoningEffort**, **requireToolCallOnFirstStep**, **maxModelRequestTimeoutMs** (1000–55000), **maxModelRetries** (0–2), **retryBaseDelayMs** (100–10000), **retryMaxDelayMs** (100–30000), **retryJitter**, **minToolExecutionBudgetMs** (0–50000). Эти же лимиты задаются отдельно в **roles.archivist**, **roles.auditor**, **roles.backupResearcher**, **roles.coordinator** и **roles.judge**.
-
-          **runtime** — общий **requestDeadlineMs** (5000–150000) и резерв времени для инструментов **toolExecutionHeadroomMs** (0–50000).
-
-          **history** — **defaultPeriodHours** (1–720), **transcriptMaxMessages** (1–500), **transcriptMaxCharacters** (1000–60000), **maxMessageCharacters** (50–4096), **includeTopicMemory**.
-
-          **research** — **dynamicPlanner** (auto/on/off), **plannerThresholdCharacters** (100–10000), **plannerMaxAspects** (1–8), **plannerMaxSearchTerms** (1–6), **plannerMaxAcceptanceCriteria** (1–5), токены и таймаут планировщика; **adaptiveRecovery** (auto/on/off), **recoveryMaxQueries** (1–8), **recoveryMaxQueriesPerAspect** (1–2), **recoveryMaxReportCharacters** (200–5000), токены, таймаут, длина фраз и объём контекста повторного поиска; **gapClosure**, **gapClosureMaxQueries** (1–8), **gapClosureMaxQueriesPerAspect** (1–4), **researcherHandoff**, **structuredCoordinator**, **coordinatorEvidenceMaxSources** (1–80 проверенных источников координатору), **maxProviderRequests** (1–54), **maxConcurrentRequests** (1–2); финальный смысловой аудит — **semanticAuditEnabled**, размер и количество пакетов, число повторов, таймаут, токены, число проверяемых утверждений, уровень рассуждения и backoff.
-
-          **roles** — индивидуальные лимиты каждой роли. Общий **model.reasoningEffort** может переопределить reasoning отдельных ролей; значение **inherit** оставляет настройки роли. У Судьи дополнительно **enabled**, **threshold** (70–100), **maxRetrievalRounds** (0–3), **maxQueriesPerRound**, **maxQueriesPerAspect** и **maxQueryLength**. **research.researcherIds** выбирает Архивиста и/или Аудитора; хотя бы один должен быть включён.
-
-          **tools** — **enabled** и параметры выборки: **searchMaxQueries** (1–8), **searchQueryMaxCharacters** (20–100), **searchPerSideLimit** (1–5), **searchResultLimit** (1–80), **searchExcerptMaxCharacters**, **batchContextMaxMessages** (1–50), **batchContextMessageCharacters**, **singleContextMaxCharacters**, **adjacentContextMaxCharacters**, **defaultBeforeContextMessages**, **defaultAfterContextMessages**, **participantProfileCandidateLimit** (1–20), **selectedTopicSearchResultLimit** (1–50), **selectedTopicSourceMaxMessages** (1–80) и **selectedTopicSourceMessageCharacters**.
-
-          **prompts** — полные замены и дополнения: **personalityOverride/Append**, **conversationSystemOverride/Append**, **historySystemOverride/Append**, **researcherCommonOverride/Append**, **archivistInstructionsOverride/Append**, **auditorInstructionsOverride/Append**, **backupResearcherInstructionsOverride/Append**, **coordinatorSystemOverride/Append**, **judgeSystemOverride/Append**, **plannerSystemOverride/Append**, **recoverySystemOverride/Append**, **semanticAuditSystemOverride/Append**. Замена промпта не отменяет серверные ограничения инструментов и безопасности.
-
-          **output** — максимальная длина ответа (100–20000 символов) и показ диагностических метаданных. Сервер ограничивает все числовые параметры жёсткими пределами; значения за пределами будут приведены к разрешённому диапазону.
+      <details class="advanced-settings">
+        <summary>Расширенный режим · JSON для точечной ручной правки</summary>
+        <p class="config-note">Обычная настройка выполняется через поля выше. JSON нужен только для редких ручных правок или переноса профилей.</p>
+        <label for="settingsJson">Полный JSON-профиль</label>
+        <textarea id="settingsJson" class="config-editor" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+        <div class="config-actions">
+          <button class="secondary" id="formatSettings" type="button">Применить JSON к полям</button>
+          <button class="secondary" id="exportSettings" type="button">Экспорт JSON</button>
+          <button class="secondary" id="importSettings" type="button">Импорт JSON</button>
+          <input id="settingsFile" type="file" accept="application/json,.json" hidden>
         </div>
       </details>
-      <div class="config-status" id="settingsStatus" aria-live="polite"></div>
-      <p class="config-note">Профили хранятся локально в браузере. Ключ доступа, Gemini API key, DATABASE_URL, Telegram webhook, SSO-защита и Production-конфигурация в JSON не входят и лабораторией не изменяются. Сервер ограничивает числовые значения и разрешает только лабораторные read-only инструменты.</p>
+      <p class="config-note">Профили хранятся локально в браузере. Ключ доступа, Gemini API key, DATABASE_URL, Telegram webhook, SSO-защита и Production-конфигурация в JSON не входят и лабораторией не изменяются. Числовые параметры ограничиваются безопасными пределами на сервере; инструменты остаются read-only.</p>
     </details>
   </section>
 
@@ -179,6 +198,7 @@
   const benchmarkExportField = $("benchmarkExportField");
   const includeBenchmarkEvidence = $("includeBenchmarkEvidence");
   const modeHint = $("modeHint");
+  const settingsForm = $("settingsForm");
   const settingsJson = $("settingsJson");
   const settingsStatus = $("settingsStatus");
   const loadDefaults = $("loadDefaults");
@@ -188,6 +208,9 @@
   const exportSettings = $("exportSettings");
   const importSettings = $("importSettings");
   const settingsFile = $("settingsFile");
+  let activeSettings = null;
+  let modeDefaultsByName = {};
+  let settingsJsonDirty = false;
   let lastRun = null;
 
   const MODE_LABELS = {
@@ -205,124 +228,586 @@
     conversation: "Обычный разговор",
   };
 
+  const ENUM_OPTIONS = {
+    reasoningEffort: [
+      ["inherit", "Как задано в роли"],
+      ["minimal", "Минимальное"],
+      ["low", "Низкое"],
+      ["medium", "Среднее"],
+      ["high", "Высокое"],
+    ],
+    plannerReasoningEffort: [["minimal","Минимальное"],["low","Низкое"],["medium","Среднее"],["high","Высокое"]],
+    recoveryReasoningEffort: [["minimal","Минимальное"],["low","Низкое"],["medium","Среднее"],["high","Высокое"]],
+    semanticAuditReasoningEffort: [["minimal","Минимальное"],["low","Низкое"],["medium","Среднее"],["high","Высокое"]],
+    dynamicPlanner: [["auto","Автоматически"],["on","Всегда включён"],["off","Отключён"]],
+    adaptiveRecovery: [["auto","Автоматически"],["on","Всегда включён"],["off","Отключён"]],
+  };
+
+  const FIELD_INFO = {
+    "model.name": {label:"ID модели Gemini",help:"Оставь пустым, чтобы использовать модель, заданную в окружении лаборатории. Меняй только на поддерживаемый ID Gemini.",type:"text",placeholder:"Пусто = модель окружения"},
+    "model.reasoningEffort": {label:"Уровень рассуждения модели по умолчанию",help:"Применяется там, где роль не задаёт собственный уровень. Значение «Как задано в роли» сохраняет индивидуальные параметры.",type:"select",options:"reasoningEffort"},
+    "model.requestTimeoutMs": {label:"Таймаут одного запроса к Gemini",help:"Сколько миллисекунд ждать ответ Gemini до признания попытки неудачной.",min:1000,max:55000,unit:"мс"},
+    "model.retryDelaysMs": {label:"Паузы между повторами Gemini",help:"Задержки в миллисекундах после временных ошибок. Можно указать до трёх пауз; пустые поля означают отсутствие дополнительной паузы.",type:"number-array",min:250,max:30000,unit:"мс"},
+
+    "agent.maxModelCalls": {label:"Максимум шагов модели",help:"Сколько раз основной агент может обратиться к Gemini в рамках одного задания.",min:1,max:18},
+    "agent.maxToolCalls": {label:"Максимум вызовов инструментов",help:"Ограничивает общее число обращений к поиску и чтению архива. Ноль полностью запрещает инструменты.",min:0,max:8},
+    "agent.maxTokens": {label:"Максимум токенов ответа модели",help:"Верхний предел длины одного ответа Gemini в токенах.",min:128,max:8192,unit:"токенов"},
+    "agent.reasoningEffort": {label:"Рассуждение основного агента",help:"Определяет глубину рассуждения для каждого шага основного агента.",type:"select",options:"roleReasoning"},
+    "agent.requireToolCallOnFirstStep": {label:"Обязательный инструмент на первом шаге",help:"Требует сначала обратиться к архиву, прежде чем агент сможет сформулировать ответ.",type:"bool"},
+    "agent.maxModelRequestTimeoutMs": {label:"Таймаут шага основного агента",help:"Локальный предел ожидания одного шага модели. Не может превысить оставшееся время общего задания.",min:1000,max:55000,unit:"мс"},
+    "agent.maxModelRetries": {label:"Повторы шага модели",help:"Сколько раз повторять отдельный шаг после временной ошибки модели.",min:0,max:2},
+    "agent.minToolExecutionBudgetMs": {label:"Минимальный запас времени для инструмента",help:"Агент не начинает следующий шаг, если до дедлайна осталось меньше указанного запаса.",min:0,max:50000,unit:"мс"},
+    "agent.retryBaseDelayMs": {label:"Начальная задержка повтора",help:"Базовая пауза перед повторной попыткой шага основного агента.",min:100,max:10000,unit:"мс"},
+    "agent.retryMaxDelayMs": {label:"Максимальная задержка повтора",help:"Верхний предел увеличивающейся паузы между повторными попытками.",min:100,max:30000,unit:"мс"},
+    "agent.retryJitter": {label:"Случайный разброс задержки",help:"Добавляет небольшой случайный разброс к паузам, чтобы повторные запросы не совпадали по времени.",type:"bool"},
+
+    "runtime.requestDeadlineMs": {label:"Общий дедлайн задания",help:"Максимальное время на всю операцию: исследование, инструменты, синтез и возврат результата.",min:5000,max:150000,unit:"мс"},
+    "runtime.toolExecutionHeadroomMs": {label:"Резерв времени для инструментов",help:"Время, которое следует оставить в пределах общего дедлайна для завершения чтения архива.",min:0,max:50000,unit:"мс"},
+
+    "history.defaultPeriodHours": {label:"Период истории по умолчанию",help:"Сколько часов истории брать, если в вопросе не указан собственный период.",min:1,max:720,unit:"часов"},
+    "history.transcriptMaxMessages": {label:"Максимум сообщений в контексте",help:"Сколько сообщений может попасть в прямой контекст диалога или исследования.",min:1,max:500,unit:"сообщений"},
+    "history.transcriptMaxCharacters": {label:"Общий размер текста контекста",help:"Максимальный объём символов, передаваемых модели в контексте истории.",min:1000,max:60000,unit:"символов"},
+    "history.maxMessageCharacters": {label:"Длина одного сообщения в контексте",help:"Сколько символов одного сообщения сохранять при подготовке контекста.",min:50,max:4096,unit:"символов"},
+    "history.includeTopicMemory": {label:"Добавлять тематическую память",help:"Разрешает использовать ранее собранную тематическую память как дополнительный контекст; она не заменяет первоисточники.",type:"bool"},
+
+    "research.dynamicPlanner": {label:"Планировщик исследования",help:"Определяет, когда строить отдельный план аспектов, поисковых терминов и критериев полноты.",type:"select",options:"dynamicPlanner"},
+    "research.plannerThresholdCharacters": {label:"Порог длины вопроса для планировщика",help:"При автоматическом режиме отдельный планировщик включается для запросов длиннее этого значения.",min:100,max:10000,unit:"символов"},
+    "research.adaptiveRecovery": {label:"Адаптивное восстановление пробелов",help:"Разрешает Gemini анализировать недостающие доказательства и предлагать новые поисковые формулировки.",type:"select",options:"adaptiveRecovery"},
+    "research.researcherIds": {label:"Независимые исследователи",help:"Выбери, кто будет проводить первоначальное исследование. Должен остаться включён хотя бы один.",type:"researchers"},
+    "research.gapClosure": {label:"Закрывать пробелы поиска",help:"После основных исследований запускает дополнительный адресный поиск по аспектам с недостатком источников.",type:"bool"},
+    "research.structuredCoordinator": {label:"Структурированный координатор",help:"Поручает координатору собирать итог по обязательным аспектам и критериям плана.",type:"bool"},
+    "research.researcherHandoff": {label:"Передача незавершённой работы",help:"Позволяет успешно завершившему исследователю продолжить незакрытые аспекты роли, которая завершилась ошибкой.",type:"bool"},
+    "research.judgeGapClosure": {label:"Разрешить Судье запускать повторный поиск",help:"Если оценка Судьи ниже порога, позволяет ему возвращать исследование на дополнительный цикл поиска.",type:"bool"},
+    "research.maxProviderRequests": {label:"Общий бюджет запросов к Gemini",help:"Максимальное число запросов провайдера для всего многоагентного исследования, включая повторные проверки.",min:1,max:54,unit:"запросов"},
+    "research.maxConcurrentRequests": {label:"Одновременные запросы к Gemini",help:"Сколько запросов к провайдеру разрешено выполнять параллельно. Последовательный режим снижает конкуренцию за лимиты.",min:1,max:2},
+
+    "research.plannerMaxAspects": {label:"Максимум аспектов в плане",help:"Ограничивает количество отдельных частей вопроса, которые планировщик обязан покрыть.",min:1,max:8},
+    "research.plannerMaxSearchTerms": {label:"Поисковых фраз на аспект в плане",help:"Сколько стартовых поисковых терминов планировщик может предложить для каждого аспекта.",min:1,max:6},
+    "research.plannerMaxAcceptanceCriteria": {label:"Критериев полноты на аспект",help:"Сколько критериев должно быть проверено перед тем, как аспект считать закрытым.",min:1,max:5},
+    "research.plannerMaxTokens": {label:"Токены планировщика",help:"Максимальная длина ответа модели, которая строит план исследования.",min:128,max:8192,unit:"токенов"},
+    "research.plannerRequestTimeoutMs": {label:"Таймаут планировщика",help:"Сколько времени выделить Gemini на составление плана.",min:2500,max:30000,unit:"мс"},
+    "research.plannerReasoningEffort": {label:"Уровень рассуждения планировщика",help:"Глубина анализа исходного вопроса перед формированием аспектов.",type:"select",options:"plannerReasoningEffort"},
+
+    "research.recoveryMaxQueries": {label:"Новых запросов при восстановлении",help:"Максимум новых поисковых формулировок от адаптивного анализатора пробелов.",min:1,max:8,unit:"запросов"},
+    "research.recoveryMaxQueriesPerAspect": {label:"Запросов на один аспект при восстановлении",help:"Ограничивает количество дополнительных формулировок для одного аспекта.",min:1,max:2},
+    "research.recoveryMaxTokens": {label:"Токены адаптивного восстановления",help:"Максимальная длина ответа Gemini, анализирующего пробелы и предлагающего новые поиски.",min:128,max:8192,unit:"токенов"},
+    "research.recoveryRequestTimeoutMs": {label:"Таймаут адаптивного восстановления",help:"Сколько времени выделить модели на анализ пробелов.",min:3000,max:30000,unit:"мс"},
+    "research.recoveryReasoningEffort": {label:"Уровень рассуждения восстановления",help:"Глубина анализа найденных источников и недостающих доказательств.",type:"select",options:"recoveryReasoningEffort"},
+    "research.recoveryMaxQueryLength": {label:"Длина поисковой фразы восстановления",help:"Максимальное число символов в каждой новой фразе адаптивного и детерминированного поиска.",min:10,max:200,unit:"символов"},
+    "research.recoveryMaxPriorSearches": {label:"Сколько предыдущих поисков учитывать",help:"Ограничивает число уже выполненных поисков, которые анализатор использует, чтобы не повторяться.",min:1,max:100,unit:"записей"},
+    "research.recoveryMaxResearcherReports": {label:"Сколько отчётов исследователей передавать",help:"Число отчётов, доступных адаптивному анализатору перед поиском новых формулировок.",min:1,max:4},
+    "research.recoveryMaxReportCharacters": {label:"Размер каждого отчёта для восстановления",help:"Сколько символов из отчёта одной роли передавать адаптивному анализатору.",min:200,max:5000,unit:"символов"},
+    "research.recoveryMaxEvidenceSamplesPerAspect": {label:"Примеров источников на аспект",help:"Сколько проверенных фрагментов показать адаптивному анализатору для каждого аспекта.",min:1,max:10},
+    "research.recoveryMaxEvidenceCharacters": {label:"Длина одного примера источника",help:"Ограничивает объём каждого фрагмента, передаваемого анализатору пробелов.",min:100,max:2000,unit:"символов"},
+    "research.recoveryMaxSearchTermsPerAspect": {label:"Предыдущих поисковых фраз на аспект",help:"Сколько прежних формулировок по каждому аспекту анализатор учитывает перед предложением новых.",min:1,max:8},
+    "research.recoveryMaxCriteriaPerAspect": {label:"Критериев на аспект для восстановления",help:"Сколько критериев полноты по каждому аспекту передаётся в адаптивный анализ.",min:1,max:8},
+
+    "research.gapClosureMaxQueries": {label:"Всего запросов для закрытия пробелов",help:"Общий верхний предел адресных поисков после работы исследователей.",min:1,max:8,unit:"запросов"},
+    "research.gapClosureMaxQueriesPerAspect": {label:"Запросов для одного пробела",help:"Максимум дополнительных поисков, направленных на один аспект.",min:1,max:4},
+    "research.coordinatorEvidenceMaxSources": {label:"Проверенных источников для координатора",help:"Сколько полностью открытых сообщений координатор сможет использовать при подготовке итогового ответа.",min:1,max:80,unit:"источников"},
+
+    "research.semanticAuditEnabled": {label:"Включить финальную смысловую проверку",help:"После синтеза проверяет, подтверждаются ли смыслом источников отдельные утверждения и критерии ответа.",type:"bool"},
+    "research.semanticAuditBatchSize": {label:"Утверждений за один пакет проверки",help:"Сколько утверждений проверять в одном обращении к финальному аудитору.",min:1,max:20},
+    "research.semanticAuditMaxBatches": {label:"Максимум пакетов смысловой проверки",help:"Сколько пакетов проверки может выполнить финальный аудитор.",min:1,max:5},
+    "research.semanticAuditMaxRetries": {label:"Повторов смысловой проверки",help:"Сколько раз повторять неудачный пакет при временной ошибке Gemini.",min:0,max:3},
+    "research.semanticAuditRequestTimeoutMs": {label:"Таймаут смысловой проверки",help:"Сколько миллисекунд выделить одному пакету финального аудита.",min:3500,max:30000,unit:"мс"},
+    "research.semanticAuditMaxTokens": {label:"Токены смыслового аудитора",help:"Максимальный размер ответа финального аудитора.",min:128,max:8192,unit:"токенов"},
+    "research.semanticAuditMaxClaims": {label:"Максимум утверждений для проверки",help:"Ограничивает число отдельных утверждений, которые финальный аудитор должен проверить.",min:1,max:80},
+    "research.semanticAuditReasoningEffort": {label:"Уровень рассуждения финального аудитора",help:"Определяет глубину анализа соответствия утверждений первоисточникам.",type:"select",options:"semanticAuditReasoningEffort"},
+    "research.semanticAuditRetryBaseDelayMs": {label:"Начальная пауза повтора аудита",help:"Базовая задержка перед повторным вызовом после временной ошибки.",min:100,max:10000,unit:"мс"},
+    "research.semanticAuditRetryMaxDelayMs": {label:"Максимальная пауза повтора аудита",help:"Верхний предел увеличивающейся задержки повторных вызовов аудитора.",min:100,max:30000,unit:"мс"},
+    "research.semanticAuditRetryJitter": {label:"Случайный разброс повтора аудита",help:"Добавляет случайный разброс к паузам между неудачными попытками аудита.",type:"bool"},
+
+    "tools.enabled": {label:"Доступные инструменты лаборатории",help:"Отметь, какие read-only инструменты агент сможет использовать. Инструменты записи и изменения данных здесь отсутствуют.",type:"tools"},
+    "tools.searchMaxQueries": {label:"Поисковых фраз за один вызов",help:"Сколько параллельных буквальных запросов агент может отправить за один поиск.",min:1,max:8,unit:"фраз"},
+    "tools.searchQueryMaxCharacters": {label:"Максимальная длина поисковой фразы",help:"Сколько символов может содержать один запрос к архиву.",min:20,max:100,unit:"символов"},
+    "tools.searchPerSideLimit": {label:"Совпадений с каждого края истории",help:"Сколько наиболее ранних и наиболее поздних совпадений возвращать для каждой поисковой фразы.",min:1,max:5},
+    "tools.searchResultLimit": {label:"Общий лимит результатов поиска",help:"Верхний предел сообщений, возвращаемых инструментом поиска.",min:1,max:80,unit:"сообщений"},
+    "tools.searchExcerptMaxCharacters": {label:"Длина поискового фрагмента",help:"Сколько символов сообщения показывать в поисковой выдаче до полного открытия источника.",min:40,max:1000,unit:"символов"},
+    "tools.batchContextMaxMessages": {label:"Сообщений в пакетном чтении",help:"Сколько найденных сообщений агент может открыть одним групповым вызовом.",min:1,max:50,unit:"сообщений"},
+    "tools.batchContextMessageCharacters": {label:"Длина сообщения в пакетном чтении",help:"Сколько символов полного сообщения возвращать в одном пакетном чтении.",min:50,max:4096,unit:"символов"},
+    "tools.singleContextMaxCharacters": {label:"Длина одного полного сообщения",help:"Максимальный объём текста для отдельного открытия исходного сообщения.",min:100,max:4096,unit:"символов"},
+    "tools.adjacentContextMaxCharacters": {label:"Длина соседних сообщений",help:"Сколько символов разрешено для каждой соседней реплики при проверке контекста.",min:50,max:2048,unit:"символов"},
+    "tools.defaultBeforeContextMessages": {label:"Соседних сообщений до источника",help:"Сколько предыдущих реплик открывать по умолчанию для проверки смысла. Ноль отключает этот запас.",min:0,max:5,unit:"сообщений"},
+    "tools.defaultAfterContextMessages": {label:"Соседних сообщений после источника",help:"Сколько следующих реплик открывать по умолчанию для проверки смысла. Ноль отключает этот запас.",min:0,max:5,unit:"сообщений"},
+    "tools.selectedTopicSearchResultLimit": {label:"Результатов поиска в выбранной теме",help:"Сколько совпадений возвращать при поиске внутри источников одной выбранной темы.",min:1,max:50,unit:"сообщений"},
+    "tools.selectedTopicSourceMaxMessages": {label:"Максимум источников выбранной темы",help:"Сколько исходных message ID из каталога темы можно открыть за один анализ. При уменьшении лимита пропущенные ID будут отмечены как исключённые.",min:1,max:80,unit:"источников"},
+    "tools.selectedTopicSourceMessageCharacters": {label:"Длина сообщения источника темы",help:"Сколько символов сохранять в каждом открытом сообщении выбранной темы.",min:50,max:4096,unit:"символов"},
+    "tools.participantProfileCandidateLimit": {label:"Кандидатов при поиске профиля участника",help:"Сколько совпавших имён или username показывать, когда агент ищет профиль человека.",min:1,max:20,unit:"кандидатов"},
+
+    "output.maxAnswerCharacters": {label:"Максимальная длина ответа",help:"Ограничивает итоговый текст, который лаборатория показывает после завершения исследования.",min:100,max:20000,unit:"символов"},
+    "output.includeExecutionDetails": {label:"Показывать диагностические подробности",help:"Возвращает метаданные выполнения: роли, источники, поиски, бюджеты, проверки и ограничения.",type:"bool"},
+
+    "prompts.personalityOverride": {label:"Полная замена базовой личности MIB",help:"Полностью заменяет стандартную базовую инструкцию о поведении и тоне агента.",type:"textarea",maxLength:12000},
+    "prompts.personalityAppend": {label:"Дополнение личности MIB",help:"Добавляет правила к базовой личности, не стирая стандартные инструкции.",type:"textarea",maxLength:6000},
+    "prompts.conversationSystemOverride": {label:"Полная системная инструкция диалога",help:"Полностью заменяет системный промпт для обычного разговора.",type:"textarea",maxLength:12000},
+    "prompts.conversationAppend": {label:"Дополнение промпта диалога",help:"Добавляет инструкции к обычному разговору.",type:"textarea",maxLength:6000},
+    "prompts.historySystemOverride": {label:"Полная инструкция исследователя истории",help:"Полностью заменяет основную инструкцию одноагентного исследователя истории.",type:"textarea",maxLength:12000},
+    "prompts.historyAppend": {label:"Дополнение исследователя истории",help:"Добавляет правила к исследованию общей истории и выбранной темы.",type:"textarea",maxLength:6000},
+    "prompts.researcherCommonOverride": {label:"Общая инструкция двух исследователей",help:"Полностью заменяет общую часть системной инструкции Архивиста и Аудитора.",type:"textarea",maxLength:12000},
+    "prompts.researcherAppend": {label:"Общее дополнение исследователей",help:"Добавляет общие правила обеим исследовательским ролям.",type:"textarea",maxLength:6000},
+    "prompts.archivistInstructionsOverride": {label:"Полная инструкция Архивиста",help:"Заменяет специальную инструкцию Архивиста: его фокус, способ поиска и формат отчёта.",type:"textarea",maxLength:12000},
+    "prompts.archivistAppend": {label:"Дополнение Архивиста",help:"Добавляет требования только Архивисту.",type:"textarea",maxLength:6000},
+    "prompts.auditorInstructionsOverride": {label:"Полная инструкция Аудитора",help:"Заменяет специальную инструкцию независимого Аудитора.",type:"textarea",maxLength:12000},
+    "prompts.auditorAppend": {label:"Дополнение Аудитора",help:"Добавляет требования только Аудитору.",type:"textarea",maxLength:6000},
+    "prompts.backupResearcherInstructionsOverride": {label:"Полная инструкция резервного исследователя",help:"Заменяет системную инструкцию при передаче незавершённой работы другой роли.",type:"textarea",maxLength:12000},
+    "prompts.backupResearcherAppend": {label:"Дополнение резервного исследователя",help:"Добавляет правила для резервного исследователя при принятии эстафеты.",type:"textarea",maxLength:6000},
+    "prompts.coordinatorSystemOverride": {label:"Полная инструкция Координатора",help:"Полностью заменяет системную инструкцию роли, которая объединяет отчёты и готовит итог.",type:"textarea",maxLength:12000},
+    "prompts.coordinatorAppend": {label:"Дополнение Координатора",help:"Добавляет требования к синтезу и форме итогового ответа.",type:"textarea",maxLength:6000},
+    "prompts.judgeSystemOverride": {label:"Полная инструкция Судьи",help:"Полностью заменяет рубрику и системные правила оценки качества исследования.",type:"textarea",maxLength:12000},
+    "prompts.judgeAppend": {label:"Дополнение Судьи",help:"Добавляет критерии к оценке Судьи, не отменяя его технических лимитов.",type:"textarea",maxLength:6000},
+    "prompts.plannerSystemOverride": {label:"Полная инструкция планировщика",help:"Заменяет инструкцию Gemini, который превращает вопрос в структурированный план.",type:"textarea",maxLength:12000},
+    "prompts.plannerAppend": {label:"Дополнение планировщика",help:"Добавляет условия к построению плана исследования.",type:"textarea",maxLength:6000},
+    "prompts.recoverySystemOverride": {label:"Полная инструкция адаптивного поиска",help:"Заменяет системную инструкцию анализатора пробелов, который предлагает новые поисковые формулировки.",type:"textarea",maxLength:12000},
+    "prompts.recoveryAppend": {label:"Дополнение адаптивного поиска",help:"Добавляет условия к поиску новых формулировок и устранению пробелов.",type:"textarea",maxLength:6000},
+    "prompts.semanticAuditSystemOverride": {label:"Полная инструкция финального аудитора",help:"Заменяет системную инструкцию финальной проверки утверждений по исходным сообщениям.",type:"textarea",maxLength:12000},
+    "prompts.semanticAuditAppend": {label:"Дополнение финального аудитора",help:"Добавляет критерии смысловой проверки без изменения её технического бюджета.",type:"textarea",maxLength:6000},
+  };
+
+  const ROLE_FIELD_INFO = {
+    enabled: {label:"Включить Судью",help:"Добавляет отдельную роль, которая оценивает полноту и качество доказательной работы.",type:"bool"},
+    maxModelCalls: {label:"Максимум шагов модели",help:"Сколько шагов Gemini может выполнить эта роль.",min:1,max:18},
+    maxToolCalls: {label:"Максимум вызовов инструментов",help:"Сколько раз роль может обращаться к разрешённым инструментам. У Судьи этот параметр зафиксирован на нуле.",min:0,max:8},
+    maxTokens: {label:"Максимум токенов ответа",help:"Верхний предел длины одного ответа этой роли.",min:128,max:8192,unit:"токенов"},
+    reasoningEffort: {label:"Уровень рассуждения",help:"Определяет глубину рассуждения Gemini для этой роли.",type:"select",options:"roleReasoning"},
+    requireToolCallOnFirstStep: {label:"Требовать инструмент на первом шаге",help:"Запрещает роли отвечать до первого обращения к инструменту.",type:"bool"},
+    maxModelRequestTimeoutMs: {label:"Таймаут одного шага",help:"Сколько времени роль может ждать один ответ Gemini.",min:1000,max:55000,unit:"мс"},
+    maxModelRetries: {label:"Повторы шага модели",help:"Число повторов после временной ошибки на шаге этой роли.",min:0,max:2},
+    minToolExecutionBudgetMs: {label:"Запас времени для инструментов",help:"Сколько времени должно оставаться перед началом следующего шага модели.",min:0,max:50000,unit:"мс"},
+    retryBaseDelayMs: {label:"Начальная задержка повтора",help:"Базовая пауза перед повторным вызовом модели этой роли.",min:100,max:10000,unit:"мс"},
+    retryMaxDelayMs: {label:"Максимальная задержка повтора",help:"Верхний предел увеличивающейся паузы между повторными вызовами.",min:100,max:30000,unit:"мс"},
+    retryJitter: {label:"Случайный разброс паузы",help:"Добавляет небольшой случайный разброс к задержкам между повторами.",type:"bool"},
+    threshold: {label:"Порог качества",help:"Минимальная оценка Судьи, при которой исследование считается прошедшим его проверку.",min:70,max:100,unit:"баллов"},
+    maxRetrievalRounds: {label:"Циклов возврата к поиску",help:"Сколько раз Судья может вернуть исследователей в архив за дополнительными доказательствами.",min:0,max:3},
+    maxQueriesPerRound: {label:"Поисковых фраз за один цикл Судьи",help:"Общий максимум новых запросов, которые Судья может предложить за один возврат.",min:1,max:8},
+    maxQueriesPerAspect: {label:"Запросов Судьи на один аспект",help:"Ограничивает количество новых поисков, направленных на одну часть вопроса.",min:1,max:4},
+    maxQueryLength: {label:"Длина запроса Судьи",help:"Максимальное число символов в одной поисковой фразе Судьи.",min:10,max:200,unit:"символов"},
+  };
+
+  const SECTION_LAYOUT = [
+    {title:"Модель Gemini",description:"Общий выбор модели и поведение повторных запросов.",groups:[
+      {title:"Модель и генерация",fields:["model.name","model.reasoningEffort","model.requestTimeoutMs","model.retryDelaysMs"]}
+    ]},
+    {title:"Основной агент",description:"Количество шагов, доступ к инструментам и поведение при сбоях.",groups:[
+      {title:"Лимиты и правила агента",fields:["agent.maxModelCalls","agent.maxToolCalls","agent.maxTokens","agent.reasoningEffort","agent.requireToolCallOnFirstStep"]},
+      {title:"Время и повторы",fields:["agent.maxModelRequestTimeoutMs","agent.maxModelRetries","agent.minToolExecutionBudgetMs","agent.retryBaseDelayMs","agent.retryMaxDelayMs","agent.retryJitter"]}
+    ]},
+    {title:"Время выполнения",description:"Общее время, которое разрешено потратить на один запуск.",groups:[
+      {title:"Дедлайны",fields:["runtime.requestDeadlineMs","runtime.toolExecutionHeadroomMs"]}
+    ]},
+    {title:"История и контекст",description:"Какой объём переписки доступен агенту до начала исследования.",groups:[
+      {title:"Объём истории",fields:["history.defaultPeriodHours","history.transcriptMaxMessages","history.transcriptMaxCharacters","history.maxMessageCharacters","history.includeTopicMemory"]}
+    ]},
+    {title:"Исследовательский процесс",description:"Управляет планированием, независимыми ролями, дополнительным поиском и финальным аудитом.",groups:[
+      {title:"Общая стратегия",fields:["research.dynamicPlanner","research.plannerThresholdCharacters","research.adaptiveRecovery","research.researcherIds","research.gapClosure","research.structuredCoordinator","research.researcherHandoff","research.judgeGapClosure","research.maxProviderRequests","research.maxConcurrentRequests"]},
+      {title:"Планировщик",fields:["research.plannerMaxAspects","research.plannerMaxSearchTerms","research.plannerMaxAcceptanceCriteria","research.plannerMaxTokens","research.plannerRequestTimeoutMs","research.plannerReasoningEffort"]},
+      {title:"Адаптивное восстановление",fields:["research.recoveryMaxQueries","research.recoveryMaxQueriesPerAspect","research.recoveryMaxTokens","research.recoveryRequestTimeoutMs","research.recoveryReasoningEffort","research.recoveryMaxQueryLength","research.recoveryMaxPriorSearches","research.recoveryMaxResearcherReports","research.recoveryMaxReportCharacters","research.recoveryMaxEvidenceSamplesPerAspect","research.recoveryMaxEvidenceCharacters","research.recoveryMaxSearchTermsPerAspect","research.recoveryMaxCriteriaPerAspect"]},
+      {title:"Закрытие пробелов и источники",fields:["research.gapClosureMaxQueries","research.gapClosureMaxQueriesPerAspect","research.coordinatorEvidenceMaxSources"]},
+      {title:"Финальная смысловая проверка",fields:["research.semanticAuditEnabled","research.semanticAuditBatchSize","research.semanticAuditMaxBatches","research.semanticAuditMaxRetries","research.semanticAuditRequestTimeoutMs","research.semanticAuditMaxTokens","research.semanticAuditMaxClaims","research.semanticAuditReasoningEffort","research.semanticAuditRetryBaseDelayMs","research.semanticAuditRetryMaxDelayMs","research.semanticAuditRetryJitter"]}
+    ]},
+    {title:"Роли и их лимиты",description:"У каждой роли собственные лимиты. Судья в обычном режиме исследования можно отключить или включить в своём режиме.",roleSection:true},
+    {title:"Инструменты и доступ к архиву",description:"Ограничивает, сколько сообщений агент может найти и открыть в отдельном запуске.",groups:[
+      {title:"Доступные инструменты",fields:["tools.enabled"]},
+      {title:"Поиск по истории",fields:["tools.searchMaxQueries","tools.searchQueryMaxCharacters","tools.searchPerSideLimit","tools.searchResultLimit","tools.searchExcerptMaxCharacters"]},
+      {title:"Открытие контекста",fields:["tools.batchContextMaxMessages","tools.batchContextMessageCharacters","tools.singleContextMaxCharacters","tools.adjacentContextMaxCharacters","tools.defaultBeforeContextMessages","tools.defaultAfterContextMessages"]},
+      {title:"Выбранная тема и профили участников",fields:["tools.selectedTopicSearchResultLimit","tools.selectedTopicSourceMaxMessages","tools.selectedTopicSourceMessageCharacters","tools.participantProfileCandidateLimit"]}
+    ]},
+    {title:"Системные инструкции и промпты",description:"Длинные текстовые поля. Полная замена переопределяет базовую инструкцию; дополнение добавляет к ней новые правила.",promptSection:true},
+    {title:"Формат ответа",description:"Настройки итогового текста и отображаемой диагностики.",groups:[
+      {title:"Итог",fields:["output.maxAnswerCharacters","output.includeExecutionDetails"]}
+    ]}
+  ];
+
+  const TOOL_OPTIONS = [
+    ["search_chat_messages","Поиск по истории","Ищет сообщения по буквальным фразам в доступной истории группы."],
+    ["count_chat_participants","Подсчёт участников","Считает участников в явно заданной выборке."],
+    ["get_chat_participant_profile","Профиль участника","Открывает сохранённый профиль одного участника и его подтверждённые сведения."],
+    ["get_chat_message_contexts","Пакетное чтение","Открывает полный текст нескольких найденных сообщений одним вызовом."],
+    ["get_chat_message_context","Контекст сообщения","Открывает сообщение вместе с соседними репликами."],
+    ["get_selected_topic_message_context","Контекст выбранной темы","Открывает сообщение только из источников выбранной темы."],
+    ["get_selected_topic_sources","Источники выбранной темы","Читает сохранённый набор первоисточников конкретной темы."],
+    ["search_selected_topic_messages","Поиск внутри темы","Ищет только по ID источников выбранной темы, не расширяя запрос на всю историю."],
+    ["count_selected_topic_participants","Участники выбранной темы","Считает людей только среди доступных источников выбранной темы."],
+  ];
+
+  const RESEARCHER_OPTIONS = [
+    ["archivist","Архивист","Первый независимый исследователь: собирает источники и факты."],
+    ["auditor","Аудитор","Второй независимый исследователь: проверяет полноту и альтернативные трактовки."],
+  ];
+  const ROLE_OPTIONS = [
+    ["archivist","Архивист","Ищет источники и строит доказательный отчёт."],
+    ["auditor","Аудитор","Независимо перепроверяет найденные сведения."],
+    ["backupResearcher","Резервный исследователь","Подхватывает незавершённые задачи другой роли."],
+    ["coordinator","Координатор","Объединяет проверенные сведения в единый ответ."],
+    ["judge","Судья","Оценивает качество исследования и может запросить дополнительный поиск."],
+  ];
+  const REASONING_OPTIONS = [["minimal","Минимальное"],["low","Низкое"],["medium","Среднее"],["high","Высокое"]];
+  let renderedSettingPaths = [];
+
   function settingsStorageKey(selectedMode = mode.value) {
     return "mib-agent-lab:settings:v1:" + selectedMode;
   }
-
-  async function loadDefaultSettings(selectedMode = mode.value) {
-    if (!secret.value.trim()) {
-      settingsStatus.textContent = "Сначала введи ключ доступа к лаборатории.";
-      return;
+  function deepClone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+  function mergeWithDefaults(defaults, source) {
+    if (!defaults || typeof defaults !== "object" || Array.isArray(defaults)) {
+      return source === undefined ? deepClone(defaults) : deepClone(source);
     }
-    loadDefaults.disabled = true;
-    settingsStatus.textContent = "Получаю стандартную конфигурацию с сервера…";
-    try {
-      const response = await fetch("/api/agent-lab?mode=" + encodeURIComponent(selectedMode), {
-        method: "GET",
-        headers: { "authorization": "Bearer " + secret.value },
-        cache: "no-store",
+    const incoming = source && typeof source === "object" && !Array.isArray(source) ? source : {};
+    const merged = {};
+    for (const [key, value] of Object.entries(defaults)) {
+      merged[key] = Object.prototype.hasOwnProperty.call(incoming,key)
+        ? mergeWithDefaults(value,incoming[key])
+        : deepClone(value);
+    }
+    for (const [key,value] of Object.entries(incoming)) {
+      if (!Object.prototype.hasOwnProperty.call(merged,key)) merged[key]=deepClone(value);
+    }
+    return merged;
+  }
+  function getPath(object,path) {
+    return path.split(".").reduce((value,key)=>value?.[key],object);
+  }
+  function setPath(object,path,value) {
+    const keys=path.split(".");
+    let target=object;
+    for(let index=0;index<keys.length-1;index++){
+      if(!target[keys[index]]||typeof target[keys[index]]!=="object")target[keys[index]]={};
+      target=target[keys[index]];
+    }
+    if(value===undefined)delete target[keys[keys.length-1]];
+    else target[keys[keys.length-1]]=value;
+  }
+  function makeElement(tag,className,text) {
+    const element=document.createElement(tag);
+    if(className)element.className=className;
+    if(text!==undefined)element.textContent=text;
+    return element;
+  }
+  function infoForPath(path) {
+    if(FIELD_INFO[path])return FIELD_INFO[path];
+    const parts=path.split(".");
+    if(parts[0]==="roles"){
+      const role=parts[1];
+      const field=parts[2];
+      const base=ROLE_FIELD_INFO[field]||{label:field,help:"Настраивает поведение этой роли.",min:0,max:100};
+      return {...base,help:base.help+" Относится к роли «"+(ROLE_OPTIONS.find(item=>item[0]===role)?.[1]||role)+"»."};
+    }
+    return {label:parts[parts.length-1],help:"Параметр текущего профиля."};
+  }
+  function updateActiveSetting(path,value) {
+    if(!activeSettings)return;
+    setPath(activeSettings,path,value);
+    syncAdvancedJson();
+    settingsStatus.textContent="Изменение сохранено в текущем профиле и будет применено при следующем запуске.";
+  }
+  function syncAdvancedJson() {
+    if(!activeSettings)return;
+    settingsJson.value=JSON.stringify(activeSettings,null,2);
+    settingsJsonDirty=false;
+  }
+  function renderTextControl(path,value,info,field) {
+    const type=info.type||"number";
+    let control;
+    if(type==="select"){
+      control=makeElement("select","setting-control");
+      const optionsKey=info.options||"";
+      const options=optionsKey==="roleReasoning"?REASONING_OPTIONS:(ENUM_OPTIONS[optionsKey]||[]);
+      for(const [optionValue,label] of options){
+        const option=makeElement("option","",label);
+        option.value=optionValue;
+        control.append(option);
+      }
+      control.value=String(value??"");
+      control.addEventListener("change",()=>updateActiveSetting(path,control.value));
+    }else if(type==="bool"){
+      const row=makeElement("label","setting-toggle");
+      const input=makeElement("input");
+      input.type="checkbox";input.checked=value===true;
+      const label=makeElement("span","",input.checked?"Включено":"Выключено");
+      input.addEventListener("change",()=>{
+        updateActiveSetting(path,input.checked);
+        label.textContent=input.checked?"Включено":"Выключено";
       });
-      const data = await response.json().catch(() => ({ok:false,message:"Сервер вернул некорректный JSON."}));
-      if (!response.ok || !data.ok || !data.settings) {
-        throw new Error(data.message || data.error || "Не удалось загрузить настройки.");
+      row.append(input,label);
+      control=row;
+    }else if(type==="fixed"){
+      control=makeElement("input","setting-control");
+      control.type="number";control.value=String(value??0);control.readOnly=true;
+      control.title="Фиксированное ограничение лаборатории";
+    }else{
+      control=makeElement(type==="textarea"?"textarea":"input","setting-control");
+      if(type==="textarea"){
+        control.rows=5;control.maxLength=info.maxLength||12000;
+      }else{
+        control.type=type==="text"?"text":"number";
+        if(info.placeholder)control.placeholder=info.placeholder;
+        if(type==="number"){
+          control.min=String(info.min??0);control.max=String(info.max??100000);
+          control.step=String(info.step??1);control.inputMode="numeric";
+        }
       }
-      settingsJson.value = JSON.stringify(data.settings, null, 2);
-      settingsStatus.textContent = "Стандартный профиль «" + (MODE_LABELS[selectedMode] || selectedMode) + "» загружен.";
-    } catch (error) {
-      settingsStatus.textContent = error.message || "Не удалось загрузить стандартный профиль.";
-    } finally {
-      loadDefaults.disabled = false;
+      control.value=value==null?"":String(value);
+      const handler=()=>{
+        if(type==="number"){
+          if(control.value===""){updateActiveSetting(path,undefined);return;}
+          updateActiveSetting(path,Number(control.value));
+        }else updateActiveSetting(path,control.value);
+      };
+      control.addEventListener(type==="textarea"||type==="text"?"input":"change",handler);
+    }
+    field.append(control);
+    if(info.unit){
+      field.append(makeElement("div","setting-suffix","Допустимый диапазон: "+(info.min??"")+"–"+(info.max??"")+" "+info.unit));
+    }else if(info.min!==undefined&&info.max!==undefined&&type!=="fixed"){
+      field.append(makeElement("div","setting-suffix","Допустимый диапазон: "+info.min+"–"+info.max));
     }
   }
-
-  async function loadSettingsForMode(selectedMode = mode.value) {
-    try {
-      const saved = localStorage.getItem(settingsStorageKey(selectedMode));
-      if (saved) {
-        settingsJson.value = JSON.stringify(JSON.parse(saved), null, 2);
-        settingsStatus.textContent = "Загружен локально сохранённый профиль режима «" + (MODE_LABELS[selectedMode] || selectedMode) + "».";
-        return;
+  function renderArrayControl(path,value,info,field) {
+    if(info.type==="number-array"){
+      const wrap=makeElement("div","setting-array");
+      const values=Array.isArray(value)?value:[];
+      for(let index=0;index<3;index++){
+        const item=makeElement("label","","Пауза "+(index+1));
+        const input=makeElement("input");
+        input.type="number";input.min=String(info.min);input.max=String(info.max);
+        input.placeholder="Не задана";input.value=values[index]??"";
+        input.addEventListener("change",()=>{
+          const next=[...wrap.querySelectorAll("input")].map(node=>node.value.trim()===""?null:Number(node.value)).filter(item=>item!==null);
+          updateActiveSetting(path,next);
+        });
+        item.append(input);wrap.append(item);
       }
-    } catch (error) {
-      settingsStatus.textContent = "Локальный профиль не прочитан: " + (error.message || "ошибка хранилища");
+      field.append(wrap);
       return;
     }
-    await loadDefaultSettings(selectedMode);
-  }
-
-  function parseSettingsText() {
-    const parsed = JSON.parse(settingsJson.value || "{}");
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("Профиль должен быть JSON-объектом.");
+    const options=info.type==="tools"?TOOL_OPTIONS:RESEARCHER_OPTIONS;
+    const selected=Array.isArray(value)?value:[];
+    const wrap=makeElement("div","setting-options");
+    for(const [optionValue,label,description] of options){
+      const row=makeElement("label","setting-option");
+      const input=makeElement("input");
+      input.type="checkbox";input.checked=selected.includes(optionValue);
+      const copy=makeElement("span");
+      copy.append(makeElement("strong","",label),makeElement("small","",description));
+      input.addEventListener("change",()=>{
+        const next=options.map(item=>item[0]).filter(item=>item===optionValue?input.checked:selected.includes(item));
+        if(info.type==="researchers"&&!next.length){
+          input.checked=true;
+          settingsStatus.textContent="Нужно оставить включённым хотя бы одного исследователя.";
+          return;
+        }
+        updateActiveSetting(path,next);
+      });
+      row.append(input,copy);wrap.append(row);
     }
+    field.append(wrap);
+  }
+  function renderField(path,settings,container) {
+    const value=getPath(settings,path);
+    const info=infoForPath(path);
+    renderedSettingPaths.push(path);
+    const field=makeElement("div","setting-field");
+    field.append(makeElement("div","setting-label",info.label||path));
+    field.append(makeElement("p","setting-help",info.help||"Управляет этим параметром."));
+    if(Array.isArray(value))renderArrayControl(path,value,info,field);
+    else renderTextControl(path,value,info,field);
+    container.append(field);
+  }
+  function addSettingsGroup(parent,title,description,fields,settings) {
+    const group=makeElement("div","settings-group");
+    if(title)group.append(makeElement("h3","settings-group-title",title));
+    if(description)group.append(makeElement("p","settings-group-help",description));
+    const grid=makeElement("div","settings-grid");
+    for(const path of fields)renderField(path,settings,grid);
+    group.append(grid);parent.append(group);
+  }
+  function addSettingsSection(parent,title,description,groups,settings,open=false) {
+    const section=makeElement("details","settings-section");
+    section.open=open;
+    section.append(makeElement("summary","",title));
+    const body=makeElement("div","settings-section-body");
+    body.append(makeElement("p","settings-intro",description));
+    for(const group of groups)addSettingsGroup(body,group.title,group.description,group.fields,settings);
+    section.append(body);parent.append(section);
+  }
+  function renderRoleSection(parent,settings) {
+    const groups=[];
+    for(const [role,label,description] of ROLE_OPTIONS){
+      const details=makeElement("details","settings-group");
+      details.open=role==="archivist"||role==="auditor"||role==="judge";
+      details.append(makeElement("summary","",label+" · индивидуальные лимиты"));
+      details.append(makeElement("p","settings-group-help",description));
+      const grid=makeElement("div","settings-grid");
+      for(const key of Object.keys(settings.roles[role]||{})){
+        const path="roles."+role+"."+key;
+        if(role==="judge"&&key==="maxToolCalls"){
+          renderedSettingPaths.push(path);
+          const field=makeElement("div","setting-field");
+          field.append(makeElement("div","setting-label","Доступ к инструментам Судьи"));
+          field.append(makeElement("p","setting-help","Зафиксированное ограничение: Судья не вызывает инструменты напрямую; новые поиски выполняются исследовательскими ролями."));
+          const input=makeElement("input","setting-control");input.type="number";input.value="0";input.readOnly=true;
+          field.append(input);grid.append(field);
+        }else renderField(path,settings,grid);
+      }
+      details.append(grid);groups.push(details);
+    }
+    const section=makeElement("details","settings-section");
+    section.open=false;
+    section.append(makeElement("summary","","Роли и их лимиты"));
+    const body=makeElement("div","settings-section-body");
+    body.append(makeElement("p","settings-intro","Каждая роль получает собственные лимиты вызовов, токенов, времени и повторов."));
+    for(const group of groups)body.append(group);
+    section.append(body);parent.append(section);
+  }
+  function renderPromptSection(parent,settings) {
+    const section=makeElement("details","settings-section");
+    section.open=false;
+    section.append(makeElement("summary","","Системные инструкции и промпты"));
+    const body=makeElement("div","settings-section-body");
+    body.append(makeElement("p","settings-intro","Текстовые поля для изменения поведения ролей. Оставь поле пустым, чтобы использовать стандартную инструкцию."));
+    const groups=[
+      ["Личность MIB",["prompts.personalityOverride","prompts.personalityAppend"]],
+      ["Обычный диалог",["prompts.conversationSystemOverride","prompts.conversationAppend"]],
+      ["Исследование истории",["prompts.historySystemOverride","prompts.historyAppend"]],
+      ["Исследовательские роли",["prompts.researcherCommonOverride","prompts.researcherAppend","prompts.archivistInstructionsOverride","prompts.archivistAppend","prompts.auditorInstructionsOverride","prompts.auditorAppend","prompts.backupResearcherInstructionsOverride","prompts.backupResearcherAppend"]],
+      ["Координатор и Судья",["prompts.coordinatorSystemOverride","prompts.coordinatorAppend","prompts.judgeSystemOverride","prompts.judgeAppend"]],
+      ["Планировщик и восстановление",["prompts.plannerSystemOverride","prompts.plannerAppend","prompts.recoverySystemOverride","prompts.recoveryAppend"]],
+      ["Финальный смысловой аудит",["prompts.semanticAuditSystemOverride","prompts.semanticAuditAppend"]],
+    ];
+    for(const [title,fields] of groups)addSettingsGroup(body,title,"Каждое поле подписано: полная замена переопределяет базовый текст, дополнение добавляет к нему инструкции.",fields,settings);
+    section.append(body);parent.append(section);
+  }
+  function renderSettingsForm(settings) {
+    settingsForm.replaceChildren();
+    renderedSettingPaths=[];
+    for(const section of SECTION_LAYOUT){
+      if(section.roleSection){renderRoleSection(settingsForm,settings);continue;}
+      if(section.promptSection){renderPromptSection(settingsForm,settings);continue;}
+      addSettingsSection(settingsForm,section.title,section.description,section.groups,settings,
+        ["Модель Gemini","Основной агент","Время выполнения","История и контекст"].includes(section.title));
+    }
+    const available=new Set(renderedSettingPaths);
+    const missing=[];
+    function scan(value,path=""){
+      if(value&&typeof value==="object"&&!Array.isArray(value)){
+        for(const [key,item] of Object.entries(value))scan(item,path?path+"."+key:key);
+      }else if(!available.has(path))missing.push(path);
+    }
+    scan(settings);
+    if(missing.length){
+      const warning=makeElement("div","settings-placeholder","Не отображены отдельные поля профиля: "+missing.join(", "));
+      settingsForm.append(warning);
+    }
+  }
+  function applySettingsProfile(value,selectedMode=mode.value) {
+    const defaults=modeDefaultsByName[selectedMode]||{};
+    activeSettings=mergeWithDefaults(defaults,value||{});
+    renderSettingsForm(activeSettings);
+    syncAdvancedJson();
+  }
+  function readSettingsProfile() {
+    if(settingsJsonDirty){
+      const parsed=parseSettingsText();
+      applySettingsProfile(parsed,mode.value);
+    }
+    if(!activeSettings)throw new Error("Сначала загрузите стандартный профиль режима.");
+    return deepClone(activeSettings);
+  }
+  function syncAdvancedJson() {
+    if(!activeSettings)return;
+    settingsJson.value=JSON.stringify(activeSettings,null,2);
+    settingsJsonDirty=false;
+  }
+  async function loadDefaultSettings(selectedMode=mode.value) {
+    if(!secret.value.trim()){
+      settingsStatus.textContent="Сначала введи ключ доступа к лаборатории.";
+      return;
+    }
+    loadDefaults.disabled=true;
+    settingsStatus.textContent="Загружаю стандартные настройки режима…";
+    try{
+      const response=await fetch("/api/agent-lab?mode="+encodeURIComponent(selectedMode),{
+        method:"GET",headers:{"authorization":"Bearer "+secret.value},cache:"no-store"
+      });
+      const data=await response.json().catch(()=>({ok:false,message:"Сервер вернул некорректный JSON."}));
+      if(!response.ok||!data.ok||!data.settings)throw new Error(data.message||data.error||"Не удалось загрузить настройки.");
+      modeDefaultsByName[selectedMode]=data.settings;
+      applySettingsProfile(data.settings,selectedMode);
+      settingsStatus.textContent="Стандартные настройки режима «"+(MODE_LABELS[selectedMode]||selectedMode)+"» загружены.";
+    }catch(error){
+      settingsStatus.textContent=error.message||"Не удалось загрузить стандартные настройки.";
+    }finally{
+      loadDefaults.disabled=false;
+    }
+  }
+  async function loadSettingsForMode(selectedMode=mode.value) {
+    if(!modeDefaultsByName[selectedMode]){
+      await loadDefaultSettings(selectedMode);
+      if(!modeDefaultsByName[selectedMode])return;
+    }
+    try{
+      const saved=localStorage.getItem(settingsStorageKey(selectedMode));
+      if(saved){
+        applySettingsProfile(JSON.parse(saved),selectedMode);
+        settingsStatus.textContent="Загружен твой сохранённый профиль режима «"+(MODE_LABELS[selectedMode]||selectedMode)+"».";
+      }
+    }catch(error){
+      settingsStatus.textContent="Не удалось прочитать сохранённый профиль: "+(error.message||"ошибка хранилища");
+    }
+  }
+  function parseSettingsText() {
+    const parsed=JSON.parse(settingsJson.value||"{}");
+    if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("Профиль должен быть JSON-объектом.");
     return parsed;
   }
-
-  function downloadJson(filename, value) {
-    const blob = new Blob([JSON.stringify(value, null, 2)], {type:"application/json"});
-    const objectUrl = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = objectUrl;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  function downloadJson(filename,value) {
+    const blob=new Blob([JSON.stringify(value,null,2)],{type:"application/json"});
+    const objectUrl=URL.createObjectURL(blob);
+    const link=document.createElement("a");
+    link.href=objectUrl;link.download=filename;
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
   }
 
-  loadDefaults.addEventListener("click", () => loadDefaultSettings(mode.value));
-  formatSettings.addEventListener("click", () => {
-    try {
-      settingsJson.value = JSON.stringify(parseSettingsText(), null, 2);
-      settingsStatus.textContent = "JSON синтаксически корректен. Сервер дополнительно проверит и ограничит параметры при запуске.";
-    } catch (error) {
-      settingsStatus.textContent = "Ошибка JSON: " + error.message;
-    }
+  settingsJson.addEventListener("input",()=>{settingsJsonDirty=true;});
+  loadDefaults.addEventListener("click",()=>loadDefaultSettings(mode.value));
+  formatSettings.addEventListener("click",()=>{
+    try{
+      applySettingsProfile(parseSettingsText(),mode.value);
+      settingsStatus.textContent="JSON применён к обычным полям. Дальше можно редактировать настройки привычным способом.";
+    }catch(error){settingsStatus.textContent="Ошибка JSON: "+error.message;}
   });
-  saveSettings.addEventListener("click", () => {
-    try {
-      const parsed = parseSettingsText();
-      localStorage.setItem(settingsStorageKey(), JSON.stringify(parsed));
-      settingsStatus.textContent = "Профиль сохранён в этом браузере для режима «" + (MODE_LABELS[mode.value] || mode.value) + "».";
-    } catch (error) {
-      settingsStatus.textContent = error.message || "Не удалось сохранить профиль.";
-    }
+  saveSettings.addEventListener("click",()=>{
+    try{
+      const parsed=readSettingsProfile();
+      localStorage.setItem(settingsStorageKey(),JSON.stringify(parsed));
+      settingsStatus.textContent="Профиль сохранён в этом браузере для режима «"+(MODE_LABELS[mode.value]||mode.value)+"».";
+    }catch(error){settingsStatus.textContent="Не удалось сохранить профиль: "+(error.message||"ошибка JSON");}
   });
-  loadSettings.addEventListener("click", () => {
-    try {
-      const saved = localStorage.getItem(settingsStorageKey());
-      if (!saved) {
-        settingsStatus.textContent = "Для этого режима ещё нет сохранённого профиля.";
-        return;
-      }
-      settingsJson.value = JSON.stringify(JSON.parse(saved), null, 2);
-      settingsStatus.textContent = "Сохранённый локальный профиль загружен.";
-    } catch (error) {
-      settingsStatus.textContent = "Не удалось прочитать локальный профиль: " + (error.message || "ошибка хранилища");
-    }
+  loadSettings.addEventListener("click",()=>{
+    try{
+      const saved=localStorage.getItem(settingsStorageKey());
+      if(!saved){settingsStatus.textContent="Для этого режима ещё нет сохранённого профиля.";return;}
+      applySettingsProfile(JSON.parse(saved),mode.value);
+      settingsStatus.textContent="Твой сохранённый профиль загружен.";
+    }catch(error){settingsStatus.textContent="Не удалось прочитать профиль: "+(error.message||"ошибка JSON");}
   });
-  exportSettings.addEventListener("click", () => {
-    try {
-      downloadJson("mib-agent-lab-" + mode.value + ".json", parseSettingsText());
-      settingsStatus.textContent = "Профиль экспортирован в JSON.";
-    } catch (error) {
-      settingsStatus.textContent = "Ошибка JSON: " + error.message;
-    }
+  exportSettings.addEventListener("click",()=>{
+    try{downloadJson("mib-agent-lab-"+mode.value+".json",readSettingsProfile());settingsStatus.textContent="Профиль экспортирован.";}
+    catch(error){settingsStatus.textContent="Не удалось экспортировать профиль: "+(error.message||"ошибка JSON");}
   });
-  importSettings.addEventListener("click", () => settingsFile.click());
-  settingsFile.addEventListener("change", async () => {
-    const file = settingsFile.files?.[0];
-    if (!file) return;
-    try {
-      const value = JSON.parse(await file.text());
-      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Профиль должен быть JSON-объектом.");
-      settingsJson.value = JSON.stringify(value, null, 2);
-      settingsStatus.textContent = "Файл импортирован. Проверь настройки перед запуском.";
-    } catch (error) {
-      settingsStatus.textContent = "Не удалось импортировать профиль: " + (error.message || "ошибка JSON");
-    } finally {
-      settingsFile.value = "";
-    }
+  importSettings.addEventListener("click",()=>settingsFile.click());
+  settingsFile.addEventListener("change",async()=>{
+    const file=settingsFile.files?.[0];if(!file)return;
+    try{
+      const value=JSON.parse(await file.text());
+      if(!value||typeof value!=="object"||Array.isArray(value))throw new Error("Профиль должен быть JSON-объектом.");
+      applySettingsProfile(value,mode.value);
+      settingsStatus.textContent="Профиль импортирован и отображён в полях настройки.";
+    }catch(error){settingsStatus.textContent="Не удалось импортировать профиль: "+(error.message||"ошибка JSON");}
+    finally{settingsFile.value="";}
   });
 
   async function call(payload) {
@@ -761,7 +1246,7 @@
     loadSettingsForMode(mode.value);
   });
   secret.addEventListener("change", () => {
-    if (secret.value.trim() && !settingsJson.value.trim()) loadSettingsForMode(mode.value);
+    if (secret.value.trim() && !activeSettings) loadSettingsForMode(mode.value);
   });
   updateModeFields();
   refresh.addEventListener("click", () => loadTopics().catch(error => {
@@ -780,7 +1265,7 @@
     }
     let runSettings;
     try {
-      runSettings = parseSettingsText();
+      runSettings = readSettingsProfile();
     } catch (error) {
       settingsStatus.textContent = "Исправь JSON перед запуском: " + error.message;
       return;
@@ -810,11 +1295,10 @@
       answer.className = "answer";
       answer.textContent = data.answer || "Пустой ответ.";
       if (data.effectiveSettings && typeof data.effectiveSettings === "object") {
-        const submitted = settingsJson.value;
-        const normalized = JSON.stringify(data.effectiveSettings, null, 2);
-        settingsJson.value = normalized;
-        if (submitted !== normalized) {
-          settingsStatus.textContent = "Сервер проверил профиль и применил безопасные пределы. В редакторе показана фактическая конфигурация этого запуска.";
+        const submitted = JSON.stringify(activeSettings || {});
+        applySettingsProfile(data.effectiveSettings, selectedMode);
+        if (submitted !== JSON.stringify(activeSettings || {})) {
+          settingsStatus.textContent = "Сервер проверил профиль и применил безопасные пределы. В полях показаны фактические значения этого запуска.";
         }
       }
       if (data.answerTruncated) settingsStatus.textContent = "Ответ обрезан по установленному лимиту символов.";
