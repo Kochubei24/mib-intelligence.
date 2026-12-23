@@ -149,6 +149,100 @@ function usageResult() {
   };
 }
 
+test("Judge sends a low-scoring aspect back to archive and rechecks after new evidence", async () => {
+  const question = "Найди в истории обсуждение проверки отдельного игрового помощника.";
+  const aspectId = "requested_1";
+  const judgeStages = [];
+  const executeTool = async (name, args) => {
+    if (name === "search_chat_messages") {
+      return {
+        query_results: args.queries.map(query => ({
+          query,
+          matched_count: query === "новая точная фраза от Судьи" ? 1 : 2,
+          returned_message_ids: query === "новая точная фраза от Судьи" ? ["203"] : ["201", "202"],
+        })),
+        messages: [],
+      };
+    }
+    if (name === "get_chat_message_contexts") {
+      return {
+        messages: args.message_ids.map(id => ({
+          message_id: String(id),
+          author: id === 203 ? "@carol" : "@alice",
+          sender_type: "user",
+          text: "Полный исходный текст о проверке отдельного игрового помощника, источник " + id + ".",
+          text_truncated: false,
+        })),
+      };
+    }
+    return { messages: [] };
+  };
+  const runAgentFn = async options => {
+    if (options.stage.endsWith("-coordinator")) {
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      return { text: "### [requested_1] Проверка помощника\nИсточники сопоставлены.", modelCalls: 1, modelRetries: 0 };
+    }
+    if (options.stage.includes("-judge-round-")) {
+      judgeStages.push(options.stage);
+      await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+      const firstRound = options.stage.endsWith("-1");
+      return {
+        text: JSON.stringify(firstRound ? {
+          score: 80,
+          summary: "Не хватает дополнительного подтверждения по основному пункту.",
+          gaps: [{
+            aspect_id: aspectId,
+            reason: "Нужен независимый дополнительный источник.",
+            missing_evidence: "Открыть ещё одно исходное сообщение.",
+            queries: ["новая точная фраза от Судьи"],
+          }],
+        } : {
+          score: 100,
+          summary: "Недостающий источник открыт, критерий закрыт.",
+          gaps: [],
+        }),
+        modelCalls: 1,
+        modelRetries: 0,
+      };
+    }
+
+    await options.executeTool("search_chat_messages", {
+      queries: ["первичный поиск помощника"],
+      aspect_ids: [aspectId],
+    }, {});
+    await options.executeTool("get_chat_message_contexts", { message_ids: [201, 202] }, {});
+    await options.modelRunner({}, { messages: [] }, { stage: options.stage });
+    return {
+      text: "Исследователь собрал два исходных сообщения по пункту.",
+      modelCalls: 1,
+      modelRetries: 0,
+    };
+  };
+
+  const result = await runMultiAgentResearch({
+    question,
+    chat: {},
+    tools,
+    executeTool,
+    modelRunner: async () => usageResult(),
+    runAgentFn,
+    deadlineAt: Date.now() + 60_000,
+    enableJudge: true,
+    enableStructuredCoordinator: false,
+  });
+
+  assert.deepEqual(judgeStages, [
+    "agent-lab-multi-judge-round-1",
+    "agent-lab-multi-judge-round-2",
+  ]);
+  assert.equal(result.judge.status, "passed");
+  assert.equal(result.judge.score, 100);
+  assert.equal(result.judge.retrievalRounds, 1);
+  assert.ok(result.gapClosure.openedSourceIds.includes("203"));
+  assert.ok(result.coverage[0].verifiedSourceIds.includes("203"));
+  assert.ok(result.agents.some(agent => agent.id === "judge"));
+});
+
 test("shared multi-agent provider budget caps total calls, concurrency and per-call timeout", async () => {
   const deadlineAt = Date.now() + 2_000;
   const budget = createMultiAgentProviderBudget({ deadlineAt, maxProviderRequests: 3 });
