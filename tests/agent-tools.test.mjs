@@ -1052,3 +1052,69 @@ test("selected-topic source ID normalization preserves valid numeric IDs and rem
   assert.equal(result.source_coverage.complete, true);
   assert.deepEqual(db.calls[0].params, [["51321", "51322"], "-1003730904025", 51572]);
 });
+
+
+test("Agent Lab can configure safe history-search and message-context tool limits", async () => {
+  const db = mockDatabase();
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-100123",
+    currentMessageId: 900,
+    analysisJobId: "job-uuid",
+    topicSourceIds: ["101", "102"],
+    toolSettings: {
+      searchMaxQueries: 3,
+      searchPerSideLimit: 4,
+      searchResultLimit: 45,
+      searchExcerptMaxCharacters: 240,
+      batchContextMaxMessages: 20,
+      batchContextMessageCharacters: 900,
+      singleContextMaxCharacters: 3_000,
+      adjacentContextMaxCharacters: 700,
+      defaultBeforeContextMessages: 1,
+      defaultAfterContextMessages: 4,
+      selectedTopicSearchResultLimit: 25,
+      selectedTopicSourceMessageCharacters: 1_200,
+    },
+  });
+
+  const search = toolset.tools.find(item => item.name === "search_chat_messages");
+  const batch = toolset.tools.find(item => item.name === "get_chat_message_contexts");
+  const context = toolset.tools.find(item => item.name === "get_chat_message_context");
+  const topicSearch = toolset.tools.find(item => item.name === "search_selected_topic_messages");
+
+  assert.equal(search.parameters.properties.queries.maxItems, 3);
+  assert.equal(search.parameters.properties.per_side_limit.maximum, 4);
+  assert.equal(batch.parameters.properties.message_ids.maxItems, 20);
+  assert.match(context.parameters.properties.before_count.description, /по умолчанию 1/u);
+  assert.match(context.parameters.properties.after_count.description, /по умолчанию 4/u);
+  assert.equal(topicSearch.parameters.properties.limit.maximum, 25);
+
+  await toolset.execute("search_chat_messages", { queries: ["игры"] });
+  assert.deepEqual(db.calls[0].params, [["игры"], "-100123", 900, 45, 4, 4]);
+});
+
+test("Agent Lab tool settings remain within hard safety ceilings", async () => {
+  const db = mockDatabase();
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-100123",
+    currentMessageId: 900,
+    toolSettings: {
+      searchMaxQueries: 99,
+      searchPerSideLimit: 99,
+      searchResultLimit: 999,
+      batchContextMaxMessages: 999,
+      singleContextMaxCharacters: 99_999,
+    },
+  });
+  const search = toolset.tools.find(item => item.name === "search_chat_messages");
+  const batch = toolset.tools.find(item => item.name === "get_chat_message_contexts");
+  assert.equal(search.parameters.properties.queries.maxItems, 8);
+  assert.equal(search.parameters.properties.per_side_limit.maximum, 5);
+  assert.equal(batch.parameters.properties.message_ids.maxItems, 50);
+  await assert.rejects(
+    toolset.execute("get_chat_message_contexts", { message_ids: Array.from({length:51}, (_, i) => i + 1) }),
+    /от одного до 50 идентификаторов/u,
+  );
+});
