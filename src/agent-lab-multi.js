@@ -644,9 +644,6 @@ export function captureToolEvidence(name, result, stats, aspects, evidenceById, 
       return;
     }
 
-    const searchMessageById = new Map((Array.isArray(value.messages) ? value.messages : [])
-      .filter(message => message?.message_id != null)
-      .map(message => [String(message.message_id), message]));
     for (const item of queryResults) {
       const query = String(item.query || "");
       const mappedAspectIds = [...(mapping.aspectIdsByQuery.get(query) || [])];
@@ -2563,6 +2560,7 @@ export async function runMultiAgentResearch({
         evidenceById,
         evidenceAspectMap,
         { queries: gapQueries, aspect_ids: gapPlan.map(item => item.aspectId) },
+        evidenceCandidateAspectMap
       );
       const searchData = searchResult && typeof searchResult === "object" ? searchResult : {};
       const candidateIdsByAspect = new Map(
