@@ -614,7 +614,7 @@ export function normalizeSearchAspectMapping(args, aspects) {
   };
 }
 
-function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenceAspectMap, args = {}) {
+export function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenceAspectMap, args = {}, evidenceCandidateAspectMap = new Map()) {
   const value = result && typeof result === "object" ? result : {};
   if (name === "search_chat_messages") {
     const queryResults = Array.isArray(value.query_results) ? value.query_results : [];
@@ -660,11 +660,14 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
         const aspect = aspects.find(candidate => String(candidate.id) === String(aspectId));
         for (const idValue of item.returned_message_ids || []) {
           const id = String(idValue);
-          const source = searchMessageById.get(id);
-          if (!source || (String(source.text || "").trim() && !source.text_truncated &&
-              !isResearchSourceRelevantToAspect(source, aspect))) continue;
-          if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
-          evidenceAspectMap.get(id).add(aspectId);
+          if (!evidenceCandidateAspectMap.has(id)) evidenceCandidateAspectMap.set(id, new Set());
+          evidenceCandidateAspectMap.get(id).add(aspectId);
+          const alreadyOpened = evidenceById.get(id);
+          if (alreadyOpened?.verified && !alreadyOpened.text_truncated &&
+              isResearchSourceRelevantToAspect(alreadyOpened, aspect)) {
+            if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
+            evidenceAspectMap.get(id).add(aspectId);
+          }
         }
       }
     }
@@ -674,11 +677,15 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
       for (const query of message.matched_queries || []) {
         const aspectIds = mapping.aspectIdsByQuery.get(String(query)) || [];
         for (const aspectId of aspectIds) {
+          if (!evidenceCandidateAspectMap.has(id)) evidenceCandidateAspectMap.set(id, new Set());
+          evidenceCandidateAspectMap.get(id).add(aspectId);
           const aspect = aspects.find(candidate => String(candidate.id) === String(aspectId));
-          if (String(message.text || "").trim() && !message.text_truncated &&
-              !isResearchSourceRelevantToAspect(message, aspect)) continue;
-          if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
-          evidenceAspectMap.get(id).add(aspectId);
+          const alreadyOpened = evidenceById.get(id);
+          if (alreadyOpened?.verified && !alreadyOpened.text_truncated &&
+              isResearchSourceRelevantToAspect(alreadyOpened, aspect)) {
+            if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
+            evidenceAspectMap.get(id).add(aspectId);
+          }
         }
       }
       mergeEvidence(evidenceById, message, false);
@@ -687,19 +694,17 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
   }
 
   if (name === "get_chat_message_contexts" || name === "get_chat_message_context") {
-    const targetId = args.message_id == null ? null : String(args.message_id);
-    const targetAspectIds = new Set(targetId ? [...(evidenceAspectMap.get(targetId) || [])] : []);
     for (const message of Array.isArray(value.messages) ? value.messages : []) {
       const id = String(message?.message_id ?? "");
-      // Batch-context results correspond one-to-one with requested IDs.
-      // A single-message context may include neighbors, which inherit only
-      // the aspect(s) of that one requested anchor message.
-      const inheritedAspectIds = name === "get_chat_message_contexts"
-        ? new Set(evidenceAspectMap.get(id) || [])
-        : targetAspectIds;
-      if (id && inheritedAspectIds.size) {
-        if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
-        for (const aspectId of inheritedAspectIds) evidenceAspectMap.get(id).add(aspectId);
+      const candidateAspectIds = evidenceCandidateAspectMap.get(id) || new Set();
+      const fullTextAvailable = !message?.text_truncated && String(message?.text || "").trim().length > 0;
+      if (id && fullTextAvailable && candidateAspectIds.size) {
+        for (const aspectId of candidateAspectIds) {
+          const aspect = aspects.find(candidate => String(candidate.id) === String(aspectId));
+          if (!isResearchSourceRelevantToAspect(message, aspect)) continue;
+          if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
+          evidenceAspectMap.get(id).add(aspectId);
+        }
       }
       mergeEvidence(evidenceById, message, true, stats.id);
     }
@@ -2137,6 +2142,7 @@ export async function runMultiAgentResearch({
   }
   const evidenceById = new Map();
   const evidenceAspectMap = new Map();
+  const evidenceCandidateAspectMap = new Map();
 
   const evidenceTools = tools
     .filter(tool => MULTI_AGENT_TOOL_NAMES.includes(String(tool.name)))
@@ -2154,7 +2160,7 @@ export async function runMultiAgentResearch({
       if (name === "search_chat_messages") stats.searchCalls += 1;
       stats.toolsUsed.push(String(name));
       const result = await executeTool(name, args, { ...metadata, agent: profile.id });
-      captureToolEvidence(name, result, stats, aspects, evidenceById, evidenceAspectMap, args);
+      captureToolEvidence(name, result, stats, aspects, evidenceById, evidenceAspectMap, args, evidenceCandidateAspectMap);
       return result;
     };
 
@@ -2630,6 +2636,7 @@ export async function runMultiAgentResearch({
           evidenceById,
           evidenceAspectMap,
           { message_ids: messageIds },
+          evidenceCandidateAspectMap
         );
         gapClosure.openedSourceIds = (contextResult?.messages || [])
           .filter(message => message && !message.text_truncated && message.message_id != null)
