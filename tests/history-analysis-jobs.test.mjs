@@ -999,7 +999,7 @@ test("scheduled cleanup prunes expired history artifacts without a new chat requ
 });
 
 
-test("failed history jobs keep a durable notification until Telegram accepts it", {
+test("source-history-change notices remain durable until Telegram accepts them", {
   skip: !databaseUrl,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
@@ -1024,17 +1024,17 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
       "(?, 702, ?, 'user', NOW(), 'Analysis request', 'text')"
     ).bind(chatId, userId, chatId, userId).run();
 
-    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_technical'").run();
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_source_changed'").run();
     const customNotice = "У".repeat(3500);
     await db.prepare(
-      "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('history_failure_technical', ?, 1)"
+      "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('history_failure_source_changed', ?, 1)"
     ).bind(customNotice).run();
     const created = await createHistoryAnalysisJob(db, {
       chatId, requestMessageId: 702, requesterUserId: userId, question: "Analyze history",
     });
     jobId = created.id;
     await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'source_history_changed', " +
       "question = '', updated_at = NOW() WHERE id = ?"
     ).bind(jobId).run();
 
@@ -1121,7 +1121,7 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     assert.equal(Number(sourceCount.count), 0);
   } finally {
     globalThis.fetch = originalFetch;
-    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_technical'").run();
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_source_changed'").run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.close();
