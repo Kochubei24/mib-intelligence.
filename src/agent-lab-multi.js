@@ -2162,7 +2162,9 @@ export function normalizeJudgeEvaluation(value, aspects = [], coverage = []) {
 export function buildJudgeQueryPlan(evaluation, aspects, coverage, researcherResults = []) {
   const known = new Set(aspects.map(aspect => String(aspect.id)));
   const plan = [];
-  const used = new Set();
+  const used = new Set(researcherResults.flatMap(item =>
+    (item?.stats?.coverageSearches || []).map(search => normalizeGapQuery(search.query))
+  ));
   for (const gap of Array.isArray(evaluation?.gaps) ? evaluation.gaps : []) {
     const aspectId = String(gap.aspectId || "");
     if (!known.has(aspectId)) continue;
