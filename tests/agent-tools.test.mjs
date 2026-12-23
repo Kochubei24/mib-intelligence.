@@ -1096,6 +1096,26 @@ test("Agent Lab can configure safe history-search and message-context tool limit
   assert.deepEqual(db.calls[0].params, [["abcdefghijklmnopqrstuvwx"], "-100123", 900, 45, 4, 4]);
 });
 
+test("Agent Lab can cap selected-topic source IDs before database retrieval", async () => {
+  const db = mockDatabase({
+    allResult: { results: [
+      { message_id: "101", text: "первый источник", sender_type: "user" },
+      { message_id: "102", text: "второй источник", sender_type: "user" },
+    ] },
+  });
+  const toolset = createChatAgentTools({
+    db,
+    chatId: "-100123",
+    currentMessageId: 900,
+    analysisJobId: "job-uuid",
+    topicSourceIds: ["101", "102"],
+    toolSettings: { selectedTopicSourceMaxMessages: 1 },
+  });
+  const result = await toolset.execute("get_selected_topic_sources", {});
+  assert.deepEqual(db.calls[0].params, [["101"], "-100123", 900]);
+  assert.equal(result.source_coverage.requested_source_count, 1);
+});
+
 test("Agent Lab tool settings remain within hard safety ceilings", async () => {
   const db = mockDatabase();
   const toolset = createChatAgentTools({
