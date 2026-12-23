@@ -454,6 +454,46 @@ test("agent uses exponential backoff with jitter and honors provider Retry-After
   }
 });
 
+test("agent uses caller-configured retry backoff boundaries and jitter policy", async () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalRandom = Math.random;
+  const delays = [];
+  let calls = 0;
+  globalThis.setTimeout = (callback, delay) => {
+    delays.push(delay);
+    queueMicrotask(callback);
+    return 0;
+  };
+  Math.random = () => 0.99;
+  try {
+    const result = await runAgent({
+      messages: [{ role: "user", content: "Research" }],
+      maxModelRetries: 2,
+      retryBaseDelayMs: 250,
+      retryMaxDelayMs: 400,
+      retryJitter: false,
+      maxModelRequestTimeoutMs: 35_000,
+      deadlineAt: Date.now() + 10_000,
+      modelRunner: async () => {
+        calls++;
+        if (calls < 3) {
+          const error = new Error("Temporary provider outage");
+          error.status = 503;
+          throw error;
+        }
+        return { choices: [{ message: { content: "Recovered with custom backoff." } }] };
+      },
+    });
+    assert.equal(result.text, "Recovered with custom backoff.");
+    assert.equal(result.modelRetries, 2);
+    assert.equal(calls, 3);
+    assert.deepEqual(delays, [250, 400]);
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    Math.random = originalRandom;
+  }
+});
+
 test("agent propagates client cancellation to Gemini and never retries an aborted request", async () => {
   const controller = new AbortController();
   let providerCalls = 0;
