@@ -67,7 +67,7 @@ export function buildResearchBenchmarkExport({
   verifiedSources = [],
 } = {}) {
   const normalizedMode = String(mode || "");
-  if (!["history", "multi_history"].includes(normalizedMode)) {
+  if (!["history", "production_single", "multi_history"].includes(normalizedMode)) {
     throw new TypeError("Benchmark exports are available only for history research modes.");
   }
   if (!String(question || "").trim()) {

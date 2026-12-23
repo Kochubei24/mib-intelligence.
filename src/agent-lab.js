@@ -9,6 +9,17 @@ const AGENT_LAB_EXECUTION_LEASE_KEY = "global";
 export const AGENT_LAB_EXECUTION_LEASE_MS = 210_000;
 export const AGENT_LAB_REQUEST_BUDGET_MS = 150_000;
 
+export const PRODUCTION_SINGLE_AGENT_REQUEST_DEADLINE_MS = 30_000;
+export const PRODUCTION_SINGLE_AGENT_CONFIG = Object.freeze({
+  maxModelCalls: 4,
+  maxToolCalls: 3,
+  maxTokens: 800,
+  reasoningEffort: "low",
+  requireToolCallOnFirstStep: true,
+  maxModelRequestTimeoutMs: 20_000,
+  maxModelRetries: 0,
+});
+
 export function getAgentLabToolExecutionHeadroomMs(env = {}) {
   const configured = Number(env.DB_STATEMENT_TIMEOUT_MS || 15_000);
   const statementTimeoutMs = Number.isSafeInteger(configured) && configured > 0
@@ -163,13 +174,13 @@ export function normalizeAgentLabRequest(body) {
   }
 
   const mode = String(value.mode || "history").trim();
-  if (!["topics", "conversation", "history", "multi_history", "multi_judge", "topic"].includes(mode)) {
+  if (!["topics", "conversation", "history", "production_single", "multi_history", "multi_judge", "topic"].includes(mode)) {
     throw new Error("Неизвестный режим испытания.");
   }
   if (mode === "topics") return { mode };
 
   const includeBenchmarkEvidence = value.includeBenchmarkEvidence === true;
-  if (includeBenchmarkEvidence && !["history", "multi_history", "multi_judge"].includes(mode)) {
+  if (includeBenchmarkEvidence && !["history", "production_single", "multi_history", "multi_judge"].includes(mode)) {
     throw new Error("Экспорт benchmark-данных доступен только в режимах исследования истории.");
   }
 

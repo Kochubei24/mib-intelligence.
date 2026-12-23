@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireAgentLabExecutionLock, acquireAgentLabExecutionLease, isNeonPooledConnectionString, AGENT_LAB_EXECUTION_LEASE_MS, AGENT_LAB_REQUEST_BUDGET_MS, getAgentLabToolExecutionHeadroomMs, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest, MAX_BODY_BYTES, MAX_QUESTION_CHARS } from "../src/agent-lab.js";
+import { acquireAgentLabExecutionLock, acquireAgentLabExecutionLease, isNeonPooledConnectionString, AGENT_LAB_EXECUTION_LEASE_MS, AGENT_LAB_REQUEST_BUDGET_MS, PRODUCTION_SINGLE_AGENT_REQUEST_DEADLINE_MS, PRODUCTION_SINGLE_AGENT_CONFIG, getAgentLabToolExecutionHeadroomMs, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest, MAX_BODY_BYTES, MAX_QUESTION_CHARS } from "../src/agent-lab.js";
 import { buildResearchAspects } from "../src/agent-lab-multi.js";
 import { runSingleAgentGapClosure, captureSingleAgentToolEvidence, buildSingleAgentCoverage } from "../server/agent-lab.js";
+import { detectProductionHistoryPeriod, buildProductionSingleAgentMessages } from "../server/agent-lab.js";
+import { buildResearchBenchmarkExport } from "../src/research-benchmark-export.js";
 
 test("Agent Lab serializes independent requests with a PostgreSQL advisory lock", async () => {
   const calls = [];
@@ -178,6 +180,51 @@ test("Agent Lab extracts bearer tokens from HTTP authorization headers", () => {
   assert.equal(extractAgentLabBearerToken(null), "");
 });
 
+test("Production single-agent control uses the live history-agent limits", () => {
+  assert.deepEqual(PRODUCTION_SINGLE_AGENT_CONFIG, {
+    maxModelCalls: 4,
+    maxToolCalls: 3,
+    maxTokens: 800,
+    reasoningEffort: "low",
+    requireToolCallOnFirstStep: true,
+    maxModelRequestTimeoutMs: 20_000,
+    maxModelRetries: 0,
+  });
+  assert.equal(PRODUCTION_SINGLE_AGENT_REQUEST_DEADLINE_MS, 30_000);
+});
+
+test("Production single-agent control mirrors the live history period and prompt scope", () => {
+  const fallback = detectProductionHistoryPeriod("Кто это предложил?");
+  assert.equal(fallback.label, "за последние 6 часов");
+  assert.equal(Date.parse(fallback.to) - Date.parse(fallback.from), 6 * 60 * 60 * 1000);
+  assert.equal(detectProductionHistoryPeriod("Что было за сутки?").label, "за последние 24h");
+  assert.equal(detectProductionHistoryPeriod("Обсуждение за неделю").label, "за последние 7d");
+  assert.equal(detectProductionHistoryPeriod("Что происходило за месяц?").label, "за последние 30d");
+
+  const messages = buildProductionSingleAgentMessages({
+    question: "Кто начал обсуждение?",
+    period: { label: "за последние 6 часов" },
+    topicMemory: "Дополнительная тематическая память.",
+    transcript: "[10:00 UTC] @alice: Начала обсуждение.",
+  });
+  assert.equal(messages.length, 3);
+  assert.match(messages[0].content, /Публичный поиск в интернете в MIB v1 отключён/u);
+  assert.match(messages[1].content, /исследовательским агентом истории сообщества/u);
+  assert.match(messages[2].content, /Период анализа: за последние 6 часов/u);
+  assert.match(messages[2].content, /Дополнительная тематическая память/u);
+  assert.match(messages[2].content, /Последние сообщения группы/u);
+});
+
+test("Benchmark export accepts the Production single-agent control label", () => {
+  const result = buildResearchBenchmarkExport({
+    mode: "production_single",
+    question: "Кто начал обсуждение?",
+    answer: "Ответ.",
+  });
+  assert.equal(result.mode, "production_single");
+  assert.equal(result.verifiedSources.length, 0);
+});
+
 test("Agent Lab accepts the supported research modes", () => {
   assert.deepEqual(
     normalizeAgentLabRequest({ mode: "history", question: "Кто начал обсуждение?" }),
@@ -186,6 +233,10 @@ test("Agent Lab accepts the supported research modes", () => {
   assert.deepEqual(
     normalizeAgentLabRequest({ mode: "multi_history", question: "Исследуй историю двумя агентами" }),
     { mode: "multi_history", question: "Исследуй историю двумя агентами" }
+  );
+  assert.deepEqual(
+    normalizeAgentLabRequest({ mode: "production_single", question: "Кто начал обсуждение?" }),
+    { mode: "production_single", question: "Кто начал обсуждение?" }
   );
   assert.deepEqual(
     normalizeAgentLabRequest({ mode: "conversation", question: "Привет" }),
@@ -220,6 +271,18 @@ test("Agent Lab benchmark evidence export is explicit and restricted to history 
     {
       mode: "multi_history",
       question: "Исследуй историю",
+      includeBenchmarkEvidence: true,
+    },
+  );
+  assert.deepEqual(
+    normalizeAgentLabRequest({
+      mode: "production_single",
+      question: "Кто начал обсуждение?",
+      includeBenchmarkEvidence: true,
+    }),
+    {
+      mode: "production_single",
+      question: "Кто начал обсуждение?",
       includeBenchmarkEvidence: true,
     },
   );
