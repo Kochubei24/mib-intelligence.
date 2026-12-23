@@ -41,6 +41,7 @@ export function createMultiAgentProviderBudget({
   signal = null,
   maxProviderRequests = MULTI_AGENT_MAX_PROVIDER_REQUESTS,
   maxConcurrentRequests = MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
+  maxModelRequestTimeoutMs = MULTI_AGENT_MAX_REQUEST_TIMEOUT_MS,
 } = {}) {
   const safeMaxRequests = Math.max(1, Math.min(
     MULTI_AGENT_MAX_PROVIDER_REQUESTS,
@@ -49,6 +50,10 @@ export function createMultiAgentProviderBudget({
   const safeMaxConcurrent = Math.max(1, Math.min(
     MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
     Math.trunc(Number(maxConcurrentRequests)) || MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
+  ));
+  const safeMaxModelRequestTimeoutMs = Math.max(1_000, Math.min(
+    55_000,
+    Math.trunc(Number(maxModelRequestTimeoutMs)) || MULTI_AGENT_MAX_REQUEST_TIMEOUT_MS,
   ));
   const absoluteDeadline = deadlineAt == null ? null : Number(deadlineAt);
   let providerRequests = 0;
@@ -79,8 +84,8 @@ export function createMultiAgentProviderBudget({
 
       const requestedTimeout = Number(options.timeoutMs);
       const configuredTimeout = Number.isFinite(requestedTimeout) && requestedTimeout > 0
-        ? Math.min(MULTI_AGENT_MAX_REQUEST_TIMEOUT_MS, Math.trunc(requestedTimeout))
-        : MULTI_AGENT_MAX_REQUEST_TIMEOUT_MS;
+        ? Math.min(safeMaxModelRequestTimeoutMs, Math.trunc(requestedTimeout))
+        : safeMaxModelRequestTimeoutMs;
       const timeoutMs = remainingMs == null
         ? configuredTimeout
         : Math.max(1, Math.min(configuredTimeout, remainingMs));
