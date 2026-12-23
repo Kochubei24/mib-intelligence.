@@ -141,7 +141,7 @@ export async function runAgent({
 
   const safeModelLimit = Math.max(1, Math.min(18, Math.trunc(maxModelCalls) || DEFAULT_MAX_MODEL_CALLS));
   const safeToolLimit = Math.max(0, Math.min(12, Math.trunc(maxToolCalls) || DEFAULT_MAX_TOOL_CALLS));
-  const safeModelTimeout = Math.max(1, Math.min(55000,
+  const safeModelTimeout = Math.max(1, Math.min(60000,
     Math.trunc(Number(maxModelRequestTimeoutMs)) || 20000
   ));
   const safeMinToolExecutionBudgetMs = Math.max(0, Math.min(
