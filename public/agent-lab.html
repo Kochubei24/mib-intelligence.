@@ -59,8 +59,8 @@
       <div class="field">
         <label for="mode">Режим агента</label>
         <select id="mode">
-          <option value="history">Один агент · контрольный режим</option>
           <option value="multi_history">Два исследователя + координатор</option>
+          <option value="multi_judge">Два исследователя + координатор + Судья (порог 99/100)</option>
           <option value="topic">Продолжение выбранной темы</option>
           <option value="conversation">Обычный разговор</option>
         </select>
@@ -127,14 +127,14 @@
   let lastRun = null;
 
   const MODE_LABELS = {
-    history: "Один агент · контрольный режим",
     multi_history: "Два исследователя + координатор",
+    multi_judge: "Два исследователя + координатор + Судья",
     topic: "Продолжение выбранной темы",
     conversation: "Обычный разговор",
   };
   const MODE_COPY_LABELS = {
-    history: "Один агент",
     multi_history: "Два агента",
+    multi_judge: "Два агента + Судья",
     topic: "Продолжение выбранной темы",
     conversation: "Обычный разговор",
   };
@@ -239,6 +239,30 @@
           (item.uncertainClaimCount ? " · неопределённых: " + item.uncertainClaimCount : ""));
       }
     }
+    if (data.coordinatorAspectCompletion?.length) {
+      const completeCount = data.coordinatorAspectCompletion.filter(item => item.complete && item.evidenceStatus === "verified").length;
+      items.push("Полнота координатора: " + completeCount + "/" + data.coordinatorAspectCompletion.length +
+        " аспектов получили подтверждённые утверждения и критерии");
+      for (const item of data.coordinatorAspectCompletion) {
+        items.push("Координатор [" + item.aspectId + "]: " + (item.complete ? "критерии и утверждения подтверждены" : "неполно") +
+          " · утверждений: " + item.traceableSupportedClaims + " · критериев: " +
+          item.supportedCriteria + "/" + item.requiredCriteria + " · источники: " + item.evidenceStatus);
+      }
+    }
+    if (data.judge?.enabled) {
+      const score = data.judge.score == null ? "оценка не получена" : data.judge.score + "/100";
+      items.push("Судья: " + score + " · порог " + data.judge.threshold + " · статус: " + data.judge.status +
+        " · циклов возврата в архив: " + data.judge.retrievalRounds);
+      for (const evaluation of (data.judge.evaluations || [])) {
+        items.push("Оценка Судьи, раунд " + evaluation.round + ": " + evaluation.score + "/100 · " +
+          (evaluation.summary || "без пояснения"));
+        for (const gap of (evaluation.gaps || []).slice(0, 8)) {
+          items.push("Пробел Судьи [" + gap.aspectId + "]: " + gap.reason +
+            (gap.queries?.length ? " · запросы: " + gap.queries.join(" / ") : ""));
+        }
+      }
+      if (data.judge.error) items.push("Судья: " + String(data.judge.error).slice(0, 320));
+    }
     if (data.modelCalls != null) items.push(data.modelCalls + " вызова Gemini");
     if (data.providerRequests != null) items.push(data.providerRequests + " запросов к API");
     if (data.modelBudget) {
@@ -269,7 +293,9 @@
     }
     if (Array.isArray(data.agents)) {
       for (const agent of data.agents) {
-        const statusLabel = agent.status === "completed" ? "готов" : agent.status === "failed" ? "сбой" : "в работе";
+        const statusLabel = ["completed", "passed"].includes(agent.status) ? "готов" :
+          ["failed", "invalid_evaluation", "below_threshold", "below_threshold_no_queries", "below_threshold_no_new_evidence"].includes(agent.status)
+            ? agent.status : "в работе";
         const tokenLabel = agent.tokenUsage?.available ? " · " + agent.tokenUsage.totalTokens + " ток." : "";
         items.push(agent.label + ": " + statusLabel + " · " + agent.modelCalls + " вызовов · " + agent.toolCalls + " инструментов" + tokenLabel);
         if (agent.errorCode || agent.error) {
@@ -514,7 +540,7 @@
   }
   function updateModeFields() {
     topicField.hidden = mode.value !== "topic";
-    const canExport = mode.value === "history" || mode.value === "multi_history";
+    const canExport = mode.value === "multi_history" || mode.value === "multi_judge";
     benchmarkExportField.hidden = !canExport;
     if (!canExport) {
       includeBenchmarkEvidence.checked = false;
@@ -545,7 +571,7 @@
     }
     const payload = {mode:selectedMode, question:prompt};
     if (includeBenchmarkEvidence.checked &&
-        (selectedMode === "history" || selectedMode === "multi_history")) {
+        (selectedMode === "multi_history" || selectedMode === "multi_judge")) {
       payload.includeBenchmarkEvidence = true;
     }
     if (selectedMode === "topic") {
