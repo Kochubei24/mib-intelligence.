@@ -376,15 +376,15 @@ export function createGeminiRequestDispatcher({
 
     async release(lease, details = {}) {
       if (!lease?.id) return;
-      const providerStatus = Number(details.providerStatus);
-      const inputTokens = Number(details.inputTokens);
-      const latencyMs = Number(details.latencyMs);
+      const providerStatus = details.providerStatus == null ? null : Number(details.providerStatus);
+      const inputTokens = details.inputTokens == null ? null : Number(details.inputTokens);
+      const latencyMs = details.latencyMs == null ? null : Number(details.latencyMs);
       await storage.finish({
         id: lease.id,
         outcome: details.outcome === "completed" ? "completed" : "failed",
-        providerStatus: Number.isSafeInteger(providerStatus) ? providerStatus : null,
-        inputTokens: Number.isSafeInteger(inputTokens) && inputTokens >= 0 ? inputTokens : null,
-        latencyMs: Number.isSafeInteger(latencyMs) && latencyMs >= 0 ? latencyMs : null,
+        providerStatus: providerStatus != null && Number.isSafeInteger(providerStatus) ? providerStatus : null,
+        inputTokens: inputTokens != null && Number.isSafeInteger(inputTokens) && inputTokens >= 0 ? inputTokens : null,
+        latencyMs: latencyMs != null && Number.isSafeInteger(latencyMs) && latencyMs >= 0 ? latencyMs : null,
       });
     },
   };
