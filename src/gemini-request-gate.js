@@ -28,7 +28,7 @@ async function reserveQueueSlot(db, token) {
       "WITH candidate AS (" +
         "SELECT slot_id FROM " + GEMINI_REQUEST_GATE.queueTable +
         " WHERE reservation_token IS NULL OR reserved_until < NOW()" +
-        " ORDER BY slot_id FOR UPDATE SKIP LOCKED LIMIT 1" +
+        " ORDER BY slot_id LIMIT 1 FOR UPDATE SKIP LOCKED" +
       ") " +
       "UPDATE " + GEMINI_REQUEST_GATE.queueTable + " AS slots " +
       "SET reservation_token = $1, reserved_until = NOW() + INTERVAL '2 minutes' " +
