@@ -167,7 +167,8 @@ export default defineHandler(async event => {
         toolCalls: MAX_TOOL_CALLS,
         outputTokensPerModelCall: MAX_OUTPUT_TOKENS,
         contextMessages: GEMINI_LAB_MAX_MESSAGES - 1,
-        requestSeconds: Math.round(REQUEST_BUDGET_MS / 1000),\n        functionMaxDurationSeconds: 180,
+        requestSeconds: Math.round(REQUEST_BUDGET_MS / 1000),
+        functionMaxDurationSeconds: 180,
         modelTimeoutSeconds: Math.round(MODEL_TIMEOUT_MS / 1000),
       },
       tools: [
