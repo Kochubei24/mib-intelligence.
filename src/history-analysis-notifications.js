@@ -125,11 +125,15 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
         ? (retryAfter + 1) * 1000
         : 0;
       const nextAttempt = new Date(Date.now() + Math.max(delayMinutes * 60_000, retryAfterMs)).toISOString();
+      const errorMessage = String(error?.message || error).slice(0, 500);
+      const errorAssignment = notification.error_code === "source_history_changed"
+        ? "last_error = ?"
+        : "last_error = COALESCE(last_error, ?)";
       await db.prepare(
         "UPDATE history_analysis_job_notifications SET status = 'pending', claimed_at = NULL, " +
-        "next_attempt_at = ?, last_error = COALESCE(last_error, ?), updated_at = NOW() " +
+        "next_attempt_at = ?, " + errorAssignment + ", updated_at = NOW() " +
         "WHERE job_id = ? AND status = 'sending' AND claimed_at = ?"
-      ).bind(nextAttempt, String(error?.message || error).slice(0, 500), notification.job_id, notification.claimed_at).run();
+      ).bind(nextAttempt, errorMessage, notification.job_id, notification.claimed_at).run();
       failed++;
       console.error("[MIB] History failure notification will be retried:", {
         jobId: notification.job_id,
