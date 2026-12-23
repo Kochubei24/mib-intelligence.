@@ -20,6 +20,214 @@ export const PRODUCTION_SINGLE_AGENT_CONFIG = Object.freeze({
   maxModelRetries: 0,
 });
 
+
+const LAB_TOOL_NAMES = Object.freeze([
+  "search_chat_messages",
+  "get_chat_message_contexts",
+  "get_chat_message_context",
+  "get_selected_topic_message_context",
+  "get_selected_topic_sources",
+  "search_selected_topic_messages",
+  "count_selected_topic_participants",
+]);
+
+function settingsObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function boundedInteger(value, fallback, minimum, maximum) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.max(minimum, Math.min(maximum, Math.trunc(number)));
+}
+
+function boundedText(value, fallback, maximum) {
+  if (value == null) return fallback;
+  return String(value).slice(0, maximum);
+}
+
+function booleanValue(value, fallback) {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function normalizeRoleSettings(value, fallback, limits = {}) {
+  const source = settingsObject(value);
+  return {
+    maxModelCalls: boundedInteger(source.maxModelCalls, fallback.maxModelCalls, 1, limits.maxModelCalls || 18),
+    maxToolCalls: boundedInteger(source.maxToolCalls, fallback.maxToolCalls, 0, 8),
+    maxTokens: boundedInteger(source.maxTokens, fallback.maxTokens, 128, 8_192),
+    reasoningEffort: ["minimal", "low", "medium", "high"].includes(source.reasoningEffort)
+      ? source.reasoningEffort
+      : fallback.reasoningEffort,
+    requireToolCallOnFirstStep: booleanValue(source.requireToolCallOnFirstStep, fallback.requireToolCallOnFirstStep),
+    maxModelRequestTimeoutMs: boundedInteger(source.maxModelRequestTimeoutMs, fallback.maxModelRequestTimeoutMs, 1_000, 55_000),
+    maxModelRetries: boundedInteger(source.maxModelRetries, fallback.maxModelRetries, 0, 2),
+    minToolExecutionBudgetMs: boundedInteger(source.minToolExecutionBudgetMs, fallback.minToolExecutionBudgetMs, 0, 50_000),
+    retryBaseDelayMs: boundedInteger(source.retryBaseDelayMs, fallback.retryBaseDelayMs, 100, 10_000),
+    retryMaxDelayMs: boundedInteger(source.retryMaxDelayMs, fallback.retryMaxDelayMs, 100, 30_000),
+    retryJitter: booleanValue(source.retryJitter, fallback.retryJitter),
+  };
+}
+
+export function getDefaultAgentLabSettings(mode = "history") {
+  const productionSingle = mode === "production_single";
+  const conversation = mode === "conversation";
+  const topic = mode === "topic";
+  const agent = productionSingle
+    ? { maxModelCalls: 4, maxToolCalls: 3, maxTokens: 800, reasoningEffort: "medium", requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 20_000, maxModelRetries: 0, minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true }
+    : conversation
+      ? { maxModelCalls: 4, maxToolCalls: 3, maxTokens: 700, reasoningEffort: "medium", requireToolCallOnFirstStep: false, maxModelRequestTimeoutMs: 20_000, maxModelRetries: 0, minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true }
+      : topic
+        ? { maxModelCalls: 18, maxToolCalls: 5, maxTokens: 6_400, reasoningEffort: "medium", requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 35_000, maxModelRetries: 2, minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true }
+        : mode === "history"
+          ? { maxModelCalls: 18, maxToolCalls: 8, maxTokens: 6_400, reasoningEffort: "medium", requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 35_000, maxModelRetries: 2, minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true }
+          : { maxModelCalls: 18, maxToolCalls: 5, maxTokens: 6_400, reasoningEffort: "medium", requireToolCallOnFirstStep: false, maxModelRequestTimeoutMs: 35_000, maxModelRetries: 2, minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true };
+
+  return {
+    model: {
+      name: "",
+      reasoningEffort: agent.reasoningEffort,
+      requestTimeoutMs: productionSingle ? 20_000 : 35_000,
+      retryDelaysMs: productionSingle ? [2_000, 5_000, 10_000] : [],
+    },
+    agent,
+    runtime: {
+      requestDeadlineMs: productionSingle || conversation ? 30_000 : AGENT_LAB_REQUEST_BUDGET_MS,
+      toolExecutionHeadroomMs: 20_000,
+    },
+    history: {
+      defaultPeriodHours: 6,
+      transcriptMaxMessages: 200,
+      transcriptMaxCharacters: 20_000,
+      maxMessageCharacters: 500,
+      includeTopicMemory: true,
+    },
+    research: {
+      dynamicPlanner: "auto",
+      plannerThresholdCharacters: 700,
+      adaptiveRecovery: "off",
+      gapClosure: true,
+      maxProviderRequests: 54,
+      maxConcurrentRequests: 2,
+    },
+    roles: {
+      researcher: {
+        maxModelCalls: 8, maxToolCalls: 5, maxTokens: 3_200, reasoningEffort: "low",
+        requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 18_000, maxModelRetries: 2,
+        minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
+      },
+      backupResearcher: {
+        maxModelCalls: 8, maxToolCalls: 4, maxTokens: 3_200, reasoningEffort: "medium",
+        requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 18_000, maxModelRetries: 1,
+        minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
+      },
+      coordinator: {
+        maxModelCalls: 2, maxToolCalls: 0, maxTokens: 4_000, reasoningEffort: "low",
+        requireToolCallOnFirstStep: false, maxModelRequestTimeoutMs: 18_000, maxModelRetries: 1,
+        minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
+      },
+      judge: {
+        maxModelCalls: 2, maxToolCalls: 0, maxTokens: 2_400, reasoningEffort: "low",
+        requireToolCallOnFirstStep: false, maxModelRequestTimeoutMs: 18_000, maxModelRetries: 1,
+        minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
+        threshold: 99,
+        maxRetrievalRounds: 2,
+      },
+    },
+    tools: { enabled: [...LAB_TOOL_NAMES] },
+    prompts: {
+      personalityAppend: "",
+      conversationAppend: "",
+      historyAppend: "",
+      researcherAppend: "",
+      archivistAppend: "",
+      auditorAppend: "",
+      coordinatorAppend: "",
+      judgeAppend: "",
+    },
+    output: {
+      maxAnswerCharacters: 12_000,
+      includeExecutionDetails: true,
+    },
+  };
+}
+
+export function normalizeAgentLabSettings(value, mode = "history") {
+  const source = settingsObject(value);
+  const defaults = getDefaultAgentLabSettings(mode);
+  const model = settingsObject(source.model);
+  const runtime = settingsObject(source.runtime);
+  const history = settingsObject(source.history);
+  const research = settingsObject(source.research);
+  const roles = settingsObject(source.roles);
+  const tools = settingsObject(source.tools);
+  const prompts = settingsObject(source.prompts);
+  const output = settingsObject(source.output);
+  const retryDelays = Array.isArray(model.retryDelaysMs)
+    ? model.retryDelaysMs.slice(0, 3).map(item => boundedInteger(item, 2_000, 250, 30_000))
+    : defaults.model.retryDelaysMs;
+
+  const normalizedTools = Array.isArray(tools.enabled)
+    ? [...new Set(tools.enabled.map(String).filter(name => LAB_TOOL_NAMES.includes(name)))]
+    : [...defaults.tools.enabled];
+
+  return {
+    model: {
+      name: boundedText(model.name, defaults.model.name, 120).trim(),
+      reasoningEffort: ["minimal", "low", "medium", "high"].includes(model.reasoningEffort)
+        ? model.reasoningEffort
+        : defaults.model.reasoningEffort,
+      requestTimeoutMs: boundedInteger(model.requestTimeoutMs, defaults.model.requestTimeoutMs, 1_000, 55_000),
+      retryDelaysMs: retryDelays,
+    },
+    agent: normalizeRoleSettings(source.agent, defaults.agent, { maxModelCalls: 18 }),
+    runtime: {
+      requestDeadlineMs: boundedInteger(runtime.requestDeadlineMs, defaults.runtime.requestDeadlineMs, 5_000, AGENT_LAB_REQUEST_BUDGET_MS),
+      toolExecutionHeadroomMs: boundedInteger(runtime.toolExecutionHeadroomMs, defaults.runtime.toolExecutionHeadroomMs, 0, 50_000),
+    },
+    history: {
+      defaultPeriodHours: boundedInteger(history.defaultPeriodHours, defaults.history.defaultPeriodHours, 1, 720),
+      transcriptMaxMessages: boundedInteger(history.transcriptMaxMessages, defaults.history.transcriptMaxMessages, 1, 500),
+      transcriptMaxCharacters: boundedInteger(history.transcriptMaxCharacters, defaults.history.transcriptMaxCharacters, 1_000, 60_000),
+      maxMessageCharacters: boundedInteger(history.maxMessageCharacters, defaults.history.maxMessageCharacters, 50, 4_096),
+      includeTopicMemory: booleanValue(history.includeTopicMemory, defaults.history.includeTopicMemory),
+    },
+    research: {
+      dynamicPlanner: ["auto", "on", "off"].includes(research.dynamicPlanner) ? research.dynamicPlanner : defaults.research.dynamicPlanner,
+      plannerThresholdCharacters: boundedInteger(research.plannerThresholdCharacters, defaults.research.plannerThresholdCharacters, 100, 10_000),
+      adaptiveRecovery: ["auto", "on", "off"].includes(research.adaptiveRecovery) ? research.adaptiveRecovery : defaults.research.adaptiveRecovery,
+      gapClosure: booleanValue(research.gapClosure, defaults.research.gapClosure),
+      maxProviderRequests: boundedInteger(research.maxProviderRequests, defaults.research.maxProviderRequests, 1, 54),
+      maxConcurrentRequests: boundedInteger(research.maxConcurrentRequests, defaults.research.maxConcurrentRequests, 1, 2),
+    },
+    roles: {
+      researcher: normalizeRoleSettings(roles.researcher, defaults.roles.researcher),
+      backupResearcher: normalizeRoleSettings(roles.backupResearcher, defaults.roles.backupResearcher),
+      coordinator: normalizeRoleSettings(roles.coordinator, defaults.roles.coordinator, { maxModelCalls: 6 }),
+      judge: {
+        ...normalizeRoleSettings(roles.judge, defaults.roles.judge, { maxModelCalls: 6 }),
+        threshold: boundedInteger(settingsObject(roles.judge).threshold, defaults.roles.judge.threshold, 70, 100),
+        maxRetrievalRounds: boundedInteger(settingsObject(roles.judge).maxRetrievalRounds, defaults.roles.judge.maxRetrievalRounds, 0, 3),
+      },
+    },
+    tools: { enabled: normalizedTools },
+    prompts: {
+      personalityAppend: boundedText(prompts.personalityAppend, defaults.prompts.personalityAppend, 6_000),
+      conversationAppend: boundedText(prompts.conversationAppend, defaults.prompts.conversationAppend, 6_000),
+      historyAppend: boundedText(prompts.historyAppend, defaults.prompts.historyAppend, 6_000),
+      researcherAppend: boundedText(prompts.researcherAppend, defaults.prompts.researcherAppend, 6_000),
+      archivistAppend: boundedText(prompts.archivistAppend, defaults.prompts.archivistAppend, 6_000),
+      auditorAppend: boundedText(prompts.auditorAppend, defaults.prompts.auditorAppend, 6_000),
+      coordinatorAppend: boundedText(prompts.coordinatorAppend, defaults.prompts.coordinatorAppend, 6_000),
+      judgeAppend: boundedText(prompts.judgeAppend, defaults.prompts.judgeAppend, 6_000),
+    },
+    output: {
+      maxAnswerCharacters: boundedInteger(output.maxAnswerCharacters, defaults.output.maxAnswerCharacters, 100, 20_000),
+      includeExecutionDetails: booleanValue(output.includeExecutionDetails, defaults.output.includeExecutionDetails),
+    },
+  };
+}
+
 export function getAgentLabToolExecutionHeadroomMs(env = {}) {
   const configured = Number(env.DB_STATEMENT_TIMEOUT_MS || 15_000);
   const statementTimeoutMs = Number.isSafeInteger(configured) && configured > 0
@@ -190,16 +398,18 @@ export function normalizeAgentLabRequest(body) {
     throw new Error("Вопрос слишком длинный. Максимум 10 000 символов.");
   }
 
+  const settings = value.settings == null ? null : normalizeAgentLabSettings(value.settings, mode);
   if (mode === "topic") {
     const topicNumber = Number(value.topicNumber);
     if (!Number.isSafeInteger(topicNumber) || topicNumber < 1 || topicNumber > 12) {
       throw new Error("Выбери корректный номер темы.");
     }
-    return { mode, question, topicNumber };
+    return { mode, question, topicNumber, ...(settings ? { settings } : {}) };
   }
   return {
     mode,
     question,
     ...(includeBenchmarkEvidence ? { includeBenchmarkEvidence: true } : {}),
+    ...(settings ? { settings } : {}),
   };
 }
