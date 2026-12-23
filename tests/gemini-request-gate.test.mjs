@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GEMINI_REQUEST_GATE, withGeminiRequestSlot } from "../src/gemini-request-gate.js";
+import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 
 function createFakeDatabase(sharedLocks = new Set(), sharedQueue = new Map()) {
   let releasedWithLocks = false;
@@ -170,4 +171,85 @@ test("applies the one-second cooldown while the transaction lock is held", async
   assert.deepEqual(pauses, [1000]);
   assert.equal(sharedLocks.size, 0);
   assert.equal(sharedQueue.size, 0);
+});
+
+const databaseUrl = process.env.DATABASE_URL;
+
+test("real PostgreSQL serializes one active request and admits exactly five waiters", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  let releaseFirst;
+  try {
+    await initializePostgresDatabase(db);
+    await db.pool.query(
+      "UPDATE " + GEMINI_REQUEST_GATE.queueTable + " SET reservation_token = NULL, reserved_until = NULL",
+    );
+
+    let active = 0;
+    let maximumActive = 0;
+    let signalFirstStarted;
+    const firstStarted = new Promise(resolve => { signalFirstStarted = resolve; });
+    const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+    const options = { waitTimeoutMs: 10_000, pollIntervalMs: 10, cooldownMs: 0 };
+
+    const makeOperation = async hold => {
+      active++;
+      maximumActive = Math.max(maximumActive, active);
+      try {
+        if (hold) {
+          signalFirstStarted();
+          await firstGate;
+        } else {
+          await new Promise(resolve => setTimeout(resolve, 15));
+        }
+      } finally {
+        active--;
+      }
+    };
+
+    const tasks = [
+      withGeminiRequestSlot(db, () => makeOperation(true), options),
+    ];
+    await firstStarted;
+
+    for (let index = 0; index < GEMINI_REQUEST_GATE.maxQueuedRequests; index++) {
+      tasks.push(withGeminiRequestSlot(db, () => makeOperation(false), options));
+    }
+
+    let reservedCount = 0;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const result = await db.pool.query(
+        "SELECT count(*)::int AS count FROM " + GEMINI_REQUEST_GATE.queueTable +
+        " WHERE reservation_token IS NOT NULL",
+      );
+      reservedCount = Number(result.rows[0]?.count || 0);
+      if (reservedCount === GEMINI_REQUEST_GATE.maxQueuedRequests) break;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(reservedCount, GEMINI_REQUEST_GATE.maxQueuedRequests);
+
+    let overflowOperationCalled = false;
+    await assert.rejects(
+      () => withGeminiRequestSlot(db, async () => { overflowOperationCalled = true; }, options),
+      error => error.code === "GEMINI_QUEUE_FULL",
+    );
+    assert.equal(overflowOperationCalled, false);
+
+    releaseFirst();
+    await Promise.all(tasks);
+    assert.equal(maximumActive, 1);
+
+    const remaining = await db.pool.query(
+      "SELECT count(*)::int AS count FROM " + GEMINI_REQUEST_GATE.queueTable +
+      " WHERE reservation_token IS NOT NULL",
+    );
+    assert.equal(Number(remaining.rows[0]?.count || 0), 0);
+  } finally {
+    releaseFirst?.();
+    await db.pool.query(
+      "UPDATE " + GEMINI_REQUEST_GATE.queueTable + " SET reservation_token = NULL, reserved_until = NULL",
+    ).catch(() => {});
+    await db.close();
+  }
 });
