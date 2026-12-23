@@ -22,6 +22,7 @@ function safeProviderMessage(value) {
 function classifyProviderFailure(error) {
   if (error?.code === "GEMINI_QUEUE_FULL") return "queue_full";
   if (error?.code === "GEMINI_QUEUE_TIMEOUT") return "queue_timeout";
+  if (error?.code === "GEMINI_REQUEST_BUDGET_EXHAUSTED") return "timeout";
   const status = Number(error?.status ?? error?.statusCode);
   if (status === 429) return "rate_limited";
   if (status === 401 || status === 403) return "provider_auth";
@@ -196,6 +197,7 @@ async function runGeminiModelOnce(env, input, stage, timeoutMs = 20000) {
 
 const GEMINI_RETRY_DELAYS_MS = Object.freeze([2000, 5000, 10000]);
 const RETRYABLE_GEMINI_STATUSES = new Set([429, 500, 502, 503, 504]);
+const GEMINI_MIN_ATTEMPT_BUDGET_MS = 3000;
 
 async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   const db = env?.GEMINI_GATE_DB?.pool?.connect
@@ -209,9 +211,13 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
     let lastRetryableError = null;
     for (let retry = 0; ; retry++) {
       const remainingMs = remainingBudgetMs();
-      if (remainingMs <= 0) {
+      if (remainingMs < GEMINI_MIN_ATTEMPT_BUDGET_MS) {
         if (lastRetryableError) throw lastRetryableError;
-        throw new Error("Gemini request deadline expired before provider generation");
+        const error = new Error("Gemini request budget exhausted before provider generation");
+        error.name = "GeminiRequestBudgetError";
+        error.code = "GEMINI_REQUEST_BUDGET_EXHAUSTED";
+        error.provider = "gemini";
+        throw error;
       }
 
       try {
@@ -223,7 +229,7 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
         }
 
         const delayMs = GEMINI_RETRY_DELAYS_MS[retry];
-        if (remainingBudgetMs() <= delayMs) throw error;
+        if (remainingBudgetMs() <= delayMs + GEMINI_MIN_ATTEMPT_BUDGET_MS) throw error;
         lastRetryableError = error;
         console.warn("[MIB AI] Gemini returned a temporary HTTP error; retrying", JSON.stringify({
           stage,
