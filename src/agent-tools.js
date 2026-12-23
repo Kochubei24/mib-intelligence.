@@ -253,7 +253,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       parameters: {
         type: "object",
         properties: {
-          queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: 100 }, description: "До восьми коротких буквальных фраз для разных аспектов вопроса; например бот, помощник, API, токены, нейросеть." },
+          queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: 100 }, description: "До " + limits.searchMaxQueries + " коротких буквальных фраз для разных аспектов вопроса; например бот, помощник, API, токены, нейросеть." },
           aspect_ids: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 1, maxLength: 80 }, description: "Необязательные ID аспектов в том же порядке, что и queries. Для точной привязки дополнительного поиска." },
           query: { type: "string", minLength: 2, maxLength: 100, description: "Одна поисковая фраза для совместимости с прежними вызовами; предпочитай queries." },
           author: { type: "string", minLength: 2, maxLength: 80, description: "Необязательное имя или username автора." },
@@ -268,7 +268,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     },
     {
       name: "get_chat_message_contexts",
-      description: "Пакетно получить до 15 найденных сообщений из общей истории текущей группы (до 500 символов на сообщение). Результат помечает text_truncated для длинных сообщений. Чтобы проверить полную исходную реплику длиной до 4096 символов, открой её через get_chat_message_context с before_count=0 и after_count=0.",
+      description: "Пакетно получить до " + limits.batchContextMaxMessages + " найденных сообщений из общей истории текущей группы (до " + limits.batchContextMessageCharacters + " символов на сообщение). Результат помечает text_truncated для длинных сообщений. Чтобы проверить полную исходную реплику, открой её через get_chat_message_context с before_count=0 и after_count=0.",
       parameters: {
         type: "object",
         properties: {
@@ -356,8 +356,8 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           type: "object",
           properties: {
             message_id: { type: "integer", minimum: 1 },
-            before_count: { type: "integer", minimum: 0, maximum: 5 },
-            after_count: { type: "integer", minimum: 0, maximum: 5 },
+            before_count: { type: "integer", minimum: 0, maximum: 5, description: "Количество соседних сообщений до цели; по умолчанию " + limits.defaultBeforeContextMessages + "." },
+            after_count: { type: "integer", minimum: 0, maximum: 5, description: "Количество соседних сообщений после цели; по умолчанию " + limits.defaultAfterContextMessages + "." },
           },
           required: ["message_id"],
           additionalProperties: false,
@@ -375,7 +375,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           type: "object",
           properties: {
             queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: 100 } },
-            limit: { type: "integer", minimum: 1, maximum: 15 },
+            limit: { type: "integer", minimum: 1, maximum: limits.selectedTopicSearchResultLimit },
           },
           required: ["queries"],
           additionalProperties: false,
