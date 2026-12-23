@@ -220,7 +220,7 @@ const ASPECT_DEFINITIONS = Object.freeze([
     id: "interaction_commands",
     label: "Способы взаимодействия и команды",
     pattern: /взаимодейств|команд|как\s+(?:пользоваться|обращаться)|способ.{0,12}спрос|советник|ответом\s+на\s+сообщ/iu,
-    searchTerms: ["Советник", "archero_helper_bot", "/summary", "/stats", "/me", "команды", "ответом на сообщение"],
+    searchTerms: ["Советник", "archero_helper_bot", "/summary", "/stats", "/me", "/fix", "/help", "команды", "ответом на сообщение"],
     acceptanceCriteria: [
       "Перечислить все команды, указанные в анонсе, с их назначением.",
       "Описать отдельно прямое обращение, ответ на сообщение и обращение по имени.",
@@ -230,7 +230,7 @@ const ASPECT_DEFINITIONS = Object.freeze([
     id: "display_name",
     label: "Предложение изменить отображаемое имя",
     pattern: /отображаем.{0,12}имя|переимен|подписать|archero[_\s-]*support|назван.{0,18}советник|имя.{0,18}советник/iu,
-    searchTerms: ["Archero_support", "Советник", "подписать", "имя", "отображаемое имя"],
+    searchTerms: ["Archero_support", "Советник", "подписать бота", "изменить имя", "поменять имя", "имя бота", "отображаемое имя", "неочевидно"],
     acceptanceCriteria: [
       "Найти последующее предложение об отображаемом имени и указать его автора.",
       "Отделить предложение о переименовании от первоначального анонса и сохранить хронологию.",
@@ -285,8 +285,8 @@ const ASPECT_DEFINITIONS = Object.freeze([
 
 const GAP_CLOSURE_TERMS = Object.freeze({
   bot_presentation: ["archero_helper_bot", "помощник по Archero 2", "анонс помощника", "Archero 2"],
-  interaction_commands: ["/summary", "/stats", "/me", "Советник", "archero_helper_bot", "ответом на сообщение"],
-  display_name: ["Archero_support", "Советник", "подписать бота", "отображаемое имя", "название бота"],
+  interaction_commands: ["/summary", "/stats", "/me", "/fix", "/help", "Советник", "archero_helper_bot", "ответом на сообщение", "исправить ответ", "только по игре"],
+  display_name: ["Archero_support", "Советник", "подписать бота", "отображаемое имя", "название бота", "изменить имя", "поменять имя", "имя бота", "неочевидно"],
   scope: ["помощник", "советник", "бот"],
   tasks: ["программа", "скрипт", "расчет", "функция"],
   constraints: ["только по игре", "не по назначению", "ограничение"],
