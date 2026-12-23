@@ -200,7 +200,14 @@ export function normalizeAdaptiveRecoveryQueries(value, {
   return result;
 }
 
-export function mergeRecoveryQueryPlans(aspects, ...plans) {
+export function mergeRecoveryQueryPlans(aspects, ...input) {
+  const possibleSettings = input.length && !Array.isArray(input[input.length - 1])
+    ? input[input.length - 1]
+    : {};
+  const plans = possibleSettings === input[input.length - 1] && !Array.isArray(possibleSettings)
+    ? input.slice(0, -1)
+    : input;
+  const maxMergedQueries = Math.max(1, Math.min(MAX_RECOVERY_QUERIES, Math.trunc(Number(possibleSettings.maxQueries)) || MAX_RECOVERY_QUERIES));
   const byAspect = new Map((Array.isArray(aspects) ? aspects : [])
     .map(aspect => [String(aspect.id), []]));
   for (const plan of plans) {
@@ -223,7 +230,7 @@ export function mergeRecoveryQueryPlans(aspects, ...plans) {
   const merged = [];
   let added = true;
   let round = 0;
-  while (added && merged.length < MAX_RECOVERY_QUERIES) {
+  while (added && merged.length < maxMergedQueries) {
     added = false;
     for (const aspect of Array.isArray(aspects) ? aspects : []) {
       const queue = byAspect.get(String(aspect.id)) || [];
@@ -231,7 +238,7 @@ export function mergeRecoveryQueryPlans(aspects, ...plans) {
       if (!item) continue;
       merged.push(item);
       added = true;
-      if (merged.length >= MAX_RECOVERY_QUERIES) break;
+      if (merged.length >= maxMergedQueries) break;
     }
     round += 1;
   }
