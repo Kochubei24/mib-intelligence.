@@ -304,7 +304,11 @@ export async function createResearchPlan({
   }));
   const input = {
     messages: [
-      { role: "system", content: [systemPrompt, systemPromptAppend].filter(Boolean).join("\n\n") },
+      { role: "system", content: [
+        systemPrompt,
+        "Лимиты этой задачи: не более " + maxAspects + " аспектов; не более " + maxSearchTerms + " поисковых формулировок на аспект; не более " + maxAcceptanceCriteria + " критериев на аспект.",
+        systemPromptAppend,
+      ].filter(Boolean).join("\n\n") },
       {
         role: "user",
         content: JSON.stringify({
@@ -329,7 +333,7 @@ export async function createResearchPlan({
   try {
     const response = await modelRunner(env, input, {
       stage,
-      timeoutMs: Math.max(1_000, Math.min(12_000, remainingMs - 500)),
+      timeoutMs: Math.max(1_000, Math.min(requestTimeoutMs, remainingMs - 500)),
       ...(signal ? { signal } : {}),
     });
     if (signal?.aborted) {
@@ -349,6 +353,9 @@ export async function createResearchPlan({
     const normalized = normalizeResearchPlan(extractModelText(response), {
       question,
       fallbackAspects,
+      maxAspects,
+      maxSearchTerms,
+      maxAcceptanceCriteria,
     });
     diagnostics.status = normalized.planningStatus === "planned" ? "planned" : normalized.planningStatus;
     return {
