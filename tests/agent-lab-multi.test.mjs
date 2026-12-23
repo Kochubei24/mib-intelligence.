@@ -19,7 +19,72 @@ import {
   isRetryableSemanticAuditError,
   isProviderQuotaExhaustedError,
   buildDeterministicCoordinatorFallback,
+  captureToolEvidence,
 } from "../src/agent-lab-multi.js";
+
+test("search candidates keep their aspect until full context confirms the source", () => {
+  const aspects = [
+    { id: "interaction_commands", label: "Способы взаимодействия и команды", searchTerms: ["/fix", "/help", "Советник"] },
+    { id: "display_name", label: "Предложение изменить отображаемое имя", searchTerms: ["Archero_support", "имя бота"] },
+  ];
+  const stats = { id: "archivist", coverageSearches: [] };
+  const evidenceById = new Map();
+  const evidenceAspectMap = new Map();
+  const evidenceCandidateAspectMap = new Map();
+
+  captureToolEvidence("search_chat_messages", {
+    query_results: [
+      { query: "бот", matched_count: 2, returned_message_ids: ["47524", "47554"] },
+      { query: "имя", matched_count: 1, returned_message_ids: ["47556"] },
+    ],
+    // Search results may omit previews entirely. Keep ID-to-aspect candidates
+    // until a full source context is opened and classified.
+    messages: [],
+  }, stats, aspects, evidenceById, evidenceAspectMap, {
+    queries: ["бот", "имя"],
+    aspect_ids: ["interaction_commands", "display_name"],
+  }, evidenceCandidateAspectMap);
+
+  assert.deepEqual([...evidenceCandidateAspectMap.get("47524")], ["interaction_commands"]);
+  assert.deepEqual([...evidenceCandidateAspectMap.get("47554")], ["interaction_commands"]);
+  assert.deepEqual([...evidenceCandidateAspectMap.get("47556")], ["display_name"]);
+  assert.equal(evidenceAspectMap.size, 0);
+
+  captureToolEvidence("get_chat_message_contexts", {
+    messages: [
+      {
+        message_id: "47524",
+        author: "@CABBA1",
+        sender_type: "user",
+        text: "А бот отвечает только по игре и имеет знания исключительно по ней, а для исправления неверных ответов служит команда /fix",
+        text_truncated: false,
+      },
+      {
+        message_id: "47554",
+        author: "@CABBA1",
+        sender_type: "user",
+        text: "И вам если че не нужно вечно тегать сообщение бота, чтоб что-то спросить. Можно просто обратиться к нему на «Советник».",
+        text_truncated: false,
+      },
+      {
+        message_id: "47556",
+        author: "@DivineWukong",
+        sender_type: "user",
+        text: "Впринципе его можно так и подписать. А то Archero_support, имя Советник не очевидно.",
+        text_truncated: false,
+      },
+    ],
+  }, stats, aspects, evidenceById, evidenceAspectMap, {
+    message_ids: [47524, 47554, 47556],
+  }, evidenceCandidateAspectMap);
+
+  assert.deepEqual([...evidenceAspectMap.get("47524")], ["interaction_commands"]);
+  assert.deepEqual([...evidenceAspectMap.get("47554")], ["interaction_commands"]);
+  assert.deepEqual([...evidenceAspectMap.get("47556")], ["display_name"]);
+  assert.equal(evidenceById.get("47524").verified, true);
+  assert.equal(evidenceById.get("47554").verified, true);
+  assert.equal(evidenceById.get("47556").verified, true);
+});
 
 const tools = [
   {
