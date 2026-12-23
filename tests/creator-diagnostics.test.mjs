@@ -91,6 +91,7 @@ test("Creator private-chat failures return the diagnostic without sending a dupl
       stage: "summary",
       chatId: 123456789,
       chatType: "private",
+      inlineResponse: true,
     });
 
     assert.equal(result.delivered, true);
