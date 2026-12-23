@@ -1673,6 +1673,9 @@ async function runFinalSemanticAudit({
   const batchSize = Math.max(1, Math.min(20, Math.trunc(Number(semanticSettings.batchSize)) || 12));
   const maxBatches = Math.max(1, Math.min(MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES, Math.trunc(Number(semanticSettings.maxBatches)) || MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES));
   const maxTransientRetries = Math.max(0, Math.min(3, semanticSettings.maxRetries == null ? 2 : (Math.trunc(Number(semanticSettings.maxRetries)) || 0)));
+  const retryBaseDelayMs = Math.max(100, Math.min(10_000, Math.trunc(Number(semanticSettings.retryBaseDelayMs)) || 1_000));
+  const retryMaxDelayMs = Math.max(retryBaseDelayMs, Math.min(30_000, Math.trunc(Number(semanticSettings.retryMaxDelayMs)) || 4_000));
+  const retryJitter = semanticSettings.retryJitter === true;
   const maxRequestTimeoutMs = Math.max(3_500, Math.min(30_000, Math.trunc(Number(semanticSettings.requestTimeoutMs)) || 14_000));
   const maxTokens = Math.max(128, Math.min(8_192, Math.trunc(Number(semanticSettings.maxTokens)) || 3_200));
   const reasoningEffort = ["minimal", "low", "medium", "high"].includes(semanticSettings.reasoningEffort)
@@ -1835,7 +1838,11 @@ async function runFinalSemanticAudit({
       } catch (error) {
         if (isRetryableSemanticAuditError(error) && transientRetryCount < maxTransientRetries) {
           const retryNumber = transientRetryCount + 1;
-          const retryDelayMs = getSemanticAuditRetryDelayMs(error, retryNumber);
+          const retryDelayMs = getSemanticAuditRetryDelayMs(error, retryNumber, {
+            baseDelayMs: retryBaseDelayMs,
+            maxDelayMs: retryMaxDelayMs,
+            jitterEnabled: retryJitter,
+          });
           const retryBudgetMs = deadlineAt == null ? Number.POSITIVE_INFINITY : deadlineAt - Date.now();
           if (retryBudgetMs <= retryDelayMs + 3_500) {
             failedBatchCount += 1;
@@ -2064,12 +2071,19 @@ export function isRetryableSemanticAuditError(error) {
     /high demand|temporarily unavailable|try again later|service unavailable|overloaded|timed? out/iu.test(code + " " + message);
 }
 
-export function getSemanticAuditRetryDelayMs(error, retryNumber = 1) {
-  const retry = Math.max(1, Math.min(2, Math.trunc(Number(retryNumber)) || 1));
-  const exponentialDelayMs = Math.min(4_000, 1_000 * (2 ** (retry - 1)));
+export function getSemanticAuditRetryDelayMs(error, retryNumber = 1, {
+  baseDelayMs = 1_000,
+  maxDelayMs = 4_000,
+  jitterEnabled = false,
+} = {}) {
+  const retry = Math.max(1, Math.min(3, Math.trunc(Number(retryNumber)) || 1));
+  const safeBase = Math.max(100, Math.min(10_000, Math.trunc(Number(baseDelayMs)) || 1_000));
+  const safeMaximum = Math.max(safeBase, Math.min(30_000, Math.trunc(Number(maxDelayMs)) || 4_000));
+  const exponentialDelayMs = Math.min(safeMaximum, safeBase * (2 ** (retry - 1)));
+  const jitter = jitterEnabled ? Math.floor(Math.random() * Math.min(500, exponentialDelayMs * 0.25)) : 0;
   const retryAfterMs = Number(error?.retryAfterMs);
   return Math.max(
-    exponentialDelayMs,
+    exponentialDelayMs + jitter,
     Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? Math.ceil(retryAfterMs) : 0,
   );
 }
@@ -3372,6 +3386,9 @@ export async function runMultiAgentResearch({
             maxTokens: researchConfig.semanticAuditMaxTokens,
             maxClaims: researchConfig.semanticAuditMaxClaims,
             reasoningEffort: researchConfig.semanticAuditReasoningEffort,
+            retryBaseDelayMs: researchConfig.semanticAuditRetryBaseDelayMs,
+            retryMaxDelayMs: researchConfig.semanticAuditRetryMaxDelayMs,
+            retryJitter: researchConfig.semanticAuditRetryJitter,
             systemPromptOverride: promptConfig.semanticAuditSystemOverride,
             systemPromptAppend: promptConfig.semanticAuditAppend,
           },
