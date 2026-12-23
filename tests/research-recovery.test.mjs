@@ -51,6 +51,20 @@ test("normalizer accepts only new bounded queries mapped to known aspects", () =
   assert.ok(result.every(item => item.source === "adaptive_gap_planner"));
 });
 
+test("adaptive query normalization applies the configured character ceiling", () => {
+  const longQuery = "эта поисковая фраза значительно длиннее установленного лимита";
+  const [result] = normalizeAdaptiveRecoveryQueries({
+    queries: [{ aspect_id: "reasons", query: longQuery }],
+  }, {
+    aspects,
+    maxQueries: 1,
+    maxPerAspect: 2,
+    maxQueryLength: 24,
+  });
+  assert.equal(result.query.length, 24);
+  assert.equal(result.query, longQuery.slice(0, 24));
+});
+
 test("merge interleaves adaptive and deterministic searches so one aspect cannot starve others", () => {
   const merged = mergeRecoveryQueryPlans(aspects,
     [
