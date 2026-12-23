@@ -119,6 +119,28 @@
         <button class="secondary" id="importSettings" type="button">Импорт JSON</button>
         <input id="settingsFile" type="file" accept="application/json,.json" hidden>
       </div>
+      <details style="margin-top:14px">
+        <summary>Справочник всех настроек и ограничений</summary>
+        <div class="config-note">
+          **model** — **name** (пусто = модель окружения; допустимы только ID gemini-*), **reasoningEffort** (inherit/minimal/low/medium/high), **requestTimeoutMs** (1000–55000), **retryDelaysMs** (до трёх пауз 250–30000 мс).
+
+          **agent** — **maxModelCalls** (1–18), **maxToolCalls** (0–8), **maxTokens** (128–8192), **reasoningEffort**, **requireToolCallOnFirstStep**, **maxModelRequestTimeoutMs** (1000–55000), **maxModelRetries** (0–2), **retryBaseDelayMs** (100–10000), **retryMaxDelayMs** (100–30000), **retryJitter**, **minToolExecutionBudgetMs** (0–50000). Эти же лимиты задаются отдельно в **roles.archivist**, **roles.auditor**, **roles.backupResearcher**, **roles.coordinator** и **roles.judge**.
+
+          **runtime** — общий **requestDeadlineMs** (5000–150000) и резерв времени для инструментов **toolExecutionHeadroomMs** (0–50000).
+
+          **history** — **defaultPeriodHours** (1–720), **transcriptMaxMessages** (1–500), **transcriptMaxCharacters** (1000–60000), **maxMessageCharacters** (50–4096), **includeTopicMemory**.
+
+          **research** — **dynamicPlanner** (auto/on/off), **plannerThresholdCharacters** (100–10000), **plannerMaxAspects** (1–8), **plannerMaxSearchTerms** (1–6), **plannerMaxAcceptanceCriteria** (1–5), токены и таймаут планировщика; **adaptiveRecovery** (auto/on/off), **recoveryMaxQueries** (1–8), **recoveryMaxQueriesPerAspect** (1–2), токены, таймаут, длина фраз и объём контекста повторного поиска; **gapClosure**, **gapClosureMaxQueries** (1–8), **gapClosureMaxQueriesPerAspect** (1–4), **researcherHandoff**, **structuredCoordinator**, **maxProviderRequests** (1–54), **maxConcurrentRequests** (1–2); финальный смысловой аудит — **semanticAuditEnabled**, размер и количество пакетов, число повторов, таймаут, токены, число проверяемых утверждений, уровень рассуждения и backoff.
+
+          **roles** — индивидуальные лимиты каждой роли. У Судьи дополнительно **enabled**, **threshold** (70–100) и **maxRetrievalRounds** (0–3). **research.researcherIds** выбирает Архивиста и/или Аудитора; хотя бы один должен быть включён.
+
+          **tools** — **enabled** и параметры выборки: количество поисковых фраз (1–8), совпадений с каждого края (1–5), общий размер поиска (1–80), длина сниппетов, размер пакетного чтения (1–50), длина текстов, соседний контекст и параметры выбранной темы.
+
+          **prompts** — полные замены системных инструкций и дополнительные инструкции для личности, диалога, истории, Архивиста, Аудитора, резервного исследователя, Координатора, Судьи, планировщика, адаптивного поиска и финального смыслового аудитора. Замена промпта не отменяет серверные ограничения инструментов и безопасности.
+
+          **output** — максимальная длина ответа (100–20000 символов) и показ диагностических метаданных. Сервер ограничивает все числовые параметры жёсткими пределами; значения за пределами будут приведены к разрешённому диапазону.
+        </div>
+      </details>
       <div class="config-status" id="settingsStatus" aria-live="polite"></div>
       <p class="config-note">Профили хранятся локально в браузере. Ключ доступа, Gemini API key, DATABASE_URL, Telegram webhook, SSO-защита и Production-конфигурация в JSON не входят и лабораторией не изменяются. Сервер ограничивает числовые значения и разрешает только лабораторные read-only инструменты.</p>
     </details>
@@ -322,6 +344,7 @@
         profile.toolCalls + " инструмента · " + profile.maxTokens + " токенов · reasoning " +
         profile.reasoningEffort + " · дедлайн " + Math.round(profile.requestDeadlineMs / 1000) + " сек.");
       items.push("Период по умолчанию: " + profile.defaultHistoryPeriod);
+      items.push("Повторы модели: " + profile.modelRetries + " · повторы Gemini: " + JSON.stringify(profile.providerRetryDelaysMs || []));
       items.push("Ограничение лаборатории: " + profile.unavailableLabTool + " недоступен в статическом снимке; вывод показан до Telegram-компактации.");
     }
     if (data.group) {
@@ -699,7 +722,7 @@
     topicField.hidden = mode.value !== "topic";
     const canExport = mode.value === "production_single" || mode.value === "multi_history" || mode.value === "multi_judge";
     const modeHints = {
-      production_single: "Контрольная конфигурация: тот же history-agent, системные инструкции и лимиты Production (4 вызова Gemini, 3 инструмента, 800 токенов, до 30 секунд). Показывается полный ответ агента до Telegram-компактации. Журнал Telegram reply-связей в статическом снимке недоступен.",
+      production_single: "Стартовый профиль одноагентного анализа истории. Все параметры доступны в панели конфигурации; лаборатория показывает ответ до Telegram-компактации. Журнал reply-связей недоступен в статическом снимке.",
       multi_history: "Два независимых исследователя работают последовательно; координатор собирает общий ответ.",
       multi_judge: "Два исследователя, координатор и Судья с порогом качества 99/100.",
       topic: "Продолжение анализа по источникам выбранной темы.",
