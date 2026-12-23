@@ -22,7 +22,7 @@ test("accepts an alternating private lab dialogue with up to 48 previous message
   assert.equal(normalized.at(-1).role, "user");
 });
 
-test("requires the current question to be the final user turn and applies the 4,500-character ceiling", () => {
+test("requires the current question to be the final user turn and applies the 18,000-character ceiling", () => {
   assert.throws(() => normalizeGeminiLabMessages([
     { role: "user", content: "Вопрос" },
     { role: "assistant", content: "Ответ" },
@@ -30,7 +30,7 @@ test("requires the current question to be the final user turn and applies the 4,
 
   assert.throws(() => normalizeGeminiLabMessages([
     { role: "user", content: "x".repeat(GEMINI_LAB_MAX_QUESTION_CHARACTERS + 1) },
-  ]), /4 500/);
+  ]), /18 000/);
 });
 
 test("rejects client-injected system messages, invalid ordering and oversized history", () => {
