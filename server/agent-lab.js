@@ -700,7 +700,7 @@ function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null, 
     return [
       String(promptOverrides.personalityOverride || buildConversationSystemPrompt(false)).trim(),
       systemOverride,
-      String(mode === "history" || mode === "topic" ? promptOverrides.historyAppend : promptOverrides.conversationAppend || "").trim(),
+      String((mode === "history" || mode === "topic" ? promptOverrides.historyAppend : promptOverrides.conversationAppend) || "").trim(),
     ].filter(Boolean).join("\n\n");
   }
   const base = [
@@ -761,8 +761,8 @@ function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null, 
 export default defineHandler(async event => {
   const request = event.req;
   const env = process.env;
-  if (request.method !== "POST") {
-    return json(405, { ok: false, error: "method_not_allowed" }, { allow: "POST" });
+  if (!["GET", "POST"].includes(request.method)) {
+    return json(405, { ok: false, error: "method_not_allowed" }, { allow: "GET, POST" });
   }
   if (!isAgentLabEnvironmentEnabled(env)) {
     return json(404, { ok: false, error: "not_found" });
@@ -772,6 +772,14 @@ export default defineHandler(async event => {
   const providedToken = extractAgentLabBearerToken(authorization);
   if (!agentLabTokenMatches(providedToken, env.AGENT_LAB_SECRET)) {
     return json(401, { ok: false, error: "unauthorized", message: "Проверь ключ доступа." });
+  }
+  if (request.method === "GET") {
+    const url = new URL(request.url);
+    const mode = String(url.searchParams.get("mode") || "production_single");
+    if (!["conversation", "history", "production_single", "multi_history", "multi_judge", "topic"].includes(mode)) {
+      return json(400, { ok: false, error: "invalid_mode", message: "Неизвестный профиль настроек." });
+    }
+    return json(200, { ok: true, mode, settings: getDefaultAgentLabSettings(mode) });
   }
   if (!env.GEMINI_API_KEY || !env.DATABASE_URL || !env.AGENT_LAB_CHAT_ID) {
     return json(503, { ok: false, error: "lab_not_configured" });
