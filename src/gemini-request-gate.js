@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 const GEMINI_REQUEST_GATE = Object.freeze({
   lockKey: "734921806252",
   queueTable: "mib_gemini_request_queue_slots",
@@ -5,6 +7,7 @@ const GEMINI_REQUEST_GATE = Object.freeze({
   waitTimeoutMs: 60_000,
   pollIntervalMs: 200,
   cooldownMs: 1_000,
+  queueReservationTtlMs: 120_000,
 });
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -17,32 +20,62 @@ function gateError(code, message) {
   return error;
 }
 
-async function tryTransactionLock(client) {
+async function reserveQueueSlot(db, token) {
+  const client = await db.pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query(
+      "WITH candidate AS (" +
+        "SELECT slot_id FROM " + GEMINI_REQUEST_GATE.queueTable +
+        " WHERE reservation_token IS NULL OR reserved_until < NOW()" +
+        " ORDER BY slot_id FOR UPDATE SKIP LOCKED LIMIT 1" +
+      ") " +
+      "UPDATE " + GEMINI_REQUEST_GATE.queueTable + " AS slots " +
+      "SET reservation_token = $1, reserved_until = NOW() + INTERVAL '2 minutes' " +
+      "FROM candidate WHERE slots.slot_id = candidate.slot_id " +
+      "RETURNING slots.slot_id",
+      [token],
+    );
+    await client.query("COMMIT");
+    return result.rows?.[0]?.slot_id ?? null;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function releaseQueueSlot(db, token) {
+  if (!token) return;
+  await db.pool.query(
+    "UPDATE " + GEMINI_REQUEST_GATE.queueTable +
+    " SET reservation_token = NULL, reserved_until = NULL WHERE reservation_token = $1",
+    [token],
+  );
+}
+
+async function beginAndTryRequestLock(client) {
+  await client.query("BEGIN");
   const result = await client.query(
     "SELECT pg_try_advisory_xact_lock($1::bigint) AS acquired",
     [GEMINI_REQUEST_GATE.lockKey],
   );
-  return result.rows?.[0]?.acquired === true;
-}
-
-async function reserveQueueSlot(client) {
-  const result = await client.query(
-    "SELECT slot_id FROM " + GEMINI_REQUEST_GATE.queueTable +
-    " ORDER BY slot_id LIMIT 1 FOR UPDATE SKIP LOCKED",
-  );
-  return result.rows?.[0]?.slot_id ?? null;
+  if (result.rows?.[0]?.acquired === true) return true;
+  await client.query("ROLLBACK");
+  return false;
 }
 
 /**
  * Run one Gemini operation under a transaction-scoped PostgreSQL advisory lock.
- * Transaction-scoped locks also work with Neon/PgBouncer transaction pooling.
- * Five database row locks bound the number of requests waiting behind the active one.
+ * Five short-lived database reservations bound the waiting queue. Queue
+ * reservations are released as soon as a waiter acquires the global lock.
  */
 export async function withGeminiRequestSlot(db, operation, options = {}) {
   if (typeof operation !== "function") {
     throw new TypeError("Gemini request slot requires an operation");
   }
-  if (typeof db?.pool?.connect !== "function") {
+  if (typeof db?.pool?.connect !== "function" || typeof db?.pool?.query !== "function") {
     throw new Error("A PostgreSQL connection pool is required for the global Gemini request gate");
   }
 
@@ -52,6 +85,7 @@ export async function withGeminiRequestSlot(db, operation, options = {}) {
   const now = options.now || Date.now;
   const pause = options.sleep || sleep;
   const deadline = now() + waitTimeoutMs;
+  const queueToken = randomUUID();
 
   let client;
   try {
@@ -63,53 +97,67 @@ export async function withGeminiRequestSlot(db, operation, options = {}) {
     throw cause;
   }
 
+  let requestLockHeld = false;
   let transactionOpen = false;
+  let queueReservationHeld = false;
   let destroyConnection = false;
 
   try {
-    await client.query("BEGIN");
-    transactionOpen = true;
+    requestLockHeld = await beginAndTryRequestLock(client);
+    transactionOpen = requestLockHeld;
 
-    let requestLockAcquired = await tryTransactionLock(client);
-    if (!requestLockAcquired) {
-      const queueSlot = await reserveQueueSlot(client);
-      if (queueSlot == null) {
-        // The active request may have completed while capacity was checked.
-        requestLockAcquired = await tryTransactionLock(client);
-        if (!requestLockAcquired) {
+    if (!requestLockHeld) {
+      queueReservationHeld = (await reserveQueueSlot(db, queueToken)) != null;
+      if (!queueReservationHeld) {
+        // A request may have released the main lock while capacity was checked.
+        requestLockHeld = await beginAndTryRequestLock(client);
+        transactionOpen = requestLockHeld;
+        if (!requestLockHeld) {
           throw gateError("GEMINI_QUEUE_FULL", "The Gemini request queue is full");
         }
       }
 
-      while (!requestLockAcquired) {
+      while (!requestLockHeld) {
         const remainingMs = deadline - now();
         if (remainingMs <= 0) {
           throw gateError("GEMINI_QUEUE_TIMEOUT", "Timed out while waiting for a Gemini request slot");
         }
 
-        requestLockAcquired = await tryTransactionLock(client);
-        if (!requestLockAcquired) {
+        requestLockHeld = await beginAndTryRequestLock(client);
+        transactionOpen = requestLockHeld;
+        if (!requestLockHeld) {
           await pause(Math.min(pollIntervalMs, remainingMs));
         }
       }
+
+      // The global lock is now held by this transaction. Release the separate
+      // queue reservation immediately so the slot is available to another waiter.
+      await releaseQueueSlot(db, queueToken);
+      queueReservationHeld = false;
     }
 
     try {
       return await operation();
     } finally {
-      // Keep the transaction lock for the short cooldown before allowing the
-      // next request to start.
       if (cooldownMs > 0) await pause(cooldownMs);
     }
   } finally {
     if (transactionOpen) {
       try {
-        // The gate transaction contains locks only; rollback releases both the
-        // inference lock and any reserved queue row without writing application data.
         await client.query("ROLLBACK");
+        transactionOpen = false;
+        requestLockHeld = false;
       } catch (error) {
         destroyConnection = true;
         console.error("[MIB AI] Could not release the Gemini request transaction:", error);
+      }
+    }
+    if (queueReservationHeld) {
+      try {
+        await releaseQueueSlot(db, queueToken);
+        queueReservationHeld = false;
+      } catch (error) {
+        console.error("[MIB AI] Could not release Gemini queue reservation; it will expire automatically:", error);
       }
     }
     client.release(destroyConnection);
