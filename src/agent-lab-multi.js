@@ -2002,13 +2002,13 @@ function createResearchMessages(profile, question, chat, aspects, promptSettings
     "Для аспектов взаимодействия обязательно ищи точные команды с косой чертой (/summary, /stats, /me), обращение «Советник», прямое сообщение и ответ на сообщение бота.",
     "Для аспекта display_name ищи Archero_support, «Советник», «подписать», «имя»; открывай найденные сообщения через get_chat_message_context с before_count=2 и after_count=2. Не подменяй предложение о переименовании первоначальным анонсом.",
     "Делай отчёт компактным: до четырёх существенных утверждений на аспект; ID и автор должны стоять в том же предложении, что и утверждение.",
-    "Для первого поиска используй search_chat_messages и передай по одной короткой буквальной фразе на каждый аспект, строго в указанном порядке. Не заменяй несколько аспектов одним общим словом. Допускается до восьми фраз.",
+    "Для первого поиска используй search_chat_messages и передай по одной короткой буквальной фразе на каждый аспект, строго в указанном порядке. Не заменяй несколько аспектов одним общим словом. Допускается до " + Math.max(1, Math.min(8, Number(promptSettings.toolSettings?.searchMaxQueries) || 8)) + " фраз.",
     "В каждом поисковом вызове ОБЯЗАТЕЛЬНО передавай параллельные массивы queries и aspect_ids одинаковой длины и порядка. aspect_ids обязателен даже при поиске только одного аспекта; указывай точный ID из карты аспектов для каждой фразы. Не оставляй привязку подразумеваемой.",
     "В query_results каждый результат соответствует фразе с тем же номером. Сверь matched_count отдельно по каждому аспекту. Если аспект не получил совпадений или нашёл слишком мало, зафиксируй пробел и не запускай повторный поиск внутри своей роли: общий детерминированный Gap Closure после двух независимых отчётов выполнит адресный поиск альтернативной формулировкой именно для этого аспекта.",
     "Не считай нулевые совпадения по одной буквальной фразе доказательством отсутствия темы. Пиши «не найдено по проверенным формулировкам».",
     "Если по самостоятельному аспекту найдено только 1–2 сообщения, прямо назови выборку тонкой и не делай широкий вывод. Дополнительный адресный поиск выполняет общий Gap Closure после обеих независимых ролей; не дублируй его внутри своей роли.",
     "Для каждого автора указывай только действие, которое подтверждено именно его сообщением: разработка, предложение, тестирование, вопрос, использование или критика — разные роли и не взаимозаменяемы.",
-    "После поиска выбери источники из разных аспектов и одним вызовом get_chat_message_contexts открой до 15 сообщений. Проверь text_truncated: если у важного источника стоит true, открой именно его через get_chat_message_context с before_count=0 и after_count=0, чтобы получить исходный текст (до 4096 символов). Не считай усечённый фрагмент полностью проверенным.",
+    "После поиска выбери источники из разных аспектов и одним вызовом get_chat_message_contexts открой до " + Math.max(1, Math.min(50, Number(promptSettings.toolSettings?.batchContextMaxMessages) || 15)) + " сообщений. Проверь text_truncated: если у важного источника стоит true, открой именно его через get_chat_message_context с before_count=0 и after_count=0, чтобы получить исходный текст (до " + Math.max(100, Math.min(4_096, Number(promptSettings.toolSettings?.singleContextMaxCharacters) || 4_096)) + " символов). Не считай усечённый фрагмент полностью проверенным.",
     String(promptSettings.researcherAppend || "").trim(),
     String(profile.id === "archivist" ? promptSettings.archivistAppend : profile.id === "auditor" ? promptSettings.auditorAppend : "").trim(),
     "Контекст группы: " + String(chat?.title || "группа") +
@@ -2027,6 +2027,9 @@ function createResearchMessages(profile, question, chat, aspects, promptSettings
       : "";
   const roleInstructions = rolePromptOverride || profile.instructions.join(" ");
   return [
+    ...(String(promptSettings.personalityOverride || "").trim()
+      ? [{ role: "system", content: String(promptSettings.personalityOverride).trim() }]
+      : []),
     { role: "system", content: [...common, "Твоя основная зона ответственности: " + profile.focus + ".", roleInstructions].join(" ") },
     { role: "user", content: "Исходный исследовательский запрос:\n" + question },
   ];
@@ -2389,7 +2392,10 @@ export async function runMultiAgentResearch({
     try {
       const result = await runAgentFn({
         env,
-        messages: createResearchMessages(profile, question, chat, aspects, promptConfig),
+        messages: createResearchMessages(profile, question, chat, aspects, {
+          ...promptConfig,
+          toolSettings: config.tools || {},
+        }),
         tools: evidenceTools,
         executeTool: roleExecuteTool,
         modelRunner: createTrackedModelRunner(boundedModelRunner, stats),
