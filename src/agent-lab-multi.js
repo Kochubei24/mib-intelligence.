@@ -2167,7 +2167,7 @@ export function normalizeJudgeEvaluation(value, aspects = [], coverage = [], thr
     gaps,
     unresolvedAspectIds,
     rawScore: Math.max(0, Math.min(100, Math.round(numericScore))),
-    scoreCappedByEvidenceLedger: unresolvedAspectIds.length > 0 && numericScore >= MULTI_AGENT_JUDGE_THRESHOLD,
+    scoreCappedByEvidenceLedger: unresolvedAspectIds.length > 0 && numericScore >= safeThreshold,
   };
 }
 
@@ -2837,7 +2837,6 @@ export async function runMultiAgentResearch({
       "Оценка 99–100 допустима только если вся работа практически безупречна: ни один обязательный аспект или критерий не пропущен, источники открыты и релевантны, существенные утверждения трассируются к ID/авторам, а противоречия и ограничения учтены. При любом существенном пробеле ставь не выше 98.",
       "Баллы — рубрика качества работы по шкале 0–100, а не вероятность истинности. Не награждай красивый текст, если доказательная база неполна.",
       "Если оценка ниже 99, перечисли конкретные пробелы по aspect_id и предложи до шести коротких поисковых фраз для повторного поиска в архиве. Запросы должны быть отличимы от уже использованных и приближены к разговорным формулировкам участников.",
-      String(promptConfig.judgeAppend || "").trim(),
       "Верни только JSON без Markdown и без текста до или после объекта, строго по схеме: { \"score\": 0, \"summary\": \"...\", \"dimension_scores\": { \"coverage\": 0, \"source_quality\": 0, \"traceability\": 0, \"criteria\": 0, \"chronology_and_conflicts\": 0 }, \"strengths\": [], \"gaps\": [ { \"aspect_id\": \"точный ID аспекта\", \"reason\": \"конкретный пробел\", \"missing_evidence\": \"что требуется найти или проверить\", \"queries\": [\"поисковая фраза\"] } ] }",
     ].join("\n"),
       String(promptConfig.judgeAppend || "").trim(),
