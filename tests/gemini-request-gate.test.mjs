@@ -1,0 +1,140 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { GEMINI_REQUEST_GATE, withGeminiRequestSlot } from "../src/gemini-request-gate.js";
+
+function createFakeDatabase(sharedLocks = new Set()) {
+  let releasedWithLocks = false;
+  return {
+    get releasedWithLocks() { return releasedWithLocks; },
+    pool: {
+      async connect() {
+        const ownedLocks = new Set();
+        return {
+          async query(sql, params = []) {
+            const key = String(params[0]);
+            if (sql.includes("pg_try_advisory_lock")) {
+              const acquired = !sharedLocks.has(key);
+              if (acquired) {
+                sharedLocks.add(key);
+                ownedLocks.add(key);
+              }
+              return { rows: [{ acquired }] };
+            }
+            if (sql.includes("pg_advisory_unlock")) {
+              const unlocked = ownedLocks.delete(key);
+              if (unlocked) sharedLocks.delete(key);
+              return { rows: [{ unlocked }] };
+            }
+            throw new Error("Unexpected query in Gemini gate test: " + sql);
+          },
+          release(destroy = false) {
+            releasedWithLocks = ownedLocks.size > 0;
+            if (destroy) {
+              for (const key of ownedLocks) sharedLocks.delete(key);
+              ownedLocks.clear();
+            }
+          },
+        };
+      },
+    },
+  };
+}
+
+test("serializes Gemini operations across separate database pools", async () => {
+  const sharedLocks = new Set();
+  const firstDb = createFakeDatabase(sharedLocks);
+  const secondDb = createFakeDatabase(sharedLocks);
+  let active = 0;
+  let maximumActive = 0;
+  let signalStarted;
+  const started = new Promise(resolve => { signalStarted = resolve; });
+
+  const timing = {
+    waitTimeoutMs: 1000,
+    pollIntervalMs: 2,
+    cooldownMs: 0,
+  };
+
+  const first = withGeminiRequestSlot(firstDb, async () => {
+    active++;
+    maximumActive = Math.max(maximumActive, active);
+    signalStarted();
+    await new Promise(resolve => setTimeout(resolve, 25));
+    active--;
+    return "first";
+  }, timing);
+
+  await started;
+  const second = withGeminiRequestSlot(secondDb, async () => {
+    active++;
+    maximumActive = Math.max(maximumActive, active);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    active--;
+    return "second";
+  }, timing);
+
+  assert.deepEqual(await Promise.all([first, second]), ["first", "second"]);
+  assert.equal(maximumActive, 1);
+  assert.equal(sharedLocks.size, 0);
+  assert.equal(firstDb.releasedWithLocks, false);
+  assert.equal(secondDb.releasedWithLocks, false);
+});
+
+test("rejects new Gemini requests when all five waiting slots are occupied", async () => {
+  const sharedLocks = new Set([GEMINI_REQUEST_GATE.lockKey]);
+  for (let index = 0; index < 2; index++) {
+    sharedLocks.add(String(BigInt(GEMINI_REQUEST_GATE.queueSlotBaseKey) + BigInt(index)));
+  }
+
+  const db = createFakeDatabase(sharedLocks);
+  await assert.rejects(
+    () => withGeminiRequestSlot(db, async () => "unreachable", {
+      maxQueuedRequests: 2,
+      waitTimeoutMs: 100,
+      pollIntervalMs: 2,
+      cooldownMs: 0,
+    }),
+    error => error.code === "GEMINI_QUEUE_FULL",
+  );
+  assert.equal(sharedLocks.size, 3);
+  assert.equal(db.releasedWithLocks, false);
+});
+
+test("releases its queue reservation after the 60-second wait deadline", async () => {
+  const sharedLocks = new Set([GEMINI_REQUEST_GATE.lockKey]);
+  const db = createFakeDatabase(sharedLocks);
+  let clock = 0;
+
+  await assert.rejects(
+    () => withGeminiRequestSlot(db, async () => "unreachable", {
+      waitTimeoutMs: 10,
+      pollIntervalMs: 3,
+      cooldownMs: 0,
+      now: () => clock,
+      sleep: async milliseconds => { clock += milliseconds; },
+    }),
+    error => error.code === "GEMINI_QUEUE_TIMEOUT",
+  );
+
+  assert.equal(clock, 10);
+  assert.deepEqual([...sharedLocks], [GEMINI_REQUEST_GATE.lockKey]);
+  assert.equal(db.releasedWithLocks, false);
+});
+
+test("applies the one-second cooldown while still holding the global request lock", async () => {
+  const sharedLocks = new Set();
+  const db = createFakeDatabase(sharedLocks);
+  const pauses = [];
+
+  const result = await withGeminiRequestSlot(db, async () => {
+    assert.equal(sharedLocks.has(GEMINI_REQUEST_GATE.lockKey), true);
+    return "done";
+  }, {
+    cooldownMs: 1000,
+    sleep: async milliseconds => { pauses.push(milliseconds); },
+  });
+
+  assert.equal(result, "done");
+  assert.deepEqual(pauses, [1000]);
+  assert.equal(sharedLocks.size, 0);
+});
