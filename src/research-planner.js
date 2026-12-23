@@ -116,11 +116,13 @@ export function extractResearchScope(value) {
   return scope || source;
 }
 
-function fallbackAspect(aspect, index, language = "ru") {
+function fallbackAspect(aspect, index, language = "ru", limits = {}) {
+  const maxTerms = Math.max(1, Math.min(MAX_SEARCH_TERMS, Math.trunc(Number(limits.maxSearchTerms)) || MAX_SEARCH_TERMS));
+  const maxCriteria = Math.max(1, Math.min(MAX_ACCEPTANCE_CRITERIA, Math.trunc(Number(limits.maxAcceptanceCriteria)) || MAX_ACCEPTANCE_CRITERIA));
   const label = cleanText(aspect?.label || aspect?.title || ("Аспект " + (index + 1)), 110);
   const focus = cleanText(aspect?.focus || label, 220);
-  const terms = cleanStringArray(aspect?.searchTerms, MAX_SEARCH_TERMS);
-  const criteria = cleanStringArray(aspect?.acceptanceCriteria, MAX_ACCEPTANCE_CRITERIA, 180);
+  const terms = cleanStringArray(aspect?.searchTerms, maxTerms);
+  const criteria = cleanStringArray(aspect?.acceptanceCriteria, maxCriteria, 180);
   return {
     id: String(aspect?.id || ("aspect_" + (index + 1))),
     label,
@@ -130,18 +132,20 @@ function fallbackAspect(aspect, index, language = "ru") {
   };
 }
 
-export function buildFallbackResearchPlan(question, fallbackAspects = []) {
+export function buildFallbackResearchPlan(question, fallbackAspects = [], limits = {}) {
   const source = cleanText(extractResearchScope(question), 2_000);
   const responseLanguage = detectResponseLanguage(source);
+  const maxAspects = Math.max(1, Math.min(MAX_ASPECTS, Math.trunc(Number(limits.maxAspects)) || MAX_ASPECTS));
+  const maxTerms = Math.max(1, Math.min(MAX_SEARCH_TERMS, Math.trunc(Number(limits.maxSearchTerms)) || MAX_SEARCH_TERMS));
   const aspects = (Array.isArray(fallbackAspects) ? fallbackAspects : [])
-    .slice(0, MAX_ASPECTS)
-    .map((aspect, index) => fallbackAspect(aspect, index, responseLanguage));
+    .slice(0, maxAspects)
+    .map((aspect, index) => fallbackAspect(aspect, index, responseLanguage, limits));
   if (!aspects.length) {
     aspects.push({
       id: "scope",
       label: "Основной вопрос",
       focus: source || "Исследовать исходный запрос пользователя",
-      searchTerms: source ? [source.slice(0, 100)] : ["основной вопрос"],
+      searchTerms: source ? [source.slice(0, Math.min(100, limits.maxQueryLength || 100))].slice(0, maxTerms) : ["основной вопрос"],
       acceptanceCriteria: [defaultCompletionCriterion(responseLanguage)],
     });
   }
@@ -166,9 +170,12 @@ export function normalizeResearchPlan(value, {
   question = "",
   fallbackAspects = [],
   maxAspects = MAX_ASPECTS,
+  maxSearchTerms = MAX_SEARCH_TERMS,
+  maxAcceptanceCriteria = MAX_ACCEPTANCE_CRITERIA,
 } = {}) {
   const parsed = typeof value === "string" ? parseJsonObject(value) : value;
-  const fallback = buildFallbackResearchPlan(question, fallbackAspects);
+  const limits = { maxAspects, maxSearchTerms, maxAcceptanceCriteria };
+  const fallback = buildFallbackResearchPlan(question, fallbackAspects, limits);
   if (!parsed || !Array.isArray(parsed.aspects) || parsed.aspects.length === 0) {
     return { ...fallback, planningStatus: "fallback_invalid_plan" };
   }
@@ -178,6 +185,8 @@ export function normalizeResearchPlan(value, {
   );
 
   const safeMaximum = Math.max(1, Math.min(MAX_ASPECTS, Math.trunc(Number(maxAspects)) || MAX_ASPECTS));
+  const safeSearchTerms = Math.max(1, Math.min(MAX_SEARCH_TERMS, Math.trunc(Number(maxSearchTerms)) || MAX_SEARCH_TERMS));
+  const safeAcceptanceCriteria = Math.max(1, Math.min(MAX_ACCEPTANCE_CRITERIA, Math.trunc(Number(maxAcceptanceCriteria)) || MAX_ACCEPTANCE_CRITERIA));
   const explicitAspects = fallback.aspects.length > 0 &&
     fallback.aspects.every(aspect => /^requested_\d+$/u.test(aspect.id));
 
@@ -201,14 +210,14 @@ export function normalizeResearchPlan(value, {
   const aspects = rawAspects.map((raw, index) => {
     const original = explicitAspects ? fallback.aspects[index] : null;
     const focus = cleanText(raw?.focus || raw?.description || original?.focus || raw?.label, 320);
-    const modelTerms = cleanStringArray(raw?.search_terms ?? raw?.searchTerms, MAX_SEARCH_TERMS);
+    const modelTerms = cleanStringArray(raw?.search_terms ?? raw?.searchTerms, safeSearchTerms);
     const terms = [...new Set([
       ...(original?.searchTerms || []),
       ...modelTerms,
-    ])].slice(0, MAX_SEARCH_TERMS);
+    ])].slice(0, safeSearchTerms);
     const criteria = cleanStringArray(
       raw?.acceptance_criteria ?? raw?.acceptanceCriteria,
-      MAX_ACCEPTANCE_CRITERIA,
+      safeAcceptanceCriteria,
       180,
     );
     return {
@@ -255,8 +264,18 @@ export async function createResearchPlan({
   deadlineAt = null,
   signal = null,
   stage = "agent-lab-research-planner",
+  settings = {},
 } = {}) {
-  const fallback = buildFallbackResearchPlan(question, fallbackAspects);
+  const config = settings && typeof settings === "object" ? settings : {};
+  const maxAspects = Math.max(1, Math.min(MAX_ASPECTS, Math.trunc(Number(config.maxAspects)) || MAX_ASPECTS));
+  const maxSearchTerms = Math.max(1, Math.min(MAX_SEARCH_TERMS, Math.trunc(Number(config.maxSearchTerms)) || MAX_SEARCH_TERMS));
+  const maxAcceptanceCriteria = Math.max(1, Math.min(MAX_ACCEPTANCE_CRITERIA, Math.trunc(Number(config.maxAcceptanceCriteria)) || MAX_ACCEPTANCE_CRITERIA));
+  const maxTokens = Math.max(128, Math.min(8_192, Math.trunc(Number(config.maxTokens)) || 2_000));
+  const reasoningEffort = ["minimal", "low", "medium", "high"].includes(config.reasoningEffort) ? config.reasoningEffort : "medium";
+  const requestTimeoutMs = Math.max(2_500, Math.min(30_000, Math.trunc(Number(config.requestTimeoutMs)) || 12_000));
+  const systemPrompt = String(config.systemPromptOverride || SYSTEM_PROMPT).slice(0, 12_000);
+  const systemPromptAppend = String(config.systemPromptAppend || "").slice(0, 6_000);
+  const fallback = buildFallbackResearchPlan(question, fallbackAspects, { maxAspects, maxSearchTerms, maxAcceptanceCriteria });
   const diagnostics = {
     status: "fallback",
     attempted: false,
@@ -270,7 +289,7 @@ export async function createResearchPlan({
     error.code = "AGENT_REQUEST_ABORTED";
     throw error;
   }
-  const remainingMs = deadlineAt == null ? 12_000 : deadlineAt - Date.now();
+  const remainingMs = deadlineAt == null ? requestTimeoutMs : deadlineAt - Date.now();
   if (typeof modelRunner !== "function" || remainingMs < 2_500) {
     diagnostics.error = typeof modelRunner !== "function"
       ? "planner_model_runner_unavailable"
@@ -285,7 +304,7 @@ export async function createResearchPlan({
   }));
   const input = {
     messages: [
-      { role: "system", content: SYSTEM_PROMPT },
+      { role: "system", content: [systemPrompt, systemPromptAppend].filter(Boolean).join("\n\n") },
       {
         role: "user",
         content: JSON.stringify({
@@ -301,8 +320,8 @@ export async function createResearchPlan({
       },
     ],
     response_format: { type: "json_object" },
-    max_tokens: 2_000,
-    reasoning_effort: "medium",
+    max_tokens: maxTokens,
+    reasoning_effort: reasoningEffort,
   };
 
   diagnostics.attempted = true;
