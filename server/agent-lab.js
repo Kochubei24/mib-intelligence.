@@ -276,6 +276,7 @@ export async function runSingleAgentGapClosure({
   researchPlan = null,
   report = "",
   modelRunner = null,
+  recoverySettings = {},
 }) {
   const assertActive = () => {
     if (signal?.aborted) {
@@ -318,6 +319,7 @@ export async function runSingleAgentGapClosure({
       deadlineAt,
       signal,
       stage: "agent-lab-history-adaptive-gap-planner",
+      settings: recoverySettings,
     });
     assertActive();
     adaptiveGapPlan = recovery.queries;
@@ -334,8 +336,16 @@ export async function runSingleAgentGapClosure({
       ? "Модель для адаптивного планирования недоступна."
       : "Недостаточно времени для адаптивного планирования дополнительного поиска.";
   }
-  const deterministicGapPlan = buildGapClosureQueries(aspects, initialCoverage, [{ stats: metrics }]);
-  const gapPlan = mergeRecoveryQueryPlans(aspects, adaptiveGapPlan, deterministicGapPlan);
+  const deterministicGapPlan = buildGapClosureQueries(aspects, initialCoverage, [{ stats: metrics }], {
+    maxQueries: recoverySettings.gapClosureMaxQueries,
+    maxQueriesPerAspect: recoverySettings.gapClosureMaxQueriesPerAspect,
+  });
+  const gapPlan = mergeRecoveryQueryPlans(aspects, adaptiveGapPlan, deterministicGapPlan, {
+    maxQueries: Math.min(
+      Number(recoverySettings.gapClosureMaxQueries) || 8,
+      Number(recoverySettings.recoveryMaxQueries) || 8,
+    ),
+  });
   const gapClosure = {
     attempted: false,
     searchCalls: 0,
@@ -906,12 +916,13 @@ export default defineHandler(async event => {
             return modelResult;
           }
         : baseModelRunner;
+      const plannerMaxAspects = Number(settings.research?.plannerMaxAspects) || 8;
       let historyAspects = payload.mode === "history"
-        ? buildResearchAspects(payload.question)
+        ? buildResearchAspects(payload.question).slice(0, plannerMaxAspects)
         : [];
       const isMultiAgentMode = payload.mode === "multi_history" || payload.mode === "multi_judge";
       const multiAspects = isMultiAgentMode
-        ? buildResearchAspects(payload.question)
+        ? buildResearchAspects(payload.question).slice(0, plannerMaxAspects)
         : [];
       const planningAspects = historyMetrics ? historyAspects : multiAspects;
       const useDynamicResearchPlanning = settings.research?.dynamicPlanner === "on" ||
@@ -929,9 +940,23 @@ export default defineHandler(async event => {
               deadlineAt: requestDeadlineAt,
               signal: requestSignal,
               stage: "agent-lab-history-planner",
+              settings: {
+                maxAspects: settings.research?.plannerMaxAspects,
+                maxSearchTerms: settings.research?.plannerMaxSearchTerms,
+                maxAcceptanceCriteria: settings.research?.plannerMaxAcceptanceCriteria,
+                maxTokens: settings.research?.plannerMaxTokens,
+                requestTimeoutMs: settings.research?.plannerRequestTimeoutMs,
+                reasoningEffort: settings.research?.plannerReasoningEffort,
+                systemPromptOverride: settings.prompts?.plannerSystemOverride,
+                systemPromptAppend: settings.prompts?.plannerAppend,
+              },
             })
           : {
-              plan: buildFallbackResearchPlan(payload.question, historyAspects),
+              plan: buildFallbackResearchPlan(payload.question, historyAspects, {
+                maxAspects: settings.research?.plannerMaxAspects,
+                maxSearchTerms: settings.research?.plannerMaxSearchTerms,
+                maxAcceptanceCriteria: settings.research?.plannerMaxAcceptanceCriteria,
+              }),
               diagnostics: {
                 status: "deterministic_short_request",
                 attempted: false,
@@ -1142,6 +1167,24 @@ export default defineHandler(async event => {
             researchPlan: historyPlan,
             report: result.text,
             modelRunner: trackedModelRunner,
+            recoverySettings: {
+              maxQueries: settings.research?.recoveryMaxQueries,
+              maxQueriesPerAspect: settings.research?.recoveryMaxQueriesPerAspect,
+              maxTokens: settings.research?.recoveryMaxTokens,
+              requestTimeoutMs: settings.research?.recoveryRequestTimeoutMs,
+              reasoningEffort: settings.research?.recoveryReasoningEffort,
+              maxQueryLength: settings.research?.recoveryMaxQueryLength,
+              maxPriorSearches: settings.research?.recoveryMaxPriorSearches,
+              maxResearcherReports: settings.research?.recoveryMaxResearcherReports,
+              maxEvidenceSamplesPerAspect: settings.research?.recoveryMaxEvidenceSamplesPerAspect,
+              maxEvidenceCharacters: settings.research?.recoveryMaxEvidenceCharacters,
+              maxSearchTermsPerAspect: settings.research?.recoveryMaxSearchTermsPerAspect,
+              maxCriteriaPerAspect: settings.research?.recoveryMaxCriteriaPerAspect,
+              gapClosureMaxQueries: settings.research?.gapClosureMaxQueries,
+              gapClosureMaxQueriesPerAspect: settings.research?.gapClosureMaxQueriesPerAspect,
+              systemPromptOverride: settings.prompts?.recoverySystemOverride,
+              systemPromptAppend: settings.prompts?.recoveryAppend,
+            },
           });
           result = finalizeSingleAgentTelemetry(result, historyMetrics, historyAspects, gapClosure, {
             question: payload.question,
