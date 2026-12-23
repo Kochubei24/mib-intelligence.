@@ -38,10 +38,11 @@ function normalizeMessageIds(value, maximum = 15) {
   return [...new Set(value.map(safeMessageId))];
 }
 
-function normalizeQueries(value, maximum = 8) {
+function normalizeQueries(value, maximum = 8, maxCharacters = 100) {
   const safeMaximum = Math.max(1, Math.min(8, Math.trunc(Number(maximum)) || 8));
+  const safeCharacters = Math.max(20, Math.min(100, Math.trunc(Number(maxCharacters)) || 100));
   const raw = Array.isArray(value) ? value : [value];
-  const queries = [...new Set(raw.map(item => String(item || "").trim().slice(0, 100)).filter(item => item.length >= 2))].slice(0, safeMaximum);
+  const queries = [...new Set(raw.map(item => String(item || "").trim().slice(0, safeCharacters)).filter(item => item.length >= 2))].slice(0, safeMaximum);
   if (!queries.length) throw new Error("Укажи хотя бы одну поисковую фразу длиной от двух символов.");
   return queries;
 }
@@ -234,6 +235,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
   };
   const limits = {
     searchMaxQueries: boundedSetting(toolSettings.searchMaxQueries, 8, 1, 8),
+    searchQueryMaxCharacters: boundedSetting(toolSettings.searchQueryMaxCharacters, 100, 20, 100),
     searchPerSideLimit: boundedSetting(toolSettings.searchPerSideLimit, 2, 1, 5),
     searchResultLimit: boundedSetting(toolSettings.searchResultLimit, 35, 1, 80),
     searchExcerptMaxCharacters: boundedSetting(toolSettings.searchExcerptMaxCharacters, 120, 40, 1_000),
@@ -253,9 +255,9 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       parameters: {
         type: "object",
         properties: {
-          queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: 100 }, description: "До " + limits.searchMaxQueries + " коротких буквальных фраз для разных аспектов вопроса; например бот, помощник, API, токены, нейросеть." },
+          queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: limits.searchQueryMaxCharacters }, description: "До " + limits.searchMaxQueries + " коротких буквальных фраз для разных аспектов вопроса; например бот, помощник, API, токены, нейросеть." },
           aspect_ids: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 1, maxLength: 80 }, description: "Необязательные ID аспектов в том же порядке, что и queries. Для точной привязки дополнительного поиска." },
-          query: { type: "string", minLength: 2, maxLength: 100, description: "Одна поисковая фраза для совместимости с прежними вызовами; предпочитай queries." },
+          query: { type: "string", minLength: 2, maxLength: limits.searchQueryMaxCharacters, description: "Одна поисковая фраза для совместимости с прежними вызовами; предпочитай queries." },
           author: { type: "string", minLength: 2, maxLength: 80, description: "Необязательное имя или username автора." },
           per_side_limit: { type: "integer", minimum: 1, maximum: limits.searchPerSideLimit, description: "Сколько старейших и новейших совпадений вернуть для каждой фразы." },
           limit: { type: "integer", minimum: 1, maximum: Math.min(15, limits.searchPerSideLimit * 2), description: "Устаревший лимит; ограничивается настройкой сообщений с каждого края." },
@@ -304,7 +306,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       parameters: {
         type: "object",
         properties: {
-          queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: 100 } },
+          queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: limits.searchQueryMaxCharacters } },
         },
         required: ["queries"],
         additionalProperties: false,
@@ -374,7 +376,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         parameters: {
           type: "object",
           properties: {
-            queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: 100 } },
+            queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: limits.searchQueryMaxCharacters } },
             limit: { type: "integer", minimum: 1, maximum: limits.selectedTopicSearchResultLimit },
           },
           required: ["queries"],
@@ -387,7 +389,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         parameters: {
           type: "object",
           properties: {
-            queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: 100 } },
+            queries: { type: "array", minItems: 1, maxItems: limits.searchMaxQueries, items: { type: "string", minLength: 2, maxLength: limits.searchQueryMaxCharacters } },
           },
           required: ["queries"],
           additionalProperties: false,
@@ -410,7 +412,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
 
   async function execute(name, args) {
     if (name === "search_chat_messages") {
-      const queries = normalizeQueries(args.queries ?? args.query, limits.searchMaxQueries);
+      const queries = normalizeQueries(args.queries ?? args.query, limits.searchMaxQueries, limits.searchQueryMaxCharacters);
       const perSideLimit = safeLimit(args.per_side_limit ?? args.limit, limits.searchPerSideLimit, limits.searchPerSideLimit);
       const params = [queries, chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER];
       let filters = "";
@@ -957,7 +959,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     }
 
     if (name === "count_chat_participants") {
-      const queries = normalizeQueries(args.queries ?? args.query, limits.searchMaxQueries);
+      const queries = normalizeQueries(args.queries ?? args.query, limits.searchMaxQueries, limits.searchQueryMaxCharacters);
       const params = [chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER];
       const predicate = textPredicates(queries, params);
       const row = await db.prepare(
@@ -997,7 +999,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     }
 
     if (name === "search_selected_topic_messages" || name === "count_selected_topic_participants") {
-      const queries = normalizeQueries(args.queries, limits.searchMaxQueries);
+      const queries = normalizeQueries(args.queries, limits.searchMaxQueries, limits.searchQueryMaxCharacters);
       const sourceCoverage = await loadTopicSourceCoverage(
         db, chatId, safeTopicSourceIds, currentMessageId,
       );
