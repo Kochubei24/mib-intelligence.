@@ -1080,6 +1080,7 @@ export default defineHandler(async event => {
           stage: "agent-lab-" + payload.mode,
           ...settings.agent,
           maxModelRequestTimeoutMs: settings.agent?.maxModelRequestTimeoutMs || settings.model?.requestTimeoutMs || 35_000,
+          minToolExecutionBudgetMs: settings.runtime?.toolExecutionHeadroomMs || 0,
           signal: requestSignal,
           deadlineAt: historyDeadlineAt,
         });
@@ -1174,6 +1175,7 @@ export default defineHandler(async event => {
           sourceExampleCount: safeSourceIds(topic).length,
           analysisMessageCount: Number(session.message_count || 0),
           expiresAt: session.topic_catalog_expires_at,
+        } : null,
         }),
       });
     } finally {
