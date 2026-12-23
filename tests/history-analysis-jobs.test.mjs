@@ -1113,7 +1113,7 @@ test("source-history-change notices remain durable until Telegram accepts them",
     const job = await db.prepare(
       "SELECT error_code FROM history_analysis_jobs WHERE id = ?"
     ).bind(jobId).first();
-    assert.equal(job.error_code, "workflow_failed_notified");
+    assert.equal(job.error_code, "source_history_changed_notified");
 
     const sourceCount = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
