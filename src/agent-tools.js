@@ -140,6 +140,44 @@ function selectRankedSearchCandidates(candidates, budget) {
   };
 }
 
+function normalizeTopicSourceIds(value) {
+  const seen = new Set();
+  const ids = [];
+  for (const item of Array.isArray(value) ? value : []) {
+    const id = String(item ?? "").trim();
+    const number = Number(id);
+    if (!/^\\d{1,20}$/.test(id) || !Number.isSafeInteger(number) || number <= 0 || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+    if (ids.length >= 80) break;
+  }
+  return ids;
+}
+
+function summarizeTopicSourceCoverage(sourceIds, messages) {
+  const availableIds = new Set((messages || []).map(message => String(message.message_id)));
+  const missingSourceIds = sourceIds.filter(id => !availableIds.has(id));
+  return {
+    requested_source_count: sourceIds.length,
+    available_source_count: sourceIds.length - missingSourceIds.length,
+    missing_source_count: missingSourceIds.length,
+    missing_source_ids: missingSourceIds,
+    complete: sourceIds.length > 0 && missingSourceIds.length === 0,
+  };
+}
+
+async function loadTopicSourceCoverage(db, chatId, sourceIds, currentMessageId) {
+  if (!sourceIds.length) return summarizeTopicSourceCoverage(sourceIds, []);
+  const result = await db.prepare(
+    "SELECT selected.message_id::text AS message_id " +
+    "FROM unnest(?::bigint[]) WITH ORDINALITY AS selected(message_id, ordinal) " +
+    "JOIN messages AS m ON m.chat_id = ? AND m.message_id = selected.message_id AND m.message_id < ? " +
+    "WHERE m.text IS NOT NULL AND BTRIM(m.text) <> '' " +
+    "ORDER BY selected.ordinal"
+  ).bind(sourceIds, chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER).all();
+  return summarizeTopicSourceCoverage(sourceIds, result.results || []);
+}
+
 function textPredicates(queries, params) {
   const clauses = queries.map(query => {
     params.push(query);
@@ -185,6 +223,7 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
 }
 
 export function createChatAgentTools({ db, chatId, currentMessageId, analysisJobId = null, topicSourceIds = [] }) {
+  const safeTopicSourceIds = normalizeTopicSourceIds(topicSourceIds);
   const tools = [
     {
       name: "search_chat_messages",
@@ -290,7 +329,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     tools.push(
       {
         name: "get_selected_topic_message_context",
-        description: "Получить сообщение и соседние реплики, только если они принадлежат набору исходных message ID выбранного анализа. Используй для проверки хронологии и автора внутри выбранного обсуждения.",
+        description: "Получить сообщение и соседние реплики только среди точных message ID из source_ids выбранной темы каталога. Если сообщение отсутствует или не входит в этот список, результат будет found=false. Не используй общую историю для подмены выбранных источников.",
         parameters: {
           type: "object",
           properties: {
@@ -304,12 +343,12 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       },
       {
         name: "get_selected_topic_sources",
-        description: "Получить исходные сообщения, которые были непосредственно привязаны к выбранной теме при анализе истории. Это доказательные примеры, но не обязательно полный перечень сообщений темы.",
+        description: "Получить сообщения по точным ID из source_ids выбранной темы. Результат включает source_coverage и недоступные ID. Это отобранные доказательные источники, а не гарантированно полный перечень всей дискуссии; не выдавай их за полный период.",
         parameters: { type: "object", properties: {}, additionalProperties: false },
       },
       {
         name: "search_selected_topic_messages",
-        description: "Искать буквальные фразы среди message ID, сохранённых для выбранного задания анализа. Это набор исходных сообщений задания; содержание сообщений берётся из доступной текущей истории.",
+        description: "Искать буквальные фразы строго среди точных message ID из source_ids выбранной темы каталога. Не расширяй поиск на общую историю. В source_coverage проверяй доступность всех исходных сообщений; при неполноте прямо сообщи об этом.",
         parameters: {
           type: "object",
           properties: {
@@ -540,11 +579,19 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       const afterCount = Math.max(0, Math.min(5, Number(args.after_count ?? 3) || 0));
       const selectedOnly = name === "get_selected_topic_message_context";
       if (selectedOnly && !analysisJobId) throw new Error("Нет активной сессии анализа выбранной темы.");
+      if (selectedOnly && !safeTopicSourceIds.length) {
+        return {
+          found: false,
+          scope: "source_ids выбранной темы каталога",
+          source_coverage: summarizeTopicSourceCoverage(safeTopicSourceIds, []),
+          messages: [],
+        };
+      }
       const snapshotFilter = selectedOnly
-        ? " AND EXISTS (SELECT 1 FROM history_analysis_job_messages AS jm WHERE jm.job_id = ? AND jm.chat_id = m.chat_id AND jm.message_id = m.message_id)"
+        ? " AND m.message_id = ANY(?::bigint[])"
         : "";
       const makeParams = boundary => selectedOnly
-        ? [chatId, boundary, currentMessageId ?? Number.MAX_SAFE_INTEGER, analysisJobId]
+        ? [chatId, boundary, currentMessageId ?? Number.MAX_SAFE_INTEGER, safeTopicSourceIds]
         : [chatId, boundary, currentMessageId ?? Number.MAX_SAFE_INTEGER];
       const [targetResult, beforeResult, afterResult] = await Promise.all([
         db.prepare(
@@ -892,43 +939,89 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     }
 
     if (name === "get_selected_topic_sources") {
-      if (!topicSourceIds.length) return { source_count: 0, messages: [] };
+      if (!safeTopicSourceIds.length) {
+        return {
+          source_count: 0,
+          source_coverage: summarizeTopicSourceCoverage(safeTopicSourceIds, []),
+          coverage_note: "У выбранной темы нет сохранённых исходных message ID.",
+          messages: [],
+        };
+      }
       const result = await db.prepare(
-        "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, u.username, u.first_name, u.last_name " +
-        "FROM history_analysis_job_messages AS jm " +
-        "JOIN messages AS m ON m.chat_id = jm.chat_id AND m.message_id = jm.message_id " +
+        "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
+        "u.username, u.first_name, u.last_name " +
+        "FROM unnest(?::bigint[]) WITH ORDINALITY AS selected(message_id, ordinal) " +
+        "JOIN messages AS m ON m.chat_id = ? AND m.message_id = selected.message_id AND m.message_id < ? " +
         "LEFT JOIN users AS u ON u.user_id = m.user_id " +
-        "WHERE jm.job_id = ? AND jm.chat_id = ? AND m.message_id = ANY(?::bigint[]) " +
-        "ORDER BY jm.ordinal ASC"
-      ).bind(analysisJobId, chatId, topicSourceIds).all();
-      const messages = (result.results || []).map(formatMessage);
-      return { source_count: messages.length, snapshot_message_count: null, coverage_note: "Это только исходные сообщения, привязанные к теме при генерации каталога; полный перечень обсуждения не гарантируется.", messages };
+        "WHERE m.text IS NOT NULL AND BTRIM(m.text) <> '' " +
+        "ORDER BY selected.ordinal"
+      ).bind(safeTopicSourceIds, chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER).all();
+      const rows = result.results || [];
+      const messages = rows.map(row => formatMessage(row, 500));
+      return {
+        source_count: messages.length,
+        source_coverage: summarizeTopicSourceCoverage(safeTopicSourceIds, rows),
+        coverage_note: "Проверены только отобранные source_ids каталога. Даже при полной доступности этого списка он не гарантирует полный перечень всей дискуссии.",
+        messages,
+      };
     }
 
     if (name === "search_selected_topic_messages" || name === "count_selected_topic_participants") {
       const queries = normalizeQueries(args.queries);
-      const params = [analysisJobId, chatId];
+      const sourceCoverage = await loadTopicSourceCoverage(
+        db, chatId, safeTopicSourceIds, currentMessageId,
+      );
+      if (!safeTopicSourceIds.length) {
+        return name === "count_selected_topic_participants"
+          ? {
+            queries,
+            participant_count: 0,
+            matched_message_count: 0,
+            source_coverage: sourceCoverage,
+            scope: "нет доступных исходных ID выбранной темы",
+          }
+          : {
+            queries,
+            returned_messages: 0,
+            total_matching_messages: 0,
+            source_coverage: sourceCoverage,
+            messages: [],
+          };
+      }
+      const params = [safeTopicSourceIds, chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER];
       const predicate = textPredicates(queries, params);
       if (name === "count_selected_topic_participants") {
         const row = await db.prepare(
           "SELECT COUNT(DISTINCT m.user_id)::integer AS participant_count, COUNT(*)::integer AS matched_message_count " +
-          "FROM history_analysis_job_messages AS jm " +
-          "JOIN messages AS m ON m.chat_id = jm.chat_id AND m.message_id = jm.message_id " +
-          "WHERE jm.job_id = ? AND jm.chat_id = ? AND m.sender_type = 'user' AND m.user_id IS NOT NULL AND " + predicate
+          "FROM unnest(?::bigint[]) WITH ORDINALITY AS selected(message_id, ordinal) " +
+          "JOIN messages AS m ON m.chat_id = ? AND m.message_id = selected.message_id AND m.message_id < ? " +
+          "WHERE m.sender_type = 'user' AND m.user_id IS NOT NULL AND m.text IS NOT NULL AND BTRIM(m.text) <> '' AND " + predicate
         ).bind(...params).first();
-        return { queries, participant_count: Number(row?.participant_count || 0), matched_message_count: Number(row?.matched_message_count || 0), scope: "точное число уникальных участников среди доступных сообщений из сохранённого набора ID, совпавших с поисковыми фразами; это не гарантированно полный подсчёт всей темы" };
+        return {
+          queries,
+          participant_count: Number(row?.participant_count || 0),
+          matched_message_count: Number(row?.matched_message_count || 0),
+          source_coverage: sourceCoverage,
+          scope: "только сообщения из source_ids выбранной темы, совпавшие с поисковыми фразами; это не полный подсчёт участников всей темы",
+        };
       }
       const rows = await db.prepare(
         "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
         "u.username, u.first_name, u.last_name, COUNT(*) OVER()::integer AS total_matches " +
-        "FROM history_analysis_job_messages AS jm " +
-        "JOIN messages AS m ON m.chat_id = jm.chat_id AND m.message_id = jm.message_id " +
+        "FROM unnest(?::bigint[]) WITH ORDINALITY AS selected(message_id, ordinal) " +
+        "JOIN messages AS m ON m.chat_id = ? AND m.message_id = selected.message_id AND m.message_id < ? " +
         "LEFT JOIN users AS u ON u.user_id = m.user_id " +
-        "WHERE jm.job_id = ? AND jm.chat_id = ? AND " + predicate +
-        " ORDER BY jm.ordinal ASC LIMIT ?"
+        "WHERE m.text IS NOT NULL AND BTRIM(m.text) <> '' AND " + predicate +
+        " ORDER BY selected.ordinal ASC LIMIT ?"
       ).bind(...params, safeLimit(args.limit, 12, 15)).all();
-      const messages = (rows.results || []).map(formatMessage);
-      return { queries, returned_messages: messages.length, total_matching_messages: Number(rows.results?.[0]?.total_matches || 0), messages };
+      const messages = (rows.results || []).map(row => formatMessage(row, 500));
+      return {
+        queries,
+        returned_messages: messages.length,
+        total_matching_messages: Number(rows.results?.[0]?.total_matches || 0),
+        source_coverage: sourceCoverage,
+        messages,
+      };
     }
 
     throw new Error("Неизвестный инструмент.");
