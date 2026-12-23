@@ -207,7 +207,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     },
     {
       name: "get_chat_message_contexts",
-      description: "Пакетно получить до 45 найденных сообщений из общей истории текущей группы (до 1 500 символов на сообщение). Результат помечает text_truncated для длинных сообщений. Чтобы проверить полную исходную реплику длиной до 4096 символов, открой её через get_chat_message_context с before_count=0 и after_count=0.",
+      description: "Пакетно получить до 45 найденных сообщений из общей истории текущей группы (до 350 символов на сообщение). Результат помечает text_truncated для длинных сообщений. Чтобы проверить полную исходную реплику длиной до 4096 символов, открой её через get_chat_message_context с before_count=0 и after_count=0.",
       parameters: {
         type: "object",
         properties: {
@@ -485,7 +485,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
 
             // Keep a short search excerpt; selected IDs can be expanded with a
             // context tool before an agent treats them as evidence.
-            const message = formatMessage(row, 360);
+            const message = formatMessage(row, 120);
             messagesById.set(id, {
               message_id: message.message_id,
               author: message.author,
@@ -505,7 +505,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       // Overlapping search phrases may have selected the same message. Use
       // leftover candidates to fill the unused slots without losing fairness
       // in the first pass.
-      if (messagesById.size < 35) consumeCandidateQueues(remainingCandidatesByQuery);
+      if (messagesById.size < 105) consumeCandidateQueues(remainingCandidatesByQuery);
       const messages = [...messagesById.values()]
         .sort((left, right) => Number(left.message_id) - Number(right.message_id));
       return {
@@ -530,14 +530,14 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
         requested_count: messageIds.length,
         found_count: rows.length,
         missing_message_ids: messageIds.filter(id => !foundIds.has(id)),
-        messages: rows.map(row => formatMessage(row, 1500)),
+        messages: rows.map(row => formatMessage(row, 350)),
       };
     }
 
     if (name === "get_chat_message_context" || name === "get_selected_topic_message_context") {
       const messageId = safeMessageId(args.message_id);
-      const beforeCount = Math.max(0, Math.min(5, Number(args.before_count ?? 3) || 0));
-      const afterCount = Math.max(0, Math.min(5, Number(args.after_count ?? 3) || 0));
+      const beforeCount = Math.max(0, Math.min(15, Number(args.before_count ?? 3) || 0));
+      const afterCount = Math.max(0, Math.min(15, Number(args.after_count ?? 3) || 0));
       const selectedOnly = name === "get_selected_topic_message_context";
       if (selectedOnly && !analysisJobId) throw new Error("Нет активной сессии анализа выбранной темы.");
       const snapshotFilter = selectedOnly
@@ -565,7 +565,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           " ORDER BY m.message_id ASC LIMIT ?"
         ).bind(...makeParams(messageId), afterCount).all(),
       ]);
-      const before = (beforeResult.results || []).reverse().map(row => formatMessage(row, 1050));
+      const before = (beforeResult.results || []).reverse().map(row => formatMessage(row, 350));
       const target = (targetResult.results || []).map(row => formatMessage(row, 4096));
       const after = (afterResult.results || []).map(row => formatMessage(row, 350));
       return { found: target.length > 0, scope: selectedOnly ? "только сохранённый набор ID выбранного анализа" : "общая сохранённая история текущей группы", messages: [...before, ...target, ...after] };
