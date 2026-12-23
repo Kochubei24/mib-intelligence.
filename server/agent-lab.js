@@ -4,7 +4,7 @@ import { runAgent } from "../src/agent-core.js";
 import { runMultiAgentResearch, buildResearchAspects, buildGapClosureQueries, getCoordinatorEvidenceBank, validateCoordinatorEvidence, ensureAspectCoverage, normalizeSearchAspectMapping, auditClaimTraceability, buildAspectAnswerFromClaims, constrainSearchToolAspectIds } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
-import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest, MAX_BODY_BYTES } from "../src/agent-lab.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
 import { createResearchPlan } from "../src/research-planner.js";
 import { createAdaptiveRecoveryPlan, mergeRecoveryQueryPlans } from "../src/research-recovery.js";
@@ -639,7 +639,7 @@ export default defineHandler(async event => {
   let payload;
   try {
     const contentLength = Number(request.headers.get("content-length") || 0);
-    if (contentLength > 5_000) throw new Error("Запрос слишком большой.");
+    if (contentLength > MAX_BODY_BYTES) throw new Error("Запрос слишком большой.");
     payload = normalizeAgentLabRequest(await request.json());
   } catch (error) {
     return json(400, { ok: false, error: "invalid_request", message: error.message || "Ожидается корректный JSON." });

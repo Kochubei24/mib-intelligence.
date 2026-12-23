@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireAgentLabExecutionLock, acquireAgentLabExecutionLease, isNeonPooledConnectionString, AGENT_LAB_EXECUTION_LEASE_MS, AGENT_LAB_REQUEST_BUDGET_MS, getAgentLabToolExecutionHeadroomMs, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest } from "../src/agent-lab.js";
+import { acquireAgentLabExecutionLock, acquireAgentLabExecutionLease, isNeonPooledConnectionString, AGENT_LAB_EXECUTION_LEASE_MS, AGENT_LAB_REQUEST_BUDGET_MS, getAgentLabToolExecutionHeadroomMs, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest, MAX_BODY_BYTES, MAX_QUESTION_CHARS } from "../src/agent-lab.js";
 import { buildResearchAspects } from "../src/agent-lab-multi.js";
 import { runSingleAgentGapClosure, captureSingleAgentToolEvidence, buildSingleAgentCoverage } from "../server/agent-lab.js";
 
@@ -247,7 +247,10 @@ test("Agent Lab benchmark evidence export is explicit and restricted to history 
 test("Agent Lab rejects invalid modes, empty and oversized questions, and invalid topic numbers", () => {
   assert.throws(() => normalizeAgentLabRequest({ mode: "admin", question: "hi" }), /Неизвестный режим/);
   assert.throws(() => normalizeAgentLabRequest({ mode: "history", question: "   " }), /Напиши вопрос/);
-  assert.throws(() => normalizeAgentLabRequest({ mode: "history", question: "x".repeat(1501) }), /слишком длинный/);
+  assert.equal(normalizeAgentLabRequest({ mode: "history", question: "x".repeat(MAX_QUESTION_CHARS) }).question.length, MAX_QUESTION_CHARS);
+  assert.throws(() => normalizeAgentLabRequest({ mode: "history", question: "x".repeat(MAX_QUESTION_CHARS + 1) }), /слишком длинный/);
+  assert.equal(MAX_BODY_BYTES, 64_000);
+  assert.throws(() => normalizeAgentLabRequest({ mode: "history", question: "короткий вопрос", extra: "x".repeat(MAX_BODY_BYTES) }), /Запрос слишком большой/);
   assert.throws(() => normalizeAgentLabRequest({ mode: "topic", topicNumber: 0, question: "test" }), /номер темы/);
   assert.throws(() => normalizeAgentLabRequest({ mode: "topic", topicNumber: "abc", question: "test" }), /номер темы/);
   assert.throws(() => normalizeAgentLabRequest("not-json"), /корректный JSON/);

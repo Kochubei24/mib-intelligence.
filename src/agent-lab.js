@@ -1,7 +1,7 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 
-const MAX_BODY_BYTES = 5_000;
-const MAX_QUESTION_CHARS = 1_500;
+export const MAX_BODY_BYTES = 64_000;
+export const MAX_QUESTION_CHARS = 10_000;
 
 const AGENT_LAB_BRANCH = "feat/agent-core-preview-lab";
 const AGENT_LAB_EXECUTION_LOCK_KEY = "734921806252";
