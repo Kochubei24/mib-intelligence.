@@ -58,6 +58,70 @@ test("Judge scores research quality and cannot pass unresolved evidence gaps", (
   assert.ok(plan.some(item => item.aspectId === "display_name" && item.query !== "Archero_support"));
 });
 
+test("Judge-directed archive retrieval respects configurable query count, per-aspect count and length", () => {
+  const aspects = [
+    { id: "topic_a", label: "Основная тема", searchTerms: ["поисковая фраза A"] },
+    { id: "topic_b", label: "Вторая тема", searchTerms: ["поисковая фраза B"] },
+  ];
+  const coverage = aspects.map(aspect => ({
+    id: aspect.id,
+    status: "verified",
+    requiresFollowUp: false,
+  }));
+  const evaluation = normalizeJudgeEvaluation({
+    score: 75,
+    summary: "Есть конкретные пробелы.",
+    gaps: [
+      {
+        aspect_id: "topic_a",
+        reason: "Нужны детали.",
+        missing_evidence: "Проверить реплики.",
+        queries: ["очень длинная поисковая формулировка для первого аспекта", "вторая формулировка первого аспекта"],
+      },
+      {
+        aspect_id: "topic_b",
+        reason: "Нужен автор.",
+        missing_evidence: "Проверить автора.",
+        queries: ["поисковая формулировка второго аспекта"],
+      },
+    ],
+  }, aspects, coverage, 96, { maxQueriesPerAspect: 1, maxQueryLength: 24 });
+
+  assert.equal(evaluation.score, 75);
+  assert.equal(evaluation.gaps[0].queries.length, 1);
+  assert.equal(evaluation.gaps[0].queries[0].length <= 24, true);
+
+  const plan = buildJudgeQueryPlan(evaluation, aspects, coverage, [], {
+    maxQueriesPerRound: 2,
+    maxQueriesPerAspect: 1,
+    maxQueryLength: 24,
+  });
+  assert.equal(plan.length <= 2, true);
+  assert.equal(new Set(plan.map(item => item.aspectId)).size, plan.length);
+  assert.equal(plan.every(item => item.query.length <= 24), true);
+});
+
+test("deterministic gap closure respects the configured per-aspect retry limit", () => {
+  const aspects = [
+    { id: "requested_1", label: "Первая часть", focus: "Первая часть", searchTerms: ["первая часть"], acceptanceCriteria: ["есть контекст"] },
+  ];
+  const coverage = [{
+    id: "requested_1",
+    requiresFollowUp: true,
+    matchedCount: 1,
+    maxMatchedCount: 1,
+    verifiedSourceCount: 1,
+    evidenceDepth: "single_source",
+  }];
+  const results = [{ stats: { coverageSearches: [] } }];
+  const plan = buildGapClosureQueries(aspects, coverage, results, {
+    maxQueries: 8,
+    maxQueriesPerAspect: 1,
+  });
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0].aspectId, "requested_1");
+});
+
 test("a sub-99 Judge score triggers fresh aspect searches even without explicit gaps", () => {
   const aspects = [
     { id: "interaction_commands", label: "Способы взаимодействия и команды", searchTerms: ["/fix", "/help", "Советник"] },
