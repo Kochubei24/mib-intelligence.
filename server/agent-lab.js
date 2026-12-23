@@ -766,7 +766,7 @@ function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null, 
   } else if (mode === "topic") {
     base.push(
       "Это продолжение исследования выбранной темы. Пользуйся только инструментами selected-topic: search_selected_topic_messages, get_selected_topic_message_context, get_selected_topic_sources и count_selected_topic_participants. Не используй общую историю группы и не смешивай две выборки.",
-      "Предварительное описание темы из каталога — ориентир, а не доказательство. Для фактов используй строго source_ids каталога и проверяй source_coverage в каждом инструменте. Если complete=false или missing_source_count больше нуля, прямо укажи недоступные исходники и не делай выводов по отсутствующим сообщениям. Даже complete=true означает лишь, что все отобранные source_ids доступны, а не то, что найден весь массив обсуждения.",
+      "Предварительное описание темы из каталога — ориентир, а не доказательство. Для фактов используй строго source_ids каталога и проверяй source_coverage в каждом инструменте. Если complete=false, missing_source_count больше нуля или excluded_by_limit_count больше нуля, прямо укажи недоступные либо исключённые лимитом исходники и не делай выводов по отсутствующим сообщениям. Даже complete=true означает лишь, что все выбранные source_ids доступны, а не то, что найден весь массив обсуждения.",
       "Выбранная тема: " + String(topic?.title || "") + ". " +
         String(topic?.detail || "").slice(0, 1200)
     );
