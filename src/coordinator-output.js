@@ -1,3 +1,5 @@
+import { isResearchSourceRelevantToAspect } from "./research-completeness.js";
+
 const CLAIM_TYPES = new Set(["fact","proposal","question","opinion","hypothesis","joke","decision","action","result","bot_statement"]);
 const CRITERION_STATUSES = new Set(["supported","partially_supported","not_found","not_checked","conflicting","unsupported","contradicted","uncertain"]);
 
@@ -76,7 +78,11 @@ export function renderCoordinatorDraft({responseText, aspects = [], researchPlan
       const validSources = []; const seen = new Set();
       for (const id of ids) {
         const source = sourceById.get(id);
-        if (!source || !aspectMapContains(evidenceAspectMap, id, aspect.id)) { invalidSourceReferenceCount++; continue; }
+        if (!source || !aspectMapContains(evidenceAspectMap, id, aspect.id) ||
+            !isResearchSourceRelevantToAspect(source, aspect)) {
+          invalidSourceReferenceCount++;
+          continue;
+        }
         // Bot-authored messages are valid evidence about what MIB itself said,
         // but never evidence of a human participant's opinion or proposal.
         if (source.sender_type === "bot" && claimType !== "bot_statement") {

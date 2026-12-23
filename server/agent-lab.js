@@ -6,7 +6,7 @@ import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
 import { createPostgresGeminiRequestDispatcher } from "../src/gemini-dispatcher.js";
 import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest, MAX_BODY_BYTES } from "../src/agent-lab.js";
-import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
+import { hasAdequateSourceSample, hasIncompleteEvidence, isResearchSourceRelevantToAspect, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
 import { buildFallbackResearchPlan, createResearchPlan } from "../src/research-planner.js";
 import { createAdaptiveRecoveryPlan, mergeRecoveryQueryPlans } from "../src/research-recovery.js";
 import { buildResearchBenchmarkExport, collectVerifiedBenchmarkSources } from "../src/research-benchmark-export.js";
@@ -138,6 +138,9 @@ export function captureSingleAgentToolEvidence(metrics, name, result, args, aspe
       return;
     }
 
+    const searchMessageById = new Map((Array.isArray(value.messages) ? value.messages : [])
+      .filter(message => message?.message_id != null)
+      .map(message => [String(message.message_id), message]));
     for (const item of queryResults) {
       const query = String(item.query || "");
       const aspectIds = [...(mapping.aspectIdsByQuery.get(query) || [])];
@@ -148,8 +151,12 @@ export function captureSingleAgentToolEvidence(metrics, name, result, args, aspe
           matchedCount: Number(item.matched_count || 0),
           returnedMessageIds: (item.returned_message_ids || []).map(String),
         });
+        const aspect = aspects.find(candidate => String(candidate.id) === String(aspectId));
         for (const idValue of item.returned_message_ids || []) {
           const id = String(idValue);
+          const source = searchMessageById.get(id);
+          if (!source || (String(source.text || "").trim() && !source.text_truncated &&
+              !isResearchSourceRelevantToAspect(source, aspect))) continue;
           if (!metrics.evidenceAspectMap.has(id)) metrics.evidenceAspectMap.set(id, new Set());
           metrics.evidenceAspectMap.get(id).add(aspectId);
         }
@@ -161,6 +168,9 @@ export function captureSingleAgentToolEvidence(metrics, name, result, args, aspe
       for (const query of message.matched_queries || []) {
         const aspectIds = mapping.aspectIdsByQuery.get(String(query)) || [];
         for (const aspectId of aspectIds) {
+          const aspect = aspects.find(candidate => String(candidate.id) === String(aspectId));
+          if (String(message.text || "").trim() && !message.text_truncated &&
+              !isResearchSourceRelevantToAspect(message, aspect)) continue;
           if (!metrics.evidenceAspectMap.has(id)) metrics.evidenceAspectMap.set(id, new Set());
           metrics.evidenceAspectMap.get(id).add(aspectId);
         }
@@ -848,7 +858,9 @@ export default defineHandler(async event => {
             executeTool,
             deadlineAt: historyDeadlineAt,
             signal: requestSignal,
-            enableAdaptiveRecovery: useDynamicResearchPlanning,
+            // The deterministic aspect-aware Gap Closure already performs a bounded follow-up search.
+          // Avoid spending an extra Gemini call to plan those same recovery queries.
+          enableAdaptiveRecovery: false,
             env,
             question: payload.question,
             researchPlan: historyPlan,

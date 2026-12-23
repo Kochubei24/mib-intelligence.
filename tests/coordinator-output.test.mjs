@@ -293,3 +293,52 @@ test("MIB-authored sources can only support explicit bot_statement claims", () =
   assert.doesNotMatch(result.text, /Участники положительно оценили ответ MIB/u);
   assert.equal(result.criteriaAudit[0].status, "supported");
 });
+
+test("display-name claims reject unrelated lexical hits and retain the helper naming suggestion", () => {
+  const displayNameAspect = [{
+    id: "display_name",
+    label: "Предложение изменить отображаемое имя",
+    searchTerms: ["Archero_support", "Советник", "подписать", "имя", "отображаемое имя"],
+  }];
+  const displayNamePlan = {
+    aspects: [{
+      id: "display_name",
+      acceptanceCriteria: ["Найти предложение о подписи помощника."],
+    }],
+  };
+  const messages = [
+    { message_id: "47556", author: "@DivineWukong", text: "Впринципе его можно так и подписать. А то Archero_support, имя Советник не очевидно." },
+    { message_id: "46398", author: "V", text: "Что изменить? Молния и лед остались) куда их пихнуть?" },
+    { message_id: "46848", author: "Sagittarius A*", text: "Роджа)) я всегда назвала роха почему то" },
+    { message_id: "47050", author: "@Vlados44", text: "Поменять на Дракула, Отто, Тор" },
+  ].map(source => ({ ...source, sender_type: "user", verified: true, text_truncated: false }));
+  const result = renderCoordinatorDraft({
+    responseText: JSON.stringify({
+      sections: [{
+        aspect_id: "display_name",
+        claims: messages.map(source => ({
+          claim_id: "claim_" + source.message_id,
+          text: "Участник предложил вариант отображаемого имени помощника.",
+          source_ids: [source.message_id],
+          claim_type: "proposal",
+          quote_source_id: source.message_id,
+          quote: source.text,
+        })),
+        criterion_checks: [],
+      }],
+      overall_limitations: [],
+    }),
+    aspects: displayNameAspect,
+    researchPlan: displayNamePlan,
+    evidenceBank: messages,
+    evidenceAspectMap: new Map(messages.map(source => [source.message_id, new Set(["display_name"])])),
+    coverage: [{ id: "display_name", status: "verified" }],
+  });
+
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.claims.map(claim => claim.verifiedSourceIds), [["47556"]]);
+  assert.equal(result.rejectedClaims, 3);
+  assert.equal(result.invalidSourceReferenceCount, 3);
+  assert.match(result.text, /ID 47556, автор: @DivineWukong/u);
+  assert.doesNotMatch(result.text, /ID 46398|ID 46848|ID 47050/u);
+});

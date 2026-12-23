@@ -3,7 +3,7 @@ import { buildFallbackResearchPlan, createResearchPlan, detectResponseLanguage, 
 import { createAdaptiveRecoveryPlan, mergeRecoveryQueryPlans } from "./research-recovery.js";
 import { extractModelText, extractUsageMetrics } from "./ai-runtime.js";
 import { validateSemanticClaimAudit } from "./semantic-claim-audit.js";
-import { hasAdequateSourceSample, hasIncompleteEvidence, summarizeAspectCompleteness } from "./research-completeness.js";
+import { hasAdequateSourceSample, hasIncompleteEvidence, isResearchSourceRelevantToAspect, summarizeAspectCompleteness } from "./research-completeness.js";
 import { renderCoordinatorDraft, finalizeCoordinatorCriteriaAudit } from "./coordinator-output.js";
 import { buildResearchBenchmarkExport, collectVerifiedBenchmarkSources } from "./research-benchmark-export.js";
 
@@ -155,11 +155,11 @@ const RESEARCHERS = Object.freeze([
       "Ты — Аудитор MIB. Ты проводишь независимое исследование, а не проверяешь пересказ Архивиста: его отчёт тебе не предоставлен.",
       "Ищи то, что обычно выпадает из основного рассказа: ограничения, проблемы, риски, возражения, сомнения, исправления, негативные отзывы, стоимость, токены, API, способы оплаты, санкционные ограничения, тестирование и результаты.",
       "Адаптируй эти направления к исходному вопросу. Если запрос не об ИИ, не ищи искусственно оплату или ботов: ищи контраргументы, исключения, неудачные попытки, альтернативные объяснения и разногласия, относящиеся к теме.",
-      "Используй обязательную карту аспектов из системного сообщения. Первым поиском передай до восьми коротких буквальных фраз — ровно по одной на каждый аспект и строго в том же порядке. Выбирай разговорные варианты, синонимы, названия моделей и формулировки участников, а не только слова из вопроса. Сверь matched_count и returned_message_ids отдельно для каждого аспекта; при нулевых совпадениях или только 1–2 найденных сообщениях обязательно выполни дополнительный адресный поиск альтернативными разговорными формулировками и синонимами. Затем используй get_chat_message_contexts для полных текстов до 15 источников. При необходимости уточняй контекст через get_chat_message_context.",
+      "Используй обязательную карту аспектов из системного сообщения. Первым поиском передай до восьми коротких буквальных фраз — ровно по одной на каждый аспект и строго в том же порядке. Выбирай разговорные варианты, синонимы, названия моделей и формулировки участников, а не только слова из вопроса. Сверь matched_count и returned_message_ids отдельно для каждого аспекта. Затем одним вызовом get_chat_message_contexts открой полные тексты до 15 важных источников; при необходимости уточняй контекст через get_chat_message_context. Если у аспекта 0–2 источника, явно зафиксируй этот пробел в отчёте: общий адресный Gap Closure после обеих независимых ролей выполнит дополнительный поиск, поэтому не дублируй его внутри своей роли.",
       "Проверяй, кто именно высказал мнение или сообщил о проблеме. Не превращай единичную реплику в мнение всей группы. Отделяй установленный факт от личной оценки, шутки и предположения.",
       "Если у аспекта только один полностью открытый источник, зафиксируй единичное свидетельство и не делай вывод о позиции всей группы. Для широкого вывода ищи дополнительные независимые сообщения и альтернативные формулировки.",
       "Для проблем качества ИИ ищи не только «ошибки», но и разговорные варианты: «выдумывает», «выдумывает дичь», «несёт ерунду», «неправильно отвечает», «бред», «врёт», «поправить», «фикс», «тестировать». При запросе об обратной связи приоритетно ищи сообщения участников, а не собственные ответы MIB.",
-      "Не останавливайся после одного найденного сообщения по широкому аспекту. Если найдено 1–2 сообщения или готовится отрицательный/групповой вывод, выполни дополнительный поиск другой буквальной формулировкой и открой новые источники.",
+      "Не превращай тонкую выборку в общий вывод. Если найдено 1–2 сообщения или готовится отрицательный/групповой вывод, отметь недостаток доказательств и оставь адресный дополнительный поиск общему Gap Closure после обеих ролей.",
       "Отдельно укажи противоречия и возможные смешения разных проектов. Если важная часть исходного вопроса не обнаружена, прямо сообщи об этом.",
       "Не пиши окончательный ответ пользователю. Верни независимый критический доказательный отчёт координатору.",
     ],
@@ -644,6 +644,9 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
       return;
     }
 
+    const searchMessageById = new Map((Array.isArray(value.messages) ? value.messages : [])
+      .filter(message => message?.message_id != null)
+      .map(message => [String(message.message_id), message]));
     for (const item of queryResults) {
       const query = String(item.query || "");
       const mappedAspectIds = [...(mapping.aspectIdsByQuery.get(query) || [])];
@@ -654,8 +657,12 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
           matchedCount: Number(item.matched_count || 0),
           returnedMessageIds: (item.returned_message_ids || []).map(String),
         });
+        const aspect = aspects.find(candidate => String(candidate.id) === String(aspectId));
         for (const idValue of item.returned_message_ids || []) {
           const id = String(idValue);
+          const source = searchMessageById.get(id);
+          if (!source || (String(source.text || "").trim() && !source.text_truncated &&
+              !isResearchSourceRelevantToAspect(source, aspect))) continue;
           if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
           evidenceAspectMap.get(id).add(aspectId);
         }
@@ -667,6 +674,9 @@ function captureToolEvidence(name, result, stats, aspects, evidenceById, evidenc
       for (const query of message.matched_queries || []) {
         const aspectIds = mapping.aspectIdsByQuery.get(String(query)) || [];
         for (const aspectId of aspectIds) {
+          const aspect = aspects.find(candidate => String(candidate.id) === String(aspectId));
+          if (String(message.text || "").trim() && !message.text_truncated &&
+              !isResearchSourceRelevantToAspect(message, aspect)) continue;
           if (!evidenceAspectMap.has(id)) evidenceAspectMap.set(id, new Set());
           evidenceAspectMap.get(id).add(aspectId);
         }
@@ -1378,7 +1388,7 @@ export function buildAspectAnswerFromClaims(aspects = [], coverage = [], claims 
           if (!source || source.verified !== true || source.text_truncated || source.message_id == null) return false;
           const text = String(source.text || "").trim();
           const author = String(source.author || "").trim();
-          if (!text || !author) return false;
+          if (!text || !author || !isResearchSourceRelevantToAspect(source, aspect)) return false;
           const mappedAspects = evidenceAspectMap?.get(String(source.message_id));
           return mappedAspects instanceof Set
             ? mappedAspects.has(String(aspect.id))
@@ -1451,19 +1461,7 @@ function isFallbackClaimRelevant(claim, aspect) {
 }
 
 function isFallbackSourceRelevant(source, aspect) {
-  const text = String(source?.text || "").toLocaleLowerCase("ru").replace(/ё/gu, "е");
-  const id = String(aspect?.id || "");
-  if (id === "bot_presentation") return /archero\s*2|помощник|archero[_\s-]*helper|советник/iu.test(text);
-  if (id === "interaction_commands") return /советник|archero[_\s-]*helper|\/(?:summary|stats|me)\b|ответом|команд/iu.test(text);
-  if (id === "display_name") return /archero[_\s-]*support|советник|подпис|отображаем|имя|назван/iu.test(text);
-  const terms = Array.isArray(aspect?.searchTerms) ? aspect.searchTerms : [];
-  return terms.some(term => {
-    const query = String(term).toLocaleLowerCase("ru").replace(/ё/gu, "е").trim();
-    if (query.length < 3) return false;
-    if (query.startsWith("/")) return text.includes(query);
-    const words = query.split(/\s+/u).filter(word => word.length >= 4);
-    return text.includes(query) || (words.length > 0 && words.every(word => text.includes(word)));
-  });
+  return isResearchSourceRelevantToAspect(source, aspect);
 }
 
 function splitResearchReportClaims(report) {
@@ -1656,6 +1654,7 @@ async function runFinalSemanticAudit({
   modelRunner,
   auditorStats,
   deadlineAt,
+  signal = null,
 }) {
   const expectedClaims = Array.isArray(claimAudit?.claims) ? claimAudit.claims : [];
   const emptyResult = {
@@ -1716,7 +1715,8 @@ async function runFinalSemanticAudit({
   }
 
   const reviewedById = new Map();
-  const batchSize = 8;
+  // One compact verdict per claim: batches of twelve reduce repeated API overhead.
+  const batchSize = 12;
   const maxBatches = MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES;
   let reviewedBatchCount = 0;
   let failedBatchCount = 0;
@@ -1776,6 +1776,7 @@ async function runFinalSemanticAudit({
     auditorStats.modelCalls += 1;
     modelCallCount += 1;
     let transientRetryCount = 0;
+    const maxTransientRetries = 2;
     let batchCompleted = false;
     while (!batchCompleted) {
       const attemptRemainingMs = deadlineAt == null ? 14_000 : deadlineAt - Date.now();
@@ -1810,9 +1811,20 @@ async function runFinalSemanticAudit({
         }
         batchCompleted = true;
       } catch (error) {
-        if (isRetryableSemanticAuditError(error) && transientRetryCount < 1) {
+        if (isRetryableSemanticAuditError(error) && transientRetryCount < maxTransientRetries) {
+          const retryNumber = transientRetryCount + 1;
+          const retryDelayMs = getSemanticAuditRetryDelayMs(error, retryNumber);
+          const retryBudgetMs = deadlineAt == null ? Number.POSITIVE_INFINITY : deadlineAt - Date.now();
+          if (retryBudgetMs <= retryDelayMs + 3_500) {
+            failedBatchCount += 1;
+            batchErrors.push("Временная ошибка Gemini: повтор не помещается в оставшийся срок запроса.");
+            batchCompleted = true;
+            break;
+          }
           transientRetryCount += 1;
           auditorStats.modelRetries += 1;
+          await waitForSemanticAuditRetry(retryDelayMs, signal);
+          assertResearchRequestActive(signal);
           continue;
         }
         failedBatchCount += 1;
@@ -1962,7 +1974,7 @@ function createResearchMessages(profile, question, chat, aspects) {
     "В каждом поисковом вызове ОБЯЗАТЕЛЬНО передавай параллельные массивы queries и aspect_ids одинаковой длины и порядка. aspect_ids обязателен даже при поиске только одного аспекта; указывай точный ID из карты аспектов для каждой фразы. Не оставляй привязку подразумеваемой.",
     "В query_results каждый результат соответствует фразе с тем же номером. Сверь matched_count отдельно по каждому аспекту. Если аспект не получил совпадений или нашёл слишком мало, сделай дополнительный поиск с альтернативной формулировкой именно для этого аспекта, повторив весь массив запросов в том же порядке и заменив только нужную фразу.",
     "Не считай нулевые совпадения по одной буквальной фразе доказательством отсутствия темы. Пиши «не найдено по проверенным формулировкам».",
-    "Если по самостоятельному аспекту найдено только 1–2 сообщения, сделай дополнительный поиск альтернативными разговорными формулировками и синонимами до составления отчёта. Для широкого вывода используй несколько разных сообщений; при единственном источнике прямо назови его единичным свидетельством.",
+    "Если по самостоятельному аспекту найдено только 1–2 сообщения, прямо назови выборку тонкой и не делай широкий вывод. Дополнительный адресный поиск выполняет общий Gap Closure после обеих независимых ролей; не дублируй его внутри своей роли.",
     "Для каждого автора указывай только действие, которое подтверждено именно его сообщением: разработка, предложение, тестирование, вопрос, использование или критика — разные роли и не взаимозаменяемы.",
     "После поиска выбери источники из разных аспектов и одним вызовом get_chat_message_contexts открой до 15 сообщений. Проверь text_truncated: если у важного источника стоит true, открой именно его через get_chat_message_context с before_count=0 и after_count=0, чтобы получить исходный текст (до 4096 символов). Не считай усечённый фрагмент полностью проверенным.",
     "Контекст группы: " + String(chat?.title || "группа") +
@@ -2015,6 +2027,37 @@ export function isRetryableSemanticAuditError(error) {
   const message = String(error?.message ?? "");
   return [408, 425, 500, 502, 503, 504].includes(status) ||
     /high demand|temporarily unavailable|try again later|service unavailable|overloaded|timed? out/iu.test(code + " " + message);
+}
+
+export function getSemanticAuditRetryDelayMs(error, retryNumber = 1) {
+  const retry = Math.max(1, Math.min(2, Math.trunc(Number(retryNumber)) || 1));
+  const exponentialDelayMs = Math.min(4_000, 1_000 * (2 ** (retry - 1)));
+  const retryAfterMs = Number(error?.retryAfterMs);
+  return Math.max(
+    exponentialDelayMs,
+    Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? Math.ceil(retryAfterMs) : 0,
+  );
+}
+
+function waitForSemanticAuditRetry(delayMs, signal = null) {
+  assertResearchRequestActive(signal);
+  return new Promise((resolve, reject) => {
+    let timer = null;
+    const cleanup = () => {
+      if (timer != null) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(providerBudgetError("AGENT_REQUEST_ABORTED", "Agent request was cancelled by the client"));
+    };
+    timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, Math.max(0, Math.trunc(Number(delayMs)) || 0));
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+  });
 }
 
 export function constrainSearchToolAspectIds(tool, aspects) {
@@ -2790,6 +2833,7 @@ export async function runMultiAgentResearch({
         modelRunner: boundedModelRunner,
         auditorStats,
         deadlineAt,
+        signal,
       });
   assertResearchRequestActive(signal);
   coordinatorCriteriaAudit = finalizeCoordinatorCriteriaAudit(coordinatorCriteriaAudit, semanticAudit);

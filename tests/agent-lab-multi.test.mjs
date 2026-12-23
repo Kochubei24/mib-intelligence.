@@ -271,6 +271,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
   };
   let semanticInput = null;
   let semanticAttempts = 0;
+  const semanticStartedAt = Date.now();
   const result = await runMultiAgentResearch({
     question: "Кто предложил помощника и сколько стоил API?",
     chat: {},
@@ -303,7 +304,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
       if (options.stage === "agent-lab-multi-auditor-semantic-review") {
         semanticInput = input;
         semanticAttempts += 1;
-        if (semanticAttempts === 1) {
+        if (semanticAttempts <= 2) {
           throw Object.assign(
             new Error("This model is currently experiencing high demand. Please try again later."),
             { status: 503 },
@@ -325,7 +326,8 @@ test("final Auditor reviews every factual claim against the exact cited source I
   });
 
   assert.ok(semanticInput);
-  assert.equal(semanticAttempts, 2, "a transient high-demand failure should retry the same claim batch once");
+  assert.equal(semanticAttempts, 3, "two transient high-demand failures should receive two bounded retries");
+  assert.ok(Date.now() - semanticStartedAt >= 2_800, "transient retries must include deliberate backoff");
   assert.deepEqual(semanticInput.response_format, { type: "json_object" });
   assert.equal(semanticInput.max_tokens, 3_200);
   assert.equal(semanticInput.reasoning_effort, "medium");
@@ -359,7 +361,7 @@ test("final Auditor reviews every factual claim against the exact cited source I
   assert.equal(result.researchStatus, "partial");
   assert.match(result.text, /смысловая проверка не закрыла все аспекты/);
   assert.equal(result.agents.find(agent => agent.id === "auditor").modelCalls, 2);
-  assert.equal(result.agents.find(agent => agent.id === "auditor").modelRetries, 1);
+  assert.equal(result.agents.find(agent => agent.id === "auditor").modelRetries, 2);
 });
 
 test("multi-agent coordinator marks a failed researcher as incomplete instead of hiding it", async () => {
