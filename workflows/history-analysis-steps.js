@@ -16,6 +16,7 @@ import {
   formatHistoryTopicCatalog,
 } from "../src/history-analysis.js";
 import { sendTelegramMessagePart, splitTelegramHtmlMessage } from "../src/telegram.js";
+import { reportCreatorDiagnostic } from "../src/creator-diagnostics.js";
 import { enforceMessageRetention } from "../src/message-memory.js";
 import { processPendingHistoryJobFailureNotifications } from "../src/history-analysis-notifications.js";
 import { PROCESSING_LOCK_TTL_MS, extendHistoryJobProcessingLockForRetry, hasActiveHistoryJobProcessingLock, hasCurrentHistoryJobExecutionIdentity, renewHistoryJobProcessingLock } from "../src/processing-lock.js";
@@ -683,6 +684,22 @@ export async function markHistoryJobFailedStep(jobId, executionToken, executionG
     if (failed?.id) {
       await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
     }
+  });
+}
+
+export async function reportHistoryJobFailureToCreatorStep(jobId, failure) {
+  "use step";
+  const db = await getDatabase(process.env);
+  const job = await getJob(db, jobId);
+  if (!job || job.status !== "failed") return { delivered: false, reason: "job_not_failed" };
+
+  return reportCreatorDiagnostic(process.env, failure || new Error("History analysis failed"), {
+    stage: "history-analysis-workflow",
+    chatId: job.chat_id,
+    chatType: Number(job.chat_id) < 0 ? "supergroup" : "private",
+    requesterUserId: job.requester_user_id,
+    messageId: job.request_message_id,
+    updateId: job.telegram_update_id,
   });
 }
 
