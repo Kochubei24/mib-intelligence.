@@ -3,10 +3,10 @@ import { createPostgresDatabase, initializePostgresDatabase } from "./postgres-d
 let databasePromise;
 let geminiRequestGateDatabase;
 
-export function getGeminiRequestGateDatabase(env = process.env) {
-  if (!env.DATABASE_URL) {
-    throw new Error("DATABASE_URL is not configured");
-  }
+export async function getGeminiRequestGateDatabase(env = process.env) {
+  // Ensure migrations (including the queue-slot table) are ready before the
+  // independent lock pool begins using the schema.
+  await getDatabase(env);
 
   if (!geminiRequestGateDatabase) {
     // Keep the provider lock on its own one-connection pool. The application
