@@ -86,6 +86,9 @@ export async function reportCreatorDiagnostic(env, error, context = {}) {
       stage: safeText(context.stage, 100),
       error: safeText(deliveryError?.message || deliveryError, 300),
     });
+    // A durable history notification owns its retry schedule. Propagate the
+    // original Telegram error so retry_after and transport metadata are kept.
+    if (context.historyFailureNotificationDelivery) throw deliveryError;
     return { delivered: false, sentToCurrentChat: false, text };
   }
 }
