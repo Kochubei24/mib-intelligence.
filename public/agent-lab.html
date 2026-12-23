@@ -405,7 +405,7 @@
       {title:"Закрытие пробелов и источники",fields:["research.gapClosureMaxQueries","research.gapClosureMaxQueriesPerAspect","research.coordinatorEvidenceMaxSources"]},
       {title:"Финальная смысловая проверка",fields:["research.semanticAuditEnabled","research.semanticAuditBatchSize","research.semanticAuditMaxBatches","research.semanticAuditMaxRetries","research.semanticAuditRequestTimeoutMs","research.semanticAuditMaxTokens","research.semanticAuditMaxClaims","research.semanticAuditReasoningEffort","research.semanticAuditRetryBaseDelayMs","research.semanticAuditRetryMaxDelayMs","research.semanticAuditRetryJitter"]}
     ]},
-    {title:"Роли и их лимиты",description:"У каждой роли собственные лимиты. Судья в обычном режиме исследования можно отключить или включить в своём режиме.",roleSection:true},
+    {title:"Роли и их лимиты",description:"У каждой роли собственные лимиты. Судью можно отдельно включать или отключать; его прямой доступ к инструментам всегда закрыт.",roleSection:true},
     {title:"Инструменты и доступ к архиву",description:"Ограничивает, сколько сообщений агент может найти и открыть в отдельном запуске.",groups:[
       {title:"Доступные инструменты",fields:["tools.enabled"]},
       {title:"Поиск по истории",fields:["tools.searchMaxQueries","tools.searchQueryMaxCharacters","tools.searchPerSideLimit","tools.searchResultLimit","tools.searchExcerptMaxCharacters"]},
@@ -492,7 +492,8 @@
       const role=parts[1];
       const field=parts[2];
       const base=ROLE_FIELD_INFO[field]||{label:field,help:"Настраивает поведение этой роли.",min:0,max:100};
-      return {...base,help:base.help+" Относится к роли «"+(ROLE_OPTIONS.find(item=>item[0]===role)?.[1]||role)+"»."};
+      const roleLimits=field==="maxModelCalls"&&(role==="coordinator"||role==="judge")?{max:6}:{};
+      return {...base,...roleLimits,help:base.help+" Относится к роли «"+(ROLE_OPTIONS.find(item=>item[0]===role)?.[1]||role)+"»."};
     }
     return {label:parts[parts.length-1],help:"Параметр текущего профиля."};
   }
