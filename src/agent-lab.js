@@ -233,7 +233,6 @@ export function normalizeAgentLabSettings(value, mode = "history") {
       judgeGapClosure: booleanValue(research.judgeGapClosure, defaults.research.judgeGapClosure),
       maxProviderRequests: boundedInteger(research.maxProviderRequests, defaults.research.maxProviderRequests, 1, 54),
       maxConcurrentRequests: boundedInteger(research.maxConcurrentRequests, defaults.research.maxConcurrentRequests, 1, 2),
-      maxSemanticAuditBatches: boundedInteger(research.maxSemanticAuditBatches, defaults.research.maxSemanticAuditBatches, 1, 5),
     },
     roles: {
       archivist: normalizeRoleSettings(roles.archivist, defaults.roles.archivist),
