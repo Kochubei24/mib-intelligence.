@@ -54,6 +54,7 @@ function buildEvidenceSamples({
   evidenceById,
   evidenceAspectMap,
   perAspectLimit = 2,
+  messageCharacters = 520,
 } = {}) {
   const sourceMap = evidenceById instanceof Map
     ? evidenceById
@@ -65,7 +66,7 @@ function buildEvidenceSamples({
     for (const [id, message] of sourceMap) {
       if (!message || message.verified !== true || message.text_truncated ||
           !getAspectIdsForMessage(evidenceAspectMap, id).includes(String(aspect.id))) continue;
-      const text = cleanText(message.text, 520);
+      const text = cleanText(message.text, messageCharacters);
       if (!text) continue;
       samples.push({
         message_id: String(message.message_id ?? id),
@@ -93,7 +94,16 @@ function buildRecoveryInput({
   researcherResults,
   evidenceById,
   evidenceAspectMap,
+  limits = {},
 } = {}) {
+  const maxQueryLength = Math.max(10, Math.min(200, Math.trunc(Number(limits.maxQueryLength)) || MAX_QUERY_LENGTH));
+  const maxPriorSearches = Math.max(1, Math.min(100, Math.trunc(Number(limits.maxPriorSearches)) || 36));
+  const maxResearcherReports = Math.max(1, Math.min(4, Math.trunc(Number(limits.maxResearcherReports)) || 2));
+  const maxReportCharacters = Math.max(200, Math.min(5_000, Math.trunc(Number(limits.maxReportCharacters)) || 2_200));
+  const maxEvidenceSamplesPerAspect = Math.max(1, Math.min(10, Math.trunc(Number(limits.maxEvidenceSamplesPerAspect)) || 2));
+  const maxEvidenceCharacters = Math.max(100, Math.min(2_000, Math.trunc(Number(limits.maxEvidenceCharacters)) || 520));
+  const maxSearchTermsPerAspect = Math.max(1, Math.min(8, Math.trunc(Number(limits.maxSearchTermsPerAspect)) || 6));
+  const maxCriteriaPerAspect = Math.max(1, Math.min(8, Math.trunc(Number(limits.maxCriteriaPerAspect)) || 5));
   const coverageById = new Map((Array.isArray(coverage) ? coverage : [])
     .map(item => [String(item.id), item]));
   const priorSearches = (Array.isArray(researcherResults) ? researcherResults : [])
@@ -101,7 +111,7 @@ function buildRecoveryInput({
       .map(search => ({
         researcher: String(result?.profile?.id || result?.stats?.id || "researcher"),
         aspect_id: String(search.aspectId || ""),
-        query: cleanText(search.query, MAX_QUERY_LENGTH),
+        query: cleanText(search.query, maxQueryLength),
         match_count: Math.max(0, Number(search.matchedCount) || 0),
         returned_message_count: Array.isArray(search.returnedMessageIds) ? search.returnedMessageIds.length : 0,
       })))
@@ -110,7 +120,7 @@ function buildRecoveryInput({
     .map(result => ({
       researcher: String(result?.profile?.id || result?.stats?.id || "researcher"),
       status: String(result?.stats?.status || "unknown"),
-      report: cleanText(result?.report || result?.partialReport || "", 2_200),
+      report: cleanText(result?.report || result?.partialReport || "", maxReportCharacters),
     }))
     .filter(item => item.report);
   const aspectData = (Array.isArray(aspects) ? aspects : []).map(aspect => {
@@ -120,9 +130,9 @@ function buildRecoveryInput({
       label: cleanText(aspect.label, 120),
       focus: cleanText(aspect.focus, 320),
       search_terms: (Array.isArray(aspect.searchTerms) ? aspect.searchTerms : [])
-        .map(term => cleanText(term, MAX_QUERY_LENGTH)).filter(Boolean).slice(0, 6),
+        .map(term => cleanText(term, maxQueryLength)).filter(Boolean).slice(0, maxSearchTermsPerAspect),
       acceptance_criteria: (Array.isArray(aspect.acceptanceCriteria) ? aspect.acceptanceCriteria : [])
-        .map(item => cleanText(item, 180)).filter(Boolean).slice(0, 5),
+        .map(item => cleanText(item, 180)).filter(Boolean).slice(0, maxCriteriaPerAspect),
       coverage: {
         status: String(ledger.status || "not_checked"),
         requires_follow_up: Boolean(ledger.requiresFollowUp),
@@ -138,13 +148,14 @@ function buildRecoveryInput({
     response_language: cleanText(researchPlan?.responseLanguage || "ru", 24),
     task_goal: cleanText(researchPlan?.goal || question, 500),
     aspects: aspectData,
-    previous_searches: priorSearches.slice(0, 36),
-    researcher_reports: reports.slice(0, 2),
+    previous_searches: priorSearches.slice(0, maxPriorSearches),
+    researcher_reports: reports.slice(0, maxResearcherReports),
     verified_source_samples: buildEvidenceSamples({
       aspects,
       evidenceById,
       evidenceAspectMap,
-      perAspectLimit: 2,
+      perAspectLimit: maxEvidenceSamplesPerAspect,
+      messageCharacters: maxEvidenceCharacters,
     }),
   };
 }
@@ -255,7 +266,27 @@ export async function createAdaptiveRecoveryPlan({
   deadlineAt = null,
   signal = null,
   stage = "agent-lab-adaptive-gap-planner",
+  settings = {},
 } = {}) {
+  const config = settings && typeof settings === "object" ? settings : {};
+  const maxQueries = Math.max(0, Math.min(MAX_RECOVERY_QUERIES, Math.trunc(Number(config.maxQueries)) || MAX_RECOVERY_QUERIES));
+  const maxQueriesPerAspect = Math.max(1, Math.min(MAX_QUERIES_PER_ASPECT, Math.trunc(Number(config.maxQueriesPerAspect)) || MAX_QUERIES_PER_ASPECT));
+  const maxTokens = Math.max(128, Math.min(8_192, Math.trunc(Number(config.maxTokens)) || 1_200));
+  const reasoningEffort = ["minimal", "low", "medium", "high"].includes(config.reasoningEffort) ? config.reasoningEffort : "medium";
+  const requestTimeoutMs = Math.max(3_000, Math.min(30_000, Math.trunc(Number(config.requestTimeoutMs)) || 12_000));
+  const maxQueryLength = Math.max(10, Math.min(200, Math.trunc(Number(config.maxQueryLength)) || MAX_QUERY_LENGTH));
+  const systemPrompt = String(config.systemPromptOverride || RECOVERY_SYSTEM_PROMPT).slice(0, 12_000);
+  const systemPromptAppend = String(config.systemPromptAppend || "").slice(0, 6_000);
+  const inputLimits = {
+    maxQueryLength,
+    maxPriorSearches: config.maxPriorSearches,
+    maxResearcherReports: config.maxResearcherReports,
+    maxReportCharacters: config.maxReportCharacters,
+    maxEvidenceSamplesPerAspect: config.maxEvidenceSamplesPerAspect,
+    maxEvidenceCharacters: config.maxEvidenceCharacters,
+    maxSearchTermsPerAspect: config.maxSearchTermsPerAspect,
+    maxCriteriaPerAspect: config.maxCriteriaPerAspect,
+  };
   const diagnostics = {
     status: "skipped",
     attempted: false,
@@ -269,7 +300,7 @@ export async function createAdaptiveRecoveryPlan({
     error.code = "AGENT_REQUEST_ABORTED";
     throw error;
   }
-  const remainingMs = deadlineAt == null ? 12_000 : deadlineAt - Date.now();
+  const remainingMs = deadlineAt == null ? requestTimeoutMs : deadlineAt - Date.now();
   if (typeof modelRunner !== "function") {
     diagnostics.error = "recovery_model_runner_unavailable";
     return { queries: fallback, diagnostics };
@@ -287,15 +318,16 @@ export async function createAdaptiveRecoveryPlan({
     researcherResults,
     evidenceById,
     evidenceAspectMap,
+    limits: inputLimits,
   });
   const input = {
     messages: [
-      { role: "system", content: RECOVERY_SYSTEM_PROMPT },
+      { role: "system", content: [systemPrompt, systemPromptAppend].filter(Boolean).join("\n\n") },
       { role: "user", content: JSON.stringify(inputData) },
     ],
     response_format: { type: "json_object" },
-    max_tokens: 1_200,
-    reasoning_effort: "medium",
+    max_tokens: maxTokens,
+    reasoning_effort: reasoningEffort,
   };
 
   diagnostics.attempted = true;
@@ -303,7 +335,7 @@ export async function createAdaptiveRecoveryPlan({
   try {
     const response = await modelRunner(env, input, {
       stage,
-      timeoutMs: Math.max(1_000, Math.min(10_000, remainingMs - 500)),
+      timeoutMs: Math.max(1_000, Math.min(requestTimeoutMs, remainingMs - 500)),
       ...(signal ? { signal } : {}),
     });
     if (signal?.aborted) {
@@ -323,6 +355,8 @@ export async function createAdaptiveRecoveryPlan({
     const queries = normalizeAdaptiveRecoveryQueries(extractModelText(response), {
       aspects,
       previousQueries: inputData.previous_searches.map(item => item.query),
+      maxQueries,
+      maxPerAspect: maxQueriesPerAspect,
     });
     diagnostics.status = queries.length ? "planned" : "no_new_queries";
     diagnostics.queryCount = queries.length;
