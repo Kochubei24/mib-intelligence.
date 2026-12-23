@@ -85,10 +85,17 @@ function hasExactTerm(text, term) {
   if (!normalizedTerm) return false;
   if (normalizedTerm.startsWith("/")) return text.includes(normalizedTerm);
   const words = normalizedTerm.match(/[\p{L}\p{N}_]+/gu) || [];
-  if (words.length > 1) return text.includes(normalizedTerm);
+  const sourceWords = new Set(text.split(/[^\p{L}\p{N}_]+/u));
+  if (words.length > 1) {
+    const meaningfulWords = words.filter(word =>
+      (word.length > 3 || /^\d{3,}$/u.test(word) || ["api", "llm", "usd", "gpu", "ai"].includes(word)) &&
+      !GENERIC_ASPECT_TERMS.has(word)
+    );
+    return meaningfulWords.length > 0 && meaningfulWords.every(word => sourceWords.has(word));
+  }
   const word = words[0] || normalizedTerm;
   if (word.length <= 3 && !["api", "llm", "usd", "gpu", "ai"].includes(word)) return false;
-  return text.split(/[^\p{L}\p{N}_]+/u).includes(word);
+  return sourceWords.has(word);
 }
 
 /**

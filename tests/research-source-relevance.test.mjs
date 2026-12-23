@@ -49,3 +49,4 @@ test("unclassified aspects retain exact distinctive-term matching and generic le
     { text: "Любое содержимое." },
     { id: "legacy_without_terms" },
   ), true);
+});
