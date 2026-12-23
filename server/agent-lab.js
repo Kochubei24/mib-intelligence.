@@ -1096,6 +1096,7 @@ export default defineHandler(async event => {
             (settings.research?.adaptiveRecovery === "auto" && useDynamicResearchPlanning),
           enableJudge: payload.mode === "multi_judge" && settings.roles?.judge?.enabled !== false,
           settings,
+          maxModelRequestTimeoutMs: settings.model?.requestTimeoutMs || 18_000,
           includeBenchmarkEvidence: payload.includeBenchmarkEvidence === true,
         });
       } else {
