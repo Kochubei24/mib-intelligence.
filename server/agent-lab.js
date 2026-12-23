@@ -754,7 +754,8 @@ export default defineHandler(async event => {
       let historyAspects = payload.mode === "history"
         ? buildResearchAspects(payload.question)
         : [];
-      const multiAspects = payload.mode === "multi_history"
+      const isMultiAgentMode = payload.mode === "multi_history" || payload.mode === "multi_judge";
+      const multiAspects = isMultiAgentMode
         ? buildResearchAspects(payload.question)
         : [];
       const planningAspects = historyMetrics ? historyAspects : multiAspects;
@@ -802,7 +803,7 @@ export default defineHandler(async event => {
       };
 
       let result;
-      if (payload.mode === "multi_history") {
+      if (isMultiAgentMode) {
         result = await runMultiAgentResearch({
           env,
           question: payload.question,
@@ -819,6 +820,7 @@ export default defineHandler(async event => {
           enableDynamicPlanner: useDynamicResearchPlanning,
           enableStructuredCoordinator: true,
           enableAdaptiveRecovery: useDynamicResearchPlanning,
+          enableJudge: payload.mode === "multi_judge",
           includeBenchmarkEvidence: payload.includeBenchmarkEvidence === true,
         });
       } else {
