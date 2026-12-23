@@ -201,11 +201,21 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   const db = env?.GEMINI_GATE_DB?.pool?.connect
     ? env.GEMINI_GATE_DB
     : await getGeminiRequestGateDatabase(env || process.env);
+  const requestBudgetMs = Math.max(1, Number(timeoutMs) || 20000);
+  const requestDeadlineAt = Date.now() + requestBudgetMs;
+  const remainingBudgetMs = () => requestDeadlineAt - Date.now();
 
   return withGeminiRequestSlot(db, async () => {
+    let lastRetryableError = null;
     for (let retry = 0; ; retry++) {
+      const remainingMs = remainingBudgetMs();
+      if (remainingMs <= 0) {
+        if (lastRetryableError) throw lastRetryableError;
+        throw new Error("Gemini request deadline expired before provider generation");
+      }
+
       try {
-        return await runGeminiModelOnce(env, input, stage, timeoutMs);
+        return await runGeminiModelOnce(env, input, stage, remainingMs);
       } catch (error) {
         const status = Number(error?.status);
         if (!RETRYABLE_GEMINI_STATUSES.has(status) || retry >= GEMINI_RETRY_DELAYS_MS.length) {
@@ -213,6 +223,8 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
         }
 
         const delayMs = GEMINI_RETRY_DELAYS_MS[retry];
+        if (remainingBudgetMs() <= delayMs) throw error;
+        lastRetryableError = error;
         console.warn("[MIB AI] Gemini returned a temporary HTTP error; retrying", JSON.stringify({
           stage,
           status,
@@ -223,6 +235,8 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
         await new Promise(resolve => setTimeout(resolve, delayMs));
       }
     }
+  }, {
+    waitTimeoutMs: Math.min(60_000, requestBudgetMs),
   });
 }
 
@@ -311,7 +325,7 @@ export function formatAIProviderFailure(error, options = {}) {
     network_error: "Не удалось установить соединение с нейросетью.",
     provider_error: "Сервис нейросети временно вернул ошибку.",
     queue_full: "Сейчас все места ожидания нейросети заняты. Попробуй ещё раз немного позже.",
-    queue_timeout: "Не удалось дождаться свободного места для запроса к нейросети за 60 секунд. Попробуй ещё раз немного позже.",
+    queue_timeout: "Не удалось дождаться свободного места для запроса к нейросети в отведённое время. Попробуй ещё раз немного позже.",
     unknown: "Не удалось получить ответ от нейросети.",
   })[kind] || "Не удалось получить ответ от нейросети.";
   if (!options.isCreator) return message + " Попробуй ещё раз немного позже.";
