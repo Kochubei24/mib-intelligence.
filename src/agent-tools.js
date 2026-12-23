@@ -39,7 +39,7 @@ function normalizeTopicSourceIds(value) {
   for (const item of Array.isArray(value) ? value : []) {
     const id = String(item ?? "").trim();
     const number = Number(id);
-    if (!/^\\d{1,20}$/.test(id) || !Number.isSafeInteger(number) || number <= 0 || seen.has(id)) continue;
+    if (!/^\d{1,20}$/.test(id) || !Number.isSafeInteger(number) || number <= 0 || seen.has(id)) continue;
     seen.add(id);
     ids.push(id);
     if (ids.length >= 80) break;
