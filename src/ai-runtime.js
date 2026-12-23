@@ -141,7 +141,7 @@ async function runZaiModel(env, input, stage, timeoutMs = 20000) {
 
 async function runGeminiModelOnce(env, input, stage, timeoutMs = 20000) {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
-  const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: input.reasoning_effort || "low" };
+  const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: "medium" };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
   // Gemini 3.5 Flash-Lite is optimized for high-throughput, low-latency work.
   // Use light reasoning for conversational responses and omit legacy sampling controls.
