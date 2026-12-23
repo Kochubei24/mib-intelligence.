@@ -2245,6 +2245,7 @@ export async function runMultiAgentResearch({
   enableJudge = false,
   includeBenchmarkEvidence = false,
   settings = {},
+  maxModelRequestTimeoutMs = MULTI_AGENT_MAX_REQUEST_TIMEOUT_MS,
 }) {
   const config = settings && typeof settings === "object" ? settings : {};
   const researchConfig = config.research && typeof config.research === "object" ? config.research : {};
@@ -2271,6 +2272,7 @@ export async function runMultiAgentResearch({
     signal,
     maxProviderRequests: researchConfig.maxProviderRequests ?? MULTI_AGENT_MAX_PROVIDER_REQUESTS,
     maxConcurrentRequests: researchConfig.maxConcurrentRequests ?? MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
+    maxModelRequestTimeoutMs,
   });
   const safeToolExecutionHeadroomMs = Math.max(0, Math.min(
     50_000,
