@@ -1738,7 +1738,6 @@ ${String(options.replyContext.text).slice(0, 4000)}
         maxModelCalls: 4,
         maxToolCalls: 3,
         maxTokens: 700,
-        reasoningEffort: "medium",
       });
       const answer = agentResult.text;
       const webSearch = null;
@@ -1952,7 +1951,6 @@ ${String(options.replyContext.text).slice(0, 4000)}
       maxModelCalls: 4,
       maxToolCalls: 3,
       maxTokens: 800,
-      reasoningEffort: "medium",
       requireToolCallOnFirstStep: true,
     });
     const answer = agentResult.text;
