@@ -2550,6 +2550,7 @@ export async function runMultiAgentResearch({
         evidenceById,
         evidenceAspectMap,
         safeArgs,
+        evidenceCandidateAspectMap
       );
       return result;
     };
