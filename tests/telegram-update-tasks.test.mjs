@@ -12,8 +12,20 @@ import {
   failExpiredTelegramUpdateTasks, deferTelegramUpdateTaskDelivery,
   hasActiveTelegramUpdateTaskLease, prepareTelegramUpdateDeadlineFailureResponse,
   retryBlockedTelegramUpdateTaskFromControl,
-  cancelBlockedTelegramUpdateTaskFromControl,
+  cancelBlockedTelegramUpdateTaskFromControl, resolveTelegramProcessingDeadlineMs,
 } from "../src/telegram-update-tasks.js";
+
+test("history topic selections get 180 seconds while ordinary and full-history requests keep their budgets", () => {
+  assert.equal(resolveTelegramProcessingDeadlineMs(), 30_000);
+  assert.equal(resolveTelegramProcessingDeadlineMs({ isHistoryTopicSelection: true }), 180_000);
+  assert.equal(resolveTelegramProcessingDeadlineMs({ commandName: "ask" }), 300_000);
+  assert.equal(resolveTelegramProcessingDeadlineMs({ isHistoryAnalysis: true }), 300_000);
+  assert.equal(resolveTelegramProcessingDeadlineMs({
+    commandName: "ask",
+    isHistoryAnalysis: true,
+    isHistoryTopicSelection: true,
+  }), 300_000);
+});
 
 test("webhook renews active Telegram execution leases until its invocation finishes", async () => {
   const [webhook, taskSource] = await Promise.all([
@@ -21,6 +33,8 @@ test("webhook renews active Telegram execution leases until its invocation finis
     readFile(new URL("../src/telegram-update-tasks.js", import.meta.url), "utf8"),
   ]);
   assert.match(webhook, /renewTelegramUpdateTaskLease/);
+  assert.match(webhook, /isHistoryTopicSelection: true/);
+  assert.match(webhook, /resolveTelegramProcessingDeadlineMs/);
   assert.match(webhook, /const startTelegramTaskHeartbeat = \(\) =>/);
   assert.match(webhook, /command\?\.name === "ask"/);
   assert.match(webhook, /processingDeadlineMs: activeResponseOptions\.processingDeadlineMs/);
