@@ -16,54 +16,74 @@ const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), 
 
 function createTestDatabase() {
   const locks = new Set();
+  const queueReservations = new Map();
   let queueSlotSequence = 0;
-  return {
-    pool: {
-      async connect() {
-        const owned = new Set();
-        let transactionOpen = false;
-        return {
-          async query(sql, params = []) {
-            if (sql === "BEGIN") {
-              transactionOpen = true;
-              return { rows: [] };
+
+  const pool = {
+    async connect() {
+      const owned = new Set();
+      let transactionOpen = false;
+      return {
+        async query(sql, params = []) {
+          if (sql === "BEGIN") {
+            transactionOpen = true;
+            return { rows: [] };
+          }
+          if (sql.includes("pg_try_advisory_xact_lock")) {
+            const key = String(params[0]);
+            const acquired = !locks.has(key);
+            if (acquired) {
+              locks.add(key);
+              owned.add(key);
             }
-            if (sql.includes("pg_try_advisory_xact_lock")) {
-              const key = String(params[0]);
-              const acquired = !locks.has(key);
-              if (acquired) {
-                locks.add(key);
-                owned.add(key);
+            return { rows: [{ acquired }] };
+          }
+          if (sql.includes("mib_gemini_request_queue_slots") && sql.includes("WITH candidate")) {
+            for (let slot = 1; slot <= 5; slot++) {
+              if (!queueReservations.has(slot)) {
+                queueSlotSequence = slot;
+                queueReservations.set(slot, String(params[0]));
+                return { rows: [{ slot_id: slot }] };
               }
-              return { rows: [{ acquired }] };
             }
-            if (sql.includes("mib_gemini_request_queue_slots")) {
-              // Each test database is isolated, but model a real reserved
-              // queue row so the gate's transaction protocol is exercised.
-              queueSlotSequence = (queueSlotSequence % 5) + 1;
-              return { rows: [{ slot_id: queueSlotSequence }] };
+            return { rows: [] };
+          }
+          if (sql.includes("mib_gemini_request_queue_slots") && sql.includes("SET reservation_token = NULL")) {
+            const token = String(params[0]);
+            for (const [slot, owner] of queueReservations) {
+              if (owner === token) queueReservations.delete(slot);
             }
-            if (sql === "ROLLBACK") {
-              for (const key of owned) locks.delete(key);
-              owned.clear();
-              transactionOpen = false;
-              return { rows: [] };
-            }
-            throw new Error("Unexpected test database query: " + sql);
-          },
-          release(destroy = false) {
-            if (destroy) {
-              for (const key of owned) locks.delete(key);
-              owned.clear();
-              transactionOpen = false;
-            }
-          },
-        };
-      },
+            return { rows: [] };
+          }
+          if (sql === "COMMIT") {
+            transactionOpen = false;
+            return { rows: [] };
+          }
+          if (sql === "ROLLBACK") {
+            for (const key of owned) locks.delete(key);
+            owned.clear();
+            transactionOpen = false;
+            return { rows: [] };
+          }
+          throw new Error("Unexpected test database query: " + sql);
+        },
+        release(destroy = false) {
+          if (destroy) {
+            for (const key of owned) locks.delete(key);
+            owned.clear();
+            transactionOpen = false;
+          }
+        },
+      };
+    },
+    async query(sql, params = []) {
+      const client = await pool.connect();
+      try { return await client.query(sql, params); }
+      finally { client.release(); }
     },
   };
-}
-test("extracts supported provider response shapes", () => {
+  return { pool };
+}test("extracts supported provider response shapes", () => {
   assert.equal(extractModelText("hello"), "hello");
   assert.equal(extractModelText({ response: "one" }), "one");
   assert.equal(extractModelText({ choices: [{ message: { content: "two" } }] }), "two");
