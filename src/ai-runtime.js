@@ -144,7 +144,7 @@ async function runGeminiModelOnce(env, input, stage, timeoutMs = 20000) {
   const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: "medium" };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
   // Gemini 3.5 Flash-Lite is optimized for high-throughput, low-latency work.
-  // Use light reasoning for conversational responses and omit legacy sampling controls.
+  // Enforce Medium reasoning for every Gemini task and omit legacy sampling controls.
   delete body.temperature;
 
   let response;
