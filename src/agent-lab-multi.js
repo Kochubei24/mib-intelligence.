@@ -2184,6 +2184,28 @@ export function buildJudgeQueryPlan(evaluation, aspects, coverage, researcherRes
       plan.push(item);
     }
   }
+  // A sub-99 Judge score must trigger another archive pass even if the Judge
+  // omitted concrete search phrases and the evidence-count ledger looks full.
+  // Use one fresh aspect-bound conversational probe per aspect as a last resort.
+  if (!plan.length) {
+    for (const aspect of aspects) {
+      if (plan.length >= 8) break;
+      const label = String(aspect.label || aspect.focus || aspect.id).trim();
+      const candidates = [
+        ...getGapClosureCandidates(aspect),
+        "подробности обсуждения " + label,
+        "что ещё говорили о " + label,
+        "кто и что предлагал по теме " + label,
+      ];
+      const query = candidates.find(candidate => {
+        const normalized = normalizeGapQuery(candidate);
+        return normalized.length >= 2 && !used.has(normalized);
+      });
+      if (!query) continue;
+      used.add(normalizeGapQuery(query));
+      plan.push({ aspectId: String(aspect.id), query: String(query).slice(0, 100) });
+    }
+  }
   return plan;
 }
 
