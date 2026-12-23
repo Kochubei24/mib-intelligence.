@@ -2954,7 +2954,10 @@ export async function runMultiAgentResearch({
       gapClosure.searchCalls += searchCallCount;
       gapClosure.contextCalls += contextCallCount;
       gapClosure.openedSourceIds = [...new Set([...gapClosure.openedSourceIds, ...openedSourceIds])];
-      gapClosure.aspects = [...new Set([...gapClosure.aspects, ...aspectIds])];
+      gapClosure.aspects = [...new Set([
+        ...gapClosure.aspects,
+        ...safePlan.map(item => String(item.aspectId)),
+      ])];
       coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap);
       const afterAspectLinkCount = [...evidenceAspectMap.values()]
         .reduce((sum, ids) => sum + (ids instanceof Set ? ids.size : 0), 0);
