@@ -22,6 +22,9 @@ const SELECTED_TOPIC_TOOLS = new Set([
   "search_selected_topic_messages",
   "count_selected_topic_participants",
 ]);
+// The lab is a static database snapshot and does not ingest Telegram reply events.
+// Do not expose the durable interaction journal tool as if historical coverage existed.
+const LAB_UNAVAILABLE_TOOLS = new Set(["get_chat_pair_interactions"]);
 
 function json(status, body, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
@@ -789,10 +792,11 @@ export default defineHandler(async event => {
         historyMetrics.plannerDiagnostics = planned.diagnostics;
         historyMetrics.taskPlan = historyPlan;
       }
+      const availableTools = toolset.tools.filter(tool => !LAB_UNAVAILABLE_TOOLS.has(tool.name));
       const allowedNames = payload.mode === "topic"
         ? SELECTED_TOPIC_TOOLS
-        : new Set(toolset.tools.map(tool => tool.name));
-      const tools = toolset.tools
+        : new Set(availableTools.map(tool => tool.name));
+      const tools = availableTools
         .filter(tool => allowedNames.has(tool.name))
         .map(tool => historyAspects.length
           ? constrainSearchToolAspectIds(tool, historyAspects)
@@ -814,6 +818,8 @@ export default defineHandler(async event => {
             stage: String(options?.stage || "agent-lab-multi"),
             timeoutMs: Math.max(1, Math.min(18_000, Number(options?.timeoutMs) || 18_000)),
             signal: options?.signal || requestSignal,
+            deadlineAt: requestDeadlineAt,
+            dispatcher: geminiDispatcher,
           }),
           deadlineAt: requestDeadlineAt,
           signal: requestSignal,
