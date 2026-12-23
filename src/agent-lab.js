@@ -163,13 +163,13 @@ export function normalizeAgentLabRequest(body) {
   }
 
   const mode = String(value.mode || "history").trim();
-  if (!["topics", "conversation", "history", "multi_history", "topic"].includes(mode)) {
+  if (!["topics", "conversation", "history", "multi_history", "multi_judge", "topic"].includes(mode)) {
     throw new Error("Неизвестный режим испытания.");
   }
   if (mode === "topics") return { mode };
 
   const includeBenchmarkEvidence = value.includeBenchmarkEvidence === true;
-  if (includeBenchmarkEvidence && !["history", "multi_history"].includes(mode)) {
+  if (includeBenchmarkEvidence && !["history", "multi_history", "multi_judge"].includes(mode)) {
     throw new Error("Экспорт benchmark-данных доступен только в режимах исследования истории.");
   }
 
