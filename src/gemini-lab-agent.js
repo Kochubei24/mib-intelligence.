@@ -3,7 +3,7 @@ import { MIB_CONVERSATION_PERSONALITY_PROMPT } from "./conversation-personality.
 export const GEMINI_LAB_MAX_MESSAGES = 49;
 export const GEMINI_LAB_MAX_MESSAGE_CHARACTERS = 18_000;
 export const GEMINI_LAB_MAX_CONTEXT_CHARACTERS = 72_000;
-export const GEMINI_LAB_MAX_QUESTION_CHARACTERS = 4_500;
+export const GEMINI_LAB_MAX_QUESTION_CHARACTERS = 18_000;
 export const GEMINI_LAB_REPLY_CHARACTER_LIMIT = 1_332;
 
 export function normalizeGeminiLabMessages(value) {
@@ -38,7 +38,7 @@ export function normalizeGeminiLabMessages(value) {
   }
 
   if (messages.at(-1).content.length > GEMINI_LAB_MAX_QUESTION_CHARACTERS) {
-    throw new Error("Текущий вопрос слишком длинный. Максимум 4 500 символов.");
+    throw new Error("Текущий вопрос слишком длинный. Максимум 18 000 символов.");
   }
 
   return messages;
