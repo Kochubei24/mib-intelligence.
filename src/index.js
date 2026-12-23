@@ -29,6 +29,7 @@ import {
   claimTelegramUpdateTask, completeTelegramUpdateTaskForHistoryJob, completeTelegramUpdateTaskWithoutResponse,
   deferTelegramUpdateTaskDelivery, getTelegramUpdateTask, renewTelegramUpdateTaskLease,
   listBlockedTelegramUpdateTasks, retryBlockedTelegramUpdateTask, cancelBlockedTelegramUpdateTask,
+  resolveTelegramProcessingDeadlineMs,
 } from "./telegram-update-tasks.js";
 import {
   extractTelegramChatMigration, getPendingTelegramChatMigration,
@@ -243,10 +244,12 @@ export default {
         activeResponseOptions = {
           persistHistory: !isBotCommand || command?.name === "search",
           updateId: update.update_id,
-          processingDeadlineMs: command?.name === "ask" ||
-            (potentialAddressedQuestion && isHistoryAnalysisRequest(potentialAddressedQuestion))
-            ? 5 * 60 * 1000
-            : 30 * 1000,
+          processingDeadlineMs: resolveTelegramProcessingDeadlineMs({
+            commandName: command?.name,
+            isHistoryAnalysis: Boolean(
+              potentialAddressedQuestion && isHistoryAnalysisRequest(potentialAddressedQuestion)
+            ),
+          }),
         };
 
         // A previous invocation may have sent a reply but failed to
@@ -702,6 +705,18 @@ export default {
             ? (historyTopicSelection ? String(message.text || "").trim() : null)
             : potentialAddressedQuestion
           : null;
+        if (pendingHistoryTopicSelection) {
+          activeResponseOptions = {
+            ...activeResponseOptions,
+            processingDeadlineMs: resolveTelegramProcessingDeadlineMs({
+              commandName: command?.name,
+              isHistoryAnalysis: Boolean(
+                potentialAddressedQuestion && isHistoryAnalysisRequest(potentialAddressedQuestion)
+              ),
+              isHistoryTopicSelection: true,
+            }),
+          };
+        }
         let ignoredWhileBusy = false;
         if ((command || addressedQuestion) && !processingLockToken) {
           // An incoming addressed request is also a recovery opportunity. This
