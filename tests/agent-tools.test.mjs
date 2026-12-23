@@ -99,7 +99,7 @@ test("ordinary chat search remains scoped to the active group and current messag
   await toolset.execute("search_chat_messages", { query: "план", limit: 7 });
   assert.match(db.calls[0].sql, /m\.chat_id = \?/);
   assert.match(db.calls[0].sql, /m\.message_id < \?/);
-  assert.deepEqual(db.calls[0].params.slice(0, 3), ["-100999", 500, "план"]);
+  assert.deepEqual(db.calls[0].params.slice(0, 3), [["план"], "-100999", 500]);
 });
 
 test("selected-topic message context is restricted to the analysis job while ordinary context remains available", async () => {
