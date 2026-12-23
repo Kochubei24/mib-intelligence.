@@ -224,6 +224,8 @@ test("Agent Lab mode profiles expose editable model, runtime, role, prompt and t
   assert.equal(multi.research.semanticAuditEnabled, true);
   assert.equal(multi.research.plannerMaxAspects, 8);
   assert.equal(multi.research.recoveryMaxQueries, 8);
+  assert.equal(multi.research.recoveryMaxReportCharacters, 2_200);
+  assert.equal(multi.research.coordinatorEvidenceMaxSources, 40);
 });
 
 test("Agent Lab settings are validated, clamped and restricted to supported tools", () => {
@@ -246,6 +248,8 @@ test("Agent Lab settings are validated, clamped and restricted to supported tool
       maxProviderRequests: 999,
       plannerMaxAspects: 99,
       recoveryMaxQueries: 99,
+      recoveryMaxReportCharacters: 99_999,
+      coordinatorEvidenceMaxSources: 999,
       semanticAuditMaxBatches: 99,
     },
     roles: { judge: { maxQueriesPerRound: 99, maxQueriesPerAspect: 99, maxQueryLength: 999, maxToolCalls: 7 } },
@@ -265,6 +269,8 @@ test("Agent Lab settings are validated, clamped and restricted to supported tool
   assert.equal(normalized.research.maxProviderRequests, 54);
   assert.equal(normalized.research.plannerMaxAspects, 8);
   assert.equal(normalized.research.recoveryMaxQueries, 8);
+  assert.equal(normalized.research.recoveryMaxReportCharacters, 5_000);
+  assert.equal(normalized.research.coordinatorEvidenceMaxSources, 80);
   assert.equal(normalized.research.semanticAuditMaxBatches, 5);
   assert.equal(normalized.roles.judge.maxQueriesPerRound, 8);
   assert.equal(normalized.roles.judge.maxQueriesPerAspect, 4);
