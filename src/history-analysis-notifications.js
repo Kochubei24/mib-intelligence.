@@ -1,5 +1,6 @@
 import { getCommandReply } from "./command-replies.js";
 import { sendTelegramMessage } from "./telegram.js";
+import { reportCreatorDiagnostic } from "./creator-diagnostics.js";
 
 async function failureMessage(db, errorCode) {
   // A failed background analysis is a Creator-only technical diagnostic.
@@ -34,7 +35,8 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
       "attempts = n.attempts + 1, claimed_at = date_trunc('milliseconds', NOW()), updated_at = NOW() " +
       "FROM due, history_analysis_jobs j " +
       "WHERE n.job_id = due.job_id AND j.id = n.job_id " +
-      "RETURNING n.job_id, n.attempts, n.claimed_at, n.telegram_message_id, j.chat_id, j.request_message_id, j.error_code"
+      "RETURNING n.job_id, n.attempts, n.claimed_at, n.telegram_message_id, n.last_error AS diagnostic_details, " +
+      "j.chat_id, j.request_message_id, j.requester_user_id, j.telegram_update_id, j.error_code"
     ).bind(...(jobId ? [jobId, safeLimit] : [safeLimit])).all();
   });
 
@@ -44,6 +46,10 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
     if (deadlineAt != null && deadlineAt - Date.now() <= 1_000) break;
     try {
       if (notification.telegram_message_id == null) {
+        const delivery = {
+          jobId: notification.job_id,
+          claimedAt: notification.claimed_at,
+        };
         const message = await failureMessage(db, notification.error_code);
         if (message) {
           const delivered = await sendTelegramMessage(
@@ -52,15 +58,42 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
             message,
             notification.request_message_id,
             {
-              historyFailureNotificationDelivery: {
-                jobId: notification.job_id,
-                claimedAt: notification.claimed_at,
-              },
+              historyFailureNotificationDelivery: delivery,
               timeoutMs: deadlineAt == null ? 30_000 : Math.max(1, Math.min(30_000, deadlineAt - Date.now())),
             },
           );
           if (delivered?.message_id == null) {
             throw new Error("Telegram did not return the delivered notification message ID");
+          }
+        } else {
+          let failure = null;
+          try {
+            failure = notification.diagnostic_details
+              ? JSON.parse(String(notification.diagnostic_details))
+              : null;
+          } catch {
+            failure = null;
+          }
+          failure ||= {
+            name: "HistoryAnalysisError",
+            code: notification.error_code || "workflow_failed",
+            message: "Background history analysis failed (" + String(notification.error_code || "unknown") + ")",
+          };
+          const diagnostic = await reportCreatorDiagnostic(
+            { ...env, DB: db },
+            failure,
+            {
+              stage: "history-analysis-workflow",
+              chatId: notification.chat_id,
+              chatType: Number(notification.chat_id) < 0 ? "supergroup" : "private",
+              requesterUserId: notification.requester_user_id,
+              messageId: notification.request_message_id,
+              updateId: notification.telegram_update_id,
+              historyFailureNotificationDelivery: delivery,
+            },
+          );
+          if (!diagnostic.delivered) {
+            throw new Error("Creator-only history failure diagnostic could not be delivered");
           }
         }
       }
@@ -94,7 +127,7 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
       const nextAttempt = new Date(Date.now() + Math.max(delayMinutes * 60_000, retryAfterMs)).toISOString();
       await db.prepare(
         "UPDATE history_analysis_job_notifications SET status = 'pending', claimed_at = NULL, " +
-        "next_attempt_at = ?, last_error = ?, updated_at = NOW() " +
+        "next_attempt_at = ?, last_error = COALESCE(last_error, ?), updated_at = NOW() " +
         "WHERE job_id = ? AND status = 'sending' AND claimed_at = ?"
       ).bind(nextAttempt, String(error?.message || error).slice(0, 500), notification.job_id, notification.claimed_at).run();
       failed++;
