@@ -58,6 +58,32 @@ test("Judge scores research quality and cannot pass unresolved evidence gaps", (
   assert.ok(plan.some(item => item.aspectId === "display_name" && item.query !== "Archero_support"));
 });
 
+test("a sub-99 Judge score triggers fresh aspect searches even without explicit gaps", () => {
+  const aspects = [
+    { id: "interaction_commands", label: "Способы взаимодействия и команды", searchTerms: ["/fix", "/help", "Советник"] },
+    { id: "display_name", label: "Предложение изменить отображаемое имя", searchTerms: ["Archero_support", "имя бота"] },
+  ];
+  const completeCoverage = aspects.map(aspect => ({
+    id: aspect.id,
+    status: "verified",
+    requiresFollowUp: false,
+  }));
+  const evaluation = normalizeJudgeEvaluation({
+    score: 80,
+    summary: "Судья не считает работу безупречной, но не указал фразы.",
+    gaps: [],
+  }, aspects, completeCoverage);
+  const plan = buildJudgeQueryPlan(evaluation, aspects, completeCoverage, [
+    { profile: { id: "archivist" }, stats: { coverageSearches: [] } },
+    { profile: { id: "auditor" }, stats: { coverageSearches: [] } },
+  ]);
+  assert.ok(plan.length > 0);
+  assert.deepEqual([...new Set(plan.map(item => item.aspectId))].sort(), [
+    "display_name",
+    "interaction_commands",
+  ]);
+});
+
 test("search candidates keep their aspect until full context confirms the source", () => {
   const aspects = [
     { id: "interaction_commands", label: "Способы взаимодействия и команды", searchTerms: ["/fix", "/help", "Советник"] },
