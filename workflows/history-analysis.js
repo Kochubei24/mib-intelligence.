@@ -2,7 +2,6 @@ import { sleep } from "workflow";
 import {
   finalizeHistoryJobStep,
   markHistoryJobFailedStep,
-  reportHistoryJobFailureToCreatorStep,
   notifyHistoryJobFailureStep,
   releaseHistoryJobProcessingLockStep,
   prepareHistoryJobStep,
@@ -50,7 +49,6 @@ export async function runHistoryAnalysisWorkflow(jobId, executionToken, executio
     await notifyHistoryJobFailureStep(jobId, executionToken, executionGeneration);
     return { status: "completed" };
   } catch (error) {
-    await markHistoryJobFailedStep(jobId, executionToken, executionGeneration).catch(() => {});
     const failure = {
       name: String(error?.name || "Error").slice(0, 100),
       message: String(error?.message || error || "History analysis failed").slice(0, 700),
@@ -61,9 +59,7 @@ export async function runHistoryAnalysisWorkflow(jobId, executionToken, executio
       errorType: error?.errorType || null,
       networkDetails: error?.networkDetails || null,
     };
-    await reportHistoryJobFailureToCreatorStep(jobId, failure).catch(reportError => {
-      console.error("[MIB] Creator diagnostic delivery for failed history Workflow did not complete:", reportError);
-    });
+    await markHistoryJobFailedStep(jobId, executionToken, executionGeneration, failure).catch(() => {});
     await releaseHistoryJobProcessingLockStep(jobId, executionToken, executionGeneration).catch(() => {});
     await notifyHistoryJobFailureStep(jobId, executionToken, executionGeneration).catch(() => {});
     return { status: "failed" };
