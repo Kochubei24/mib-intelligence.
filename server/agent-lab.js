@@ -698,7 +698,7 @@ function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null, 
     : String(promptOverrides.conversationSystemOverride || "").trim();
   if (systemOverride) {
     return [
-      String(promptOverrides.personalityOverride || "").trim(),
+      String(promptOverrides.personalityOverride || buildConversationSystemPrompt(false)).trim(),
       systemOverride,
       String(mode === "history" || mode === "topic" ? promptOverrides.historyAppend : promptOverrides.conversationAppend || "").trim(),
     ].filter(Boolean).join("\n\n");
@@ -872,7 +872,12 @@ export default defineHandler(async event => {
       const historyMetrics = payload.mode === "history" ? createSingleAgentTelemetry() : null;
       const productionSingleMetrics = payload.mode === "production_single" ? createSingleAgentTelemetry() : null;
       const geminiDispatcher = createPostgresGeminiRequestDispatcher(db);
-      const baseModelRunner = (modelEnv, input, options) => runChatModel(modelEnv, input, {
+      const baseModelRunner = (modelEnv, input, options) => runChatModel(modelEnv, {
+        ...input,
+        ...(settings.model?.reasoningEffort && settings.model.reasoningEffort !== "inherit"
+          ? { reasoning_effort: settings.model.reasoningEffort }
+          : {}),
+      }, {
         stage: String(options?.stage || ("agent-lab-" + payload.mode)),
         model: settings.model?.name || undefined,
         timeoutMs: Math.max(1, Math.min(
@@ -936,9 +941,10 @@ export default defineHandler(async event => {
       const availableTools = toolset.tools.filter(tool =>
         !LAB_UNAVAILABLE_TOOLS.has(tool.name) && configuredToolNames.has(tool.name)
       );
+      const availableToolNames = new Set(availableTools.map(tool => tool.name));
       const allowedNames = payload.mode === "topic"
-        ? SELECTED_TOPIC_TOOLS
-        : new Set(availableTools.map(tool => tool.name));
+        ? new Set([...SELECTED_TOPIC_TOOLS].filter(name => availableToolNames.has(name)))
+        : availableToolNames;
       const tools = availableTools
         .filter(tool => allowedNames.has(tool.name))
         .map(tool => historyAspects.length
@@ -975,7 +981,12 @@ export default defineHandler(async event => {
             remainingMs,
             Number(options.timeoutMs) || Number(settings.model?.requestTimeoutMs) || PRODUCTION_SINGLE_AGENT_CONFIG.maxModelRequestTimeoutMs,
           ));
-          const modelResult = await runChatModel(modelEnv, input, {
+          const modelResult = await runChatModel(modelEnv, {
+            ...input,
+            ...(settings.model?.reasoningEffort && settings.model.reasoningEffort !== "inherit"
+              ? { reasoning_effort: settings.model.reasoningEffort }
+              : {}),
+          }, {
             stage: String(options.stage || "history-agent"),
             provider: "gemini",
             model: settings.model?.name || undefined,
@@ -1048,7 +1059,12 @@ export default defineHandler(async event => {
           chat,
           tools,
           executeTool,
-          modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
+          modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, {
+            ...input,
+            ...(settings.model?.reasoningEffort && settings.model.reasoningEffort !== "inherit"
+              ? { reasoning_effort: settings.model.reasoningEffort }
+              : {}),
+          }, {
             stage: String(options?.stage || "agent-lab-multi"),
             model: settings.model?.name || undefined,
             timeoutMs: Math.max(1, Math.min(
@@ -1064,10 +1080,10 @@ export default defineHandler(async event => {
           signal: requestSignal,
           minToolExecutionBudgetMs: settings.runtime?.toolExecutionHeadroomMs || 0,
           enableDynamicPlanner: useDynamicResearchPlanning,
-          enableStructuredCoordinator: true,
+          enableStructuredCoordinator: settings.research?.structuredCoordinator !== false,
           enableAdaptiveRecovery: settings.research?.adaptiveRecovery === "on" ||
             (settings.research?.adaptiveRecovery === "auto" && useDynamicResearchPlanning),
-          enableJudge: payload.mode === "multi_judge",
+          enableJudge: payload.mode === "multi_judge" && settings.roles?.judge?.enabled !== false,
           settings,
           includeBenchmarkEvidence: payload.includeBenchmarkEvidence === true,
         });
@@ -1107,7 +1123,8 @@ export default defineHandler(async event => {
             deadlineAt: historyDeadlineAt,
             signal: requestSignal,
             minToolExecutionBudgetMs: settings.runtime?.toolExecutionHeadroomMs || 0,
-            enableAdaptiveRecovery: settings.research?.adaptiveRecovery === "on",
+            enableAdaptiveRecovery: settings.research?.adaptiveRecovery === "on" ||
+              (settings.research?.adaptiveRecovery === "auto" && useDynamicResearchPlanning),
             env,
             question: payload.question,
             researchPlan: historyPlan,
