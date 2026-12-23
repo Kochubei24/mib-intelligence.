@@ -14,6 +14,42 @@ const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), 
   headers: { "content-type": "application/json" },
 });
 
+function createTestDatabase() {
+  const locks = new Set();
+  return {
+    pool: {
+      async connect() {
+        const owned = new Set();
+        return {
+          async query(sql, params = []) {
+            const key = String(params[0]);
+            if (sql.includes("pg_try_advisory_lock")) {
+              const acquired = !locks.has(key);
+              if (acquired) {
+                locks.add(key);
+                owned.add(key);
+              }
+              return { rows: [{ acquired }] };
+            }
+            if (sql.includes("pg_advisory_unlock")) {
+              const unlocked = owned.delete(key);
+              if (unlocked) locks.delete(key);
+              return { rows: [{ unlocked }] };
+            }
+            throw new Error("Unexpected test database query: " + sql);
+          },
+          release(destroy = false) {
+            if (destroy) {
+              for (const key of owned) locks.delete(key);
+              owned.clear();
+            }
+          },
+        };
+      },
+    },
+  };
+}
+
 test("extracts supported provider response shapes", () => {
   assert.equal(extractModelText("hello"), "hello");
   assert.equal(extractModelText({ response: "one" }), "one");
@@ -54,7 +90,7 @@ test("uses Gemini as the sole inference provider even when a Z.ai key is configu
     return jsonResponse({ choices: [{ message: { role: "assistant", content: "Gemini answer" } }] });
   };
   try {
-    const env = { ZAI_API_KEY: "zai-test-key", GEMINI_API_KEY: "gemini-test-key" };
+    const env = { ZAI_API_KEY: "zai-test-key", GEMINI_API_KEY: "gemini-test-key", DB: createTestDatabase() };
     const input = {
       messages: [{ role: "user", content: "hello" }],
       tools: [{ name: "search_public_web", description: "Search", parameters: { type: "object", properties: { query: { type: "string" } } } }],
@@ -86,7 +122,7 @@ test("does not call Z.ai or Cloudflare while Gemini is the v1 inference provider
   try {
     const env = {
       ZAI_API_KEY: "zai-test-key",
-      GEMINI_API_KEY: "gemini-test-key",
+      GEMINI_API_KEY: "gemini-test-key", DB: createTestDatabase(),
       AI: { run: async () => { cloudflareCalls++; throw new Error("Cloudflare must not be called"); } },
     };
     const result = await runChatModel(env, { messages: [{ role: "user", content: "hello" }] });
@@ -108,7 +144,7 @@ test("reports only Gemini failures to the Creator without exposing provider deta
   try {
     let failure;
     try {
-      await runChatModel({ ZAI_API_KEY: "zai-secret", GEMINI_API_KEY: "gemini-secret" }, { messages: [] });
+      await runChatModel({ ZAI_API_KEY: "zai-secret", GEMINI_API_KEY: "gemini-secret", DB: createTestDatabase() }, { messages: [] });
     } catch (error) { failure = error; }
     assert.ok(failure);
     assert.equal(failure.provider, "gemini");
@@ -132,7 +168,7 @@ test("history analysis explicitly selects Gemini and respects the caller's reque
   };
   try {
     const result = await runChatModel(
-      { ZAI_API_KEY: "unused-zai-key", GEMINI_API_KEY: "gemini-test-key" },
+      { ZAI_API_KEY: "unused-zai-key", GEMINI_API_KEY: "gemini-test-key", DB: createTestDatabase() },
       { messages: [{ role: "user", content: "Analyze history" }] },
       { provider: "gemini", timeoutMs: 4321, stage: "history_analysis" },
     );
@@ -153,7 +189,7 @@ test("uses Gemini directly when Z.ai is not configured", async () => {
     return jsonResponse({ choices: [{ message: { content: "Gemini answer" } }] });
   };
   try {
-    const result = await runChatModel({ GEMINI_API_KEY: "gemini-test-key" }, {
+    const result = await runChatModel({ GEMINI_API_KEY: "gemini-test-key", DB: createTestDatabase() }, {
       messages: [{ role: "user", content: "hello" }],
       temperature: 0.4,
     });
@@ -168,6 +204,29 @@ test("uses Gemini directly when Z.ai is not configured", async () => {
   }
 });
 
+
+
+test("retries a temporary Gemini 503 response once before succeeding", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    if (calls === 1) {
+      return jsonResponse({ error: { message: "temporary provider failure", status: "UNAVAILABLE", code: 503 } }, 503);
+    }
+    return jsonResponse({ choices: [{ message: { content: "Recovered answer" } }] });
+  };
+  try {
+    const result = await runChatModel(
+      { GEMINI_API_KEY: "gemini-test-key", DB: createTestDatabase() },
+      { messages: [{ role: "user", content: "retry test" }] },
+    );
+    assert.equal(result.choices[0].message.content, "Recovered answer");
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("does not use dormant Z.ai code when Gemini is not configured", async () => {
   const originalFetch = globalThis.fetch;
@@ -213,7 +272,7 @@ test("flattens completed tool history before the sole Gemini provider call", asy
       ],
       tools: [{ name: "search_public_web", parameters: { type: "object" } }],
     };
-    const result = await runChatModel({ ZAI_API_KEY: "unused-zai-key", GEMINI_API_KEY: "gemini-test-key" }, input);
+    const result = await runChatModel({ ZAI_API_KEY: "unused-zai-key", GEMINI_API_KEY: "gemini-test-key", DB: createTestDatabase() }, input);
     assert.equal(result.choices[0].message.content, "Search summary");
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
@@ -268,7 +327,7 @@ test("checks Gemini API access and generation separately", async () => {
     return jsonResponse({ choices: [{ message: { content: "OK" } }] });
   };
   try {
-    const result = await checkGeminiConnection({ GEMINI_API_KEY: "gemini-test-key" });
+    const result = await checkGeminiConnection({ GEMINI_API_KEY: "gemini-test-key", DB: createTestDatabase() });
     assert.equal(result.ok, true);
     assert.equal(result.apiAccess.ok, true);
     assert.equal(result.generation.ok, true);
