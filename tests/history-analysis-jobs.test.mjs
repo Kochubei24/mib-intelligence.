@@ -1128,7 +1128,7 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
   }
 });
 
-test("failed Telegram notices remain queued with backoff for the next maintenance run", {
+test("source-history-change notices remain queued with backoff for the next maintenance run", {
   skip: !databaseUrl,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
@@ -1158,7 +1158,7 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     });
     jobId = created.id;
     await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'source_history_changed', " +
       "question = '', updated_at = NOW() WHERE id = ?"
     ).bind(jobId).run();
 
@@ -1601,6 +1601,73 @@ test("count-limited history jobs snapshot exactly the requested latest messages 
   }
 });
 
+
+
+test("technical history failure notifications are not published to the originating group", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000574;
+  const userId = 9000000000574;
+  let jobId;
+  const originalFetch = globalThis.fetch;
+  let telegramCalls = 0;
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'group', 'Creator diagnostic routing test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'creator_diag_test', 'Diagnostic')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 901, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 902, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 902, requesterUserId: userId, question: "Analyze history",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "question = '', updated_at = NOW() WHERE id = ?"
+    ).bind(jobId).run();
+
+    globalThis.fetch = async () => {
+      telegramCalls++;
+      throw new Error("Technical failure notices must not be sent to group chats");
+    };
+    const outcome = await processPendingHistoryJobFailureNotifications(
+      db,
+      { TELEGRAM_BOT_TOKEN: "test-token" },
+      { jobId, limit: 1 },
+    );
+
+    assert.deepEqual(outcome, { claimed: 1, sent: 1, failed: 0 });
+    assert.equal(telegramCalls, 0);
+
+    const notification = await db.prepare(
+      "SELECT status, telegram_message_id FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(notification.status, "sent");
+    assert.equal(notification.telegram_message_id, null);
+
+    const groupReplies = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages " +
+      "WHERE chat_id = ? AND reply_to_message_id = 902 AND sender_type = 'bot'"
+    ).bind(chatId).first();
+    assert.equal(Number(groupReplies.count), 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
+    await db.close();
+  }
+});
 
 test("topic catalogs are selectable only after delivery, by their requester or a reply to the exact catalog message", {
   skip: !databaseUrl,
