@@ -66,7 +66,7 @@ export async function reportCreatorDiagnostic(env, error, context = {}) {
     return { delivered: false, sentToCurrentChat: false, text };
   }
 
-  if (context.chatType === "private" && String(context.chatId ?? "") === creatorId) {
+  if (context.inlineResponse === true && context.chatType === "private" && String(context.chatId ?? "") === creatorId) {
     return { delivered: true, sentToCurrentChat: true, text };
   }
 
