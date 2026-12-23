@@ -234,7 +234,18 @@ test("Judge sends a low-scoring aspect back to archive and rechecks after new ev
   assert.deepEqual(judgeStages, [
     "agent-lab-multi-judge-round-1",
     "agent-lab-multi-judge-round-2",
-  ]);
+  ], JSON.stringify({
+    judge: result.judge,
+    gapClosure: result.gapClosure,
+    coverage: result.coverage,
+    agents: result.agents.map(agent => ({
+      id: agent.id,
+      status: agent.status,
+      searchCalls: agent.searchCalls,
+      toolCalls: agent.toolCalls,
+      error: agent.error,
+    })),
+  }));
   assert.equal(result.judge.status, "passed");
   assert.equal(result.judge.score, 100);
   assert.equal(result.judge.retrievalRounds, 1);
