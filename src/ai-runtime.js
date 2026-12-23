@@ -314,40 +314,19 @@ export function extractModelText(result) {
 
 export function formatAIProviderFailure(error, options = {}) {
   const kind = classifyProviderFailure(error);
-  const provider = error?.provider || "AI";
-  const providerLabel = provider === "gemini" ? "Gemini" : provider === "zai" ? "Z.ai" : provider;
   const message = ({
     rate_limited: "Нейросеть временно ограничила частоту запросов.",
-    provider_auth: "Провайдер нейросети отклонил авторизацию.",
-    bad_request: "Провайдер нейросети отклонил формат запроса.",
-    model_unavailable: "Запрошенная модель сейчас недоступна.",
-    timeout: "Нейросеть не успела подготовить ответ.",
-    network_error: "Не удалось установить соединение с нейросетью.",
-    provider_error: "Сервис нейросети временно вернул ошибку.",
-    queue_full: "Сейчас все места ожидания нейросети заняты. Попробуй ещё раз немного позже.",
-    queue_timeout: "Не удалось дождаться свободного места для запроса к нейросети в отведённое время. Попробуй ещё раз немного позже.",
-    unknown: "Не удалось получить ответ от нейросети.",
-  })[kind] || "Не удалось получить ответ от нейросети.";
-  if (!options.isCreator) return message + " Попробуй ещё раз немного позже.";
-  const details = safeErrorDetails(error);
-  const describe = (name, item) => item
-    ? name + ": " + (item.provider || "unknown") + " (" + classifyProviderFailure(item) + ")" +
-      (item.status ? ", HTTP " + item.status : "") +
-      (item.providerCode ? ", код " + item.providerCode : "") +
-      (item.errorType ? ", тип " + item.errorType : "") +
-      (item.message ? ", сообщение: " + item.message : "") +
-      (item.networkDetails ? ", сеть: " + item.networkDetails.causeName + ", " + Number(item.networkDetails.durationMs || 0) + " мс" +
-        (item.networkDetails.causeMessage ? ", причина: " + item.networkDetails.causeMessage : "") : "")
-    : "";
-  const suffix = " (диагностика: " + providerLabel + ", " + kind +
-    (details.status ? ", HTTP " + details.status : "") +
-    (details.providerCode ? ", код провайдера " + details.providerCode : "") +
-    (details.errorType ? ", тип " + details.errorType : "") +
-    (details.message ? ", сообщение: " + details.message : "") +
-    (details.networkDetails ? ", сеть: " + details.networkDetails.causeName + ", " + Number(details.networkDetails.durationMs || 0) + " мс" +
-      (details.networkDetails.causeMessage ? ", причина: " + details.networkDetails.causeMessage : "") : "") +
-    (error?.zaiError ? "; " + describe("Z.ai", error.zaiError) : "") + ").";
-  return message + suffix;
+    provider_auth: "Сейчас не удалось обратиться к нейросети.",
+    bad_request: "Не удалось обработать запрос.",
+    model_unavailable: "Не удалось обработать запрос.",
+    timeout: "Не удалось завершить запрос за отведённое время.",
+    network_error: "Не удалось установить соединение для обработки запроса.",
+    provider_error: "Не удалось завершить запрос.",
+    queue_full: "Сейчас MIB занят. Попробуй ещё раз немного позже.",
+    queue_timeout: "Не удалось дождаться обработки запроса. Попробуй ещё раз немного позже.",
+    unknown: "Не удалось завершить запрос.",
+  })[kind] || "Не удалось завершить запрос.";
+  return message + " Попробуй ещё раз немного позже. 🖤";
 }
 
 function diagnosticStageError(error, durationMs) {
