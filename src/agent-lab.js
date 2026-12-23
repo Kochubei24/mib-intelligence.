@@ -113,7 +113,7 @@ export function getDefaultAgentLabSettings(mode = "history") {
       researcherHandoff: true,
       judgeGapClosure: true,
       maxProviderRequests: 54,
-      maxConcurrentRequests: 2,
+      maxConcurrentRequests: 1,
     },
     roles: {
       backupResearcher: {
