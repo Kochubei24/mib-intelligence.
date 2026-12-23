@@ -886,7 +886,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           ambiguous: true,
           search: searchTerm,
           matches: publicMatches,
-          truncated: rows.length === 6,
+          truncated: rows.length === limits.participantProfileCandidateLimit,
           note: "Найдено несколько участников. Не выбирай профиль самостоятельно; уточни, кого именно имеет в виду собеседник.",
         };
       }
