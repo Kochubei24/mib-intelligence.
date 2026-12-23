@@ -3,8 +3,8 @@ const ZAI_ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
 const ZAI_DIAGNOSTIC_TIMEOUT_MS = 8000;
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
-function getGeminiModel(env) {
-  const configured = String(env?.GEMINI_MODEL || GEMINI_MODEL).trim();
+function getGeminiModel(env, override = "") {
+  const configured = String(override || env?.GEMINI_MODEL || GEMINI_MODEL).trim();
   if (!/^gemini-[a-z0-9.-]{1,64}$/.test(configured)) {
     throw new Error("GEMINI_MODEL must be a valid Gemini model ID");
   }
@@ -237,9 +237,9 @@ async function runZaiModel(env, input, stage, timeoutMs = 20000) {
   throw error;
 }
 
-async function runGeminiModel(env, input, stage, timeoutMs = 20000, requestSignal = null, dispatcher = null, deadlineAt = null) {
+async function runGeminiModel(env, input, stage, timeoutMs = 20000, requestSignal = null, dispatcher = null, deadlineAt = null, modelOverride = "") {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
-  const model = getGeminiModel(env);
+  const model = getGeminiModel(env, modelOverride);
   const body = { ...input, model, stream: false, reasoning_effort: input.reasoning_effort || "low" };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
   // Gemini 3.5 Flash-Lite is optimized for high-throughput, low-latency work.
@@ -407,19 +407,55 @@ export async function runChatModel(env, input, options = {}) {
   if (!env?.GEMINI_API_KEY) {
     throw new Error("Gemini API key is not configured");
   }
+  const model = getGeminiModel(env, options.model || "");
+  const requestBudgetMs = Math.max(1, Number(options.timeoutMs) || 20_000);
+  const retryDelaysMs = Array.isArray(options.retryDelaysMs)
+    ? options.retryDelaysMs.slice(0, 3).map(value => Math.max(250, Math.min(30_000, Math.trunc(Number(value)) || 0))).filter(Boolean)
+    : [];
+  const startedAt = Date.now();
+  let lastError = null;
+
   try {
-    return await runGeminiModel(
-      env,
-      normalizedInput,
-      stage,
-      options.timeoutMs ?? 20000,
-      options.signal || null,
-      options.dispatcher || null,
-      options.deadlineAt || null,
-    );
+    for (let attempt = 0; ; attempt++) {
+      const remainingBudgetMs = requestBudgetMs - (Date.now() - startedAt);
+      if (remainingBudgetMs < 3_000) {
+        if (lastError) throw lastError;
+        throw new Error("Gemini per-call retry budget exhausted before provider generation");
+      }
+      try {
+        return await runGeminiModel(
+          env,
+          normalizedInput,
+          stage,
+          remainingBudgetMs,
+          options.signal || null,
+          options.dispatcher || null,
+          options.deadlineAt || null,
+          model,
+        );
+      } catch (error) {
+        const status = Number(error?.status ?? error?.statusCode);
+        const retryable = [429, 500, 502, 503, 504].includes(status) &&
+          error?.quotaExhausted !== true &&
+          error?.requestAborted !== true &&
+          !options.signal?.aborted;
+        const delayMs = retryDelaysMs[attempt];
+        const remainingAfterFailure = requestBudgetMs - (Date.now() - startedAt);
+        const deadlineRemaining = options.deadlineAt == null ? Infinity : Number(options.deadlineAt) - Date.now();
+        if (!retryable || delayMs == null || remainingAfterFailure <= delayMs + 3_000 ||
+            deadlineRemaining <= delayMs + 3_000) {
+          throw error;
+        }
+        lastError = error;
+        console.warn("[MIB AI] Gemini returned a temporary HTTP error; retrying", JSON.stringify({
+          stage, status, retry: attempt + 1, maxRetries: retryDelaysMs.length, delayMs,
+        }));
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
   } catch (error) {
     console.error("[MIB AI] Gemini inference failed", JSON.stringify({
-      stage, model: getGeminiModel(env), failure: classifyProviderFailure(error), ...safeErrorDetails(error),
+      stage, model, failure: classifyProviderFailure(error), ...safeErrorDetails(error),
     }));
     throw error;
   }
