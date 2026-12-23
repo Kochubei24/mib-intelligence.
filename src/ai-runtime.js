@@ -1,3 +1,6 @@
+import { getDatabase } from "./vercel-runtime.js";
+import { withGeminiRequestSlot } from "./gemini-request-gate.js";
+
 const ZAI_MODEL = "glm-4.7-flash";
 const ZAI_ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
 const ZAI_DIAGNOSTIC_TIMEOUT_MS = 8000;
@@ -17,6 +20,8 @@ function safeProviderMessage(value) {
 }
 
 function classifyProviderFailure(error) {
+  if (error?.code === "GEMINI_QUEUE_FULL") return "queue_full";
+  if (error?.code === "GEMINI_QUEUE_TIMEOUT") return "queue_timeout";
   const status = Number(error?.status ?? error?.statusCode);
   if (status === 429) return "rate_limited";
   if (status === 401 || status === 403) return "provider_auth";
@@ -134,7 +139,7 @@ async function runZaiModel(env, input, stage, timeoutMs = 20000) {
   throw error;
 }
 
-async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
+async function runGeminiModelOnce(env, input, stage, timeoutMs = 20000) {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
   const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: input.reasoning_effort || "low" };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
@@ -187,6 +192,38 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   error.providerCode = providerError.code ?? null;
   error.errorType = providerError.status ?? providerError.type ?? null;
   throw error;
+}
+
+const GEMINI_RETRY_DELAYS_MS = Object.freeze([2000, 5000, 10000]);
+const RETRYABLE_GEMINI_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
+  const db = env?.DB?.pool?.connect
+    ? env.DB
+    : await getDatabase(env || process.env);
+
+  return withGeminiRequestSlot(db, async () => {
+    for (let retry = 0; ; retry++) {
+      try {
+        return await runGeminiModelOnce(env, input, stage, timeoutMs);
+      } catch (error) {
+        const status = Number(error?.status);
+        if (!RETRYABLE_GEMINI_STATUSES.has(status) || retry >= GEMINI_RETRY_DELAYS_MS.length) {
+          throw error;
+        }
+
+        const delayMs = GEMINI_RETRY_DELAYS_MS[retry];
+        console.warn("[MIB AI] Gemini returned a temporary HTTP error; retrying", JSON.stringify({
+          stage,
+          status,
+          retry: retry + 1,
+          maxRetries: GEMINI_RETRY_DELAYS_MS.length,
+          delayMs,
+        }));
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
+  });
 }
 
 function normalizeExternalToolHistory(input) {
@@ -273,6 +310,8 @@ export function formatAIProviderFailure(error, options = {}) {
     timeout: "Нейросеть не успела подготовить ответ.",
     network_error: "Не удалось установить соединение с нейросетью.",
     provider_error: "Сервис нейросети временно вернул ошибку.",
+    queue_full: "Сейчас все места ожидания нейросети заняты. Попробуй ещё раз немного позже.",
+    queue_timeout: "Не удалось дождаться свободного места для запроса к нейросети за 60 секунд. Попробуй ещё раз немного позже.",
     unknown: "Не удалось получить ответ от нейросети.",
   })[kind] || "Не удалось получить ответ от нейросети.";
   if (!options.isCreator) return message + " Попробуй ещё раз немного позже.";
