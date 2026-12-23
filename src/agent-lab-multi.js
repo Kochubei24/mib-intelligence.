@@ -2305,6 +2305,7 @@ export async function runMultiAgentResearch({
   const toolSearchMaxQueries = Math.max(1, Math.min(8, Math.trunc(Number(toolSettings.searchMaxQueries)) || 8));
   const toolSearchQueryMaxCharacters = Math.max(20, Math.min(100, Math.trunc(Number(toolSettings.searchQueryMaxCharacters)) || 100));
   const toolBatchContextMaxMessages = Math.max(1, Math.min(50, Math.trunc(Number(toolSettings.batchContextMaxMessages)) || 15));
+  const coordinatorEvidenceMaxSources = Math.max(1, Math.min(80, Math.trunc(Number(researchConfig.coordinatorEvidenceMaxSources)) || 40));
   const archivistConfig = roleConfig.archivist || {};
   const auditorConfig = roleConfig.auditor || {};
   const backupResearcherConfig = roleConfig.backupResearcher || {};
@@ -2534,6 +2535,7 @@ export async function runMultiAgentResearch({
         maxQueryLength: researchConfig.recoveryMaxQueryLength,
         maxPriorSearches: researchConfig.recoveryMaxPriorSearches,
         maxResearcherReports: researchConfig.recoveryMaxResearcherReports,
+        maxReportCharacters: researchConfig.recoveryMaxReportCharacters,
         maxEvidenceSamplesPerAspect: researchConfig.recoveryMaxEvidenceSamplesPerAspect,
         maxEvidenceCharacters: researchConfig.recoveryMaxEvidenceCharacters,
         maxSearchTermsPerAspect: researchConfig.recoveryMaxSearchTermsPerAspect,
@@ -2971,7 +2973,7 @@ export async function runMultiAgentResearch({
       { profile: { id: "judge" }, stats: judgeStats, report: "" },
     ];
     const buildJudgeInput = round => {
-      const bank = getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap, aspects, 40);
+      const bank = getCoordinatorEvidenceBank(evidenceById, evidenceAspectMap, aspects, coordinatorEvidenceMaxSources);
       return [
         "Раунд оценки: " + round,
         "Вопрос пользователя:\n" + question,
@@ -3270,7 +3272,7 @@ export async function runMultiAgentResearch({
     evidenceById,
     evidenceAspectMap,
     aspects,
-    40,
+    coordinatorEvidenceMaxSources,
   );
   const coordinatorEvidenceById = new Map(
     coordinatorEvidenceBank.map(message => [String(message.message_id), message])
