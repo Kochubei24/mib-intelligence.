@@ -2830,7 +2830,7 @@ export async function runMultiAgentResearch({
         if (!queue) return;
         for (const value of ids || []) {
           const id = String(value);
-          if (!/^\\d{1,20}$/u.test(id) || evidenceById.get(id)?.verified || queue.includes(id)) continue;
+          if (!/^\d{1,20}$/u.test(id) || evidenceById.get(id)?.verified || queue.includes(id)) continue;
           queue.push(id);
         }
       };
