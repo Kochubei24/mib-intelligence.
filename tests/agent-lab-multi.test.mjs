@@ -151,7 +151,7 @@ function usageResult() {
 
 test("Judge sends a low-scoring aspect back to archive and rechecks after new evidence", async () => {
   const question = "Найди в истории обсуждение проверки отдельного игрового помощника.";
-  const aspectId = "requested_1";
+  const aspectId = "scope";
   const judgeStages = [];
   const executeTool = async (name, args) => {
     if (name === "search_chat_messages") {
@@ -180,7 +180,7 @@ test("Judge sends a low-scoring aspect back to archive and rechecks after new ev
   const runAgentFn = async options => {
     if (options.stage.endsWith("-coordinator")) {
       await options.modelRunner({}, { messages: [] }, { stage: options.stage });
-      return { text: "### [requested_1] Проверка помощника\nИсточники сопоставлены.", modelCalls: 1, modelRetries: 0 };
+      return { text: "### [scope] Проверка помощника\nИсточники сопоставлены.", modelCalls: 1, modelRetries: 0 };
     }
     if (options.stage.includes("-judge-round-")) {
       judgeStages.push(options.stage);
