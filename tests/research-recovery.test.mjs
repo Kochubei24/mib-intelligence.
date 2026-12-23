@@ -84,6 +84,24 @@ test("merge interleaves adaptive and deterministic searches so one aspect cannot
   assert.equal(merged.filter(item => item.query === "почему отказались").length, 1);
 });
 
+test("merged adaptive and deterministic queries keep the configured maximum length", () => {
+  const merged = mergeRecoveryQueryPlans(aspects,
+    [{
+      aspectId: "scope",
+      query: "очень длинная формулировка поискового запроса",
+      source: "adaptive_gap_planner",
+    }],
+    [{
+      aspectId: "reasons",
+      query: "ещё одна слишком длинная поисковая формулировка",
+      source: "deterministic_gap_closure",
+    }],
+    { maxQueries: 2, maxQueryLength: 16 },
+  );
+  assert.equal(merged.length, 2);
+  assert.equal(merged.every(item => item.query.length <= 16), true);
+});
+
 test("adaptive planner analyzes criteria, researcher reports and verified source excerpts", async () => {
   let captured = null;
   const result = await createAdaptiveRecoveryPlan({
