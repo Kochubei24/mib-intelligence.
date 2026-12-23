@@ -479,3 +479,106 @@ test("PostgreSQL Agent Lab leases serialize pooled-style requests and fence stal
     await db.close();
   }
 });
+
+
+test("shared Gemini dispatcher coordinates concurrent requests through PostgreSQL transactions", {
+  skip: !databaseUrl,
+}, async () => {
+  const { createPostgresGeminiRequestDispatcher } = await import("../src/gemini-dispatcher.js");
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "3" });
+  const leases = [];
+  const pending = [];
+  let requestIds = [];
+  try {
+    await initializePostgresDatabase(db, {
+      VERCEL_ENV: "preview",
+      VERCEL_GIT_COMMIT_REF: "feat/agent-core-preview-lab",
+      AGENT_LAB_ENABLED: "1",
+    });
+    const config = {
+      maxConcurrentRequests: 2,
+      minStartIntervalMs: 1,
+      maxRequestsPerMinute: 12,
+      maxRequestsPerDay: 350,
+      maxInputTokensPerMinute: 175_000,
+    };
+    const firstDispatcher = createPostgresGeminiRequestDispatcher(db, { config, pollIntervalMs: 5 });
+    const secondDispatcher = createPostgresGeminiRequestDispatcher(db, { config, pollIntervalMs: 5 });
+    const thirdDispatcher = createPostgresGeminiRequestDispatcher(db, { config, pollIntervalMs: 5 });
+    const deadlineAt = Date.now() + 15_000;
+    const input = text => ({ messages: [{ role: "user", content: text }] });
+
+    const first = await firstDispatcher.acquire({ input: input("first request"), timeoutMs: 2_000, deadlineAt });
+    leases.push([firstDispatcher, first]);
+    const second = await secondDispatcher.acquire({ input: input("second request"), timeoutMs: 2_000, deadlineAt });
+    leases.push([secondDispatcher, second]);
+    requestIds = [first.id, second.id];
+
+    const thirdPromise = thirdDispatcher.acquire({
+      input: input("third request"),
+      timeoutMs: 2_000,
+      deadlineAt,
+    });
+    pending.push(thirdPromise);
+    await new Promise(resolve => setTimeout(resolve, 25));
+
+    const queued = await db.prepare(
+      "SELECT status FROM agent_lab_gemini_dispatch_requests WHERE request_id = ?"
+    ).bind(third.id || "00000000-0000-0000-0000-000000000000").first();
+    assert.equal(queued, null, "queued request IDs are intentionally opaque until the lease is acquired");
+
+    await firstDispatcher.release(first, {
+      outcome: "completed",
+      providerStatus: 200,
+      inputTokens: 17,
+      latencyMs: 45,
+    });
+    leases.shift();
+    const third = await thirdPromise;
+    leases.push([thirdDispatcher, third]);
+    requestIds.push(third.id);
+
+    assert.equal(second.activeAtStart, 2);
+    assert.equal(third.activeAtStart, 2);
+    const activeRows = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM agent_lab_gemini_dispatch_requests " +
+      "WHERE status = 'active' AND lease_expires_at > clock_timestamp()"
+    ).first();
+    assert.equal(activeRows.count, 2);
+
+    await secondDispatcher.release(second, {
+      outcome: "failed",
+      providerStatus: 503,
+      latencyMs: 71,
+    });
+    leases.shift();
+    await thirdDispatcher.release(third, {
+      outcome: "completed",
+      providerStatus: 200,
+      inputTokens: 19,
+      latencyMs: 52,
+    });
+    leases.shift();
+
+    const recorded = await db.prepare(
+      "SELECT status, provider_status, actual_input_tokens FROM agent_lab_gemini_dispatch_requests " +
+      "WHERE request_id = ?"
+    ).bind(third.id).first();
+    assert.equal(recorded.status, "completed");
+    assert.equal(recorded.provider_status, 200);
+    assert.equal(Number(recorded.actual_input_tokens), 19);
+  } finally {
+    for (const [dispatcher, lease] of leases) {
+      await dispatcher.release(lease, { outcome: "failed" }).catch(() => {});
+    }
+    for (const promise of pending) {
+      promise.catch(() => {});
+    }
+    if (requestIds.length) {
+      await db.prepare(
+        "DELETE FROM agent_lab_gemini_dispatch_requests WHERE request_id = ANY(?)"
+      ).bind(requestIds).run().catch(() => {});
+    }
+    await db.close();
+  }
+});
