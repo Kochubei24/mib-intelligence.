@@ -1672,7 +1672,7 @@ async function runFinalSemanticAudit({
   const semanticSettings = settings && typeof settings === "object" ? settings : {};
   const batchSize = Math.max(1, Math.min(20, Math.trunc(Number(semanticSettings.batchSize)) || 12));
   const maxBatches = Math.max(1, Math.min(MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES, Math.trunc(Number(semanticSettings.maxBatches)) || MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES));
-  const maxTransientRetries = Math.max(0, Math.min(3, Math.trunc(Number(semanticSettings.maxRetries)) || 0));
+  const maxTransientRetries = Math.max(0, Math.min(3, semanticSettings.maxRetries == null ? 2 : (Math.trunc(Number(semanticSettings.maxRetries)) || 0)));
   const maxRequestTimeoutMs = Math.max(3_500, Math.min(30_000, Math.trunc(Number(semanticSettings.requestTimeoutMs)) || 14_000));
   const maxTokens = Math.max(128, Math.min(8_192, Math.trunc(Number(semanticSettings.maxTokens)) || 3_200));
   const reasoningEffort = ["minimal", "low", "medium", "high"].includes(semanticSettings.reasoningEffort)
@@ -3415,7 +3415,7 @@ export async function runMultiAgentResearch({
   const semanticReviewIncomplete = semanticAudit.providerQuotaLimited === true ||
     (semanticAudit.status === "incomplete" &&
       Number(semanticAudit.checkedClaimCount || 0) < Number(semanticAudit.expectedClaimCount || 0));
-  const structuredSemanticText = coordinatorFallbackUsed
+  const structuredSemanticText = coordinatorFallbackUsed || !semanticAuditEnabled
     ? citationValidation.text
     : buildAspectAnswerFromClaims(
         aspects,
