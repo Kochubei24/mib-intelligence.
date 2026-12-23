@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acquireAgentLabExecutionLock, acquireAgentLabExecutionLease, isNeonPooledConnectionString, AGENT_LAB_EXECUTION_LEASE_MS, AGENT_LAB_REQUEST_BUDGET_MS, PRODUCTION_SINGLE_AGENT_REQUEST_DEADLINE_MS, PRODUCTION_SINGLE_AGENT_CONFIG, getAgentLabToolExecutionHeadroomMs, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest, MAX_BODY_BYTES, MAX_QUESTION_CHARS } from "../src/agent-lab.js";
+import { acquireAgentLabExecutionLock, acquireAgentLabExecutionLease, isNeonPooledConnectionString, AGENT_LAB_EXECUTION_LEASE_MS, AGENT_LAB_REQUEST_BUDGET_MS, PRODUCTION_SINGLE_AGENT_REQUEST_DEADLINE_MS, PRODUCTION_SINGLE_AGENT_CONFIG, getAgentLabToolExecutionHeadroomMs, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest, getDefaultAgentLabSettings, normalizeAgentLabSettings, MAX_BODY_BYTES, MAX_QUESTION_CHARS } from "../src/agent-lab.js";
 import { buildResearchAspects } from "../src/agent-lab-multi.js";
 import { runSingleAgentGapClosure, captureSingleAgentToolEvidence, buildSingleAgentCoverage } from "../server/agent-lab.js";
 import { detectProductionHistoryPeriod, buildProductionSingleAgentMessages } from "../server/agent-lab.js";
@@ -185,12 +185,94 @@ test("Production single-agent control uses the live history-agent limits", () =>
     maxModelCalls: 4,
     maxToolCalls: 3,
     maxTokens: 800,
-    reasoningEffort: "low",
+    reasoningEffort: "medium",
     requireToolCallOnFirstStep: true,
     maxModelRequestTimeoutMs: 20_000,
     maxModelRetries: 0,
   });
   assert.equal(PRODUCTION_SINGLE_AGENT_REQUEST_DEADLINE_MS, 30_000);
+});
+
+test("Agent Lab mode profiles expose editable model, runtime, role, prompt and tool settings", () => {
+  const production = getDefaultAgentLabSettings("production_single");
+  assert.equal(production.agent.maxModelCalls, 4);
+  assert.equal(production.agent.maxToolCalls, 3);
+  assert.equal(production.agent.maxTokens, 800);
+  assert.equal(production.agent.reasoningEffort, "medium");
+  assert.deepEqual(production.model.retryDelaysMs, [2_000, 5_000, 10_000]);
+  assert.equal(production.runtime.requestDeadlineMs, 30_000);
+  assert.equal(production.history.defaultPeriodHours, 6);
+  assert.ok(production.tools.enabled.includes("search_chat_messages"));
+  assert.equal(typeof production.prompts.historySystemOverride, "string");
+
+  const multi = getDefaultAgentLabSettings("multi_judge");
+  assert.deepEqual(multi.research.researcherIds, ["archivist", "auditor"]);
+  assert.equal(multi.roles.archivist.maxModelCalls, 8);
+  assert.equal(multi.roles.auditor.maxModelCalls, 8);
+  assert.equal(multi.roles.coordinator.maxModelCalls, 2);
+  assert.equal(multi.roles.judge.enabled, true);
+  assert.equal(multi.roles.judge.threshold, 99);
+});
+
+test("Agent Lab settings are validated, clamped and restricted to supported tools", () => {
+  const normalized = normalizeAgentLabSettings({
+    model: {
+      name: "gemini-4-preview",
+      reasoningEffort: "high",
+      requestTimeoutMs: 999_999,
+      retryDelaysMs: [0, 700, 999_999, 10_000],
+    },
+    agent: {
+      maxModelCalls: 99,
+      maxToolCalls: -2,
+      maxTokens: 99_999,
+      reasoningEffort: "minimal",
+    },
+    runtime: { requestDeadlineMs: 999_999 },
+    research: {
+      researcherIds: ["archivist", "archivist", "unknown"],
+      maxProviderRequests: 999,
+    },
+    tools: { enabled: ["search_chat_messages", "get_chat_pair_interactions", "unknown"] },
+    prompts: { historySystemOverride: "x".repeat(20_000) },
+    output: { maxAnswerCharacters: 99_999 },
+  }, "multi_history");
+
+  assert.equal(normalized.model.name, "gemini-4-preview");
+  assert.equal(normalized.model.requestTimeoutMs, 55_000);
+  assert.deepEqual(normalized.model.retryDelaysMs, [250, 700, 30_000]);
+  assert.equal(normalized.agent.maxModelCalls, 18);
+  assert.equal(normalized.agent.maxToolCalls, 0);
+  assert.equal(normalized.agent.maxTokens, 8_192);
+  assert.equal(normalized.runtime.requestDeadlineMs, AGENT_LAB_REQUEST_BUDGET_MS);
+  assert.deepEqual(normalized.research.researcherIds, ["archivist"]);
+  assert.equal(normalized.research.maxProviderRequests, 54);
+  assert.deepEqual(normalized.tools.enabled, ["search_chat_messages"]);
+  assert.equal(normalized.prompts.historySystemOverride.length, 12_000);
+  assert.equal(normalized.output.maxAnswerCharacters, 20_000);
+
+  assert.throws(
+    () => normalizeAgentLabSettings({ model: { name: "openai/gpt-oss-120b" } }, "history"),
+    /Gemini model ID/u,
+  );
+  assert.throws(
+    () => normalizeAgentLabSettings({ research: { researcherIds: [] } }, "multi_history"),
+    /хотя бы одного исследователя/u,
+  );
+});
+
+test("Agent Lab accepts a settings profile in the request and preserves topic scope", () => {
+  const settings = getDefaultAgentLabSettings("topic");
+  const request = normalizeAgentLabRequest({
+    mode: "topic",
+    question: "Продолжи анализ темы",
+    topicNumber: 2,
+    settings,
+  });
+  assert.equal(request.mode, "topic");
+  assert.equal(request.topicNumber, 2);
+  assert.equal(request.settings.agent.maxModelCalls, 18);
+  assert.equal(request.settings.tools.enabled.includes("get_selected_topic_sources"), true);
 });
 
 test("Production single-agent control mirrors the live history period and prompt scope", () => {
