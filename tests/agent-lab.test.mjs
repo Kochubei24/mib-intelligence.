@@ -209,6 +209,10 @@ test("Agent Lab mode profiles expose editable model, runtime, role, prompt and t
   assert.equal(production.tools.searchQueryMaxCharacters, 100);
   assert.equal(production.tools.searchResultLimit, 35);
   assert.equal(production.tools.batchContextMaxMessages, 15);
+  assert.equal(production.tools.selectedTopicSourceMaxMessages, 80);
+  assert.equal(production.tools.participantProfileCandidateLimit, 6);
+  assert.equal(typeof production.prompts.backupResearcherInstructionsOverride, "string");
+  assert.equal(typeof production.prompts.backupResearcherAppend, "string");
   assert.equal(typeof production.prompts.historySystemOverride, "string");
 
   const multi = getDefaultAgentLabSettings("multi_judge");
@@ -279,6 +283,8 @@ test("Agent Lab settings are validated, clamped and restricted to supported tool
   assert.deepEqual(normalized.tools.enabled, ["search_chat_messages"]);
   assert.equal(normalized.tools.searchMaxQueries, 8);
   assert.equal(normalized.tools.searchQueryMaxCharacters, 100);
+  assert.equal(normalized.tools.selectedTopicSourceMaxMessages, 80);
+  assert.equal(normalized.tools.participantProfileCandidateLimit, 20);
   assert.equal(normalized.tools.searchPerSideLimit, 5);
   assert.equal(normalized.tools.searchResultLimit, 80);
   assert.equal(normalized.tools.batchContextMaxMessages, 50);
