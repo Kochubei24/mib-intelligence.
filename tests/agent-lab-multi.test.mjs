@@ -240,7 +240,14 @@ test("Judge sends a low-scoring aspect back to archive and rechecks after new ev
   assert.equal(result.judge.retrievalRounds, 1);
   assert.ok(result.gapClosure.openedSourceIds.includes("203"));
   assert.ok(result.coverage[0].verifiedSourceIds.includes("203"));
-  assert.ok(result.agents.some(agent => agent.id === "judge"));
+  const archivist = result.agents.find(agent => agent.id === "archivist");
+  const auditor = result.agents.find(agent => agent.id === "auditor");
+  const judge = result.agents.find(agent => agent.id === "judge");
+  assert.ok(archivist.searchCalls >= 2);
+  assert.ok(auditor.searchCalls >= 2);
+  assert.ok(archivist.toolCalls >= 4);
+  assert.ok(auditor.toolCalls >= 4);
+  assert.equal(judge.toolCalls, 0, "Judge evaluates evidence but the two researchers perform database retrieval");
 });
 
 test("shared multi-agent provider budget caps total calls, concurrency and per-call timeout", async () => {
