@@ -81,7 +81,6 @@ try {
     modelRunner: (modelEnv, input, options) => runChatModel(modelEnv, input, {
       stage: options?.stage || "live-history-pagination",
       timeoutMs: options?.timeoutMs || 20000,
-      allowFallback: false,
     }),
     stage: "live-history-pagination",
     maxModelCalls: 4,
