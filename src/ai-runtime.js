@@ -237,7 +237,7 @@ async function runZaiModel(env, input, stage, timeoutMs = 20000) {
   throw error;
 }
 
-async function runGeminiModel(env, input, stage, timeoutMs = 20000, requestSignal = null) {
+async function runGeminiModel(env, input, stage, timeoutMs = 20000, requestSignal = null, dispatcher = null, deadlineAt = null) {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
   const model = getGeminiModel(env);
   const body = { ...input, model, stream: false, reasoning_effort: input.reasoning_effort || "low" };
@@ -246,73 +246,116 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000, requestSigna
   // Use light reasoning for conversational responses and omit legacy sampling controls.
   delete body.temperature;
 
+  const dispatchLease = dispatcher?.acquire
+    ? await dispatcher.acquire({
+        input: body,
+        stage,
+        timeoutMs,
+        signal: requestSignal,
+        deadlineAt,
+      })
+    : null;
   let response;
+  let providerStatus = null;
+  let actualInputTokens = null;
   const requestStartedAt = Date.now();
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  const fetchSignal = requestSignal
-    ? AbortSignal.any([timeoutSignal, requestSignal])
-    : timeoutSignal;
   try {
-    response = await fetch(GEMINI_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "authorization": `Bearer ${env.GEMINI_API_KEY}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-      // Do not let a stalled provider hold the Telegram webhook indefinitely.
-      // A timeout is treated as a Gemini provider failure and reported to the caller.
-      signal: fetchSignal,
-    });
-  } catch (cause) {
-    const error = new Error("Gemini network request failed");
-    error.name = "GeminiNetworkError";
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const fetchSignal = requestSignal
+      ? AbortSignal.any([timeoutSignal, requestSignal])
+      : timeoutSignal;
+    try {
+      response = await fetch(GEMINI_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "authorization": "Bearer " + env.GEMINI_API_KEY,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+        // Do not let a stalled provider hold the Telegram webhook indefinitely.
+        // A timeout is treated as a Gemini provider failure and reported to the caller.
+        signal: fetchSignal,
+      });
+    } catch (cause) {
+      const error = new Error("Gemini network request failed");
+      error.name = "GeminiNetworkError";
+      error.provider = "gemini";
+      error.requestAborted = requestSignal?.aborted === true;
+      error.cause = cause;
+      error.networkDetails = {
+        causeName: String(cause?.name || "UnknownError").slice(0, 80),
+        causeMessage: safeProviderMessage(cause?.message || cause),
+        durationMs: Math.max(0, Date.now() - requestStartedAt),
+      };
+      throw error;
+    }
+
+    providerStatus = response.status;
+    const requestDurationMs = Math.max(0, Date.now() - requestStartedAt);
+    const responseData = await readGeminiErrorResponse(response);
+    const { payload, metadata: providerResponse, retryAfterMs } = responseData;
+    if (response.ok) {
+      const choice = payload?.choices?.[0] || {};
+      const content = choice?.message?.content;
+      actualInputTokens = extractUsageMetrics(payload)?.inputTokens ?? null;
+      console.info("[MIB AI] Gemini provider used", JSON.stringify({ stage, model }));
+      console.info("[MIB AI] Gemini completion metadata", JSON.stringify({
+        stage,
+        finishReason: choice?.finish_reason || null,
+        contentCharacters: typeof content === "string" ? content.length : 0,
+        toolCalls: Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls.length : 0,
+      }));
+      logUsageMetrics("gemini", stage, model, payload);
+      return payload;
+    }
+
+    const providerError = payload?.error || {};
+    const detail = providerError.message || payload?.message || providerResponse.bodyExcerpt || "HTTP " + response.status;
+    const error = new Error(safeProviderMessage(detail));
+    error.name = "GeminiInferenceError";
     error.provider = "gemini";
-    error.requestAborted = requestSignal?.aborted === true;
-    error.cause = cause;
-    error.networkDetails = {
-      causeName: String(cause?.name || "UnknownError").slice(0, 80),
-      causeMessage: safeProviderMessage(cause?.message || cause),
-      durationMs: Math.max(0, Date.now() - requestStartedAt),
-    };
+    error.status = response.status;
+    error.requestDurationMs = requestDurationMs;
+    error.providerCode = providerError.code ?? null;
+    error.errorType = providerError.status ?? providerError.type ?? null;
+    error.providerResponse = providerResponse;
+    error.quotaExhausted = isProviderQuotaExhausted({
+      status: response.status,
+      message: detail,
+      code: providerError.code,
+      errorType: providerError.status ?? providerError.type ?? providerError.reason,
+    });
+    if (retryAfterMs != null) error.retryAfterMs = retryAfterMs;
     throw error;
+  } finally {
+    if (dispatchLease && dispatcher?.release) {
+      const requestDurationMs = Math.max(0, Date.now() - requestStartedAt);
+      try {
+        await dispatcher.release(dispatchLease, {
+          outcome: providerStatus != null && providerStatus >= 200 && providerStatus < 300 ? "completed" : "failed",
+          providerStatus,
+          inputTokens: actualInputTokens,
+          latencyMs: requestDurationMs,
+        });
+        console.info("[MIB AI] Gemini dispatcher", JSON.stringify({
+          stage,
+          queueWaitMs: dispatchLease.queueWaitMs,
+          activeAtStart: dispatchLease.activeAtStart,
+          estimatedInputTokens: dispatchLease.estimatedInputTokens,
+          actualInputTokens,
+          requestDurationMs,
+          providerStatus,
+        }));
+      } catch (releaseError) {
+        // A database release failure must not replace the provider response.
+        // The durable lease expires automatically and can then be reclaimed.
+        console.error("[MIB AI] Gemini dispatcher lease release failed", JSON.stringify({
+          stage,
+          message: safeProviderMessage(releaseError?.message || releaseError),
+        }));
+      }
+    }
   }
-
-  const requestDurationMs = Math.max(0, Date.now() - requestStartedAt);
-  const responseData = await readGeminiErrorResponse(response);
-  const { payload, metadata: providerResponse, retryAfterMs } = responseData;
-  if (response.ok) {
-    const choice = payload?.choices?.[0] || {};
-    const content = choice?.message?.content;
-    console.info("[MIB AI] Gemini provider used", JSON.stringify({ stage, model }));
-    console.info("[MIB AI] Gemini completion metadata", JSON.stringify({
-      stage,
-      finishReason: choice?.finish_reason || null,
-      contentCharacters: typeof content === "string" ? content.length : 0,
-      toolCalls: Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls.length : 0,
-    }));
-    logUsageMetrics("gemini", stage, model, payload);
-    return payload;
-  }
-
-  const providerError = payload?.error || {};
-  const detail = providerError.message || payload?.message || providerResponse.bodyExcerpt || `HTTP ${response.status}`;
-  const error = new Error(safeProviderMessage(detail));
-  error.name = "GeminiInferenceError";
-  error.provider = "gemini";
-  error.status = response.status;
-  error.requestDurationMs = requestDurationMs;
-  error.providerCode = providerError.code ?? null;
-  error.errorType = providerError.status ?? providerError.type ?? null;
-  error.providerResponse = providerResponse;
-  error.quotaExhausted = isProviderQuotaExhausted({
-    status: response.status,
-    message: detail,
-    code: providerError.code,
-    errorType: providerError.status ?? providerError.type ?? providerError.reason,
-  });
-  if (retryAfterMs != null) error.retryAfterMs = retryAfterMs;
-  throw error;
 }
 
 function normalizeExternalToolHistory(input) {
@@ -371,6 +414,8 @@ export async function runChatModel(env, input, options = {}) {
       stage,
       options.timeoutMs ?? 20000,
       options.signal || null,
+      options.dispatcher || null,
+      options.deadlineAt || null,
     );
   } catch (error) {
     console.error("[MIB AI] Gemini inference failed", JSON.stringify({
