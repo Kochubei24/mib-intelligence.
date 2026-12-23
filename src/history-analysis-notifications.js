@@ -2,10 +2,10 @@ import { getCommandReply } from "./command-replies.js";
 import { sendTelegramMessage } from "./telegram.js";
 
 async function failureMessage(db, errorCode) {
-  const key = errorCode === "source_history_changed"
-    ? "history_failure_source_changed"
-    : "history_failure_technical";
-  return getCommandReply(db, key);
+  // A failed background analysis is a Creator-only technical diagnostic.
+  // Do not publish failure details or technical status in the originating group.
+  if (errorCode !== "source_history_changed") return null;
+  return getCommandReply(db, "history_failure_source_changed");
 }
 
 export async function processPendingHistoryJobFailureNotifications(db, env = process.env, {
@@ -45,21 +45,23 @@ export async function processPendingHistoryJobFailureNotifications(db, env = pro
     try {
       if (notification.telegram_message_id == null) {
         const message = await failureMessage(db, notification.error_code);
-        const delivered = await sendTelegramMessage(
-          { ...env, DB: db },
-          notification.chat_id,
-          message,
-          notification.request_message_id,
-          {
-            historyFailureNotificationDelivery: {
-              jobId: notification.job_id,
-              claimedAt: notification.claimed_at,
+        if (message) {
+          const delivered = await sendTelegramMessage(
+            { ...env, DB: db },
+            notification.chat_id,
+            message,
+            notification.request_message_id,
+            {
+              historyFailureNotificationDelivery: {
+                jobId: notification.job_id,
+                claimedAt: notification.claimed_at,
+              },
+              timeoutMs: deadlineAt == null ? 30_000 : Math.max(1, Math.min(30_000, deadlineAt - Date.now())),
             },
-            timeoutMs: deadlineAt == null ? 30_000 : Math.max(1, Math.min(30_000, deadlineAt - Date.now())),
-          },
-        );
-        if (delivered?.message_id == null) {
-          throw new Error("Telegram did not return the delivered notification message ID");
+          );
+          if (delivered?.message_id == null) {
+            throw new Error("Telegram did not return the delivered notification message ID");
+          }
         }
       }
 
