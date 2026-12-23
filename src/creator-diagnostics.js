@@ -76,7 +76,9 @@ export async function reportCreatorDiagnostic(env, error, context = {}) {
       creatorId,
       text,
       null,
-      { persistHistory: false },
+      context.historyFailureNotificationDelivery
+        ? { historyFailureNotificationDelivery: context.historyFailureNotificationDelivery }
+        : { persistHistory: false },
     );
     return { delivered: true, sentToCurrentChat: false, text };
   } catch (deliveryError) {
