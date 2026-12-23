@@ -49,7 +49,7 @@ export function createMultiAgentProviderBudget({
   ));
   const safeMaxConcurrent = Math.max(1, Math.min(
     MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
-    Math.trunc(Number(maxConcurrentRequests)) || MULTI_AGENT_MAX_CONCURRENT_REQUESTS,
+    Math.trunc(Number(maxConcurrentRequests)) || 1,
   ));
   const safeMaxModelRequestTimeoutMs = Math.max(1_000, Math.min(
     55_000,
@@ -61,6 +61,7 @@ export function createMultiAgentProviderBudget({
   let peakConcurrentRequests = 0;
 
   return {
+    maxConcurrentRequests: safeMaxConcurrent,
     async run(modelRunner, env, input, options = {}) {
       if (typeof modelRunner !== "function") throw new TypeError("A provider modelRunner is required");
       const requestSignal = options.signal || signal;
@@ -2377,24 +2378,34 @@ export async function runMultiAgentResearch({
     }
   };
 
-  // Run investigators sequentially. This avoids bursty parallel Gemini requests and
-  // stops calling the provider once a hard quota has been exhausted.
+  // Respect the user-selected concurrency. Sequential mode avoids request bursts and
+  // can stop before the second role after a hard quota; parallel mode trades that
+  // protection for lower wall-clock latency and remains bounded by the shared lease.
   const researcherResults = [];
   let providerQuotaExhausted = false;
-  for (const profile of activeResearchers) {
-    assertResearchRequestActive(signal);
-    if (providerQuotaExhausted) {
-      const stats = createUsageStats(profile.id, profile.label);
-      stats.status = "skipped_quota";
-      stats.errorCode = "PROVIDER_QUOTA_EXHAUSTED";
-      stats.error = "Исследователь не запускался: Gemini сообщил об исчерпанной квоте в предыдущей роли.";
-      stats.quotaExhausted = true;
-      researcherResults.push({ profile, stats, report: "", partialReport: "" });
-      continue;
+  if (providerBudget.maxConcurrentRequests > 1 && activeResearchers.length > 1) {
+    const parallelResults = await Promise.all(activeResearchers.map(profile => {
+      assertResearchRequestActive(signal);
+      return runResearcher(profile);
+    }));
+    researcherResults.push(...parallelResults);
+    providerQuotaExhausted = parallelResults.some(result => result.stats.quotaExhausted);
+  } else {
+    for (const profile of activeResearchers) {
+      assertResearchRequestActive(signal);
+      if (providerQuotaExhausted) {
+        const stats = createUsageStats(profile.id, profile.label);
+        stats.status = "skipped_quota";
+        stats.errorCode = "PROVIDER_QUOTA_EXHAUSTED";
+        stats.error = "Исследователь не запускался: Gemini сообщил об исчерпанной квоте в предыдущей роли.";
+        stats.quotaExhausted = true;
+        researcherResults.push({ profile, stats, report: "", partialReport: "" });
+        continue;
+      }
+      const result = await runResearcher(profile);
+      researcherResults.push(result);
+      if (result.stats.quotaExhausted) providerQuotaExhausted = true;
     }
-    const result = await runResearcher(profile);
-    researcherResults.push(result);
-    if (result.stats.quotaExhausted) providerQuotaExhausted = true;
   }
   assertResearchRequestActive(signal);
   const successfulResearchers = researcherResults.filter(item => item.stats.status === "completed");
