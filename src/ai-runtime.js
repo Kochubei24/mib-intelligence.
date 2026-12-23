@@ -110,7 +110,14 @@ async function readGeminiErrorResponse(response) {
     retryAfterMs: parseRetryAfterMs(response.headers?.get?.("retry-after")),
   };
 }
+function isProviderQuotaExhausted({ status, message, code, errorType } = {}) {
+  const details = [message, code, errorType].map(value => String(value || "")).join(" ");
+  return /quota|resource[_\s-]*exhausted|billing[^.]{0,40}(?:limit|plan)|exceeded[^.]{0,40}quota|current quota|daily request limit/iu.test(details) ||
+    (Number(status) === 429 && /plan|billing|exhausted/iu.test(details));
+}
+
 function classifyProviderFailure(error) {
+  if (error?.quotaExhausted === true) return "quota_exhausted";
   const status = Number(error?.status ?? error?.statusCode);
   if (status === 429) return "rate_limited";
   if (status === 401 || status === 403) return "provider_auth";
@@ -298,6 +305,12 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000, requestSigna
   error.providerCode = providerError.code ?? null;
   error.errorType = providerError.status ?? providerError.type ?? null;
   error.providerResponse = providerResponse;
+  error.quotaExhausted = isProviderQuotaExhausted({
+    status: response.status,
+    message: detail,
+    code: providerError.code,
+    errorType: providerError.status ?? providerError.type ?? providerError.reason,
+  });
   if (retryAfterMs != null) error.retryAfterMs = retryAfterMs;
   throw error;
 }

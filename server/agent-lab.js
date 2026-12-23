@@ -6,7 +6,7 @@ import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
 import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest, MAX_BODY_BYTES } from "../src/agent-lab.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
-import { createResearchPlan } from "../src/research-planner.js";
+import { buildFallbackResearchPlan, createResearchPlan } from "../src/research-planner.js";
 import { createAdaptiveRecoveryPlan, mergeRecoveryQueryPlans } from "../src/research-recovery.js";
 import { buildResearchBenchmarkExport, collectVerifiedBenchmarkSources } from "../src/research-benchmark-export.js";
 
@@ -740,18 +740,34 @@ export default defineHandler(async event => {
       let historyAspects = payload.mode === "history"
         ? buildResearchAspects(payload.question)
         : [];
+      const multiAspects = payload.mode === "multi_history"
+        ? buildResearchAspects(payload.question)
+        : [];
+      const planningAspects = historyMetrics ? historyAspects : multiAspects;
+      const useDynamicResearchPlanning = payload.question.length >= 700 || planningAspects.length >= 5;
       let historyPlan = null;
       if (historyMetrics) {
-        const planned = await createResearchPlan({
-          env,
-          question: payload.question,
-          chat,
-          fallbackAspects: historyAspects,
-          modelRunner: trackedModelRunner,
-          deadlineAt: requestDeadlineAt,
-          signal: requestSignal,
-          stage: "agent-lab-history-planner",
-        });
+        const planned = useDynamicResearchPlanning
+          ? await createResearchPlan({
+              env,
+              question: payload.question,
+              chat,
+              fallbackAspects: historyAspects,
+              modelRunner: trackedModelRunner,
+              deadlineAt: requestDeadlineAt,
+              signal: requestSignal,
+              stage: "agent-lab-history-planner",
+            })
+          : {
+              plan: buildFallbackResearchPlan(payload.question, historyAspects),
+              diagnostics: {
+                status: "deterministic_short_request",
+                attempted: false,
+                providerRequests: 0,
+                tokenUsage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, available: false },
+                error: null,
+              },
+            };
         historyPlan = planned.plan;
         historyAspects = historyPlan.aspects;
         historyMetrics.plannerModelCalls = Number(planned.diagnostics.providerRequests || 0);
@@ -786,9 +802,9 @@ export default defineHandler(async event => {
           }),
           deadlineAt: requestDeadlineAt,
           signal: requestSignal,
-          enableDynamicPlanner: true,
+          enableDynamicPlanner: useDynamicResearchPlanning,
           enableStructuredCoordinator: true,
-          enableAdaptiveRecovery: true,
+          enableAdaptiveRecovery: useDynamicResearchPlanning,
           includeBenchmarkEvidence: payload.includeBenchmarkEvidence === true,
         });
       } else {
@@ -828,7 +844,7 @@ export default defineHandler(async event => {
             executeTool,
             deadlineAt: historyDeadlineAt,
             signal: requestSignal,
-            enableAdaptiveRecovery: true,
+            enableAdaptiveRecovery: useDynamicResearchPlanning,
             env,
             question: payload.question,
             researchPlan: historyPlan,

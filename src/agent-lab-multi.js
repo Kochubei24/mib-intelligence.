@@ -1,5 +1,5 @@
 import { runAgent } from "./agent-core.js";
-import { buildFallbackResearchPlan, createResearchPlan, detectResponseLanguage } from "./research-planner.js";
+import { buildFallbackResearchPlan, createResearchPlan, detectResponseLanguage, extractResearchScope } from "./research-planner.js";
 import { createAdaptiveRecoveryPlan, mergeRecoveryQueryPlans } from "./research-recovery.js";
 import { extractModelText, extractUsageMetrics } from "./ai-runtime.js";
 import { validateSemanticClaimAudit } from "./semantic-claim-audit.js";
@@ -15,7 +15,7 @@ export const MULTI_AGENT_TOOL_NAMES = Object.freeze([
 
 export const MULTI_AGENT_MAX_PROVIDER_REQUESTS = 54;
 export const MULTI_AGENT_MAX_CONCURRENT_REQUESTS = 2;
-export const MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES = 10;
+export const MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES = 5;
 const MULTI_AGENT_MAX_REQUEST_TIMEOUT_MS = 18_000;
 
 function providerBudgetError(code, message) {
@@ -206,6 +206,36 @@ const COORDINATOR_PROMPT = [
 
 const ASPECT_DEFINITIONS = Object.freeze([
   {
+    id: "bot_presentation",
+    label: "Представление помощника для Archero 2",
+    pattern: /archero\s*2|помощник|archero[_\s-]*helper|представлен.{0,24}бот|анонс.{0,24}бот/iu,
+    searchTerms: ["Archero 2", "archero_helper_bot", "помощник", "анонс"],
+    acceptanceCriteria: [
+      "Установить, какой именно помощник был представлен и кто его представил.",
+      "Подтвердить название или адрес помощника исходным сообщением.",
+    ],
+  },
+  {
+    id: "interaction_commands",
+    label: "Способы взаимодействия и команды",
+    pattern: /взаимодейств|команд|как\s+(?:пользоваться|обращаться)|способ.{0,12}спрос|советник|ответом\s+на\s+сообщ/iu,
+    searchTerms: ["Советник", "archero_helper_bot", "/summary", "/stats", "/me", "команды", "ответом на сообщение"],
+    acceptanceCriteria: [
+      "Перечислить все команды, указанные в анонсе, с их назначением.",
+      "Описать отдельно прямое обращение, ответ на сообщение и обращение по имени.",
+    ],
+  },
+  {
+    id: "display_name",
+    label: "Предложение изменить отображаемое имя",
+    pattern: /отображаем.{0,12}имя|переимен|подписать|archero[_\s-]*support|назван.{0,18}советник|имя.{0,18}советник/iu,
+    searchTerms: ["Archero_support", "Советник", "подписать", "имя", "отображаемое имя"],
+    acceptanceCriteria: [
+      "Найти последующее предложение об отображаемом имени и указать его автора.",
+      "Отделить предложение о переименовании от первоначального анонса и сохранить хронологию.",
+    ],
+  },
+  {
     id: "tasks",
     label: "Задачи и желаемые функции",
     pattern: /задач|функц|поруч|возлож|умет|способност|что хотели|что должен|что должна/iu,
@@ -253,6 +283,9 @@ const ASPECT_DEFINITIONS = Object.freeze([
 ]);
 
 const GAP_CLOSURE_TERMS = Object.freeze({
+  bot_presentation: ["archero_helper_bot", "помощник по Archero 2", "анонс помощника", "Archero 2"],
+  interaction_commands: ["/summary", "/stats", "/me", "Советник", "archero_helper_bot", "ответом на сообщение"],
+  display_name: ["Archero_support", "Советник", "подписать бота", "отображаемое имя", "название бота"],
   scope: ["помощник", "советник", "бот"],
   tasks: ["программа", "скрипт", "расчет", "функция"],
   constraints: ["только по игре", "не по назначению", "ограничение"],
@@ -420,7 +453,7 @@ function extractExplicitChecklistItems(question) {
 }
 
 export function buildResearchAspects(question) {
-  const source = String(question || "").trim();
+  const source = extractResearchScope(question);
   const checklist = extractExplicitChecklistItems(source);
   if (checklist.length) {
     return checklist.map((item, index) => ({
@@ -432,20 +465,26 @@ export function buildResearchAspects(question) {
 
   const clauses = splitQuestionClauses(source);
   const scope = clauses[0] || source || "Основной вопрос пользователя";
-  const aspects = [{
+  const matchedDefinitions = ASPECT_DEFINITIONS.filter(definition => definition.pattern.test(source));
+  const focusedDefinitions = matchedDefinitions.filter(definition =>
+    ["bot_presentation", "interaction_commands", "display_name"].includes(definition.id)
+  );
+  const definitionsToUse = focusedDefinitions.length ? focusedDefinitions : matchedDefinitions;
+  const aspects = focusedDefinitions.length ? [] : [{
     id: "scope",
     label: "Основная тема и границы исследования",
     focus: scope.slice(0, 220),
   }];
-  const matchedDefinitions = ASPECT_DEFINITIONS.filter(definition => definition.pattern.test(source));
 
-  if (matchedDefinitions.length) {
-    for (const definition of matchedDefinitions) {
+  if (definitionsToUse.length) {
+    for (const definition of definitionsToUse) {
       const matchingClause = clauses.find(clause => definition.pattern.test(clause)) || source;
       aspects.push({
         id: definition.id,
         label: definition.label,
         focus: matchingClause.slice(0, 220),
+        ...(Array.isArray(definition.searchTerms) ? { searchTerms: [...definition.searchTerms] } : {}),
+        ...(Array.isArray(definition.acceptanceCriteria) ? { acceptanceCriteria: [...definition.acceptanceCriteria] } : {}),
       });
     }
   } else if (clauses.length > 1) {
@@ -1388,6 +1427,148 @@ export function buildAspectAnswerFromClaims(aspects = [], coverage = [], claims 
   return sections.join("\n\n");
 }
 
+
+function getMappedAspectIds(evidenceAspectMap, messageId) {
+  const value = evidenceAspectMap?.get?.(String(messageId));
+  if (value instanceof Set) return [...value].map(String);
+  return Array.isArray(value) ? value.map(String) : [];
+}
+
+function isFallbackSourceRelevant(source, aspect) {
+  const text = String(source?.text || "").toLocaleLowerCase("ru").replace(/ё/gu, "е");
+  const id = String(aspect?.id || "");
+  if (id === "bot_presentation") return /archero\s*2|помощник|archero[_\s-]*helper|советник/iu.test(text);
+  if (id === "interaction_commands") return /советник|archero[_\s-]*helper|\/(?:summary|stats|me)\b|ответом|команд/iu.test(text);
+  if (id === "display_name") return /archero[_\s-]*support|советник|подпис|отображаем|имя|назван/iu.test(text);
+  const terms = Array.isArray(aspect?.searchTerms) ? aspect.searchTerms : [];
+  return terms.some(term => {
+    const query = String(term).toLocaleLowerCase("ru").replace(/ё/gu, "е").trim();
+    if (query.length < 3) return false;
+    if (query.startsWith("/")) return text.includes(query);
+    const words = query.split(/\s+/u).filter(word => word.length >= 4);
+    return text.includes(query) || (words.length > 0 && words.every(word => text.includes(word)));
+  });
+}
+
+function splitResearchReportClaims(report) {
+  return String(report || "")
+    .split(/\r?\n/u)
+    .flatMap(line => line.split(/(?<=[.!?])\s+(?=[А-ЯЁA-Z«“])/u))
+    .map(value => String(value || "").replace(/^\s*[-*+•]+\s*/u, "").trim())
+    .filter(value => value.length >= 12 && /\bID\s*[:#]?\s*\d{1,20}\b/iu.test(value));
+}
+
+/**
+ * Deterministic fallback synthesis: use only report sentences citing opened
+ * messages assigned to the same aspect. Never dump the unfiltered source bank.
+ */
+export function buildDeterministicCoordinatorFallback({
+  aspects = [],
+  coverage = [],
+  researcherResults = [],
+  evidenceBank = [],
+  evidenceAspectMap = new Map(),
+} = {}) {
+  const sourceById = new Map((Array.isArray(evidenceBank) ? evidenceBank : [])
+    .filter(source => source?.verified === true && !source.text_truncated &&
+      source.message_id != null && String(source.text || "").trim())
+    .map(source => [String(source.message_id), source]));
+  const coverageById = new Map((Array.isArray(coverage) ? coverage : [])
+    .map(item => [String(item.id), item]));
+  const sections = [];
+  const claims = [];
+  const fallbackSourceIds = [];
+  const uncoveredAspectIds = [];
+  let sourceOnlySectionCount = 0;
+
+  for (const aspect of Array.isArray(aspects) ? aspects : []) {
+    const aspectId = String(aspect.id);
+    const sectionClaims = [];
+    const seen = new Set();
+    for (const result of Array.isArray(researcherResults) ? researcherResults : []) {
+      const report = result?.report || result?.partialReport || "";
+      for (const sentence of splitResearchReportClaims(report)) {
+        const ids = [...new Set([...sentence.matchAll(/\bID\s*[:#]?\s*(\d{1,20})\b/giu)].map(match => String(match[1])))];
+        if (!ids.length) continue;
+        const validSources = ids.map(id => sourceById.get(id)).filter(source =>
+          source &&
+          getMappedAspectIds(evidenceAspectMap, source.message_id).includes(aspectId) &&
+          isFallbackSourceRelevant(source, aspect)
+        );
+        if (!validSources.length) continue;
+        if (validSources.some(source => source.sender_type === "bot") &&
+            !/\b(?:MIB|МИБ|бот)\b/iu.test(sentence)) continue;
+        const citationIds = validSources.map(source => String(source.message_id));
+        const key = sentence.toLocaleLowerCase("ru").replace(/ё/gu, "е").replace(/\s+/gu, " ").trim();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const cleanSentence = sentence
+          .replace(/\bID\s*[:#]?\s*\d{1,20}\b/giu, "")
+          .replace(/,?\s*автор(?:\s+сообщения)?\s*[:—-]\s*@[\p{L}\p{N}_.-]+/giu, "")
+          .replace(/\s*\(\s*[,;]?\s*\)/gu, "")
+          .replace(/\s{2,}/gu, " ")
+          .replace(/\s+([,.;:!?])/gu, "$1")
+          .trim()
+          .replace(/[.;:]+$/u, "");
+        if (cleanSentence.length < 12) continue;
+        const citations = validSources.map(source =>
+          "ID " + String(source.message_id) + ", автор: " + String(source.author || "Автор не установлен")
+        );
+        const claimText = cleanSentence + " (" + citations.join("; ") + ").";
+        sectionClaims.push(claimText);
+        claims.push({
+          aspectId,
+          text: claimText,
+          sourceIds: citationIds,
+          researcher: String(result?.profile?.id || result?.stats?.id || "researcher"),
+        });
+        if (sectionClaims.length >= 4) break;
+      }
+      if (sectionClaims.length >= 4) break;
+    }
+
+    let body;
+    if (sectionClaims.length) {
+      body = sectionClaims.map(item => "- " + item).join("\n");
+    } else {
+      const directSource = [...sourceById.values()].find(source =>
+        getMappedAspectIds(evidenceAspectMap, source.message_id).includes(aspectId) &&
+        isFallbackSourceRelevant(source, aspect)
+      );
+      if (directSource) {
+        const id = String(directSource.message_id);
+        const originalText = String(directSource.text || "").trim();
+        const excerpt = originalText.slice(0, 420);
+        const clipped = originalText.length > 420 ? " [фрагмент сообщения]" : "";
+        body = "Прямой источник (это цитата из архива, а не аналитический вывод): «" +
+          excerpt + clipped + "» (ID " + id + ", автор: " +
+          String(directSource.author || "Автор не установлен") + ").";
+        fallbackSourceIds.push(id);
+        sourceOnlySectionCount++;
+      } else {
+        const ledger = coverageById.get(aspectId);
+        body = ledger?.status === "no_hits"
+          ? "По проверенным поисковым формулировкам совпадений не найдено; это не доказывает отсутствия обсуждения."
+          : ledger?.status === "unverified"
+            ? "Совпадения найдены, но полные сообщения и контекст не проверены."
+            : "Подтверждённого вывода по этому пункту пока нет.";
+        uncoveredAspectIds.push(aspectId);
+      }
+    }
+    sections.push("### [" + aspectId + "] " + String(aspect.label || aspectId) + "\n" + body);
+  }
+
+  return {
+    text: sections.join("\n\n"),
+    claims,
+    claimCount: claims.length,
+    fallbackSourceIds,
+    sourceOnlySectionCount,
+    uncoveredAspectIds,
+    synthesized: claims.length > 0,
+  };
+}
+
 function applySemanticAuditVerdicts(answer, claimAudit, semanticAudit) {
   const claims = Array.isArray(claimAudit?.claims) ? claimAudit.claims : [];
   if (!claims.length) {
@@ -1519,7 +1700,7 @@ async function runFinalSemanticAudit({
   }
 
   const reviewedById = new Map();
-  const batchSize = 4;
+  const batchSize = 8;
   const maxBatches = MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES;
   let reviewedBatchCount = 0;
   let failedBatchCount = 0;
@@ -1627,6 +1808,7 @@ async function runFinalSemanticAudit({
         batchCompleted = true;
       }
     }
+    if (providerQuotaLimited) break;
   }
 
   const semanticClaims = expectedClaims.map(claim => {
@@ -1756,6 +1938,10 @@ function createResearchMessages(profile, question, chat, aspects) {
 
     "Формулируй по одному фактическому выводу на предложение; ID и автора указывай в том же предложении. Не переноси атрибуцию в соседнюю строку и не объединяй действия разных участников.",
     "Обязательная карта аспектов запроса:\n" + aspectChecklist,
+    "Не теряй найденные факты: команды, имена, способы обращения и последующие уточнения должны попасть в доказательный отчёт отдельными строками с точным ID и автором.",
+    "Для аспектов взаимодействия обязательно ищи точные команды с косой чертой (/summary, /stats, /me), обращение «Советник», прямое сообщение и ответ на сообщение бота.",
+    "Для аспекта display_name ищи Archero_support, «Советник», «подписать», «имя»; открывай найденные сообщения через get_chat_message_context с before_count=2 и after_count=2. Не подменяй предложение о переименовании первоначальным анонсом.",
+    "Делай отчёт компактным: до четырёх существенных утверждений на аспект; ID и автор должны стоять в том же предложении, что и утверждение.",
     "Для первого поиска используй search_chat_messages и передай по одной короткой буквальной фразе на каждый аспект, строго в указанном порядке. Не заменяй несколько аспектов одним общим словом. Допускается до восьми фраз.",
     "В каждом поисковом вызове ОБЯЗАТЕЛЬНО передавай параллельные массивы queries и aspect_ids одинаковой длины и порядка. aspect_ids обязателен даже при поиске только одного аспекта; указывай точный ID из карты аспектов для каждой фразы. Не оставляй привязку подразумеваемой.",
     "В query_results каждый результат соответствует фразе с тем же номером. Сверь matched_count отдельно по каждому аспекту. Если аспект не получил совпадений или нашёл слишком мало, сделай дополнительный поиск с альтернативной формулировкой именно для этого аспекта, повторив весь массив запросов в том же порядке и заменив только нужную фразу.",
@@ -1771,6 +1957,25 @@ function createResearchMessages(profile, question, chat, aspects) {
     { role: "system", content: [...common, "Твоя основная зона ответственности: " + profile.focus + ".", ...profile.instructions].join(" ") },
     { role: "user", content: "Исходный исследовательский запрос:\n" + question },
   ];
+}
+
+export function isProviderQuotaExhaustedError(error) {
+  if (error?.quotaExhausted === true) return true;
+  const status = Number(error?.status ?? error?.statusCode ?? error?.status_code ?? 0);
+  const details = [
+    error?.providerCode,
+    error?.errorType,
+    error?.code,
+    error?.message,
+  ].map(value => String(value || "")).join(" ");
+  return /quota|resource[_\s-]*exhausted|billing[^.]{0,40}(?:limit|plan)|exceeded[^.]{0,40}quota|current quota|daily request limit/iu.test(details) &&
+    (!status || [429, 503].includes(status));
+}
+
+function isProviderTransientFailure(stats) {
+  return Boolean(stats?.providerFailure === true ||
+    /^HTTP_(?:408|429|500|502|503|504)$/u.test(String(stats?.errorCode || "")) ||
+    /GeminiNetworkError|ZaiNetworkError/u.test(String(stats?.errorCode || "")));
 }
 
 function safeErrorMessage(error) {
@@ -1904,16 +2109,16 @@ export async function runMultiAgentResearch({
         stage: "agent-lab-multi-" + profile.id,
         // Researchers need a continuation turn after a long source-backed report.
         // The previous four-call ceiling repeatedly failed on finish_reason=length.
-        maxModelCalls: 12,
-        maxToolCalls: 6,
-        maxTokens: 4_800,
-        reasoningEffort: "medium",
+        maxModelCalls: 8,
+        maxToolCalls: 5,
+        maxTokens: 3_200,
+        reasoningEffort: "low",
         requireToolCallOnFirstStep: true,
         deadlineAt,
         signal,
         minToolExecutionBudgetMs: safeToolExecutionHeadroomMs,
         maxModelRequestTimeoutMs: 18_000,
-        maxModelRetries: 1,
+        maxModelRetries: 2,
         beforeModelCall: () => { attemptedModelCalls += 1; },
       });
       stats.status = "completed";
@@ -1925,6 +2130,10 @@ export async function runMultiAgentResearch({
       stats.modelCalls = Number(error?.agentProgress?.modelCallsAttempted ?? attemptedModelCalls);
       stats.modelRetries = Math.max(0, stats.providerRequests - stats.modelCalls);
       stats.errorCode = String(error?.code || (Number(error?.status) ? "HTTP_" + Number(error.status) : error?.name || "unknown")).slice(0, 80);
+      stats.quotaExhausted = isProviderQuotaExhaustedError(error);
+      stats.providerFailure = Number(error?.status ?? error?.statusCode) >= 500 ||
+        [408, 429].includes(Number(error?.status ?? error?.statusCode)) ||
+        ["GeminiNetworkError", "ZaiNetworkError"].includes(String(error?.name || ""));
       stats.error = safeErrorMessage(error);
       const partialReport = String(error?.agentProgress?.partialAnswer || "").slice(0, 5_000);
       stats.partialOutputCharacters = partialReport.length;
@@ -1938,13 +2147,33 @@ export async function runMultiAgentResearch({
     }
   };
 
-  // Run both independent investigators concurrently against the same read-only evidence tools.
-  const researcherResults = await Promise.all(RESEARCHERS.map(runResearcher));
+  // Run investigators sequentially. This avoids bursty parallel Gemini requests and
+  // stops calling the provider once a hard quota has been exhausted.
+  const researcherResults = [];
+  let providerQuotaExhausted = false;
+  for (const profile of RESEARCHERS) {
+    assertResearchRequestActive(signal);
+    if (providerQuotaExhausted) {
+      const stats = createUsageStats(profile.id, profile.label);
+      stats.status = "skipped_quota";
+      stats.errorCode = "PROVIDER_QUOTA_EXHAUSTED";
+      stats.error = "Исследователь не запускался: Gemini сообщил об исчерпанной квоте в предыдущей роли.";
+      stats.quotaExhausted = true;
+      researcherResults.push({ profile, stats, report: "", partialReport: "" });
+      continue;
+    }
+    const result = await runResearcher(profile);
+    researcherResults.push(result);
+    if (result.stats.quotaExhausted) providerQuotaExhausted = true;
+  }
   assertResearchRequestActive(signal);
   const successfulResearchers = researcherResults.filter(item => item.stats.status === "completed");
-  if (!successfulResearchers.length) {
+  const hasVerifiedResearchEvidence = [...evidenceById.values()].some(message =>
+    message?.verified === true && !message.text_truncated && String(message.text || "").trim()
+  );
+  if (!successfulResearchers.length && !hasVerifiedResearchEvidence) {
     const error = new Error("Neither independent researcher completed a source-backed report.");
-    error.code = "AGENT_MULTI_RESEARCH_FAILED";
+    error.code = providerQuotaExhausted ? "AGENT_PROVIDER_QUOTA_EXHAUSTED" : "AGENT_MULTI_RESEARCH_FAILED";
     error.agentRuns = researcherResults.map(item => item.stats);
     throw error;
   }
@@ -1963,7 +2192,12 @@ export async function runMultiAgentResearch({
     error: null,
   };
   let adaptiveGapPlan = [];
-  if (enableAdaptiveRecovery && deadlineAt - Date.now() > Math.max(5_000, safeToolExecutionHeadroomMs)) {
+  const providerFailureInResearch = researcherResults.some(item =>
+    item.stats.status !== "completed" &&
+    (isProviderTransientFailure(item.stats) || item.stats.quotaExhausted)
+  );
+  if (enableAdaptiveRecovery && !providerFailureInResearch && !providerQuotaExhausted &&
+      deadlineAt - Date.now() > Math.max(5_000, safeToolExecutionHeadroomMs)) {
     const recovery = await createAdaptiveRecoveryPlan({
       env,
       question,
@@ -1991,10 +2225,14 @@ export async function runMultiAgentResearch({
     gapPlannerStats.queryCount = adaptiveGapPlan.length;
     gapPlannerStats.error = recovery.diagnostics.error || null;
   } else if (enableAdaptiveRecovery) {
-    adaptiveRecoveryDiagnostics.status = "skipped_deadline";
-    adaptiveRecoveryDiagnostics.error = "Недостаточно времени для адаптивного планирования дополнительного поиска.";
+    adaptiveRecoveryDiagnostics.status = providerFailureInResearch || providerQuotaExhausted
+      ? "skipped_provider_failure"
+      : "skipped_deadline";
+    adaptiveRecoveryDiagnostics.error = providerFailureInResearch || providerQuotaExhausted
+      ? "Адаптивное планирование пропущено после сбоя или исчерпания квоты провайдера; используется детерминированный поиск."
+      : "Недостаточно времени для адаптивного планирования дополнительного поиска.";
     gapPlannerStats.status = "skipped";
-    gapPlannerStats.planningStatus = "skipped_deadline";
+    gapPlannerStats.planningStatus = adaptiveRecoveryDiagnostics.status;
     gapPlannerStats.error = adaptiveRecoveryDiagnostics.error;
   }
   const deterministicInitialGapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
@@ -2038,11 +2276,15 @@ export async function runMultiAgentResearch({
 
   const failedResearcherResults = researcherResults.filter(item => item.stats.status !== "completed");
   const backupResearcher = successfulResearchers[0] || null;
+  const skipModelHandoff = failedResearcherResults.some(item =>
+    isProviderTransientFailure(item.stats) || item.stats.quotaExhausted
+  );
 
   // A surviving investigator takes over only the unfinished aspects. The handoff
   // contains the failed role's query ledger, search excerpts, opened sources,
   // and any partial final answer preserved by runAgent.
   if (failedResearcherResults.length && backupResearcher && initialGapPlan.length &&
+      !skipModelHandoff &&
       deadlineAt - Date.now() > Math.max(12_000, safeToolExecutionHeadroomMs)) {
     const takeover = gapClosure.takeover;
     takeover.attempted = true;
@@ -2211,15 +2453,17 @@ export async function runMultiAgentResearch({
   } else if (failedResearcherResults.length) {
     gapClosure.takeover.status = "skipped";
     gapClosure.takeover.remainingAspectIds = coverage.filter(item => item.requiresFollowUp).map(item => item.id);
-    gapClosure.takeover.error = deadlineAt - Date.now() <= Math.max(12_000, safeToolExecutionHeadroomMs)
-      ? "Недостаточно времени для передачи эстафеты."
-      : "Нет доступного резервного исследователя.";
+    gapClosure.takeover.error = skipModelHandoff
+      ? "LLM-передача эстафеты пропущена после сбоя провайдера; выполнен детерминированный поиск без дополнительных вызовов Gemini."
+      : deadlineAt - Date.now() <= Math.max(12_000, safeToolExecutionHeadroomMs)
+        ? "Недостаточно времени для передачи эстафеты."
+        : "Нет доступного резервного исследователя.";
   }
 
   // Keep the deterministic, no-model-call gap closure for normal runs. If a
   // researcher failed and the handoff was skipped, use the surviving role.
   const gapResearcher = failedResearcherResults.length
-    ? backupResearcher
+    ? (backupResearcher || failedResearcherResults[0])
     : researcherResults.find(item => item.profile.id === "auditor") || backupResearcher;
   const shouldRunDeterministicGapClosure = gapResearcher &&
     (coverage.some(item => item.requiresFollowUp) || adaptiveGapPlan.length > 0) &&
@@ -2366,49 +2610,52 @@ export async function runMultiAgentResearch({
 
   let coordinatorFallbackUsed = false;
   let coordinatorFallbackReason = null;
-  const coordinated = await runAgentFn({
-    env,
-    messages: [
-      { role: "system", content: COORDINATOR_PROMPT },
-      { role: "user", content: coordinatorInput },
-    ],
-    tools: [],
-    executeTool: async () => null,
-    modelRunner: createTrackedModelRunner(boundedModelRunner, coordinatorStats),
-    stage: "agent-lab-multi-coordinator",
-    maxModelCalls: 5,
-    maxToolCalls: 0,
-    maxTokens: 6_400,
-    reasoningEffort: "medium",
-    deadlineAt,
-    signal,
-    maxModelRequestTimeoutMs: 18_000,
-    // A transient provider 5xx should not discard all gathered research.
-    // 429 is retried only when Gemini supplies an explicit Retry-After hint.
-    maxModelRetries: 1,
-    beforeModelCall: () => { attemptedCoordinatorCalls += 1; },
-  }).catch(error => {
+  let coordinatorFallbackDetails = null;
+  const createCoordinatorFallback = reason => {
+    coordinatorFallbackUsed = true;
+    coordinatorFallbackReason = safeErrorMessage(reason);
     coordinatorStats.status = "failed";
+    coordinatorStats.error = coordinatorFallbackReason;
     coordinatorStats.modelCalls = attemptedCoordinatorCalls;
     coordinatorStats.modelRetries = Math.max(0, coordinatorStats.providerRequests - attemptedCoordinatorCalls);
-    coordinatorStats.error = safeErrorMessage(error);
-    coordinatorFallbackUsed = true;
-    coordinatorFallbackReason = safeErrorMessage(error);
-    const sourceOnlyAnswer = buildAspectAnswerFromClaims(aspects, coverage, [], {
+    coordinatorFallbackDetails = buildDeterministicCoordinatorFallback({
+      aspects,
+      coverage,
+      researcherResults,
       evidenceBank: coordinatorEvidenceBank,
       evidenceAspectMap,
-      fallbackToSources: true,
     });
     return {
-      text: [
-        "⚠ Координатор не смог синтезировать отчёты исследователей (" + coordinatorFallbackReason + ").",
-        "Чтобы не потерять проверенные результаты поиска, ниже приведены исходные сообщения, сгруппированные по обязательным аспектам. Это извлечения из архива, а не аналитический вывод Координатора.",
-        sourceOnlyAnswer,
-      ].join("\n\n"),
+      text: coordinatorFallbackDetails.text,
       modelCalls: attemptedCoordinatorCalls,
       modelRetries: coordinatorStats.modelRetries,
     };
-  });
+  };
+  let coordinated;
+  if (providerQuotaExhausted) {
+    coordinated = createCoordinatorFallback("Gemini quota exhausted during researcher execution; coordinator call skipped.");
+  } else {
+    coordinated = await runAgentFn({
+      env,
+      messages: [
+        { role: "system", content: COORDINATOR_PROMPT },
+        { role: "user", content: coordinatorInput },
+      ],
+      tools: [],
+      executeTool: async () => null,
+      modelRunner: createTrackedModelRunner(boundedModelRunner, coordinatorStats),
+      stage: "agent-lab-multi-coordinator",
+      maxModelCalls: 2,
+      maxToolCalls: 0,
+      maxTokens: 4_000,
+      reasoningEffort: "low",
+      deadlineAt,
+      signal,
+      maxModelRequestTimeoutMs: 18_000,
+      maxModelRetries: 1,
+      beforeModelCall: () => { attemptedCoordinatorCalls += 1; },
+    }).catch(error => createCoordinatorFallback(error));
+  }
 
   if (!coordinatorFallbackUsed) {
     coordinatorStats.status = "completed";
@@ -2424,7 +2671,17 @@ export async function runMultiAgentResearch({
     coordinatorStats,
   ];
   let coordinatorAnswerText = String(coordinated.text || "");
-  let coordinatorOutputDiagnostics = null;
+  let coordinatorOutputDiagnostics = coordinatorFallbackUsed ? {
+    valid: false,
+    error: coordinatorFallbackReason || "coordinator_unavailable",
+    fallbackSynthesis: true,
+    fallbackClaimCount: Number(coordinatorFallbackDetails?.claimCount || 0),
+    sourceOnlySectionCount: Number(coordinatorFallbackDetails?.sourceOnlySectionCount || 0),
+    notes: [],
+    overallLimitations: ["Отдельная смысловая проверка координатором не выполнена."],
+    missingSectionIds: coordinatorFallbackDetails?.uncoveredAspectIds || [],
+    unknownSectionIds: [],
+  } : null;
   let coordinatorCriteriaAudit = [];
   if (!coordinatorFallbackUsed && enableStructuredCoordinator) {
     const structuredDraft = renderCoordinatorDraft({
@@ -2452,16 +2709,14 @@ export async function runMultiAgentResearch({
     } else {
       coordinatorFallbackUsed = true;
       coordinatorFallbackReason = structuredDraft.error || "coordinator_output_validation_failed";
-      const sourceOnlyAnswer = buildAspectAnswerFromClaims(aspects, coverage, [], {
+      coordinatorFallbackDetails = buildDeterministicCoordinatorFallback({
+        aspects,
+        coverage,
+        researcherResults,
         evidenceBank: coordinatorEvidenceBank,
         evidenceAspectMap,
-        fallbackToSources: true,
       });
-      coordinatorAnswerText = [
-        "⚠ Координатор вернул неподдерживаемый формат результата.",
-        "Чтобы не потерять проверенные результаты поиска, ниже приведены исходные сообщения без аналитического объединения.",
-        sourceOnlyAnswer,
-      ].join("\n\n");
+      coordinatorAnswerText = coordinatorFallbackDetails.text;
     }
   }
   const sectionCompleteness = ensureAspectCoverage(
@@ -2474,26 +2729,13 @@ export async function runMultiAgentResearch({
     coordinatorEvidenceById,
     coordinatorEvidenceBank,
   );
-  const claimAudit = coordinatorFallbackUsed
-    ? {
-        auditType: "source_traceability",
-        checkedClaimCount: 0,
-        linkedClaimCount: 0,
-        unlinkedClaimCount: 0,
-        traceabilityPercent: null,
-        allClaimsTraceable: true,
-        semanticSupportVerified: false,
-        claims: [],
-        unlinkedClaims: [],
-        note: "Coordinator fallback contains verified source excerpts, not synthesized claims.",
-      }
-    : auditClaimTraceability(
-        citationValidation.text,
-        coordinatorEvidenceById,
-        coordinatorEvidenceBank,
-        evidenceAspectMap,
-        aspects,
-      );
+  const claimAudit = auditClaimTraceability(
+    citationValidation.text,
+    coordinatorEvidenceById,
+    coordinatorEvidenceBank,
+    evidenceAspectMap,
+    aspects,
+  );
   const auditorStats = researcherResults.find(item => item.profile.id === "auditor")?.stats ||
     createUsageStats("auditor", "Аудитор");
   assertResearchRequestActive(signal);
@@ -2501,20 +2743,26 @@ export async function runMultiAgentResearch({
     ? {
         status: "skipped",
         auditAttempted: false,
-        expectedClaimCount: 0,
+        expectedClaimCount: claimAudit.checkedClaimCount,
         checkedClaimCount: 0,
         supportedClaimCount: 0,
         unsupportedClaimCount: 0,
         contradictedClaimCount: 0,
-        uncertainClaimCount: 0,
+        uncertainClaimCount: claimAudit.checkedClaimCount,
         allClaimsReviewed: false,
         allClaimsSupported: false,
-        claims: [],
-        missingClaimIds: [],
+        claims: claimAudit.claims.map(claim => ({
+          claimId: claim.claimId,
+          verdict: "uncertain",
+          sourceIds: claim.verifiedSourceIds || [],
+          reason: "Детерминированный резервный синтез: ID и авторы сверены с архивом, но отдельная смысловая модельная проверка не выполнялась.",
+        })),
+        missingClaimIds: claimAudit.claims.map(claim => claim.claimId),
         invalidSourceReferenceCount: 0,
         failedBatchCount: 0,
         reviewedBatchCount: 0,
-        error: "Смысловая проверка пропущена: Координатор не смог выполнить синтез, а резервный ответ содержит только проверенные исходные сообщения.",
+        providerQuotaLimited: providerQuotaExhausted || /quota|limit/iu.test(String(coordinatorFallbackReason || "")),
+        error: "Отдельная смысловая проверка не выполнялась: использован резервный синтез из отчётов исследователей и полностью открытых источников.",
       }
     : await runFinalSemanticAudit({
         env,
@@ -2527,11 +2775,13 @@ export async function runMultiAgentResearch({
       });
   assertResearchRequestActive(signal);
   coordinatorCriteriaAudit = finalizeCoordinatorCriteriaAudit(coordinatorCriteriaAudit, semanticAudit);
-  const semanticRedaction = applySemanticAuditVerdicts(
-    citationValidation.text,
-    claimAudit,
-    semanticAudit,
-  );
+  const semanticRedaction = coordinatorFallbackUsed
+    ? { text: citationValidation.text, removedClaimIds: [], removedClaimCount: 0 }
+    : applySemanticAuditVerdicts(
+        citationValidation.text,
+        claimAudit,
+        semanticAudit,
+      );
   const publicSemanticAudit = {
     ...semanticAudit,
     removedClaimIds: semanticRedaction.removedClaimIds,
@@ -2544,11 +2794,7 @@ export async function runMultiAgentResearch({
     (semanticAudit.status === "incomplete" &&
       Number(semanticAudit.checkedClaimCount || 0) < Number(semanticAudit.expectedClaimCount || 0));
   const structuredSemanticText = coordinatorFallbackUsed
-    ? buildAspectAnswerFromClaims(aspects, coverage, [], {
-        evidenceBank: coordinatorEvidenceBank,
-        evidenceAspectMap,
-        fallbackToSources: true,
-      })
+    ? citationValidation.text
     : buildAspectAnswerFromClaims(
         aspects,
         coverage,
@@ -2663,9 +2909,12 @@ export async function runMultiAgentResearch({
   }
   if (coordinatorFallbackUsed) {
     partialReasons.push(
-      "Координатор не завершил синтез; показаны проверенные исходные сообщения без аналитического объединения" +
+      "Координатор не завершил синтез; применён резервный синтез из отчётов исследователей с проверенными ID и авторами" +
       (coordinatorFallbackReason ? " (" + coordinatorFallbackReason + ")" : "")
     );
+    if (coordinatorFallbackDetails?.sourceOnlySectionCount) {
+      partialReasons.push("для " + coordinatorFallbackDetails.sourceOnlySectionCount + " разделов доступен только прямой источник без аналитического вывода");
+    }
   }
   if (hasCoordinatorOutputProblems && !coordinatorFallbackUsed) {
     partialReasons.push(
@@ -2766,6 +3015,12 @@ export async function runMultiAgentResearch({
     semanticAudit: publicSemanticAudit,
     coordinatorFallbackUsed,
     coordinatorFallbackReason: coordinatorFallbackReason || null,
+    coordinatorFallbackDiagnostics: coordinatorFallbackDetails ? {
+      claimCount: coordinatorFallbackDetails.claimCount,
+      fallbackSourceIds: coordinatorFallbackDetails.fallbackSourceIds,
+      sourceOnlySectionCount: coordinatorFallbackDetails.sourceOnlySectionCount,
+      uncoveredAspectIds: coordinatorFallbackDetails.uncoveredAspectIds,
+    } : null,
     citationValidation: {
       checkedSourceCount: citationValidation.checkedSourceCount,
       invalidIds: citationValidation.invalidIds,

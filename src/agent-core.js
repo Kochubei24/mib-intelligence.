@@ -222,11 +222,17 @@ export async function runAgent({
       } catch (error) {
         assertRequestActive(signal);
         const status = Number(error?.status ?? error?.statusCode);
-        const retryable = [408, 500, 502, 503, 504].includes(status) ||
+        const quotaExhausted = error?.quotaExhausted === true ||
+          /quota|resource[_\s-]*exhausted|billing[^.]{0,40}(?:limit|plan)|exceeded[^.]{0,40}quota|current quota/iu.test(
+            String(error?.providerCode || "") + " " + String(error?.errorType || "") + " " + String(error?.message || "")
+          );
+        const retryable = !quotaExhausted && (
+          [408, 500, 502, 503, 504].includes(status) ||
           (status === 429 && Number(error?.retryAfterMs) > 0) ||
           error?.networkDetails?.causeName === "TimeoutError" ||
           error?.name === "GeminiNetworkError" ||
-          error?.name === "ZaiNetworkError";
+          error?.name === "ZaiNetworkError"
+        );
         const retryBudgetMs = deadlineAt == null ? safeModelTimeout : deadlineAt - Date.now();
         const retryNumber = modelRetriesUsed + 1;
         const retryDelayMs = getRetryDelayMs(error, retryNumber);

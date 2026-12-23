@@ -108,6 +108,14 @@ function parseJsonObject(value) {
   }
 }
 
+export function extractResearchScope(value) {
+  const source = String(value || "").trim();
+  const marker = /(?:^|\n)\s*(?:требования|requirements)\s*:\s*/iu.exec(source);
+  if (!marker) return source;
+  const scope = source.slice(0, marker.index).trim();
+  return scope || source;
+}
+
 function fallbackAspect(aspect, index, language = "ru") {
   const label = cleanText(aspect?.label || aspect?.title || ("Аспект " + (index + 1)), 110);
   const focus = cleanText(aspect?.focus || label, 220);
@@ -123,7 +131,7 @@ function fallbackAspect(aspect, index, language = "ru") {
 }
 
 export function buildFallbackResearchPlan(question, fallbackAspects = []) {
-  const source = cleanText(question, 2_000);
+  const source = cleanText(extractResearchScope(question), 2_000);
   const responseLanguage = detectResponseLanguage(source);
   const aspects = (Array.isArray(fallbackAspects) ? fallbackAspects : [])
     .slice(0, MAX_ASPECTS)
@@ -281,7 +289,7 @@ export async function createResearchPlan({
       {
         role: "user",
         content: JSON.stringify({
-          user_request: cleanText(question, 2_000),
+          user_request: cleanText(extractResearchScope(question), 2_000),
           context: {
             chat_title: cleanText(chat?.title || "группа", 120),
             message_count: Math.max(0, Number(chat?.message_count) || 0),
