@@ -1,6 +1,24 @@
 import { createPostgresDatabase, initializePostgresDatabase } from "./postgres-db.js";
 
 let databasePromise;
+let geminiRequestGateDatabase;
+
+export function getGeminiRequestGateDatabase(env = process.env) {
+  if (!env.DATABASE_URL) {
+    throw new Error("DATABASE_URL is not configured");
+  }
+
+  if (!geminiRequestGateDatabase) {
+    // Keep the provider lock on its own one-connection pool. The application
+    // pool remains available for saving Telegram messages during inference.
+    geminiRequestGateDatabase = createPostgresDatabase({
+      ...env,
+      DB_POOL_MAX: "1",
+    });
+  }
+
+  return geminiRequestGateDatabase;
+}
 
 export function getDatabase(env = process.env) {
   if (!env.DATABASE_URL) {
