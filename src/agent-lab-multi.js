@@ -3084,6 +3084,7 @@ export async function runMultiAgentResearch({
     ...(plannerStats ? [plannerStats] : []),
     ...(gapPlannerStats ? [gapPlannerStats] : []),
     ...researcherResults.map(item => item.stats),
+    ...(judgeStats ? [judgeStats] : []),
     coordinatorStats,
   ];
   let coordinatorAnswerText = String(coordinated.text || "");
@@ -3297,6 +3298,25 @@ export async function runMultiAgentResearch({
   const failedResearchers = researcherResults
     .filter(item => item.stats.status !== "completed")
     .map(item => ({ id: item.profile.id, label: item.profile.label, error: item.stats.error || null }));
+  const coordinatorAspectCompletion = semanticCoverage.map(item => ({
+    aspectId: item.aspectId,
+    complete: item.status === "supported",
+    traceableSupportedClaims: item.supportedClaimCount,
+    requiredCriteria: item.criterionCount,
+    supportedCriteria: item.supportedCriteriaCount,
+    evidenceStatus: coverage.find(aspect => String(aspect.id) === String(item.aspectId))?.status || "not_checked",
+  }));
+  const coordinatorIncompleteAspectIds = coordinatorAspectCompletion
+    .filter(item => !item.complete || item.evidenceStatus !== "verified")
+    .map(item => item.aspectId);
+  if (coordinatorOutputDiagnostics) {
+    coordinatorOutputDiagnostics.complete = coordinatorIncompleteAspectIds.length === 0 &&
+      (coordinatorOutputDiagnostics.missingSectionIds || []).length === 0 &&
+      (coordinatorOutputDiagnostics.unknownSectionIds || []).length === 0;
+    coordinatorOutputDiagnostics.incompleteAspectIds = coordinatorIncompleteAspectIds;
+    coordinatorOutputDiagnostics.aspectCompletion = coordinatorAspectCompletion;
+  }
+
   const hasIncompleteAspects = hasIncompleteEvidence(completeness) ||
     completeness.missingAspectIds.length > 0;
   const hasCitationProblems = !citationValidation.allCitationsVerified;
@@ -3315,10 +3335,23 @@ export async function runMultiAgentResearch({
   const hasUnfinishedCriteria = coordinatorCriteriaAudit.some(item =>
     ["partially_supported", "not_checked", "unsupported", "uncertain", "conflicting"].includes(String(item.status))
   );
+  const judgeDidNotPass = enableJudge && judgeDiagnostics.status !== "passed";
   const researchStatus = failedResearchers.length || hasIncompleteAspects ||
     hasCitationProblems || hasUntraceableClaims || hasSemanticProblems ||
-    hasCoordinatorOutputProblems || hasUnfinishedCriteria ? "partial" : "complete";
+    hasCoordinatorOutputProblems || hasUnfinishedCriteria || judgeDidNotPass ? "partial" : "complete";
   const partialReasons = [];
+  if (judgeDidNotPass) {
+    partialReasons.push(
+      "Судья не подтвердил качество исследования на пороге " + MULTI_AGENT_JUDGE_THRESHOLD +
+      "/100 (оценка: " + (judgeDiagnostics.score == null ? "не получена" : judgeDiagnostics.score) +
+      "; статус: " + judgeDiagnostics.status + ")"
+    );
+  }
+  if (coordinatorIncompleteAspectIds.length) {
+    partialReasons.push(
+      "полное покрытие Координатора не подтверждено по аспектам: " + coordinatorIncompleteAspectIds.join(", ")
+    );
+  }
   if (failedResearchers.length) {
     partialReasons.push(
       "не завершились исследователи: " + failedResearchers.map(item => item.label).join(", ")
@@ -3379,22 +3412,26 @@ export async function runMultiAgentResearch({
       ". Отсутствие сведений в непроверенной части не считается доказанным.\n\n"
     : "";
   const publicAgents = agents.map(({ coverageSearches, ...agent }) => agent);
-  const searchedSourceIds = new Set(researcherResults.flatMap(item =>
-    item.stats.coverageSearches.flatMap(search => search.returnedMessageIds || [])
+  const searchStats = [
+    ...researcherResults.map(item => item.stats),
+    ...(judgeStats ? [judgeStats] : []),
+  ];
+  const searchedSourceIds = new Set(searchStats.flatMap(stats =>
+    stats.coverageSearches.flatMap(search => search.returnedMessageIds || [])
   ));
   const fullyOpenedSearchedIds = [...searchedSourceIds].filter(id => evidenceById.get(id)?.verified);
   const truncatedSearchedIds = [...searchedSourceIds].filter(id => evidenceById.get(id)?.text_truncated);
   const sourceDiagnostics = {
-    searchCalls: researcherResults.reduce((sum, item) => sum + item.stats.searchCalls, 0),
-    searchedPhraseCount: researcherResults.reduce((sum, item) =>
-      sum + item.stats.coverageSearches.filter(search => search.aspectId).length, 0),
-    invalidSearchMappings: researcherResults.reduce((sum, item) =>
-      sum + item.stats.coverageSearches.filter(search => search.invalidAspectMapping).length, 0),
-    invalidSearchMappingDetails: researcherResults.flatMap(item =>
-      item.stats.coverageSearches
+    searchCalls: searchStats.reduce((sum, stats) => sum + stats.searchCalls, 0),
+    searchedPhraseCount: searchStats.reduce((sum, stats) =>
+      sum + stats.coverageSearches.filter(search => search.aspectId).length, 0),
+    invalidSearchMappings: searchStats.reduce((sum, stats) =>
+      sum + stats.coverageSearches.filter(search => search.invalidAspectMapping).length, 0),
+    invalidSearchMappingDetails: searchStats.flatMap(stats =>
+      stats.coverageSearches
         .filter(search => search.invalidAspectMapping)
         .map(search => ({
-          researcher: item.profile.id,
+          researcher: stats.id,
           reason: search.invalidAspectMappingReason || "unknown",
           requestedQueryCount: search.requestedQueryCount,
           providedAspectIdCount: search.providedAspectIdCount,
@@ -3423,6 +3460,8 @@ export async function runMultiAgentResearch({
     coverage,
     semanticCoverage,
     semanticCompleteAspectCount,
+    coordinatorAspectCompletion,
+    judge: judgeDiagnostics,
     gapClosure,
     sourceDiagnostics,
     taskPlan: researchPlan,
@@ -3447,7 +3486,7 @@ export async function runMultiAgentResearch({
     },
     ...(includeBenchmarkEvidence ? {
       benchmarkExport: buildResearchBenchmarkExport({
-        mode: "multi_history",
+        mode: enableJudge ? "multi_judge" : "multi_history",
         question,
         answer: partialNotice + finalSectionCompleteness.text,
         result: {
