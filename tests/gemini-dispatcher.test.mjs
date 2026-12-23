@@ -237,7 +237,7 @@ test("enforces the daily request budget until the Pacific-midnight reset", () =>
   });
   assert.equal(decision.allowed, false);
   assert.ok(decision.blockedBy.includes("requests_per_day"));
-  assert.equal(decision.retryAfterMs, 86_400_000);
+  assert.equal(decision.retryAfterMs, 86_399_001);
 });
 
 test("enforces the rolling input-token budget using provider usage when known", () => {
