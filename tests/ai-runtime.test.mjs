@@ -499,3 +499,85 @@ test("extracts Gemini provider code and status from an array-wrapped 503 error",
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Gemini runChatModel acquires and releases the shared dispatcher lease for each actual request", async () => {
+  const originalFetch = globalThis.fetch;
+  const events = [];
+  const dispatcher = {
+    async acquire(input) {
+      events.push({ type: "acquire", stage: input.stage, deadlineAt: input.deadlineAt });
+      return {
+        id: "lease-1",
+        queueWaitMs: 125,
+        activeAtStart: 2,
+        estimatedInputTokens: 40,
+      };
+    },
+    async release(lease, details) {
+      events.push({ type: "release", leaseId: lease.id, ...details });
+    },
+  };
+  globalThis.fetch = async () => jsonResponse({
+    choices: [{ message: { content: "ok" } }],
+    usage: { prompt_tokens: 31, completion_tokens: 4, total_tokens: 35 },
+  });
+  try {
+    const result = await runChatModel(
+      { GEMINI_API_KEY: "gemini-test-key" },
+      { messages: [{ role: "user", content: "hello" }] },
+      {
+        stage: "agent-lab-test",
+        timeoutMs: 1234,
+        deadlineAt: 99_000,
+        dispatcher,
+      },
+    );
+    assert.equal(result.choices[0].message.content, "ok");
+    assert.equal(events.length, 2);
+    assert.deepEqual(events[0], {
+      type: "acquire",
+      stage: "agent-lab-test",
+      deadlineAt: 99_000,
+    });
+    assert.equal(events[1].type, "release");
+    assert.equal(events[1].leaseId, "lease-1");
+    assert.equal(events[1].outcome, "completed");
+    assert.equal(events[1].providerStatus, 200);
+    assert.equal(events[1].inputTokens, 31);
+    assert.ok(events[1].latencyMs >= 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Gemini dispatcher records a provider 503 before rethrowing the provider error", async () => {
+  const originalFetch = globalThis.fetch;
+  let releaseDetails;
+  const dispatcher = {
+    async acquire() {
+      return { id: "lease-503", queueWaitMs: 0, activeAtStart: 1, estimatedInputTokens: 10 };
+    },
+    async release(_lease, details) {
+      releaseDetails = details;
+    },
+  };
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    error: { message: "The model is temporarily overloaded", status: "UNAVAILABLE" },
+  }), { status: 503, headers: { "content-type": "application/json" } });
+  try {
+    await assert.rejects(
+      runChatModel(
+        { GEMINI_API_KEY: "gemini-test-key" },
+        { messages: [{ role: "user", content: "hello" }] },
+        { dispatcher },
+      ),
+      error => error.status === 503,
+    );
+    assert.equal(releaseDetails.outcome, "failed");
+    assert.equal(releaseDetails.providerStatus, 503);
+    assert.ok(releaseDetails.latencyMs >= 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
