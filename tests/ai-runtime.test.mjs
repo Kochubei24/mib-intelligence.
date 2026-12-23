@@ -350,6 +350,35 @@ test("checks Gemini API access and generation separately", async () => {
 });
 
 
+
+test("marks Gemini RESOURCE_EXHAUSTED responses as permanent quota exhaustion", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    error: {
+      code: 429,
+      message: "You exceeded your current quota, please check your plan and billing details.",
+      status: "RESOURCE_EXHAUSTED",
+    },
+  }), {
+    status: 429,
+    headers: { "content-type": "application/json", "retry-after": "1" },
+  });
+  try {
+    await assert.rejects(
+      runChatModel(
+        { GEMINI_API_KEY: "gemini-test-key" },
+        { messages: [{ role: "user", content: "hello" }] },
+      ),
+      error => error.status === 429 &&
+        error.retryAfterMs === 1_000 &&
+        error.quotaExhausted === true &&
+        error.errorType === "RESOURCE_EXHAUSTED",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("preserves bounded sanitized Gemini 503 response details for creator diagnostics", async () => {
   const originalFetch = globalThis.fetch;
   const secret = "AIzaSy123456789012345678901234567890";

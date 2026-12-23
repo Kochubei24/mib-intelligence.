@@ -17,6 +17,8 @@ import {
   constrainSearchToolAspectIds,
   isSemanticQuotaLimitError,
   isRetryableSemanticAuditError,
+  isProviderQuotaExhaustedError,
+  buildDeterministicCoordinatorFallback,
 } from "../src/agent-lab-multi.js";
 
 const tools = [
@@ -88,7 +90,7 @@ test("shared multi-agent provider budget caps total calls, concurrency and per-c
     deadlineConfigured: true,
   });
   assert.equal(MULTI_AGENT_MAX_PROVIDER_REQUESTS, 54);
-  assert.equal(MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES, 10);
+  assert.equal(MULTI_AGENT_MAX_SEMANTIC_AUDIT_BATCHES, 5);
   assert.equal(MULTI_AGENT_MAX_CONCURRENT_REQUESTS, 2);
 });
 
@@ -652,10 +654,11 @@ test("multi-agent coordinator quota failure returns a verified-source fallback a
   });
 
   assert.equal(receivedCoordinatorOptions.maxModelRetries, 1,
-    "the coordinator gets one bounded retry for transient 5xx errors; 429 without Retry-After is not retried");
+    "the coordinator gets one bounded retry for transient 5xx errors; hard quota errors are not retried");
   assert.equal(result.coordinatorFallbackUsed, true);
   assert.match(result.text, /Координатор не завершил синтез/u);
-  assert.match(result.text, /показаны проверенные исходные сообщения без аналитического объединения/u);
+  assert.match(result.text, /резервный синтез из отчётов исследователей/u);
+  assert.doesNotMatch(result.text, /исходные сообщения, сгруппированные по обязательным аспектам/u);
   assert.equal(result.researchStatus, "partial");
   assert.deepEqual(result.agents.map(agent => agent.status), ["completed", "completed", "failed"]);
   assert.equal(result.agents[2].modelCalls, 1);
@@ -2356,6 +2359,85 @@ test("semantic review quota preserves mapped verified source excerpts without as
   assert.match(result, /ID 44885 · автор: @CABBA1/u);
   assert.match(result, /помощник по Archero 2/u);
   assert.doesNotMatch(result, /подтверждённый вывод/u);
+});
+
+
+test("short Archero helper prompt maps to three substantive aspects and ignores requirement bullets", () => {
+  const question = [
+    "1. Какой помощник для Archero 2 был представлен участникам, как с ним предлагалось взаимодействовать и какие команды были перечислены? Учитывай также последующее предложение изменить отображаемое имя.",
+    "Требования:",
+    "— Для каждого существенного фактического утверждения укажи ID исходного сообщения и его автора.",
+    "— Отделяй прямые сведения участников от предположений и собственных выводов.",
+    "— Сохраняй хронологию, уточнения и противоречия.",
+    "— Не объединяй разных ботов, проекты и участников без доказательств.",
+    "— Не считай отсутствие результатов поиска доказательством отсутствия обсуждения.",
+    "— Если контекст сообщения недоступен, прямо обозначь ограничение.",
+    "— В конце каждого пункта укажи, насколько полно он подтверждён источниками.",
+  ].join("\n");
+  const aspects = buildResearchAspects(question);
+  assert.deepEqual(aspects.map(item => item.id), [
+    "bot_presentation", "interaction_commands", "display_name",
+  ]);
+  assert.ok(aspects.find(item => item.id === "interaction_commands").searchTerms.includes("/summary"));
+  assert.ok(aspects.find(item => item.id === "interaction_commands").searchTerms.includes("/stats"));
+  assert.ok(aspects.find(item => item.id === "interaction_commands").searchTerms.includes("/me"));
+  assert.ok(aspects.find(item => item.id === "display_name").searchTerms.includes("Archero_support"));
+  assert.ok(aspects.every(item => item.acceptanceCriteria.length > 0));
+  const generic = buildResearchAspects("Найди обсуждение игрового помощника и его задач.");
+  assert.equal(generic.some(item => item.id === "bot_presentation"), false);
+});
+
+test("provider quota exhaustion is distinct from transient Gemini 503 overload", () => {
+  assert.equal(isProviderQuotaExhaustedError(Object.assign(
+    new Error("You exceeded your current quota, please check your plan and billing details."),
+    { status: 429 }
+  )), true);
+  assert.equal(isProviderQuotaExhaustedError(Object.assign(
+    new Error("This model is currently experiencing high demand."),
+    { status: 503 }
+  )), false);
+  assert.equal(isProviderQuotaExhaustedError(Object.assign(
+    new Error("RESOURCE_EXHAUSTED"),
+    { status: 503 }
+  )), true);
+});
+
+test("deterministic coordinator fallback synthesizes only claims supported by mapped relevant source messages", () => {
+  const aspects = buildResearchAspects(
+    "Какой помощник для Archero 2 был представлен, как с ним взаимодействовать и какие команды есть? Учитывай также предложение изменить отображаемое имя.\\nТребования: авторы и ID."
+  );
+  const evidenceBank = [
+    { message_id: "44885", author: "@CABBA1", sender_type: "user", text: "— помощник по Archero 2. Спросить: «Советник, ... » или через @archero_helper_bot или ответом на сообщение. Команды: /summary, /stats, /me.", verified: true },
+    { message_id: "47554", author: "@CABBA1", sender_type: "user", text: "И вам если че не нужно вечно тегать сообщение бота, чтоб что-то спросить. Можно просто обратиться к нему на «Советник».", verified: true },
+    { message_id: "47556", author: "@DivineWukong", sender_type: "user", text: "Впринципе его можно так и подписать. А то Archero_support, имя Советник не очевидно.", verified: true },
+    { message_id: "46387", author: "Sagittarius A*", sender_type: "user", text: "Не качай больше банки.", verified: true },
+  ];
+  const evidenceAspectMap = new Map([
+    ["44885", new Set(["bot_presentation", "interaction_commands"])],
+    ["47554", new Set(["interaction_commands"])],
+    ["47556", new Set(["display_name"])],
+    ["46387", new Set(["bot_presentation"])],
+  ]);
+  const result = buildDeterministicCoordinatorFallback({
+    aspects,
+    coverage: aspects.map(item => ({ id: item.id, status: "verified" })),
+    researcherResults: [{
+      profile: { id: "auditor" },
+      report: [
+        "Участник @CABBA1 представил помощника по Archero 2 и указал адрес @archero_helper_bot (ID 44885, автор: @CABBA1).",
+        "В анонсе перечислены команды /summary, /stats и /me (ID 44885, автор: @CABBA1).",
+        "Позднее @CABBA1 уточнил, что можно обратиться к помощнику как к «Советнику», не тегая сообщение (ID 47554, автор: @CABBA1).",
+        "@DivineWukong предложил имя Archero_support, поскольку название «Советник» неочевидно (ID 47556, автор: @DivineWukong).",
+      ].join("\n"),
+    }],
+    evidenceBank,
+    evidenceAspectMap,
+  });
+  assert.ok(result.claimCount >= 4);
+  assert.match(result.text, /\/summary, \/stats и \/me/u);
+  assert.match(result.text, /ID 47556, автор: @DivineWukong/u);
+  assert.doesNotMatch(result.text, /46387|Не качай больше банки/u);
+  assert.equal(result.sourceOnlySectionCount, 0);
 });
 
 test("search tool schema constrains aspect IDs to the current question's exact aspect map", () => {

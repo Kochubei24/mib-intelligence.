@@ -332,6 +332,28 @@ test("agent retries up to two transient provider failures when explicitly config
   assert.equal(calls, 3);
 });
 
+
+test("agent never retries an explicitly exhausted Gemini quota even when Retry-After is present", async () => {
+  let calls = 0;
+  await assert.rejects(
+    runAgent({
+      messages: [{ role: "user", content: "Research" }],
+      maxModelRetries: 2,
+      deadlineAt: Date.now() + 10_000,
+      modelRunner: async () => {
+        calls++;
+        const error = new Error("You exceeded your current quota.");
+        error.status = 429;
+        error.retryAfterMs = 1_000;
+        error.quotaExhausted = true;
+        throw error;
+      },
+    }),
+    /exceeded your current quota/,
+  );
+  assert.equal(calls, 1);
+});
+
 test("agent does not retry authentication or malformed-request failures", async () => {
   for (const status of [400, 401, 403]) {
     let calls = 0;
