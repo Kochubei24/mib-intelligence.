@@ -146,7 +146,7 @@ function normalizeTopicSourceIds(value) {
   for (const item of Array.isArray(value) ? value : []) {
     const id = String(item ?? "").trim();
     const number = Number(id);
-    if (!/^\\d{1,20}$/.test(id) || !Number.isSafeInteger(number) || number <= 0 || seen.has(id)) continue;
+    if (!/^\d{1,20}$/.test(id) || !Number.isSafeInteger(number) || number <= 0 || seen.has(id)) continue;
     seen.add(id);
     ids.push(id);
     if (ids.length >= 80) break;
@@ -172,7 +172,7 @@ async function loadTopicSourceCoverage(db, chatId, sourceIds, currentMessageId) 
     "SELECT selected.message_id::text AS message_id " +
     "FROM unnest(?::bigint[]) WITH ORDINALITY AS selected(message_id, ordinal) " +
     "JOIN messages AS m ON m.chat_id = ? AND m.message_id = selected.message_id AND m.message_id < ? " +
-    "WHERE m.text IS NOT NULL AND BTRIM(m.text) <> '' " +
+    "WHERE TRUE " +
     "ORDER BY selected.ordinal"
   ).bind(sourceIds, chatId, currentMessageId ?? Number.MAX_SAFE_INTEGER).all();
   return summarizeTopicSourceCoverage(sourceIds, result.results || []);
@@ -593,7 +593,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       const makeParams = boundary => selectedOnly
         ? [chatId, boundary, currentMessageId ?? Number.MAX_SAFE_INTEGER, safeTopicSourceIds]
         : [chatId, boundary, currentMessageId ?? Number.MAX_SAFE_INTEGER];
-      const [targetResult, beforeResult, afterResult] = await Promise.all([
+      const [targetResult, beforeResult, afterResult, sourceCoverage] = await Promise.all([
         db.prepare(
           "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, u.username, u.first_name, u.last_name " +
           "FROM messages m LEFT JOIN users u ON u.user_id = m.user_id " +
@@ -611,11 +611,19 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
           "WHERE m.chat_id = ? AND m.message_id > ? AND m.message_id < ?" + snapshotFilter +
           " ORDER BY m.message_id ASC LIMIT ?"
         ).bind(...makeParams(messageId), afterCount).all(),
+        selectedOnly
+          ? loadTopicSourceCoverage(db, chatId, safeTopicSourceIds, currentMessageId)
+          : Promise.resolve(null),
       ]);
       const before = (beforeResult.results || []).reverse().map(row => formatMessage(row, 350));
       const target = (targetResult.results || []).map(row => formatMessage(row, 4096));
       const after = (afterResult.results || []).map(row => formatMessage(row, 350));
-      return { found: target.length > 0, scope: selectedOnly ? "только сохранённый набор ID выбранного анализа" : "общая сохранённая история текущей группы", messages: [...before, ...target, ...after] };
+      return {
+        found: target.length > 0,
+        scope: selectedOnly ? "только сохранённые source_ids выбранной темы" : "общая сохранённая история текущей группы",
+        ...(selectedOnly ? { source_coverage: sourceCoverage } : {}),
+        messages: [...before, ...target, ...after],
+      };
     }
 
     if (name === "get_chat_pair_interactions") {
