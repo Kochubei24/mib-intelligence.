@@ -2808,28 +2808,70 @@ export async function runMultiAgentResearch({
         return { status: "skipped_deadline", openedSourceIds: [], newVerifiedSourceCount: 0 };
       }
 
-      const queries = safePlan.map(item => String(item.query).trim().slice(0, 100));
-      const aspectIds = safePlan.map(item => String(item.aspectId));
-      judgeStats.searchCalls += 1;
-      judgeStats.toolCalls += 1;
-      judgeStats.toolsUsed.push("search_chat_messages");
-      const searchResult = await executeTool("search_chat_messages", {
-        queries,
-        aspect_ids: aspectIds,
-      }, { agent: "judge", gapClosure: true, judgeRound: round });
-      captureToolEvidence(
-        "search_chat_messages",
-        searchResult,
-        judgeStats,
-        aspects,
-        evidenceById,
-        evidenceAspectMap,
-        { queries, aspect_ids: aspectIds },
-        evidenceCandidateAspectMap,
-      );
+      const candidateIdsByAspect = new Map([...new Set(safePlan.map(item => String(item.aspectId)))].map(id => [id, []]));
+      const searchAssignments = researcherResults
+        .filter(item => ["archivist", "auditor"].includes(String(item.profile.id)))
+        .map(item => ({ researcher: item, plan: [] }));
+      if (!searchAssignments.length) {
+        return { status: "no_researcher_available", openedSourceIds: [], newVerifiedSourceCount: 0 };
+      }
+      safePlan.forEach((item, index) => {
+        searchAssignments[index % searchAssignments.length].plan.push(item);
+      });
+      // Both original researchers return to the archive after a low Judge score.
+      // If the Judge supplied only one phrase, the second researcher independently
+      // repeats that narrowly-scoped lookup rather than leaving one role idle.
+      if (searchAssignments.length > 1 && searchAssignments[1].plan.length === 0) {
+        searchAssignments[1].plan.push({ ...searchAssignments[0].plan[0] });
+      }
 
-      const searchData = searchResult && typeof searchResult === "object" ? searchResult : {};
-      const candidateIdsByAspect = new Map([...new Set(aspectIds)].map(id => [id, []]));
+      const addCandidates = (aspectId, ids) => {
+        const queue = candidateIdsByAspect.get(String(aspectId));
+        if (!queue) return;
+        for (const value of ids || []) {
+          const id = String(value);
+          if (!/^\\d{1,20}$/u.test(id) || evidenceById.get(id)?.verified || queue.includes(id)) continue;
+          queue.push(id);
+        }
+      };
+
+      let searchCallCount = 0;
+      for (const assignment of searchAssignments) {
+        if (!assignment.plan.length || deadlineAt - Date.now() <= Math.max(5_000, safeToolExecutionHeadroomMs)) continue;
+        const roleStats = assignment.researcher.stats;
+        const queries = assignment.plan.map(item => String(item.query).trim().slice(0, 100));
+        const aspectIds = assignment.plan.map(item => String(item.aspectId));
+        roleStats.searchCalls += 1;
+        roleStats.toolCalls += 1;
+        roleStats.toolsUsed.push("search_chat_messages");
+        const searchResult = await executeTool("search_chat_messages", {
+          queries,
+          aspect_ids: aspectIds,
+        }, {
+          agent: assignment.researcher.profile.id,
+          gapClosure: true,
+          judgeDirected: true,
+          judgeRound: round,
+        });
+        captureToolEvidence(
+          "search_chat_messages",
+          searchResult,
+          roleStats,
+          aspects,
+          evidenceById,
+          evidenceAspectMap,
+          { queries, aspect_ids: aspectIds },
+          evidenceCandidateAspectMap,
+        );
+        searchCallCount += 1;
+        const searchData = searchResult && typeof searchResult === "object" ? searchResult : {};
+        for (let index = 0; index < assignment.plan.length; index++) {
+          addCandidates(
+            assignment.plan[index].aspectId,
+            searchData.query_results?.[index]?.returned_message_ids || [],
+          );
+        }
+      }
       const addCandidates = (aspectId, ids) => {
         const queue = candidateIdsByAspect.get(String(aspectId));
         if (!queue) return;
@@ -2849,12 +2891,6 @@ export async function runMultiAgentResearch({
           }
         }
       }
-      for (const attempt of judgeStats.coverageSearches) {
-        if (candidateIdsByAspect.has(String(attempt.aspectId))) {
-          addCandidates(attempt.aspectId, attempt.returnedMessageIds || []);
-        }
-      }
-
       const selectedIds = [];
       const selectedSet = new Set();
       const candidateAspectIds = [...candidateIdsByAspect.keys()];
@@ -2878,36 +2914,54 @@ export async function runMultiAgentResearch({
       const messageIds = selectedIds.map(Number).filter(Number.isSafeInteger);
       let openedSourceIds = [];
       let newVerifiedSourceCount = 0;
+      let contextCallCount = 0;
       if (messageIds.length && deadlineAt - Date.now() > Math.max(3_000, safeToolExecutionHeadroomMs)) {
         const beforeVerified = new Set([...evidenceById.values()]
           .filter(message => message.verified).map(message => String(message.message_id)));
-        judgeStats.toolCalls += 1;
-        judgeStats.toolsUsed.push("get_chat_message_contexts");
-        const contextResult = await executeTool("get_chat_message_contexts", {
-          message_ids: messageIds,
-        }, { agent: "judge", gapClosure: true, judgeRound: round });
-        captureToolEvidence(
-          "get_chat_message_contexts",
-          contextResult,
-          judgeStats,
-          aspects,
-          evidenceById,
-          evidenceAspectMap,
-          { message_ids: messageIds },
-          evidenceCandidateAspectMap,
-        );
-        openedSourceIds = (contextResult?.messages || [])
-          .filter(message => message && !message.text_truncated && message.message_id != null)
-          .map(message => String(message.message_id));
+        const contextAssignments = messageIds.reduce((groups, id, index) => {
+          groups[index % searchAssignments.length].push(id);
+          return groups;
+        }, searchAssignments.map(() => []));
+        for (let index = 0; index < contextAssignments.length; index++) {
+          const ids = contextAssignments[index];
+          if (!ids.length || deadlineAt - Date.now() <= Math.max(2_000, safeToolExecutionHeadroomMs)) continue;
+          const assignment = searchAssignments[index];
+          const roleStats = assignment.researcher.stats;
+          roleStats.toolCalls += 1;
+          roleStats.toolsUsed.push("get_chat_message_contexts");
+          const contextResult = await executeTool("get_chat_message_contexts", {
+            message_ids: ids,
+          }, {
+            agent: assignment.researcher.profile.id,
+            gapClosure: true,
+            judgeDirected: true,
+            judgeRound: round,
+          });
+          captureToolEvidence(
+            "get_chat_message_contexts",
+            contextResult,
+            roleStats,
+            aspects,
+            evidenceById,
+            evidenceAspectMap,
+            { message_ids: ids },
+            evidenceCandidateAspectMap,
+          );
+          contextCallCount += 1;
+          openedSourceIds.push(...(contextResult?.messages || [])
+            .filter(message => message && !message.text_truncated && message.message_id != null)
+            .map(message => String(message.message_id)));
+        }
+        openedSourceIds = [...new Set(openedSourceIds)];
         newVerifiedSourceCount = openedSourceIds.filter(id => !beforeVerified.has(id)).length;
       }
 
       gapClosure.attempted = true;
-      gapClosure.searchCalls += 1;
-      if (messageIds.length) gapClosure.contextCalls += 1;
+      gapClosure.searchCalls += searchCallCount;
+      gapClosure.contextCalls += contextCallCount;
       gapClosure.openedSourceIds = [...new Set([...gapClosure.openedSourceIds, ...openedSourceIds])];
       gapClosure.aspects = [...new Set([...gapClosure.aspects, ...aspectIds])];
-      coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap, [judgeStats]);
+      coverage = buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap);
       const afterAspectLinkCount = [...evidenceAspectMap.values()]
         .reduce((sum, ids) => sum + (ids instanceof Set ? ids.size : 0), 0);
       return {
