@@ -176,8 +176,7 @@ export default defineHandler(async event => {
         "get_chat_message_contexts",
         "get_chat_message_context",
         "count_chat_participants",
-        "get_chat_pair_interactions",
-        "get_chat_participant_profile",
+            "get_chat_participant_profile",
       ],
     });
   }
@@ -223,7 +222,6 @@ export default defineHandler(async event => {
     "get_chat_message_contexts",
     "get_chat_message_context",
     "count_chat_participants",
-    "get_chat_pair_interactions",
     "get_chat_participant_profile",
   ]);
   const tools = toolset.tools.filter(tool => allowedTools.has(tool.name));
