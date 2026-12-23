@@ -2872,18 +2872,6 @@ export async function runMultiAgentResearch({
           );
         }
       }
-      const addCandidates = (aspectId, ids) => {
-        const queue = candidateIdsByAspect.get(String(aspectId));
-        if (!queue) return;
-        for (const value of ids || []) {
-          const id = String(value);
-          if (!/^\d{1,20}$/u.test(id) || evidenceById.get(id)?.verified || queue.includes(id)) continue;
-          queue.push(id);
-        }
-      };
-      for (let index = 0; index < safePlan.length; index++) {
-        addCandidates(safePlan[index].aspectId, searchData.query_results?.[index]?.returned_message_ids || []);
-      }
       for (const item of researcherResults) {
         for (const attempt of item.stats.coverageSearches) {
           if (candidateIdsByAspect.has(String(attempt.aspectId))) {
