@@ -2922,6 +2922,12 @@ export async function runMultiAgentResearch({
           groups[index % searchAssignments.length].push(id);
           return groups;
         }, searchAssignments.map(() => []));
+        // With a single candidate, let both researchers independently reopen
+        // the same full source so one-person coverage is not mistaken for
+        // independent source verification.
+        if (messageIds.length === 1 && searchAssignments.length > 1) {
+          contextAssignments[1].push(messageIds[0]);
+        }
         for (let index = 0; index < contextAssignments.length; index++) {
           const ids = contextAssignments[index];
           if (!ids.length || deadlineAt - Date.now() <= Math.max(2_000, safeToolExecutionHeadroomMs)) continue;
