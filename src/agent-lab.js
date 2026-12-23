@@ -174,6 +174,9 @@ export function getDefaultAgentLabSettings(mode = "history") {
         minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
         threshold: 99,
         maxRetrievalRounds: 2,
+        maxQueriesPerRound: 6,
+        maxQueriesPerAspect: 2,
+        maxQueryLength: 100,
       },
     },
     tools: {
@@ -331,8 +334,12 @@ export function normalizeAgentLabSettings(value, mode = "history") {
       judge: {
         ...normalizeRoleSettings(roles.judge, defaults.roles.judge, { maxModelCalls: 6 }),
         enabled: booleanValue(settingsObject(roles.judge).enabled, defaults.roles.judge.enabled),
+        maxToolCalls: 0,
         threshold: boundedInteger(settingsObject(roles.judge).threshold, defaults.roles.judge.threshold, 70, 100),
         maxRetrievalRounds: boundedInteger(settingsObject(roles.judge).maxRetrievalRounds, defaults.roles.judge.maxRetrievalRounds, 0, 3),
+        maxQueriesPerRound: boundedInteger(settingsObject(roles.judge).maxQueriesPerRound, defaults.roles.judge.maxQueriesPerRound, 1, 8),
+        maxQueriesPerAspect: boundedInteger(settingsObject(roles.judge).maxQueriesPerAspect, defaults.roles.judge.maxQueriesPerAspect, 1, 4),
+        maxQueryLength: boundedInteger(settingsObject(roles.judge).maxQueryLength, defaults.roles.judge.maxQueryLength, 10, 200),
       },
     },
     tools: {
