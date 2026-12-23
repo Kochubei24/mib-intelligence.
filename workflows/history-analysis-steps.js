@@ -662,7 +662,7 @@ export async function completeHistoryJobDeliveryStep(jobId, executionToken, exec
   return { sent: outcome.sent, alreadySent: Boolean(outcome.alreadySent), inactive: Boolean(outcome.inactive) };
 }
 
-export async function markHistoryJobFailedStep(jobId, executionToken, executionGeneration) {
+export async function markHistoryJobFailedStep(jobId, executionToken, executionGeneration, failure = null) {
   "use step";
   const db = await getDatabase(process.env);
   await db.transaction(async tx => {
@@ -682,9 +682,21 @@ export async function markHistoryJobFailedStep(jobId, executionToken, executionG
     ).bind(jobId, executionToken, Number(executionGeneration)).first();
     if (failed?.id) {
       await tx.prepare("DELETE FROM history_analysis_job_summaries WHERE job_id = ?").bind(jobId).run();
+      if (failure) {
+        let details = "";
+        try {
+          details = JSON.stringify(failure).slice(0, 1800);
+        } catch {
+          details = JSON.stringify({ name: "Error", message: "History analysis failed" });
+        }
+        await tx.prepare(
+          "UPDATE history_analysis_job_notifications SET last_error = ?, updated_at = NOW() WHERE job_id = ? AND status = 'pending'"
+        ).bind(details, jobId).run();
+      }
     }
   });
 }
+
 
 export async function releaseHistoryJobProcessingLockStep(jobId, executionToken, executionGeneration) {
   "use step";

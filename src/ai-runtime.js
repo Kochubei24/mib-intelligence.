@@ -1,3 +1,6 @@
+import { getGeminiRequestGateDatabase } from "./vercel-runtime.js";
+import { withGeminiRequestSlot } from "./gemini-request-gate.js";
+
 const ZAI_MODEL = "glm-4.7-flash";
 const ZAI_ENDPOINT = "https://api.z.ai/api/paas/v4/chat/completions";
 const ZAI_DIAGNOSTIC_TIMEOUT_MS = 8000;
@@ -17,6 +20,8 @@ function safeProviderMessage(value) {
 }
 
 function classifyProviderFailure(error) {
+  if (error?.code === "GEMINI_QUEUE_FULL") return "queue_full";
+  if (error?.code === "GEMINI_QUEUE_TIMEOUT") return "queue_timeout";
   const status = Number(error?.status ?? error?.statusCode);
   if (status === 429) return "rate_limited";
   if (status === 401 || status === 403) return "provider_auth";
@@ -134,12 +139,12 @@ async function runZaiModel(env, input, stage, timeoutMs = 20000) {
   throw error;
 }
 
-async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
+async function runGeminiModelOnce(env, input, stage, timeoutMs = 20000) {
   if (!env?.GEMINI_API_KEY) throw new Error("Gemini API key is not configured");
-  const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: input.reasoning_effort || "low" };
+  const body = { ...input, model: GEMINI_MODEL, stream: false, reasoning_effort: "medium" };
   if (Array.isArray(input.tools)) body.tools = toOpenAITools(input.tools);
   // Gemini 3.5 Flash-Lite is optimized for high-throughput, low-latency work.
-  // Use light reasoning for conversational responses and omit legacy sampling controls.
+  // Enforce Medium reasoning for every Gemini task and omit legacy sampling controls.
   delete body.temperature;
 
   let response;
@@ -187,6 +192,52 @@ async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   error.providerCode = providerError.code ?? null;
   error.errorType = providerError.status ?? providerError.type ?? null;
   throw error;
+}
+
+const GEMINI_RETRY_DELAYS_MS = Object.freeze([2000, 5000, 10000]);
+const RETRYABLE_GEMINI_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
+  const db = env?.GEMINI_GATE_DB?.pool?.connect
+    ? env.GEMINI_GATE_DB
+    : await getGeminiRequestGateDatabase(env || process.env);
+  const requestBudgetMs = Math.max(1, Number(timeoutMs) || 20000);
+  const requestDeadlineAt = Date.now() + requestBudgetMs;
+  const remainingBudgetMs = () => requestDeadlineAt - Date.now();
+
+  return withGeminiRequestSlot(db, async () => {
+    let lastRetryableError = null;
+    for (let retry = 0; ; retry++) {
+      const remainingMs = remainingBudgetMs();
+      if (remainingMs <= 0) {
+        if (lastRetryableError) throw lastRetryableError;
+        throw new Error("Gemini request deadline expired before provider generation");
+      }
+
+      try {
+        return await runGeminiModelOnce(env, input, stage, remainingMs);
+      } catch (error) {
+        const status = Number(error?.status);
+        if (!RETRYABLE_GEMINI_STATUSES.has(status) || retry >= GEMINI_RETRY_DELAYS_MS.length) {
+          throw error;
+        }
+
+        const delayMs = GEMINI_RETRY_DELAYS_MS[retry];
+        if (remainingBudgetMs() <= delayMs) throw error;
+        lastRetryableError = error;
+        console.warn("[MIB AI] Gemini returned a temporary HTTP error; retrying", JSON.stringify({
+          stage,
+          status,
+          retry: retry + 1,
+          maxRetries: GEMINI_RETRY_DELAYS_MS.length,
+          delayMs,
+        }));
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
+  }, {
+    waitTimeoutMs: Math.min(60_000, requestBudgetMs),
+  });
 }
 
 function normalizeExternalToolHistory(input) {
@@ -263,38 +314,19 @@ export function extractModelText(result) {
 
 export function formatAIProviderFailure(error, options = {}) {
   const kind = classifyProviderFailure(error);
-  const provider = error?.provider || "AI";
-  const providerLabel = provider === "gemini" ? "Gemini" : provider === "zai" ? "Z.ai" : provider;
   const message = ({
     rate_limited: "Нейросеть временно ограничила частоту запросов.",
-    provider_auth: "Провайдер нейросети отклонил авторизацию.",
-    bad_request: "Провайдер нейросети отклонил формат запроса.",
-    model_unavailable: "Запрошенная модель сейчас недоступна.",
-    timeout: "Нейросеть не успела подготовить ответ.",
-    network_error: "Не удалось установить соединение с нейросетью.",
-    provider_error: "Сервис нейросети временно вернул ошибку.",
-    unknown: "Не удалось получить ответ от нейросети.",
-  })[kind] || "Не удалось получить ответ от нейросети.";
-  if (!options.isCreator) return message + " Попробуй ещё раз немного позже.";
-  const details = safeErrorDetails(error);
-  const describe = (name, item) => item
-    ? name + ": " + (item.provider || "unknown") + " (" + classifyProviderFailure(item) + ")" +
-      (item.status ? ", HTTP " + item.status : "") +
-      (item.providerCode ? ", код " + item.providerCode : "") +
-      (item.errorType ? ", тип " + item.errorType : "") +
-      (item.message ? ", сообщение: " + item.message : "") +
-      (item.networkDetails ? ", сеть: " + item.networkDetails.causeName + ", " + Number(item.networkDetails.durationMs || 0) + " мс" +
-        (item.networkDetails.causeMessage ? ", причина: " + item.networkDetails.causeMessage : "") : "")
-    : "";
-  const suffix = " (диагностика: " + providerLabel + ", " + kind +
-    (details.status ? ", HTTP " + details.status : "") +
-    (details.providerCode ? ", код провайдера " + details.providerCode : "") +
-    (details.errorType ? ", тип " + details.errorType : "") +
-    (details.message ? ", сообщение: " + details.message : "") +
-    (details.networkDetails ? ", сеть: " + details.networkDetails.causeName + ", " + Number(details.networkDetails.durationMs || 0) + " мс" +
-      (details.networkDetails.causeMessage ? ", причина: " + details.networkDetails.causeMessage : "") : "") +
-    (error?.zaiError ? "; " + describe("Z.ai", error.zaiError) : "") + ").";
-  return message + suffix;
+    provider_auth: "Сейчас не удалось обратиться к нейросети.",
+    bad_request: "Не удалось обработать запрос.",
+    model_unavailable: "Не удалось обработать запрос.",
+    timeout: "Не удалось завершить запрос за отведённое время.",
+    network_error: "Не удалось установить соединение для обработки запроса.",
+    provider_error: "Не удалось завершить запрос.",
+    queue_full: "Сейчас MIB занят. Попробуй ещё раз немного позже.",
+    queue_timeout: "Не удалось дождаться обработки запроса. Попробуй ещё раз немного позже.",
+    unknown: "Не удалось завершить запрос.",
+  })[kind] || "Не удалось завершить запрос.";
+  return message + " Попробуй ещё раз немного позже. 🖤";
 }
 
 function diagnosticStageError(error, durationMs) {

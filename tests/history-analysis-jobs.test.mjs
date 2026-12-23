@@ -999,7 +999,7 @@ test("scheduled cleanup prunes expired history artifacts without a new chat requ
 });
 
 
-test("failed history jobs keep a durable notification until Telegram accepts it", {
+test("source-history-change notices remain durable until Telegram accepts them", {
   skip: !databaseUrl,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
@@ -1024,17 +1024,17 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
       "(?, 702, ?, 'user', NOW(), 'Analysis request', 'text')"
     ).bind(chatId, userId, chatId, userId).run();
 
-    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_technical'").run();
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_source_changed'").run();
     const customNotice = "У".repeat(3500);
     await db.prepare(
-      "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('history_failure_technical', ?, 1)"
+      "INSERT INTO command_reply_templates (command_key, template, updated_by) VALUES ('history_failure_source_changed', ?, 1)"
     ).bind(customNotice).run();
     const created = await createHistoryAnalysisJob(db, {
       chatId, requestMessageId: 702, requesterUserId: userId, question: "Analyze history",
     });
     jobId = created.id;
     await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'source_history_changed', " +
       "question = '', updated_at = NOW() WHERE id = ?"
     ).bind(jobId).run();
 
@@ -1113,7 +1113,7 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     const job = await db.prepare(
       "SELECT error_code FROM history_analysis_jobs WHERE id = ?"
     ).bind(jobId).first();
-    assert.equal(job.error_code, "workflow_failed_notified");
+    assert.equal(job.error_code, "source_history_changed_notified");
 
     const sourceCount = await db.prepare(
       "SELECT COUNT(*)::integer AS count FROM history_analysis_job_messages WHERE job_id = ?"
@@ -1121,14 +1121,14 @@ test("failed history jobs keep a durable notification until Telegram accepts it"
     assert.equal(Number(sourceCount.count), 0);
   } finally {
     globalThis.fetch = originalFetch;
-    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_technical'").run();
+    await db.prepare("DELETE FROM command_reply_templates WHERE command_key = 'history_failure_source_changed'").run();
     await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
     await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
     await db.close();
   }
 });
 
-test("failed Telegram notices remain queued with backoff for the next maintenance run", {
+test("source-history-change notices remain queued with backoff for the next maintenance run", {
   skip: !databaseUrl,
 }, async () => {
   const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
@@ -1158,7 +1158,7 @@ test("failed Telegram notices remain queued with backoff for the next maintenanc
     });
     jobId = created.id;
     await db.prepare(
-      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'source_history_changed', " +
       "question = '', updated_at = NOW() WHERE id = ?"
     ).bind(jobId).run();
 
@@ -1601,6 +1601,99 @@ test("count-limited history jobs snapshot exactly the requested latest messages 
   }
 });
 
+
+
+test("technical history failure notifications are delivered to Creator DM, never to the originating group", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000574;
+  const userId = 9000000000574;
+  const creatorId = 9000000000575;
+  let jobId;
+  const originalFetch = globalThis.fetch;
+  const telegramCalls = [];
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(chatId, creatorId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+    await db.prepare(
+      "INSERT INTO chats (chat_id, chat_type, title) VALUES (?, 'group', 'Creator diagnostic routing test')"
+    ).bind(chatId).run();
+    await db.prepare(
+      "INSERT INTO users (user_id, username, first_name) VALUES (?, 'creator_diag_test', 'Diagnostic')"
+    ).bind(userId).run();
+    await db.prepare(
+      "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, text, content_kind) " +
+      "VALUES (?, 901, ?, 'user', NOW() - INTERVAL '1 minute', 'Source message', 'text'), " +
+      "(?, 902, ?, 'user', NOW(), 'Analysis request', 'text')"
+    ).bind(chatId, userId, chatId, userId).run();
+
+    const created = await createHistoryAnalysisJob(db, {
+      chatId, requestMessageId: 902, requesterUserId: userId, question: "Analyze history",
+    });
+    jobId = created.id;
+    await db.prepare(
+      "UPDATE history_analysis_jobs SET status = 'failed', error_code = 'workflow_failed', " +
+      "question = '', updated_at = NOW() WHERE id = ?"
+    ).bind(jobId).run();
+    await db.prepare(
+      "UPDATE history_analysis_job_notifications SET last_error = ? WHERE job_id = ?"
+    ).bind(JSON.stringify({
+      name: "GeminiInferenceError",
+      provider: "gemini",
+      status: 503,
+      message: "Gemini temporarily unavailable",
+    }), jobId).run();
+
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      telegramCalls.push({ url: String(url), body });
+      return new Response(JSON.stringify({
+        ok: true,
+        result: {
+          message_id: 903,
+          date: 1798040000,
+          chat: { id: creatorId, type: "private" },
+          text: body.text,
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const outcome = await processPendingHistoryJobFailureNotifications(
+      db,
+      { TELEGRAM_BOT_TOKEN: "test-token", CREATOR_TELEGRAM_ID: String(creatorId) },
+      { jobId, limit: 1 },
+    );
+
+    assert.deepEqual(outcome, { claimed: 1, sent: 1, failed: 0 });
+    assert.equal(telegramCalls.length, 1);
+    assert.equal(String(telegramCalls[0].body.chat_id), String(creatorId));
+    assert.match(telegramCalls[0].body.text, /GeminiInferenceError/);
+    assert.match(telegramCalls[0].body.text, /HTTP:<\/b> 503/);
+
+    const notification = await db.prepare(
+      "SELECT status, telegram_message_id FROM history_analysis_job_notifications WHERE job_id = ?"
+    ).bind(jobId).first();
+    assert.equal(notification.status, "sent");
+    assert.equal(Number(notification.telegram_message_id), 903);
+
+    const groupReplies = await db.prepare(
+      "SELECT COUNT(*)::integer AS count FROM messages " +
+      "WHERE chat_id = ? AND reply_to_message_id = 902 AND sender_type = 'bot'"
+    ).bind(chatId).first();
+    assert.equal(Number(groupReplies.count), 0);
+
+    const creatorDiagnostic = await db.prepare(
+      "SELECT text FROM messages WHERE chat_id = ? AND message_id = ? AND sender_type = 'bot'"
+    ).bind(creatorId, 903).first();
+    assert.match(creatorDiagnostic.text, /GeminiInferenceError/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await db.prepare("DELETE FROM chats WHERE chat_id IN (?, ?)").bind(chatId, creatorId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
+    await db.close();
+  }
+});
 
 test("topic catalogs are selectable only after delivery, by their requester or a reply to the exact catalog message", {
   skip: !databaseUrl,

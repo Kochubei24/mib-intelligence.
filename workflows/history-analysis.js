@@ -48,8 +48,18 @@ export async function runHistoryAnalysisWorkflow(jobId, executionToken, executio
     await releaseHistoryJobProcessingLockStep(jobId, executionToken, executionGeneration);
     await notifyHistoryJobFailureStep(jobId, executionToken, executionGeneration);
     return { status: "completed" };
-  } catch {
-    await markHistoryJobFailedStep(jobId, executionToken, executionGeneration).catch(() => {});
+  } catch (error) {
+    const failure = {
+      name: String(error?.name || "Error").slice(0, 100),
+      message: String(error?.message || error || "History analysis failed").slice(0, 700),
+      provider: error?.provider || null,
+      status: Number(error?.status) || null,
+      code: error?.code || null,
+      providerCode: error?.providerCode || null,
+      errorType: error?.errorType || null,
+      networkDetails: error?.networkDetails || null,
+    };
+    await markHistoryJobFailedStep(jobId, executionToken, executionGeneration, failure).catch(() => {});
     await releaseHistoryJobProcessingLockStep(jobId, executionToken, executionGeneration).catch(() => {});
     await notifyHistoryJobFailureStep(jobId, executionToken, executionGeneration).catch(() => {});
     return { status: "failed" };

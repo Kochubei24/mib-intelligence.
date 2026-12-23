@@ -1,4 +1,4 @@
-import { checkGeminiConnection, extractModelText, formatAIProviderFailure, runChatModel } from "./ai-runtime.js";
+import { checkGeminiConnection, extractModelText, runChatModel } from "./ai-runtime.js";
 import { runAgent } from "./agent-core.js";
 import { createChatAgentTools } from "./agent-tools.js";
 import { isCreator } from "./identity.js";
@@ -19,6 +19,7 @@ import { recoverPendingHistoryAnalysisWorkflowStarts, startHistoryAnalysisWorkfl
 import { processPendingHistoryJobFailureNotifications } from "./history-analysis-notifications.js";
 import { recoverPendingTelegramDeliveries } from "./telegram-update-recovery.js";
 import { sendTelegramMessage } from "./telegram.js";
+import { reportCreatorDiagnostic } from "./creator-diagnostics.js";
 import { getRelevantTopicMemory } from "./thematic-memory.js";
 import { getParticipantProfileContext } from "./personality-memory.js";
 import { isHistoryAnalysisRequest, parseRequestedMessageCount, parseHistoryTopicSelection } from "./history-analysis.js";
@@ -847,7 +848,7 @@ export default {
           } else if (!env.GEMINI_API_KEY) {
             await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ai_unavailable"), message.message_id);
           } else {
-            const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { updateId: update.update_id, skillId: "community_summary", period, chatAuthorized: true });
+            const report = await executeSkill(env, message.chat.id, message.message_id, "обзор", { updateId: update.update_id, skillId: "community_summary", period, chatAuthorized: true, chatType: message.chat.type, requesterUserId: message.from?.id, messageId: message.message_id });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
         } else if (command && command.name === "ask") {
@@ -857,7 +858,7 @@ export default {
           } else if (!env.GEMINI_API_KEY) {
             await sendUpdateMessage(env, message.chat.id, await getCommandReply(env.DB, "ai_unavailable"), message.message_id);
           } else {
-            const report = await executeSkill(env, message.chat.id, message.message_id, question, { updateId: update.update_id, skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id, processingLockToken, onProcessingLockHandoff: () => { processingLockTransferred = true; } });
+            const report = await executeSkill(env, message.chat.id, message.message_id, question, { updateId: update.update_id, skillId: "community_history", chatAuthorized: true, speakerName: getDisplayName(message.from), isCreator: isCreator(message, env), requesterUserId: message.from.id, chatType: message.chat.type, processingLockToken, onProcessingLockHandoff: () => { processingLockTransferred = true; } });
             await sendMessageWithHumanDelay(env, message.chat.id, report, message.message_id, messageReceivedAt, activeResponseOptions);
           }
         } else if (command && command.name === "search") {
@@ -875,6 +876,7 @@ export default {
               speakerName: getDisplayName(message.from),
               isCreator: isCreator(message, env),
               requesterUserId: message.from.id,
+              chatType: message.chat.type,
               processingLockToken,
               onProcessingLockHandoff: () => { processingLockTransferred = true; },
             });
@@ -891,6 +893,7 @@ export default {
               speakerName: getDisplayName(message.from),
               isCreator: isCreator(message, env),
               requesterUserId: message.from.id,
+              chatType: message.chat.type,
               processingLockToken,
               onProcessingLockHandoff: () => { processingLockTransferred = true; },
               replyContext: message.reply_to_message ? {
@@ -994,10 +997,22 @@ export default {
       }
       if (activeMessage?.chat?.id != null) {
         try {
+          const diagnostic = await reportCreatorDiagnostic(env, error, {
+            stage: "webhook",
+            chatId: activeMessage.chat.id,
+            chatType: activeMessage.chat.type,
+            inlineResponse: true,
+            requesterUserId: activeMessage.from?.id,
+            messageId: activeMessage.message_id,
+            updateId: update.update_id,
+          });
+          const failureReply = diagnostic.sentToCurrentChat
+            ? diagnostic.text
+            : await getCommandReply(env.DB, "technical_failure");
           await sendUpdateMessage(
             env,
             activeMessage.chat.id,
-            await getCommandReply(env.DB, "technical_failure"),
+            failureReply,
             activeMessage.message_id,
           );
           return await acknowledgeUpdate(json({ ok: true, recovered: true }));
@@ -1600,7 +1615,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
     return buildStats(env.DB, chatId, period);
   }
   if (skill.executor === "summary") {
-    return buildSummary(env, chatId, period, options.updateId);
+    return buildSummary(env, chatId, period, options.updateId, options);
   }
   if (skill.executor === "answer") {
     return buildAnswer(env, chatId, currentMessageId, question, period, {
@@ -1615,6 +1630,7 @@ async function executeSkill(env, chatId, currentMessageId, question, options = {
       historyTopicContext,
       chatAuthorized,
       requesterUserId: options.requesterUserId,
+      chatType: options.chatType,
       processingLockToken: options.processingLockToken,
       onProcessingLockHandoff: options.onProcessingLockHandoff,
       updateId: options.updateId,
@@ -1722,7 +1738,6 @@ ${String(options.replyContext.text).slice(0, 4000)}
         maxModelCalls: 4,
         maxToolCalls: 3,
         maxTokens: 700,
-        reasoningEffort: "low",
       });
       const answer = agentResult.text;
       const webSearch = null;
@@ -1761,7 +1776,13 @@ ${String(options.replyContext.text).slice(0, 4000)}
         : escapeHtml(checkedAnswer);
     } catch (error) {
       console.error("AI conversation failed:", error);
-      return escapeHtml(formatAIProviderFailure(error, { isCreator: options.isCreator }));
+      const diagnostic = await reportCreatorDiagnostic(env, error, {
+        stage: "conversation-agent", chatId, chatType: options.chatType, inlineResponse: true,
+        requesterUserId: options.requesterUserId, messageId: currentMessageId, updateId: options.updateId,
+      });
+      return diagnostic.sentToCurrentChat
+        ? diagnostic.text
+        : escapeHtml("Не удалось обработать запрос. Попробуй ещё раз немного позже. 🖤");
     }
   }
 
@@ -1930,7 +1951,6 @@ ${String(options.replyContext.text).slice(0, 4000)}
       maxModelCalls: 4,
       maxToolCalls: 3,
       maxTokens: 800,
-      reasoningEffort: "medium",
       requireToolCallOnFirstStep: true,
     });
     const answer = agentResult.text;
@@ -1945,7 +1965,13 @@ ${String(options.replyContext.text).slice(0, 4000)}
       return escapeHtml("Не удалось подтвердить ответ по исходным сообщениям. Не буду угадывать. Попробуй уточнить вопрос или формулировку темы. 🖤");
     }
     console.error("AI question failed:", error);
-    return escapeHtml(formatAIProviderFailure(error, { isCreator: options.isCreator }));
+    const diagnostic = await reportCreatorDiagnostic(env, error, {
+      stage: "history-agent", chatId, chatType: options.chatType, inlineResponse: true,
+      requesterUserId: options.requesterUserId, messageId: currentMessageId, updateId: options.updateId,
+    });
+    return diagnostic.sentToCurrentChat
+      ? diagnostic.text
+      : escapeHtml("Не удалось обработать запрос. Попробуй ещё раз немного позже. 🖤");
   }
 }
 
@@ -1990,7 +2016,7 @@ async function approveOutgoingAnswer(env, candidate, options = {}) {
   return text;
 }
 
-async function buildSummary(env, chatId, period, updateId = null) {
+async function buildSummary(env, chatId, period, updateId = null, diagnosticContext = {}) {
   const result = await env.DB.prepare(
     `SELECT m.message_date, m.text, m.sender_type, u.username, u.first_name, u.last_name
        FROM messages m
@@ -2064,7 +2090,14 @@ async function buildSummary(env, chatId, period, updateId = null) {
     });
   } catch (error) {
     console.error("AI summary failed:", error);
-    return escapeHtml(formatAIProviderFailure(error, { isCreator: false }));
+    const diagnostic = await reportCreatorDiagnostic(env, error, {
+      stage: "summary", chatId, chatType: diagnosticContext.chatType, inlineResponse: true,
+      requesterUserId: diagnosticContext.requesterUserId,
+      messageId: diagnosticContext.messageId, updateId,
+    });
+    return diagnostic.sentToCurrentChat
+      ? diagnostic.text
+      : escapeHtml("Не удалось подготовить обзор. Попробуй ещё раз немного позже. 🖤");
   }
 }
 
