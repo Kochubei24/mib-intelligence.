@@ -9,10 +9,15 @@ function createFakeDatabase(sharedLocks = new Set()) {
     pool: {
       async connect() {
         const ownedLocks = new Set();
+        let transactionOpen = false;
         return {
           async query(sql, params = []) {
-            const key = String(params[0]);
-            if (sql.includes("pg_try_advisory_lock")) {
+            if (sql === "BEGIN") {
+              transactionOpen = true;
+              return { rows: [] };
+            }
+            if (sql.includes("pg_try_advisory_xact_lock")) {
+              const key = String(params[0]);
               const acquired = !sharedLocks.has(key);
               if (acquired) {
                 sharedLocks.add(key);
@@ -20,18 +25,31 @@ function createFakeDatabase(sharedLocks = new Set()) {
               }
               return { rows: [{ acquired }] };
             }
-            if (sql.includes("pg_advisory_unlock")) {
-              const unlocked = ownedLocks.delete(key);
-              if (unlocked) sharedLocks.delete(key);
-              return { rows: [{ unlocked }] };
+            if (sql.includes(GEMINI_REQUEST_GATE.queueTable)) {
+              for (let slot = 1; slot <= GEMINI_REQUEST_GATE.maxQueuedRequests; slot++) {
+                const key = "queue:" + slot;
+                if (!sharedLocks.has(key)) {
+                  sharedLocks.add(key);
+                  ownedLocks.add(key);
+                  return { rows: [{ slot_id: slot }] };
+                }
+              }
+              return { rows: [] };
+            }
+            if (sql === "ROLLBACK") {
+              for (const key of ownedLocks) sharedLocks.delete(key);
+              ownedLocks.clear();
+              transactionOpen = false;
+              return { rows: [] };
             }
             throw new Error("Unexpected query in Gemini gate test: " + sql);
           },
           release(destroy = false) {
-            releasedWithLocks = ownedLocks.size > 0;
+            releasedWithLocks = ownedLocks.size > 0 || transactionOpen;
             if (destroy) {
               for (const key of ownedLocks) sharedLocks.delete(key);
               ownedLocks.clear();
+              transactionOpen = false;
             }
           },
         };
@@ -82,25 +100,24 @@ test("serializes Gemini operations across separate database pools", async () => 
 
 test("rejects new Gemini requests when all five waiting slots are occupied", async () => {
   const sharedLocks = new Set([GEMINI_REQUEST_GATE.lockKey]);
-  for (let index = 0; index < 2; index++) {
-    sharedLocks.add(String(BigInt(GEMINI_REQUEST_GATE.queueSlotBaseKey) + BigInt(index)));
+  for (let slot = 1; slot <= GEMINI_REQUEST_GATE.maxQueuedRequests; slot++) {
+    sharedLocks.add("queue:" + slot);
   }
 
   const db = createFakeDatabase(sharedLocks);
   await assert.rejects(
     () => withGeminiRequestSlot(db, async () => "unreachable", {
-      maxQueuedRequests: 2,
       waitTimeoutMs: 100,
       pollIntervalMs: 2,
       cooldownMs: 0,
     }),
     error => error.code === "GEMINI_QUEUE_FULL",
   );
-  assert.equal(sharedLocks.size, 3);
+  assert.equal(sharedLocks.size, GEMINI_REQUEST_GATE.maxQueuedRequests + 1);
   assert.equal(db.releasedWithLocks, false);
 });
 
-test("releases its queue reservation after the 60-second wait deadline", async () => {
+test("releases its queue reservation after the wait deadline", async () => {
   const sharedLocks = new Set([GEMINI_REQUEST_GATE.lockKey]);
   const db = createFakeDatabase(sharedLocks);
   let clock = 0;
@@ -121,7 +138,7 @@ test("releases its queue reservation after the 60-second wait deadline", async (
   assert.equal(db.releasedWithLocks, false);
 });
 
-test("applies the one-second cooldown while still holding the global request lock", async () => {
+test("applies the one-second cooldown while the transaction lock is held", async () => {
   const sharedLocks = new Set();
   const db = createFakeDatabase(sharedLocks);
   const pauses = [];
