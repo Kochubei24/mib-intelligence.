@@ -200,7 +200,7 @@ const RETRYABLE_GEMINI_STATUSES = new Set([429, 500, 502, 503, 504]);
 async function runGeminiModel(env, input, stage, timeoutMs = 20000) {
   const db = env?.GEMINI_GATE_DB?.pool?.connect
     ? env.GEMINI_GATE_DB
-    : getGeminiRequestGateDatabase(env || process.env);
+    : await getGeminiRequestGateDatabase(env || process.env);
 
   return withGeminiRequestSlot(db, async () => {
     for (let retry = 0; ; retry++) {
