@@ -183,6 +183,7 @@ export function getDefaultAgentLabSettings(mode = "history") {
     tools: {
       enabled: [...LAB_TOOL_NAMES],
       searchMaxQueries: 8,
+      searchQueryMaxCharacters: 100,
       searchPerSideLimit: 2,
       searchResultLimit: 35,
       searchExcerptMaxCharacters: 120,
@@ -346,6 +347,7 @@ export function normalizeAgentLabSettings(value, mode = "history") {
     tools: {
       enabled: normalizedTools,
       searchMaxQueries: boundedInteger(tools.searchMaxQueries, defaults.tools.searchMaxQueries, 1, 8),
+      searchQueryMaxCharacters: boundedInteger(tools.searchQueryMaxCharacters, defaults.tools.searchQueryMaxCharacters, 20, 100),
       searchPerSideLimit: boundedInteger(tools.searchPerSideLimit, defaults.tools.searchPerSideLimit, 1, 5),
       searchResultLimit: boundedInteger(tools.searchResultLimit, defaults.tools.searchResultLimit, 1, 80),
       searchExcerptMaxCharacters: boundedInteger(tools.searchExcerptMaxCharacters, defaults.tools.searchExcerptMaxCharacters, 40, 1_000),
