@@ -132,6 +132,25 @@ export async function recoverPendingHistoryAnalysisWorkflowStarts(db, {
       "FROM expired WHERE job.id = expired.id"
     ).run();
   });
+
+  // Jobs that expire during scheduled recovery may not have reached a running
+  // Workflow catch block. Save a clear diagnostic into the same durable
+  // Creator-notification outbox so those failures are not silently generic.
+  await db.prepare(
+    "UPDATE history_analysis_job_notifications AS notice SET " +
+    "last_error = jsonb_build_object(" +
+    "'name', 'HistoryAnalysisDeadlineError', " +
+    "'code', job.error_code, " +
+    "'message', CASE WHEN job.error_code = 'delivery_deadline_exceeded' " +
+    "THEN 'The background history report exceeded its delivery deadline.' " +
+    "ELSE 'The background history analysis exceeded its processing deadline.' END" +
+    ")::text, updated_at = NOW() " +
+    "FROM history_analysis_jobs AS job " +
+    "WHERE notice.job_id = job.id AND job.status = 'failed' AND notice.status = 'pending' " +
+    "AND notice.last_error IS NULL " +
+    "AND job.error_code IN ('processing_deadline_exceeded', 'delivery_deadline_exceeded')"
+  ).run();
+
   const candidates = await db.prepare(
     "SELECT id FROM history_analysis_jobs " +
     "WHERE status IN ('queued', 'running', 'completed', 'sending') " +
