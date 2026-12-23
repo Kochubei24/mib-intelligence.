@@ -204,6 +204,7 @@ test("Agent Lab mode profiles expose editable model, runtime, role, prompt and t
   assert.equal(production.history.defaultPeriodHours, 6);
   assert.ok(production.tools.enabled.includes("search_chat_messages"));
   assert.ok(production.tools.enabled.includes("count_chat_participants"));
+  assert.ok(production.tools.enabled.includes("get_chat_participant_profile"));
   assert.equal(production.tools.searchMaxQueries, 8);
   assert.equal(production.tools.searchResultLimit, 35);
   assert.equal(production.tools.batchContextMaxMessages, 15);
@@ -216,6 +217,12 @@ test("Agent Lab mode profiles expose editable model, runtime, role, prompt and t
   assert.equal(multi.roles.coordinator.maxModelCalls, 2);
   assert.equal(multi.roles.judge.enabled, true);
   assert.equal(multi.roles.judge.threshold, 99);
+  assert.equal(multi.roles.judge.maxQueriesPerRound, 6);
+  assert.equal(multi.roles.judge.maxQueriesPerAspect, 2);
+  assert.equal(multi.roles.judge.maxToolCalls, 0);
+  assert.equal(multi.research.semanticAuditEnabled, true);
+  assert.equal(multi.research.plannerMaxAspects, 8);
+  assert.equal(multi.research.recoveryMaxQueries, 8);
 });
 
 test("Agent Lab settings are validated, clamped and restricted to supported tools", () => {
@@ -236,7 +243,11 @@ test("Agent Lab settings are validated, clamped and restricted to supported tool
     research: {
       researcherIds: ["archivist", "archivist", "unknown"],
       maxProviderRequests: 999,
+      plannerMaxAspects: 99,
+      recoveryMaxQueries: 99,
+      semanticAuditMaxBatches: 99,
     },
+    roles: { judge: { maxQueriesPerRound: 99, maxQueriesPerAspect: 99, maxQueryLength: 999, maxToolCalls: 7 } },
     tools: { enabled: ["search_chat_messages", "get_chat_pair_interactions", "unknown"] },
     prompts: { historySystemOverride: "x".repeat(20_000) },
     output: { maxAnswerCharacters: 99_999 },
@@ -251,6 +262,13 @@ test("Agent Lab settings are validated, clamped and restricted to supported tool
   assert.equal(normalized.runtime.requestDeadlineMs, AGENT_LAB_REQUEST_BUDGET_MS);
   assert.deepEqual(normalized.research.researcherIds, ["archivist"]);
   assert.equal(normalized.research.maxProviderRequests, 54);
+  assert.equal(normalized.research.plannerMaxAspects, 8);
+  assert.equal(normalized.research.recoveryMaxQueries, 8);
+  assert.equal(normalized.research.semanticAuditMaxBatches, 5);
+  assert.equal(normalized.roles.judge.maxQueriesPerRound, 8);
+  assert.equal(normalized.roles.judge.maxQueriesPerAspect, 4);
+  assert.equal(normalized.roles.judge.maxQueryLength, 200);
+  assert.equal(normalized.roles.judge.maxToolCalls, 0);
   assert.deepEqual(normalized.tools.enabled, ["search_chat_messages"]);
   assert.equal(normalized.tools.searchMaxQueries, 8);
   assert.equal(normalized.tools.searchPerSideLimit, 5);
