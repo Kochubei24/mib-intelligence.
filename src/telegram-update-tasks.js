@@ -2,6 +2,17 @@ import { COMMAND_REPLY_CATALOG, getCommandReply } from "./command-replies.js";
 
 export const TELEGRAM_UPDATE_TASK_LEASE_MS = 6 * 60 * 1000;
 export const TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS = 30 * 1000;
+export const TELEGRAM_TOPIC_SELECTION_PROCESSING_DEADLINE_MS = 180 * 1000;
+
+export function resolveTelegramProcessingDeadlineMs({
+  commandName = null,
+  isHistoryAnalysis = false,
+  isHistoryTopicSelection = false,
+} = {}) {
+  if (commandName === "ask" || isHistoryAnalysis) return 5 * 60 * 1000;
+  if (isHistoryTopicSelection) return TELEGRAM_TOPIC_SELECTION_PROCESSING_DEADLINE_MS;
+  return TELEGRAM_UPDATE_PROCESSING_DEADLINE_MS;
+}
 export const TELEGRAM_UPDATE_DELIVERY_DEADLINE_MS = 30 * 1000;
 export const TELEGRAM_PROCESSING_DEADLINE_RESPONSE =
   COMMAND_REPLY_CATALOG.processing_deadline.defaults.template;
