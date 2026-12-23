@@ -183,11 +183,12 @@ test("reports only Gemini failures to the Creator without exposing provider deta
     assert.equal(failure.provider, "gemini");
     assert.deepEqual(calls, ["https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"]);
     const creatorText = formatAIProviderFailure(failure, { isCreator: true });
-    assert.match(creatorText, /Gemini/);
-    assert.match(creatorText, /HTTP 401/);
-    assert.doesNotMatch(creatorText, /Z.ai|AIza[0-9A-Za-z_-]+|zai-secret|gemini-secret/);
     const publicText = formatAIProviderFailure(failure);
-    assert.doesNotMatch(publicText, /Gemini|Z.ai|401|503|UNAUTHENTICATED/);
+    for (const reply of [creatorText, publicText]) {
+      assert.doesNotMatch(reply, /Gemini|Z.ai|HTTP 401|UNAUTHENTICATED|AIza[0-9A-Za-z_-]+|zai-secret|gemini-secret/);
+    }
+    assert.match(creatorText, /Попробуй ещё раз/);
+    assert.equal(creatorText, publicText);
   } finally {
     globalThis.fetch = originalFetch;
   }
