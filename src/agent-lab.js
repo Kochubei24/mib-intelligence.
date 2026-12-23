@@ -93,7 +93,7 @@ export function getDefaultAgentLabSettings(mode = "history") {
     agent,
     runtime: {
       requestDeadlineMs: productionSingle || conversation ? 30_000 : AGENT_LAB_REQUEST_BUDGET_MS,
-      toolExecutionHeadroomMs: 20_000,
+      toolExecutionHeadroomMs: 0,
     },
     history: {
       defaultPeriodHours: 6,
@@ -105,10 +105,14 @@ export function getDefaultAgentLabSettings(mode = "history") {
     research: {
       dynamicPlanner: "auto",
       plannerThresholdCharacters: 700,
-      adaptiveRecovery: "off",
+      adaptiveRecovery: mode === "multi_history" || mode === "multi_judge" ? "auto" : "off",
       gapClosure: true,
+      structuredCoordinator: true,
+      researcherHandoff: true,
+      judgeGapClosure: true,
       maxProviderRequests: 54,
       maxConcurrentRequests: 2,
+      maxSemanticAuditBatches: 5,
     },
     roles: {
       researcher: {
@@ -118,7 +122,7 @@ export function getDefaultAgentLabSettings(mode = "history") {
       },
       backupResearcher: {
         maxModelCalls: 8, maxToolCalls: 4, maxTokens: 3_200, reasoningEffort: "medium",
-        requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 18_000, maxModelRetries: 1,
+        requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 12_000, maxModelRetries: 0,
         minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
       },
       coordinator: {
@@ -126,9 +130,19 @@ export function getDefaultAgentLabSettings(mode = "history") {
         requireToolCallOnFirstStep: false, maxModelRequestTimeoutMs: 18_000, maxModelRetries: 1,
         minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
       },
+      archivist: {
+        maxModelCalls: 8, maxToolCalls: 5, maxTokens: 3_200, reasoningEffort: "low",
+        requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 18_000, maxModelRetries: 2,
+        minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
+      },
+      auditor: {
+        maxModelCalls: 8, maxToolCalls: 5, maxTokens: 3_200, reasoningEffort: "low",
+        requireToolCallOnFirstStep: true, maxModelRequestTimeoutMs: 18_000, maxModelRetries: 2,
+        minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
+      },
       judge: {
-        maxModelCalls: 2, maxToolCalls: 0, maxTokens: 2_400, reasoningEffort: "low",
-        requireToolCallOnFirstStep: false, maxModelRequestTimeoutMs: 18_000, maxModelRetries: 1,
+        maxModelCalls: 1, maxToolCalls: 0, maxTokens: 2_200, reasoningEffort: "low",
+        requireToolCallOnFirstStep: false, maxModelRequestTimeoutMs: 15_000, maxModelRetries: 1,
         minToolExecutionBudgetMs: 0, retryBaseDelayMs: 1_000, retryMaxDelayMs: 4_000, retryJitter: true,
         threshold: 99,
         maxRetrievalRounds: 2,
@@ -136,6 +150,14 @@ export function getDefaultAgentLabSettings(mode = "history") {
     },
     tools: { enabled: [...LAB_TOOL_NAMES] },
     prompts: {
+      personalityOverride: "",
+      historySystemOverride: "",
+      conversationSystemOverride: "",
+      researcherCommonOverride: "",
+      archivistInstructionsOverride: "",
+      auditorInstructionsOverride: "",
+      coordinatorSystemOverride: "",
+      judgeSystemOverride: "",
       personalityAppend: "",
       conversationAppend: "",
       historyAppend: "",
@@ -173,7 +195,13 @@ export function normalizeAgentLabSettings(value, mode = "history") {
 
   return {
     model: {
-      name: boundedText(model.name, defaults.model.name, 120).trim(),
+      name: (() => {
+        const name = boundedText(model.name, defaults.model.name, 120).trim();
+        if (name && !/^gemini-[a-z0-9.-]{1,64}$/u.test(name)) {
+          throw new Error("Имя модели должно быть корректным Gemini model ID.");
+        }
+        return name;
+      })(),
       reasoningEffort: ["minimal", "low", "medium", "high"].includes(model.reasoningEffort)
         ? model.reasoningEffort
         : defaults.model.reasoningEffort,
@@ -197,11 +225,17 @@ export function normalizeAgentLabSettings(value, mode = "history") {
       plannerThresholdCharacters: boundedInteger(research.plannerThresholdCharacters, defaults.research.plannerThresholdCharacters, 100, 10_000),
       adaptiveRecovery: ["auto", "on", "off"].includes(research.adaptiveRecovery) ? research.adaptiveRecovery : defaults.research.adaptiveRecovery,
       gapClosure: booleanValue(research.gapClosure, defaults.research.gapClosure),
+      structuredCoordinator: booleanValue(research.structuredCoordinator, defaults.research.structuredCoordinator),
+      researcherHandoff: booleanValue(research.researcherHandoff, defaults.research.researcherHandoff),
+      judgeGapClosure: booleanValue(research.judgeGapClosure, defaults.research.judgeGapClosure),
       maxProviderRequests: boundedInteger(research.maxProviderRequests, defaults.research.maxProviderRequests, 1, 54),
       maxConcurrentRequests: boundedInteger(research.maxConcurrentRequests, defaults.research.maxConcurrentRequests, 1, 2),
+      maxSemanticAuditBatches: boundedInteger(research.maxSemanticAuditBatches, defaults.research.maxSemanticAuditBatches, 1, 5),
     },
     roles: {
       researcher: normalizeRoleSettings(roles.researcher, defaults.roles.researcher),
+      archivist: normalizeRoleSettings(roles.archivist, defaults.roles.archivist),
+      auditor: normalizeRoleSettings(roles.auditor, defaults.roles.auditor),
       backupResearcher: normalizeRoleSettings(roles.backupResearcher, defaults.roles.backupResearcher),
       coordinator: normalizeRoleSettings(roles.coordinator, defaults.roles.coordinator, { maxModelCalls: 6 }),
       judge: {
@@ -212,6 +246,14 @@ export function normalizeAgentLabSettings(value, mode = "history") {
     },
     tools: { enabled: normalizedTools },
     prompts: {
+      personalityOverride: boundedText(prompts.personalityOverride, defaults.prompts.personalityOverride, 12_000),
+      historySystemOverride: boundedText(prompts.historySystemOverride, defaults.prompts.historySystemOverride, 12_000),
+      conversationSystemOverride: boundedText(prompts.conversationSystemOverride, defaults.prompts.conversationSystemOverride, 12_000),
+      researcherCommonOverride: boundedText(prompts.researcherCommonOverride, defaults.prompts.researcherCommonOverride, 12_000),
+      archivistInstructionsOverride: boundedText(prompts.archivistInstructionsOverride, defaults.prompts.archivistInstructionsOverride, 12_000),
+      auditorInstructionsOverride: boundedText(prompts.auditorInstructionsOverride, defaults.prompts.auditorInstructionsOverride, 12_000),
+      coordinatorSystemOverride: boundedText(prompts.coordinatorSystemOverride, defaults.prompts.coordinatorSystemOverride, 12_000),
+      judgeSystemOverride: boundedText(prompts.judgeSystemOverride, defaults.prompts.judgeSystemOverride, 12_000),
       personalityAppend: boundedText(prompts.personalityAppend, defaults.prompts.personalityAppend, 6_000),
       conversationAppend: boundedText(prompts.conversationAppend, defaults.prompts.conversationAppend, 6_000),
       historyAppend: boundedText(prompts.historyAppend, defaults.prompts.historyAppend, 6_000),
