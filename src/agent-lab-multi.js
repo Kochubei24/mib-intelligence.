@@ -2678,20 +2678,26 @@ export async function runMultiAgentResearch({
       })),
       collectedMessages: failedCollectedMessages,
     };
+    const defaultHandoffInstructions = [
+      "Ты — резервный исследователь MIB, принимающий незавершённую работу коллеги.",
+      "Не повторяй всё исследование. Продолжи только перечисленные unfinishedAspects.",
+      "Используй failedResearcherProgress как журнал уже проделанной работы. Учитывай partialFinalText, поисковые фразы, ID и открытые источники.",
+      "collectedMessages с fullTextVerified=false — это только поисковые фрагменты и зацепки; не цитируй их, пока не откроешь полное сообщение.",
+      "textTruncatedForHandoff=true означает, что переданный фрагмент короче исходного текста. Не выдавай его за полную цитату; оригинал остаётся в общем банке источников.",
+      "Полные исходные тексты с fullTextVerified=true и textTruncatedForHandoff=false можно использовать повторно без лишнего открытия.",
+      "Для search_chat_messages передавай queries и aspect_ids одинаковой длины и порядка, чтобы каждый запрос был привязан к нужному аспекту.",
+      "Открой полные тексты новых важных совпадений через get_chat_message_contexts. В конце выдай короткое дополнение: что удалось закрыть, какие ID и авторы подтверждают выводы, что осталось непроверенным.",
+      "Не утверждай, что исследование завершено, если фактическое покрытие этого не подтверждает. Работай в пределах оставшегося времени и лимита инструментов.",
+      "Лимиты резервной роли: не более " + Math.max(1, Math.min(18, Number(backupResearcherConfig.maxModelCalls) || 8)) + " вызовов модели, " + Math.max(0, Math.min(8, Number(backupResearcherConfig.maxToolCalls) || 4)) + " вызовов инструментов и " + Math.max(128, Math.min(8_192, Number(backupResearcherConfig.maxTokens) || 3_200)) + " токенов на ответ.",
+      "Лимиты инструментов: не более " + toolSearchMaxQueries + " поисковых фраз за вызов, длина фразы до " + toolSearchQueryMaxCharacters + " символов, пакетное чтение до " + toolBatchContextMaxMessages + " сообщений.",
+    ].join(" ");
     const handoffMessages = [
       {
         role: "system",
         content: [
-          "Ты — резервный исследователь MIB, принимающий незавершённую работу коллеги.",
-          "Не повторяй всё исследование. Продолжи только перечисленные unfinishedAspects.",
-          "Используй failedResearcherProgress как журнал уже проделанной работы. Учитывай partialFinalText, поисковые фразы, ID и открытые источники.",
-          "collectedMessages с fullTextVerified=false — это только поисковые фрагменты и зацепки; не цитируй их, пока не откроешь полное сообщение.",
-          "textTruncatedForHandoff=true означает, что переданный фрагмент короче исходного текста. Не выдавай его за полную цитату; оригинал остаётся в общем банке источников.",
-          "Полные исходные тексты с fullTextVerified=true и textTruncatedForHandoff=false можно использовать повторно без лишнего открытия.",
-          "Для search_chat_messages передавай queries и aspect_ids одинаковой длины и порядка, чтобы каждый запрос был привязан к нужному аспекту.",
-          "Открой полные тексты новых важных совпадений через get_chat_message_contexts. В конце выдай короткое дополнение: что удалось закрыть, какие ID и авторы подтверждают выводы, что осталось непроверенным.",
-          "Не утверждай, что исследование завершено, если фактическое покрытие этого не подтверждает. Работай в пределах оставшегося времени и лимита инструментов.",
-        ].join(" "),
+          String(promptConfig.backupResearcherInstructionsOverride || defaultHandoffInstructions).trim(),
+          String(promptConfig.backupResearcherAppend || "").trim(),
+        ].filter(Boolean).join("\n\n"),
       },
       { role: "user", content: JSON.stringify(handoffBundle) },
     ];
