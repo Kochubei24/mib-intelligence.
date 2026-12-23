@@ -186,7 +186,7 @@ export default defineHandler(async event => {
   }
 
   const contentLength = Number(request.headers.get("content-length") || 0);
-  if (Number.isFinite(contentLength) && contentLength > 100_000) {
+  if (Number.isFinite(contentLength) && contentLength > 320_000) {
     return json(413, { ok: false, error: "request_too_large" });
   }
 
