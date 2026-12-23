@@ -143,7 +143,8 @@ function selectRankedSearchCandidates(candidates, budget) {
   };
 }
 
-function normalizeTopicSourceIds(value) {
+function normalizeTopicSourceIds(value, maximum = 80) {
+  const safeMaximum = Math.max(1, Math.min(80, Math.trunc(Number(maximum)) || 80));
   const seen = new Set();
   const ids = [];
   for (const item of Array.isArray(value) ? value : []) {
@@ -152,7 +153,7 @@ function normalizeTopicSourceIds(value) {
     if (!/^\d{1,20}$/.test(id) || !Number.isSafeInteger(number) || number <= 0 || seen.has(id)) continue;
     seen.add(id);
     ids.push(id);
-    if (ids.length >= 80) break;
+    if (ids.length >= safeMaximum) break;
   }
   return ids;
 }
@@ -189,7 +190,8 @@ function textPredicates(queries, params) {
   return "(" + clauses.join(" OR ") + ")";
 }
 
-async function findChatParticipantCandidates(db, chatId, messageBoundary, searchTerm) {
+async function findChatParticipantCandidates(db, chatId, messageBoundary, searchTerm, maximum = 6) {
+  const safeMaximum = Math.max(1, Math.min(20, Math.trunc(Number(maximum)) || 6));
   const result = await db.prepare(
     "WITH participant_ids AS (" +
     "SELECT user_id FROM messages WHERE chat_id = ? AND sender_type = 'user' " +
@@ -216,7 +218,7 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
     "GROUP BY u.user_id, u.username, u.first_name, u.last_name " +
     "ORDER BY CASE WHEN lower(COALESCE(u.username, '')) = lower(?) THEN 0 " +
     "WHEN lower(trim(CONCAT_WS(' ', u.first_name, u.last_name))) = lower(?) THEN 1 ELSE 2 END, " +
-    "COUNT(DISTINCT m.message_id) DESC LIMIT 6"
+    "COUNT(DISTINCT m.message_id) DESC LIMIT " + safeMaximum
   ).bind(
     chatId, messageBoundary, chatId, messageBoundary,
     chatId, messageBoundary, chatId, messageBoundary, chatId, messageBoundary,
@@ -226,7 +228,7 @@ async function findChatParticipantCandidates(db, chatId, messageBoundary, search
 }
 
 export function createChatAgentTools({ db, chatId, currentMessageId, analysisJobId = null, topicSourceIds = [], toolSettings = {} }) {
-  const safeTopicSourceIds = normalizeTopicSourceIds(topicSourceIds);
+  const safeTopicSourceIds = normalizeTopicSourceIds(topicSourceIds, toolSettings.selectedTopicSourceMaxMessages ?? 80);
   const boundedSetting = (value, fallback, minimum, maximum) => {
     const number = Number(value);
     return Number.isFinite(number)
@@ -245,7 +247,9 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
     adjacentContextMaxCharacters: boundedSetting(toolSettings.adjacentContextMaxCharacters, 350, 50, 2_048),
     defaultBeforeContextMessages: boundedSetting(toolSettings.defaultBeforeContextMessages, 3, 0, 5),
     defaultAfterContextMessages: boundedSetting(toolSettings.defaultAfterContextMessages, 3, 0, 5),
+    participantProfileCandidateLimit: boundedSetting(toolSettings.participantProfileCandidateLimit, 6, 1, 20),
     selectedTopicSearchResultLimit: boundedSetting(toolSettings.selectedTopicSearchResultLimit, 12, 1, 50),
+    selectedTopicSourceMaxMessages: boundedSetting(toolSettings.selectedTopicSourceMaxMessages, 80, 1, 80),
     selectedTopicSourceMessageCharacters: boundedSetting(toolSettings.selectedTopicSourceMessageCharacters, 500, 50, 4_096),
   };
   const tools = [
@@ -861,7 +865,7 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
       const searchTerm = normalizeParticipantSearchTerm(args.participant);
       const includeOpinions = args.include_third_party_opinions === true;
       const messageBoundary = currentMessageId ?? Number.MAX_SAFE_INTEGER;
-      const rows = await findChatParticipantCandidates(db, chatId, messageBoundary, searchTerm);
+      const rows = await findChatParticipantCandidates(db, chatId, messageBoundary, searchTerm, limits.participantProfileCandidateLimit);
 
       if (!rows.length) {
         return {
