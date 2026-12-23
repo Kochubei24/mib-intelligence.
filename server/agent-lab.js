@@ -4,6 +4,7 @@ import { runAgent } from "../src/agent-core.js";
 import { runMultiAgentResearch, buildResearchAspects, buildGapClosureQueries, getCoordinatorEvidenceBank, validateCoordinatorEvidence, ensureAspectCoverage, normalizeSearchAspectMapping, auditClaimTraceability, buildAspectAnswerFromClaims, constrainSearchToolAspectIds } from "../src/agent-lab-multi.js";
 import { createChatAgentTools } from "../src/agent-tools.js";
 import { runChatModel, formatAIProviderFailure, extractUsageMetrics } from "../src/ai-runtime.js";
+import { createPostgresGeminiRequestDispatcher } from "../src/gemini-dispatcher.js";
 import { acquireAgentLabExecutionLock, AGENT_LAB_REQUEST_BUDGET_MS, extractAgentLabBearerToken, agentLabTokenMatches, isAgentLabEnvironmentEnabled, normalizeAgentLabRequest, MAX_BODY_BYTES } from "../src/agent-lab.js";
 import { hasAdequateSourceSample, hasIncompleteEvidence, selectFairSourceIds, summarizeAspectCompleteness } from "../src/research-completeness.js";
 import { buildFallbackResearchPlan, createResearchPlan } from "../src/research-planner.js";
@@ -724,10 +725,13 @@ export default defineHandler(async event => {
         topicSourceIds: topic ? safeSourceIds(topic) : [],
       });
       const historyMetrics = payload.mode === "history" ? createSingleAgentTelemetry() : null;
+      const geminiDispatcher = createPostgresGeminiRequestDispatcher(db);
       const baseModelRunner = (modelEnv, input, options) => runChatModel(modelEnv, input, {
         stage: String(options?.stage || ("agent-lab-" + payload.mode)),
         timeoutMs: Math.max(1, Math.min(35_000, Number(options?.timeoutMs) || 35_000)),
         signal: options?.signal || requestSignal,
+        deadlineAt: requestDeadlineAt,
+        dispatcher: geminiDispatcher,
       });
       const trackedModelRunner = historyMetrics
         ? async (modelEnv, input, options) => {
