@@ -794,6 +794,14 @@
       const data = await call(payload);
       answer.className = "answer";
       answer.textContent = data.answer || "Пустой ответ.";
+      if (data.effectiveSettings && typeof data.effectiveSettings === "object") {
+        const submitted = settingsJson.value;
+        const normalized = JSON.stringify(data.effectiveSettings, null, 2);
+        settingsJson.value = normalized;
+        if (submitted !== normalized) {
+          settingsStatus.textContent = "Сервер проверил профиль и применил безопасные пределы. В редакторе показана фактическая конфигурация этого запуска.";
+        }
+      }
       if (data.answerTruncated) settingsStatus.textContent = "Ответ обрезан по установленному лимиту символов.";
       renderMeta(data);
       lastRun = {
