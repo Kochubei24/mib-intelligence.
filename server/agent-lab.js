@@ -12,6 +12,7 @@ import { createAdaptiveRecoveryPlan, mergeRecoveryQueryPlans } from "../src/rese
 import { buildResearchBenchmarkExport, collectVerifiedBenchmarkSources } from "../src/research-benchmark-export.js";
 import { buildConversationSystemPrompt } from "../src/conversation-personality.js";
 import { getRelevantTopicMemory } from "../src/thematic-memory.js";
+import { getCommandReply } from "../src/command-replies.js";
 
 const JSON_HEADERS = {
   "cache-control": "no-store, max-age=0",
@@ -951,17 +952,25 @@ export default defineHandler(async event => {
           captureProductionSingleAgentToolEvidence(productionSingleMetrics, name, toolResult);
           return toolResult;
         };
-        const agentResult = await runAgent({
-          env,
-          messages,
-          tools,
-          executeTool: productionSingleExecuteTool,
-          modelRunner: productionSingleModelRunner,
-          stage: "history-agent",
-          ...PRODUCTION_SINGLE_AGENT_CONFIG,
-          signal: requestSignal,
-          deadlineAt: productionSingleDeadlineAt,
-        });
+        const agentResult = !transcript.trim() && !String(topicMemory || "").trim()
+          ? {
+              text: await getCommandReply(db, "history_answer_empty", { period_label: period.label }),
+              modelCalls: 0,
+              toolCalls: 0,
+              modelRetries: 0,
+              toolNames: [],
+            }
+          : await runAgent({
+              env,
+              messages,
+              tools,
+              executeTool: productionSingleExecuteTool,
+              modelRunner: productionSingleModelRunner,
+              stage: "history-agent",
+              ...PRODUCTION_SINGLE_AGENT_CONFIG,
+              signal: requestSignal,
+              deadlineAt: productionSingleDeadlineAt,
+            });
         const benchmarkExport = payload.includeBenchmarkEvidence === true
           ? buildResearchBenchmarkExport({
               mode: "production_single",
