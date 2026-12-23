@@ -133,6 +133,26 @@ test("agent fails closed when the model cannot produce a final answer in its bud
   );
 });
 
+test("maxToolCalls zero disables tools on the first model step", async () => {
+  let executeCalls = 0;
+  let seenToolChoice;
+  const result = await runAgent({
+    messages: [{ role: "user", content: "Answer without using tools." }],
+    tools: [{ name: "lookup", description: "Lookup", parameters: { type: "object", properties: {} } }],
+    maxModelCalls: 2,
+    maxToolCalls: 0,
+    executeTool: async () => { executeCalls++; return { found: true }; },
+    modelRunner: async (_env, input) => {
+      seenToolChoice = input.tool_choice;
+      return { choices: [{ message: { content: "No tool was used." } }] };
+    },
+  });
+  assert.equal(seenToolChoice, "none");
+  assert.equal(executeCalls, 0);
+  assert.equal(result.toolCalls, 0);
+  assert.equal(result.text, "No tool was used.");
+});
+
 test("final agent step keeps function-call history while disabling further tool calls", async () => {
   let calls = 0;
   const result = await runAgent({
