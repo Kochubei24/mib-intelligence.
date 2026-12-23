@@ -226,12 +226,13 @@ test("uses Gemini directly when Z.ai is not configured", async () => {
     const result = await runChatModel({ GEMINI_API_KEY: "gemini-test-key", GEMINI_GATE_DB: createTestDatabase() }, {
       messages: [{ role: "user", content: "hello" }],
       temperature: 0.4,
+      reasoning_effort: "high",
     });
     assert.equal(result.choices[0].message.content, "Gemini answer");
     assert.equal(calls.length, 1);
     assert.match(calls[0].url, /generativelanguage/);
     assert.equal(calls[0].body.model, "gemini-3.5-flash-lite");
-    assert.equal(calls[0].body.reasoning_effort, "low");
+    assert.equal(calls[0].body.reasoning_effort, "medium");
     assert.equal("temperature" in calls[0].body, false);
   } finally {
     globalThis.fetch = originalFetch;
