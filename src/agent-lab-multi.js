@@ -173,6 +173,7 @@ const COORDINATOR_PROMPT = [
   "Различай три уровня независимости: разные ID — разные сообщения; разные авторы — независимые участники; два исследователя, открывшие один источник, — независимая проверка одного свидетельства, но не второе свидетельство. Если автор один, описывай только его позицию. При конфликте сначала сверяй полные тексты, даты и контекст ответов; если конфликт не разрешён источниками, явно оставляй его неразрешённым, не выбирая сторону голосованием.",
   "Разбери каждый обязательный аспект. Статус verified означает только то, что хотя бы одно исходное сообщение полностью открыто; он НЕ означает достаточную полноту. no_hits означает только отсутствие совпадений по использованным буквальным фразам, а не доказательство отсутствия обсуждения; unverified означает, что совпадения найдены, но полные источники не открыты; not_checked означает, что аспект не исследован.",
   "ПОЛНОТА ОБЯЗАТЕЛЬНА: для КАЖДОГО аспекта из карты создай отдельный раздел строго в исходном порядке. Заголовок каждого раздела должен начинаться с точного маркера «### [aspectId] label» (подставь реальный id и label из карты). Не объединяй два пользовательских пункта в один раздел и не пропускай пункт, даже если по нему нет подтверждения.",
+  "СОХРАНЕНИЕ НАХОДОК ОБЯЗАТЕЛЬНО: перенеси в ответ каждое существенное и уже проверенное утверждение из отчётов Архивиста и Аудитора с относящимся к нему ID. Не теряй конкретные команды, адреса, способы обращения, предложения об имени или последующие уточнения ради более короткого общего пересказа. Уникальная находка одного исследователя не должна исчезать только потому, что другой исследователь её не повторил.",
   "В каждом разделе сначала проверь его verifiedSourceIds и метки «Аспекты» у записей доказательного банка. Используй все непосредственно относящиеся к пункту открытые источники, а не только первый найденный. Для факта/инициативы укажи ID, автора и короткую цитату. Если источников нет, напиши «в проверенных формулировках не найдено» и объясни, исследован ли пункт полностью; не превращай отсутствие совпадений в доказательство отсутствия обсуждения.",
   "Если в журнале есть incompleteResearchers или один исследователь завершился со сбоем, явно назови результат частичным в начале ответа. Используй уже открытые источники и отчёт завершившегося исследователя, но не делай выводов об отсутствии фактов в непроверенной части.",
   "Учитывай evidenceDepth: single_source — один проверенный источник, поэтому вывод должен быть узким и привязанным к этому сообщению; multiple_sources — несколько разных проверенных сообщений; multi_researcher — источники были независимо открыты обоими исследователями. Это показатель глубины выборки, а не автоматическое доказательство истинности или полноты.",
@@ -465,7 +466,13 @@ export function buildResearchAspects(question) {
 
   const clauses = splitQuestionClauses(source);
   const scope = clauses[0] || source || "Основной вопрос пользователя";
-  const matchedDefinitions = ASPECT_DEFINITIONS.filter(definition => definition.pattern.test(source));
+  const isArcheroHelperQuestion =
+    /(?:archero\s*2|archero_helper_bot)/iu.test(source) &&
+    /помощник|бот|представлен|анонс/iu.test(source);
+  const matchedDefinitions = ASPECT_DEFINITIONS.filter(definition => {
+    const specialized = ["bot_presentation", "interaction_commands", "display_name"].includes(definition.id);
+    return (!specialized || isArcheroHelperQuestion) && definition.pattern.test(source);
+  });
   const focusedDefinitions = matchedDefinitions.filter(definition =>
     ["bot_presentation", "interaction_commands", "display_name"].includes(definition.id)
   );
@@ -1434,6 +1441,15 @@ function getMappedAspectIds(evidenceAspectMap, messageId) {
   return Array.isArray(value) ? value.map(String) : [];
 }
 
+function isFallbackClaimRelevant(claim, aspect) {
+  const text = String(claim || "").toLocaleLowerCase("ru").replace(/ё/gu, "е");
+  const id = String(aspect?.id || "");
+  if (id === "bot_presentation") return /archero\s*2|помощник|archero[_\s-]*helper|представил|анонс/iu.test(text);
+  if (id === "interaction_commands") return /советник|archero[_\s-]*helper|\/(?:summary|stats|me)\b|ответом|команд|обратиться|спросить/iu.test(text);
+  if (id === "display_name") return /archero[_\s-]*support|советник|подпис|отображаем|имя|назван|переимен/iu.test(text);
+  return true;
+}
+
 function isFallbackSourceRelevant(source, aspect) {
   const text = String(source?.text || "").toLocaleLowerCase("ru").replace(/ё/gu, "е");
   const id = String(aspect?.id || "");
@@ -1489,7 +1505,7 @@ export function buildDeterministicCoordinatorFallback({
       const report = result?.report || result?.partialReport || "";
       for (const sentence of splitResearchReportClaims(report)) {
         const ids = [...new Set([...sentence.matchAll(/\bID\s*[:#]?\s*(\d{1,20})\b/giu)].map(match => String(match[1])))];
-        if (!ids.length) continue;
+        if (!ids.length || !isFallbackClaimRelevant(sentence, aspect)) continue;
         const validSources = ids.map(id => sourceById.get(id)).filter(source =>
           source &&
           getMappedAspectIds(evidenceAspectMap, source.message_id).includes(aspectId) &&
@@ -2632,8 +2648,10 @@ export async function runMultiAgentResearch({
     };
   };
   let coordinated;
-  if (providerQuotaExhausted) {
-    coordinated = createCoordinatorFallback("Gemini quota exhausted during researcher execution; coordinator call skipped.");
+  if (providerQuotaExhausted || (!successfulResearchers.length && providerFailureInResearch)) {
+    coordinated = createCoordinatorFallback(providerQuotaExhausted
+      ? "Gemini quota exhausted during researcher execution; coordinator call skipped."
+      : "All researchers failed from transient provider outages; coordinator call skipped to preserve the remaining request budget.");
   } else {
     coordinated = await runAgentFn({
       env,
