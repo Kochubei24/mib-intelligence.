@@ -708,9 +708,13 @@ export function captureToolEvidence(name, result, stats, aspects, evidenceById, 
   }
 }
 
-function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap) {
+function buildCoverageLedger(aspects, researcherResults, evidenceById, evidenceAspectMap, additionalSearchStats = []) {
+  const searchResults = [
+    ...researcherResults,
+    ...additionalSearchStats.filter(Boolean).map(stats => ({ profile: { id: stats.id }, stats })),
+  ];
   return aspects.map(aspect => {
-    const attempts = researcherResults.flatMap(item =>
+    const attempts = searchResults.flatMap(item =>
       item.stats.coverageSearches
         .filter(search => search.aspectId === aspect.id)
         .map(search => ({ ...search, researcher: item.profile.id }))
@@ -2090,6 +2094,97 @@ export function constrainSearchToolAspectIds(tool, aspects) {
   };
 }
 
+export const MULTI_AGENT_JUDGE_THRESHOLD = 99;
+export const MULTI_AGENT_JUDGE_MAX_RETRIEVAL_ROUNDS = 2;
+
+function parseJsonObjectFromModelText(value) {
+  const source = String(value || "").trim().replace(/^\uFEFF/u, "");
+  if (!source) return null;
+  const unfenced = source.replace(/^\s*```(?:json)?\s*/iu, "").replace(/\s*```\s*$/u, "").trim();
+  try {
+    const parsed = JSON.parse(unfenced);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    const start = unfenced.indexOf("{");
+    const end = unfenced.lastIndexOf("}");
+    if (start < 0 || end <= start) return null;
+    try {
+      const parsed = JSON.parse(unfenced.slice(start, end + 1));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+export function normalizeJudgeEvaluation(value, aspects = [], coverage = []) {
+  const parsed = typeof value === "string" ? parseJsonObjectFromModelText(value) :
+    value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  if (!parsed) return { valid: false, error: "judge_invalid_json", score: null, gaps: [] };
+  const numericScore = Number(parsed.score);
+  if (!Number.isFinite(numericScore)) {
+    return { valid: false, error: "judge_missing_score", score: null, gaps: [] };
+  }
+  let score = Math.max(0, Math.min(100, Math.round(numericScore)));
+  const knownAspectIds = new Set(aspects.map(aspect => String(aspect.id)));
+  const gaps = (Array.isArray(parsed.gaps) ? parsed.gaps : [])
+    .filter(item => item && knownAspectIds.has(String(item.aspect_id ?? item.aspectId ?? "")))
+    .map(item => ({
+      aspectId: String(item.aspect_id ?? item.aspectId),
+      reason: String(item.reason || "").trim().slice(0, 500),
+      queries: [...new Set((Array.isArray(item.queries) ? item.queries : [])
+        .map(query => String(query || "").trim().slice(0, 100))
+        .filter(query => query.length >= 2))].slice(0, 6),
+      missingEvidence: String(item.missing_evidence || item.missingEvidence || "").trim().slice(0, 400),
+    }));
+  const unresolvedAspectIds = coverage
+    .filter(item => item?.status !== "verified" || item?.requiresFollowUp !== false)
+    .map(item => String(item.id));
+  // No model can award 99/100 while the deterministic evidence ledger still
+  // reports an aspect as under-sourced or awaiting follow-up.
+  if (unresolvedAspectIds.length && score >= MULTI_AGENT_JUDGE_THRESHOLD) score = 98;
+  return {
+    valid: true,
+    score,
+    summary: String(parsed.summary || "").trim().slice(0, 800),
+    dimensionScores: parsed.dimension_scores && typeof parsed.dimension_scores === "object"
+      ? parsed.dimension_scores
+      : {},
+    strengths: (Array.isArray(parsed.strengths) ? parsed.strengths : [])
+      .map(item => String(item || "").trim().slice(0, 300)).filter(Boolean).slice(0, 8),
+    gaps,
+    unresolvedAspectIds,
+    rawScore: Math.max(0, Math.min(100, Math.round(numericScore))),
+    scoreCappedByEvidenceLedger: unresolvedAspectIds.length > 0 && numericScore >= MULTI_AGENT_JUDGE_THRESHOLD,
+  };
+}
+
+export function buildJudgeQueryPlan(evaluation, aspects, coverage, researcherResults = []) {
+  const known = new Set(aspects.map(aspect => String(aspect.id)));
+  const plan = [];
+  const used = new Set();
+  for (const gap of Array.isArray(evaluation?.gaps) ? evaluation.gaps : []) {
+    const aspectId = String(gap.aspectId || "");
+    if (!known.has(aspectId)) continue;
+    for (const query of gap.queries || []) {
+      const normalized = normalizeGapQuery(query);
+      if (!normalized || used.has(normalized) || plan.length >= 8) continue;
+      used.add(normalized);
+      plan.push({ aspectId, query: String(query).trim().slice(0, 100) });
+    }
+  }
+  if (plan.length < 8) {
+    const fallback = buildGapClosureQueries(aspects, coverage, researcherResults);
+    for (const item of fallback) {
+      const normalized = normalizeGapQuery(item.query);
+      if (!normalized || used.has(normalized) || plan.length >= 8) continue;
+      used.add(normalized);
+      plan.push(item);
+    }
+  }
+  return plan;
+}
+
 export async function runMultiAgentResearch({
   env,
   question,
@@ -2104,6 +2199,7 @@ export async function runMultiAgentResearch({
   enableDynamicPlanner = false,
   enableStructuredCoordinator = false,
   enableAdaptiveRecovery = false,
+  enableJudge = false,
   includeBenchmarkEvidence = false,
 }) {
   if (typeof modelRunner !== "function") throw new TypeError("Multi-agent research requires a modelRunner");
