@@ -2580,6 +2580,7 @@ export async function runMultiAgentResearch({
           Number(researchConfig.gapClosureMaxQueries) || 8,
           Number(researchConfig.recoveryMaxQueries) || 8,
         ),
+        maxQueryLength: researchConfig.recoveryMaxQueryLength,
       });
   const gapClosure = {
     attempted: false,
