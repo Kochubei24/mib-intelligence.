@@ -167,7 +167,7 @@ function makePostgresStorage(db) {
 
     async tryStart({ id, limits, leaseDurationMs, pollIntervalMs }) {
       return db.transaction(async tx => {
-        await tx.prepare("SELECT pg_advisory_xact_lock(?)").bind(POSTGRES_DISPATCH_LOCK_ID.toString()).first();
+        await tx.prepare("SELECT pg_advisory_xact_lock(?::bigint)").bind(POSTGRES_DISPATCH_LOCK_ID.toString()).first();
 
         await tx.prepare(
           "UPDATE agent_lab_gemini_dispatch_requests " +
