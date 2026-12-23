@@ -2,6 +2,7 @@ import { sleep } from "workflow";
 import {
   finalizeHistoryJobStep,
   markHistoryJobFailedStep,
+  reportHistoryJobFailureToCreatorStep,
   notifyHistoryJobFailureStep,
   releaseHistoryJobProcessingLockStep,
   prepareHistoryJobStep,
@@ -48,8 +49,21 @@ export async function runHistoryAnalysisWorkflow(jobId, executionToken, executio
     await releaseHistoryJobProcessingLockStep(jobId, executionToken, executionGeneration);
     await notifyHistoryJobFailureStep(jobId, executionToken, executionGeneration);
     return { status: "completed" };
-  } catch {
+  } catch (error) {
     await markHistoryJobFailedStep(jobId, executionToken, executionGeneration).catch(() => {});
+    const failure = {
+      name: String(error?.name || "Error").slice(0, 100),
+      message: String(error?.message || error || "History analysis failed").slice(0, 700),
+      provider: error?.provider || null,
+      status: Number(error?.status) || null,
+      code: error?.code || null,
+      providerCode: error?.providerCode || null,
+      errorType: error?.errorType || null,
+      networkDetails: error?.networkDetails || null,
+    };
+    await reportHistoryJobFailureToCreatorStep(jobId, failure).catch(reportError => {
+      console.error("[MIB] Creator diagnostic delivery for failed history Workflow did not complete:", reportError);
+    });
     await releaseHistoryJobProcessingLockStep(jobId, executionToken, executionGeneration).catch(() => {});
     await notifyHistoryJobFailureStep(jobId, executionToken, executionGeneration).catch(() => {});
     return { status: "failed" };
