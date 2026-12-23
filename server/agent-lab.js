@@ -876,6 +876,7 @@ export default defineHandler(async event => {
         currentMessageId,
         analysisJobId: session?.id || null,
         topicSourceIds: topic ? safeSourceIds(topic) : [],
+        toolSettings: settings.tools,
       });
       const historyMetrics = payload.mode === "history" ? createSingleAgentTelemetry() : null;
       const productionSingleMetrics = payload.mode === "production_single" ? createSingleAgentTelemetry() : null;
