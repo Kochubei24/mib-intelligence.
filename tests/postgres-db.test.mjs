@@ -506,16 +506,18 @@ test("shared Gemini dispatcher coordinates concurrent requests through PostgreSQ
     const secondDispatcher = createPostgresGeminiRequestDispatcher(db, { config, pollIntervalMs: 5 });
     const thirdDispatcher = createPostgresGeminiRequestDispatcher(db, { config, pollIntervalMs: 5 });
     const deadlineAt = Date.now() + 15_000;
+    const testStage = "gemini-dispatcher-pg-test-" + Date.now();
     const input = text => ({ messages: [{ role: "user", content: text }] });
 
-    const first = await firstDispatcher.acquire({ input: input("first request"), timeoutMs: 2_000, deadlineAt });
+    const first = await firstDispatcher.acquire({ input: input("first request"), stage: testStage + "-first", timeoutMs: 2_000, deadlineAt });
     leases.push([firstDispatcher, first]);
-    const second = await secondDispatcher.acquire({ input: input("second request"), timeoutMs: 2_000, deadlineAt });
+    const second = await secondDispatcher.acquire({ input: input("second request"), stage: testStage + "-second", timeoutMs: 2_000, deadlineAt });
     leases.push([secondDispatcher, second]);
     requestIds = [first.id, second.id];
 
     const thirdPromise = thirdDispatcher.acquire({
       input: input("third request"),
+      stage: testStage + "-third",
       timeoutMs: 2_000,
       deadlineAt,
     });
@@ -523,9 +525,10 @@ test("shared Gemini dispatcher coordinates concurrent requests through PostgreSQ
     await new Promise(resolve => setTimeout(resolve, 25));
 
     const queued = await db.prepare(
-      "SELECT status FROM agent_lab_gemini_dispatch_requests WHERE request_id = ?"
-    ).bind(third.id || "00000000-0000-0000-0000-000000000000").first();
-    assert.equal(queued, null, "queued request IDs are intentionally opaque until the lease is acquired");
+      "SELECT COUNT(*)::integer AS count FROM agent_lab_gemini_dispatch_requests " +
+      "WHERE status = 'queued' AND stage LIKE ?"
+    ).bind(testStage + "%").first();
+    assert.equal(queued.count, 1, "the third request must wait in the shared PostgreSQL queue");
 
     await firstDispatcher.release(first, {
       outcome: "completed",
@@ -574,10 +577,10 @@ test("shared Gemini dispatcher coordinates concurrent requests through PostgreSQ
     for (const promise of pending) {
       promise.catch(() => {});
     }
-    if (requestIds.length) {
+    if (typeof testStage === "string") {
       await db.prepare(
-        "DELETE FROM agent_lab_gemini_dispatch_requests WHERE request_id = ANY(?)"
-      ).bind(requestIds).run().catch(() => {});
+        "DELETE FROM agent_lab_gemini_dispatch_requests WHERE stage LIKE ?"
+      ).bind(testStage + "%").run().catch(() => {});
     }
     await db.close();
   }
