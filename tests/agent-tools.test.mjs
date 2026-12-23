@@ -43,7 +43,7 @@ test("selected-topic toolset cannot search messages outside its analysis snapsho
   assert.ok(names.includes("get_selected_topic_message_context"));
 });
 
-test("selected-topic search binds both the job and chat identifiers", async () => {
+test("selected-topic search reads only catalog source IDs and remains scoped to the active chat", async () => {
   const db = mockDatabase({
     allResult: {
       results: [{
@@ -62,6 +62,7 @@ test("selected-topic search binds both the job and chat identifiers", async () =
     chatId: "-100123",
     currentMessageId: 900,
     analysisJobId: "job-uuid",
+    topicSourceIds: ["101", "102"],
   });
   const result = await toolset.execute("search_selected_topic_messages", {
     queries: ["космос"],
@@ -69,13 +70,18 @@ test("selected-topic search binds both the job and chat identifiers", async () =
   });
   assert.equal(result.total_matching_messages, 1);
   assert.equal(result.messages[0].author, "@tester");
-  assert.match(db.calls[0].sql, /jm\.job_id = \?/);
-  assert.match(db.calls[0].sql, /jm\.chat_id = \?/);
-  assert.deepEqual(db.calls[0].params.slice(0, 3), ["job-uuid", "-100123", "космос"]);
+  assert.equal(db.calls.length, 2);
+  assert.deepEqual(db.calls[0].params, [["101", "102"], "-100123", 900]);
+  assert.deepEqual(db.calls[1].params.slice(0, 4), [["101", "102"], "-100123", 900, "космос"]);
+  assert.match(db.calls[1].sql, /m\.chat_id = \?/);
+  assert.match(db.calls[1].sql, /selected\.message_id/);
+  assert.doesNotMatch(db.calls[1].sql, /history_analysis_job_messages/);
+  assert.equal(result.source_coverage.requested_source_count, 2);
 });
 
-test("selected-topic participant count reports the exact query scope", async () => {
+test("selected-topic participant count uses the same catalog source IDs and reports its bounded scope", async () => {
   const db = mockDatabase({
+    allResult: { results: [{ message_id: "101" }] },
     firstResult: { participant_count: 4, matched_message_count: 17 },
   });
   const toolset = createChatAgentTools({
@@ -83,14 +89,19 @@ test("selected-topic participant count reports the exact query scope", async () 
     chatId: "-100123",
     currentMessageId: 900,
     analysisJobId: "job-uuid",
+    topicSourceIds: ["101", "102"],
   });
   const result = await toolset.execute("count_selected_topic_participants", {
     queries: ["астероид", "космос"],
   });
   assert.equal(result.participant_count, 4);
   assert.equal(result.matched_message_count, 17);
-  assert.match(result.scope, /не гарантированно полный подсчёт всей темы/);
-  assert.deepEqual(db.calls[0].params, ["job-uuid", "-100123", "астероид", "космос"]);
+  assert.match(result.scope, /не полный подсчёт участников всей темы/);
+  assert.equal(db.calls.length, 2);
+  assert.deepEqual(db.calls[0].params, [["101", "102"], "-100123", 900]);
+  assert.deepEqual(db.calls[1].params, [["101", "102"], "-100123", 900, "астероид", "космос"]);
+  assert.doesNotMatch(db.calls[1].sql, /history_analysis_job_messages/);
+  assert.match(db.calls[1].sql, /selected\.message_id/);
 });
 
 test("slash-command search recognizes command lists and filters fuzzy game-word matches", async () => {
@@ -407,13 +418,14 @@ test("batch message context rejects empty and oversized ID lists", async () => {
   );
 });
 
-test("selected-topic message context is restricted to the analysis job while ordinary context remains available", async () => {
+test("selected-topic message context is restricted to catalog source IDs while ordinary context remains available", async () => {
   const db = mockDatabase();
   const toolset = createChatAgentTools({
     db,
     chatId: "-100123",
     currentMessageId: 900,
     analysisJobId: "job-uuid",
+    topicSourceIds: ["101", "102"],
   });
   await toolset.execute("get_selected_topic_message_context", {
     message_id: 101,
@@ -421,8 +433,9 @@ test("selected-topic message context is restricted to the analysis job while ord
     after_count: 2,
   });
   assert.equal(db.calls.length, 3);
-  assert.ok(db.calls.every(call => call.sql.includes("history_analysis_job_messages")));
-  assert.ok(db.calls.every(call => call.params.includes("job-uuid")));
+  assert.ok(db.calls.every(call => call.sql.includes("m.message_id = ANY(?::bigint[])")));
+  assert.ok(db.calls.every(call => !call.sql.includes("history_analysis_job_messages")));
+  assert.ok(db.calls.every(call => call.params.some(value => Array.isArray(value) && value.join(",") === "101,102")));
   db.calls.length = 0;
   await toolset.execute("get_chat_message_context", {
     message_id: 101,
@@ -432,7 +445,6 @@ test("selected-topic message context is restricted to the analysis job while ord
   assert.equal(db.calls.length, 3);
   assert.ok(db.calls.every(call => !call.sql.includes("history_analysis_job_messages")));
 });
-
 
 test("ordinary chat search distributes its shared result cap across every query", async () => {
   const rows = [];
@@ -975,4 +987,44 @@ test("participant profile candidates include durable profiles after message rete
   ]);
   assert.deepEqual(db.calls[1].params, ["-100123", "101", 90]);
   assert.match(db.calls[1].sql, /analyzed_through_message_id IS NULL OR analyzed_through_message_id < \?/u);
+});
+
+
+test("selected-topic source retrieval is pinned to catalog IDs after newer messages move the topic beyond the latest 100", async () => {
+  const sourceIds = ["51321", "51322", "51323"];
+  const db = mockDatabase({
+    allResult: { results: [
+      { message_id: "51321", message_date: "2026-12-23T14:00:00.000Z", text: "исходное обсуждение видеоигр", sender_type: "user", username: "tester" },
+      { message_id: "51322", message_date: "2026-12-23T14:00:01.000Z", text: "ответ об игре", sender_type: "user", username: "tester" },
+    ] },
+  });
+  const toolset = createChatAgentTools({
+    db, chatId: "-1003730904025", currentMessageId: 51532,
+    analysisJobId: "job-uuid", topicSourceIds: sourceIds,
+  });
+  const result = await toolset.execute("get_selected_topic_sources", {});
+  assert.equal(result.source_count, 2);
+  assert.deepEqual(result.messages.map(message => message.message_id), ["51321", "51322"]);
+  assert.deepEqual(result.source_coverage, {
+    requested_source_count: 3, available_source_count: 2,
+    missing_source_count: 1, missing_source_ids: ["51323"], complete: false,
+  });
+  assert.match(db.calls[0].sql, /unnest\\(\\?::bigint\\[\\]\\)/);
+  assert.match(db.calls[0].sql, /m\\.chat_id = \\?/);
+  assert.doesNotMatch(db.calls[0].sql, /history_analysis_job_messages/);
+  assert.deepEqual(db.calls[0].params, [sourceIds, "-1003730904025", 51532]);
+});
+
+test("selected-topic source coverage reports messages removed by retention", async () => {
+  const db = mockDatabase({
+    allResult: { results: [{ message_id: "51321" }] },
+  });
+  const toolset = createChatAgentTools({
+    db, chatId: "-1003730904025", currentMessageId: 51532,
+    analysisJobId: "job-uuid", topicSourceIds: ["51321", "51322"],
+  });
+  const result = await toolset.execute("search_selected_topic_messages", { queries: ["игра"] });
+  assert.equal(result.source_coverage.complete, false);
+  assert.equal(result.source_coverage.missing_source_count, 1);
+  assert.deepEqual(result.source_coverage.missing_source_ids, ["51322"]);
 });
