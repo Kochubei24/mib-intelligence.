@@ -1117,12 +1117,23 @@ test("Agent Lab can cap selected-topic source IDs before database retrieval", as
 });
 
 test("selected-topic source cap marks the result incomplete even when excluded messages still exist", async () => {
-  const db = mockDatabase({
-    allResult: { results: [
-      { message_id: "101", text: "первый источник", sender_type: "user" },
-      { message_id: "102", text: "второй источник", sender_type: "user" },
-    ] },
-  });
+  const db = {
+    calls: [],
+    prepare(sql) {
+      return {
+        bind(...params) {
+          db.calls.push({ sql, params });
+          const requestedIds = Array.isArray(params[0]) ? params[0].map(String) : [];
+          const availableRows = [
+            { message_id: "101", text: "первый источник", sender_type: "user" },
+            { message_id: "102", text: "второй источник", sender_type: "user" },
+          ];
+          const rows = availableRows.filter(row => requestedIds.includes(row.message_id));
+          return { all: async () => ({ results: rows }), first: async () => null };
+        },
+      };
+    },
+  };
   const toolset = createChatAgentTools({
     db,
     chatId: "-100123",
