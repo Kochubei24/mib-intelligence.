@@ -321,3 +321,31 @@ test("reclaims expired in-flight leases and records provider status and latency"
   assert.equal(secondRow.providerStatus, 503);
   assert.equal(secondRow.latencyMs, 700);
 });
+
+test("missing provider token usage keeps the reserved estimate for future TPM accounting", async () => {
+  let currentTime = 500;
+  const now = () => currentTime;
+  const storage = new MemorySharedStorage(now);
+  const dispatcher = createGeminiRequestDispatcher({
+    storage,
+    now,
+    config: { minStartIntervalMs: 1 },
+  });
+  const lease = await dispatcher.acquire({
+    input: { messages: [{ role: "user", content: "long enough request text for an estimate" }] },
+    deadlineAt: currentTime + 10_000,
+  });
+  const row = storage.rows.get(lease.id);
+  assert.ok(row.estimatedInputTokens > 0);
+
+  await dispatcher.release(lease, {
+    outcome: "completed",
+    providerStatus: 200,
+    inputTokens: null,
+    latencyMs: 20,
+  });
+
+  assert.equal(row.actualInputTokens, null);
+  assert.equal(row.providerStatus, 200);
+  assert.equal(row.status, "completed");
+});
