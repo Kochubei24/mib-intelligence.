@@ -1001,6 +1001,7 @@ export default {
             stage: "webhook",
             chatId: activeMessage.chat.id,
             chatType: activeMessage.chat.type,
+            inlineResponse: true,
             requesterUserId: activeMessage.from?.id,
             messageId: activeMessage.message_id,
             updateId: update.update_id,
@@ -1777,7 +1778,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
     } catch (error) {
       console.error("AI conversation failed:", error);
       const diagnostic = await reportCreatorDiagnostic(env, error, {
-        stage: "conversation-agent", chatId, chatType: options.chatType,
+        stage: "conversation-agent", chatId, chatType: options.chatType, inlineResponse: true,
         requesterUserId: options.requesterUserId, messageId: currentMessageId, updateId: options.updateId,
       });
       return diagnostic.sentToCurrentChat
@@ -1967,7 +1968,7 @@ ${String(options.replyContext.text).slice(0, 4000)}
     }
     console.error("AI question failed:", error);
     const diagnostic = await reportCreatorDiagnostic(env, error, {
-      stage: "history-agent", chatId, chatType: options.chatType,
+      stage: "history-agent", chatId, chatType: options.chatType, inlineResponse: true,
       requesterUserId: options.requesterUserId, messageId: currentMessageId, updateId: options.updateId,
     });
     return diagnostic.sentToCurrentChat
@@ -2092,7 +2093,7 @@ async function buildSummary(env, chatId, period, updateId = null, diagnosticCont
   } catch (error) {
     console.error("AI summary failed:", error);
     const diagnostic = await reportCreatorDiagnostic(env, error, {
-      stage: "summary", chatId, chatType: diagnosticContext.chatType,
+      stage: "summary", chatId, chatType: diagnosticContext.chatType, inlineResponse: true,
       requesterUserId: diagnosticContext.requesterUserId,
       messageId: diagnosticContext.messageId, updateId,
     });
