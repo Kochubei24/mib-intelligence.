@@ -1056,6 +1056,10 @@ export default defineHandler(async event => {
               ...PRODUCTION_SINGLE_AGENT_CONFIG,
               ...settings.agent,
               maxModelRequestTimeoutMs: settings.agent?.maxModelRequestTimeoutMs || settings.model?.requestTimeoutMs || PRODUCTION_SINGLE_AGENT_CONFIG.maxModelRequestTimeoutMs,
+              minToolExecutionBudgetMs: settings.runtime?.toolExecutionHeadroomMs || settings.agent?.minToolExecutionBudgetMs || 0,
+              retryBaseDelayMs: settings.agent?.retryBaseDelayMs ?? 1_000,
+              retryMaxDelayMs: settings.agent?.retryMaxDelayMs ?? 4_000,
+              retryJitter: settings.agent?.retryJitter ?? true,
               signal: requestSignal,
               deadlineAt: productionSingleDeadlineAt,
             });
@@ -1119,7 +1123,7 @@ export default defineHandler(async event => {
           enableStructuredCoordinator: settings.research?.structuredCoordinator !== false,
           enableAdaptiveRecovery: settings.research?.adaptiveRecovery === "on" ||
             (settings.research?.adaptiveRecovery === "auto" && useDynamicResearchPlanning),
-          enableJudge: payload.mode === "multi_judge" && settings.roles?.judge?.enabled !== false,
+          enableJudge: settings.roles?.judge?.enabled === true,
           settings,
           maxModelRequestTimeoutMs: settings.model?.requestTimeoutMs || 18_000,
           includeBenchmarkEvidence: payload.includeBenchmarkEvidence === true,
@@ -1220,6 +1224,7 @@ export default defineHandler(async event => {
         mode: payload.mode,
         answer: answerText,
         answerTruncated: answerText.length < String(result.text || "").length,
+        effectiveSettings: settings,
         ...(responseDetails ? {} : {
         modelCalls: result.modelCalls,
         providerRequests: result.providerRequests ?? null,
