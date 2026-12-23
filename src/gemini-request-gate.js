@@ -31,10 +31,10 @@ async function reserveQueueSlot(db, token) {
         " ORDER BY slot_id LIMIT 1 FOR UPDATE SKIP LOCKED" +
       ") " +
       "UPDATE " + GEMINI_REQUEST_GATE.queueTable + " AS slots " +
-      "SET reservation_token = $1, reserved_until = NOW() + INTERVAL '2 minutes' " +
+      "SET reservation_token = $1, reserved_until = NOW() + ($2::bigint * INTERVAL '1 millisecond') " +
       "FROM candidate WHERE slots.slot_id = candidate.slot_id " +
       "RETURNING slots.slot_id",
-      [token],
+      [token, GEMINI_REQUEST_GATE.queueReservationTtlMs],
     );
     await client.query("COMMIT");
     return result.rows?.[0]?.slot_id ?? null;
