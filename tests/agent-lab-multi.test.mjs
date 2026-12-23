@@ -20,7 +20,43 @@ import {
   isProviderQuotaExhaustedError,
   buildDeterministicCoordinatorFallback,
   captureToolEvidence,
+  normalizeJudgeEvaluation,
+  buildJudgeQueryPlan,
+  MULTI_AGENT_JUDGE_THRESHOLD,
 } from "../src/agent-lab-multi.js";
+
+test("Judge scores research quality and cannot pass unresolved evidence gaps", () => {
+  assert.equal(MULTI_AGENT_JUDGE_THRESHOLD, 99);
+  const aspects = [
+    { id: "interaction_commands", label: "Способы взаимодействия и команды" },
+    { id: "display_name", label: "Предложение изменить отображаемое имя" },
+  ];
+  const coverage = [
+    { id: "interaction_commands", status: "verified", requiresFollowUp: false },
+    { id: "display_name", status: "unverified", requiresFollowUp: true },
+  ];
+  const evaluation = normalizeJudgeEvaluation({
+    score: 100,
+    summary: "Работа выглядит завершённой.",
+    gaps: [{
+      aspect_id: "display_name",
+      reason: "Не открыт полный текст предложения.",
+      missing_evidence: "Нужно подтвердить предложение автора.",
+      queries: ["Archero_support"],
+    }],
+  }, aspects, coverage);
+  assert.equal(evaluation.valid, true);
+  assert.equal(evaluation.rawScore, 100);
+  assert.equal(evaluation.score, 98);
+  assert.equal(evaluation.scoreCappedByEvidenceLedger, true);
+  assert.deepEqual(evaluation.unresolvedAspectIds, ["display_name"]);
+
+  const plan = buildJudgeQueryPlan(evaluation, aspects, coverage, [{
+    profile: { id: "archivist" },
+    stats: { coverageSearches: [{ query: "Archero_support" }] },
+  }]);
+  assert.ok(plan.some(item => item.aspectId === "display_name" && item.query !== "Archero_support"));
+});
 
 test("search candidates keep their aspect until full context confirms the source", () => {
   const aspects = [
