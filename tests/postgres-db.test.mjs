@@ -489,6 +489,8 @@ test("shared Gemini dispatcher coordinates concurrent requests through PostgreSQ
   const leases = [];
   const pending = [];
   let requestIds = [];
+  let testStage = null;
+  const thirdController = new AbortController();
   try {
     await initializePostgresDatabase(db, {
       VERCEL_ENV: "preview",
@@ -506,7 +508,7 @@ test("shared Gemini dispatcher coordinates concurrent requests through PostgreSQ
     const secondDispatcher = createPostgresGeminiRequestDispatcher(db, { config, pollIntervalMs: 5 });
     const thirdDispatcher = createPostgresGeminiRequestDispatcher(db, { config, pollIntervalMs: 5 });
     const deadlineAt = Date.now() + 15_000;
-    const testStage = "gemini-dispatcher-pg-test-" + Date.now();
+    testStage = "gemini-dispatcher-pg-test-" + Date.now();
     const input = text => ({ messages: [{ role: "user", content: text }] });
 
     const first = await firstDispatcher.acquire({ input: input("first request"), stage: testStage + "-first", timeoutMs: 2_000, deadlineAt });
@@ -518,6 +520,7 @@ test("shared Gemini dispatcher coordinates concurrent requests through PostgreSQ
     const thirdPromise = thirdDispatcher.acquire({
       input: input("third request"),
       stage: testStage + "-third",
+      signal: thirdController.signal,
       timeoutMs: 2_000,
       deadlineAt,
     });
@@ -574,9 +577,8 @@ test("shared Gemini dispatcher coordinates concurrent requests through PostgreSQ
     for (const [dispatcher, lease] of leases) {
       await dispatcher.release(lease, { outcome: "failed" }).catch(() => {});
     }
-    for (const promise of pending) {
-      promise.catch(() => {});
-    }
+    thirdController.abort();
+    await Promise.allSettled(pending);
     if (typeof testStage === "string") {
       await db.prepare(
         "DELETE FROM agent_lab_gemini_dispatch_requests WHERE stage LIKE ?"
