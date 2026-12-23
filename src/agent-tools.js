@@ -43,6 +43,20 @@ function textPredicates(queries, params) {
 
 export function createChatAgentTools({ db, chatId, currentMessageId, analysisJobId = null, topicSourceIds = [] }) {
   const tools = [
+
+    {
+      name: "read_chat_history_page",
+      description: "Прочитать одну страницу исходной переписки текущей разрешённой группы. Первая страница начинается с последних сообщений до текущего запроса; при has_more=true передай next_before_message_id в before_message_id следующего вызова, чтобы продолжить чтение более ранних сообщений. Результат всегда возвращается в хронологическом порядке. Используй для последовательного изучения разговора, хронологии и контекста; для поиска конкретных слов используй search_chat_messages. В режиме выбранной темы не смешивай общую историю с сохранённой выборкой темы.",
+      parameters: {
+        type: "object",
+        properties: {
+          before_message_id: { type: "integer", minimum: 1, description: "Курсор next_before_message_id из предыдущей страницы. Не указывай для первой страницы." },
+          author: { type: "string", minLength: 2, maxLength: 80, description: "Необязательное имя или username автора, включая или без @." },
+          limit: { type: "integer", minimum: 1, maximum: 10, description: "Количество сообщений на странице; по умолчанию 8." },
+        },
+        additionalProperties: false,
+      },
+    },
     {
       name: "search_chat_messages",
       description: "Найти сообщения текущей разрешённой группы по буквальной поисковой фразе. Этот инструмент ищет в общей сохранённой истории до текущего запроса, а не только внутри выбранной темы. Возвращает найденные сообщения в хронологическом порядке.",
@@ -149,6 +163,54 @@ export function createChatAgentTools({ db, chatId, currentMessageId, analysisJob
   }
 
   async function execute(name, args) {
+    if (name === "read_chat_history_page") {
+      const limit = safeLimit(args.limit, 8, 10);
+      const currentBoundary = currentMessageId == null
+        ? String(Number.MAX_SAFE_INTEGER)
+        : safeMessageId(currentMessageId);
+      const suppliedCursor = args.before_message_id == null
+        ? null
+        : safeMessageId(args.before_message_id);
+
+      if (suppliedCursor != null && Number(suppliedCursor) >= Number(currentBoundary)) {
+        throw new Error("Курсор должен указывать на сообщение раньше текущего запроса.");
+      }
+
+      const beforeMessageId = suppliedCursor || currentBoundary;
+      const params = [chatId, beforeMessageId];
+      let where = "m.chat_id = ? AND m.message_id < ? AND m.text IS NOT NULL";
+
+      if (args.author != null && String(args.author).trim()) {
+        const author = String(args.author).trim().slice(0, 80).replace(/^@+/, "");
+        if (author.length < 2) throw new Error("Имя автора слишком короткое.");
+        params.push(author);
+        where += " AND strpos(lower(CONCAT_WS(' ', u.username, u.first_name, u.last_name)), lower(?)) > 0";
+      }
+
+      const result = await db.prepare(
+        "SELECT m.message_id, m.message_date, m.text, m.sender_type, m.reply_to_message_id, " +
+        "u.username, u.first_name, u.last_name " +
+        "FROM messages AS m LEFT JOIN users AS u ON u.user_id = m.user_id " +
+        "WHERE " + where +
+        " ORDER BY m.message_id DESC LIMIT ?"
+      ).bind(...params, limit + 1).all();
+
+      const fetched = result.results || [];
+      const hasMore = fetched.length > limit;
+      const pageRows = fetched.slice(0, limit);
+      const nextBeforeMessageId = hasMore && pageRows.length
+        ? String(pageRows[pageRows.length - 1].message_id)
+        : null;
+
+      return {
+        scope: "сохранённая история только текущей разрешённой группы до текущего запроса",
+        returned_messages: pageRows.length,
+        has_more: hasMore,
+        next_before_message_id: nextBeforeMessageId,
+        messages: pageRows.reverse().map(formatMessage),
+      };
+    }
+
     if (name === "search_chat_messages") {
       const query = String(args.query || "").trim().slice(0, 100);
       if (query.length < 2) throw new Error("Поисковая фраза слишком короткая.");

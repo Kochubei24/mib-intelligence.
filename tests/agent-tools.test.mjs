@@ -127,3 +127,83 @@ test("selected-topic message context is restricted to the analysis job while ord
   assert.equal(db.calls.length, 3);
   assert.ok(db.calls.every(call => !call.sql.includes("history_analysis_job_messages")));
 });
+
+
+function historyRow(messageId, text = "Сообщение") {
+  return {
+    message_id: String(messageId),
+    message_date: "2026-12-23T10:00:00.000Z",
+    text,
+    sender_type: "user",
+    reply_to_message_id: null,
+    username: "tester",
+    first_name: "Тест",
+    last_name: null,
+  };
+}
+
+test("cursor-paginated history reader returns a bounded chronological page and a continuation cursor", async () => {
+  const db = mockDatabase({
+    allResult: { results: [historyRow(102, "третье"), historyRow(101, "второе"), historyRow(100, "первое")] },
+  });
+  const toolset = createChatAgentTools({ db, chatId: "-100123", currentMessageId: 900 });
+
+  assert.ok(toolset.tools.some(tool => tool.name === "read_chat_history_page"));
+  const result = await toolset.execute("read_chat_history_page", { limit: 2 });
+
+  assert.equal(result.returned_messages, 2);
+  assert.equal(result.has_more, true);
+  assert.equal(result.next_before_message_id, "101");
+  assert.deepEqual(result.messages.map(message => message.message_id), ["101", "102"]);
+  assert.deepEqual(db.calls[0].params, ["-100123", "900", 3]);
+  assert.match(db.calls[0].sql, /m\.chat_id = \?/);
+  assert.match(db.calls[0].sql, /m\.message_id < \?/);
+  assert.match(db.calls[0].sql, /ORDER BY m\.message_id DESC LIMIT \?/);
+});
+
+test("history reader continues strictly before the previous page cursor", async () => {
+  const db = mockDatabase({
+    allResult: { results: [historyRow(99, "раньше"), historyRow(98, "ещё раньше")] },
+  });
+  const toolset = createChatAgentTools({ db, chatId: "-100123", currentMessageId: 900 });
+  const result = await toolset.execute("read_chat_history_page", {
+    before_message_id: 101,
+    limit: 2,
+  });
+
+  assert.equal(result.has_more, false);
+  assert.equal(result.next_before_message_id, null);
+  assert.deepEqual(result.messages.map(message => message.message_id), ["98", "99"]);
+  assert.deepEqual(db.calls[0].params, ["-100123", "101", 3]);
+});
+
+test("history reader author filter remains within the current chat and rejects cursors at or after the request", async () => {
+  const db = mockDatabase();
+  const toolset = createChatAgentTools({ db, chatId: "-100123", currentMessageId: 900 });
+
+  await toolset.execute("read_chat_history_page", { author: "@tester", limit: 5 });
+  assert.match(db.calls[0].sql, /u\.username, u\.first_name, u\.last_name/);
+  assert.deepEqual(db.calls[0].params, ["-100123", "900", "tester", 6]);
+
+  db.calls.length = 0;
+  await assert.rejects(
+    toolset.execute("read_chat_history_page", { before_message_id: 900 }),
+    /Курсор должен указывать/,
+  );
+  assert.equal(db.calls.length, 0);
+});
+
+
+test("history reader exposes only the active-chat scope and a hard page-size cap", () => {
+  const toolset = createChatAgentTools({
+    db: mockDatabase(),
+    chatId: "-100123",
+    currentMessageId: 900,
+  });
+  const reader = toolset.tools.find(tool => tool.name === "read_chat_history_page");
+  assert.ok(reader);
+  assert.equal(reader.parameters.properties.limit.maximum, 10);
+  assert.equal(reader.parameters.properties.limit.description.includes("по умолчанию 8"), true);
+  assert.equal(Object.hasOwn(reader.parameters.properties, "chat_id"), false);
+  assert.equal(Object.hasOwn(reader.parameters.properties, "chatId"), false);
+});
