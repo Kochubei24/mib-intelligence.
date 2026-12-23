@@ -10,7 +10,6 @@ export const GEMINI_DISPATCHER_DEFAULTS = Object.freeze({
 
 const POSTGRES_DISPATCH_LOCK_ID = 734921806252n;
 const RATE_WINDOW_MS = 60_000;
-const RETAIN_REQUESTS_MS = 26 * 60 * 60 * 1000;
 
 function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
   const parsed = Number(value);
@@ -54,9 +53,10 @@ export function evaluateGeminiDispatch({ snapshot, estimatedInputTokens, nowMs, 
   const activeCount = Number(snapshot?.activeCount || 0);
   const starts = Array.isArray(snapshot?.startsLastMinute) ? snapshot.startsLastMinute : [];
   const startsToday = Number(snapshot?.startsTodayCount || 0);
-  const lastStartedAtMs = Number.isFinite(Number(snapshot?.lastStartedAtMs))
-    ? Number(snapshot.lastStartedAtMs)
-    : null;
+  const lastStartedRaw = snapshot?.lastStartedAtMs;
+  const lastStartedAtMs = lastStartedRaw == null || !Number.isFinite(Number(lastStartedRaw))
+    ? null
+    : Number(lastStartedRaw);
 
   if (activeCount >= limits.maxConcurrentRequests) {
     waits.push({ code: "concurrency", waitMs: pollIntervalMs });
@@ -199,10 +199,8 @@ function makePostgresStorage(db) {
           "(SELECT COUNT(*) FROM agent_lab_gemini_dispatch_requests " +
           " WHERE status = 'active' AND lease_expires_at > clock_timestamp())::integer AS active_count, " +
           "(SELECT COUNT(*) FROM agent_lab_gemini_dispatch_requests " +
-          " WHERE started_at >= clock_timestamp() - INTERVAL '1 minute')::integer AS starts_today_window_count, " +
-          "(SELECT COUNT(*) FROM agent_lab_gemini_dispatch_requests " +
-          " WHERE started_at >= (date_trunc('day', clock_timestamp() AT TIME ZONE 'America/Los_Angeles') " +
-          " + INTERVAL '0 seconds') AT TIME ZONE 'America/Los_Angeles')::integer AS starts_today_count, " +
+          " WHERE started_at >= ((date_trunc('day', clock_timestamp() AT TIME ZONE 'America/Los_Angeles')) " +
+          " AT TIME ZONE 'America/Los_Angeles'))::integer AS starts_today_count, " +
           "(SELECT MAX(started_at) FROM agent_lab_gemini_dispatch_requests) AS last_started_at, " +
           "clock_timestamp() AS db_now, " +
           "((date_trunc('day', clock_timestamp() AT TIME ZONE 'America/Los_Angeles') + INTERVAL '1 day') " +
@@ -316,8 +314,9 @@ export function createGeminiRequestDispatcher({
     async acquire({ input, stage = "agent-lab", timeoutMs = 20_000, signal = null, deadlineAt = null } = {}) {
       if (signal?.aborted) throw abortError();
       const requestedAt = now();
-      const absoluteDeadline = Number.isFinite(Number(deadlineAt))
-        ? Number(deadlineAt)
+      const parsedDeadline = deadlineAt == null ? null : Number(deadlineAt);
+      const absoluteDeadline = parsedDeadline != null && Number.isFinite(parsedDeadline)
+        ? parsedDeadline
         : requestedAt + Math.max(30_000, positiveInteger(timeoutMs, 20_000, 55_000) + 30_000);
       const estimatedInputTokens = inputTokenEstimate(input);
       if (estimatedInputTokens > limits.maxInputTokensPerMinute) {
