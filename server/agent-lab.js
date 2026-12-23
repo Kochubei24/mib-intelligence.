@@ -1066,7 +1066,10 @@ export default defineHandler(async event => {
               ...PRODUCTION_SINGLE_AGENT_CONFIG,
               ...settings.agent,
               maxModelRequestTimeoutMs: settings.agent?.maxModelRequestTimeoutMs || settings.model?.requestTimeoutMs || PRODUCTION_SINGLE_AGENT_CONFIG.maxModelRequestTimeoutMs,
-              minToolExecutionBudgetMs: settings.runtime?.toolExecutionHeadroomMs || settings.agent?.minToolExecutionBudgetMs || 0,
+              minToolExecutionBudgetMs: Math.max(
+                Number(settings.runtime?.toolExecutionHeadroomMs) || 0,
+                Number(settings.agent?.minToolExecutionBudgetMs) || 0,
+              ),
               retryBaseDelayMs: settings.agent?.retryBaseDelayMs ?? 1_000,
               retryMaxDelayMs: settings.agent?.retryMaxDelayMs ?? 4_000,
               retryJitter: settings.agent?.retryJitter ?? true,
@@ -1128,7 +1131,10 @@ export default defineHandler(async event => {
           }),
           deadlineAt: requestDeadlineAt,
           signal: requestSignal,
-          minToolExecutionBudgetMs: settings.runtime?.toolExecutionHeadroomMs || 0,
+          minToolExecutionBudgetMs: Math.max(
+            Number(settings.runtime?.toolExecutionHeadroomMs) || 0,
+            Number(settings.agent?.minToolExecutionBudgetMs) || 0,
+          ),
           enableDynamicPlanner: useDynamicResearchPlanning,
           enableStructuredCoordinator: settings.research?.structuredCoordinator !== false,
           enableAdaptiveRecovery: settings.research?.adaptiveRecovery === "on" ||
