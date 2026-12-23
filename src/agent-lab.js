@@ -24,6 +24,7 @@ export const PRODUCTION_SINGLE_AGENT_CONFIG = Object.freeze({
 const LAB_TOOL_NAMES = Object.freeze([
   "search_chat_messages",
   "count_chat_participants",
+  "get_chat_participant_profile",
   "get_chat_message_contexts",
   "get_chat_message_context",
   "get_selected_topic_message_context",
