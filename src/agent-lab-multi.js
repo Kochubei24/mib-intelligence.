@@ -361,13 +361,15 @@ function getGapClosureCandidates(aspect) {
   ].filter(Boolean))];
 }
 
-export function buildGapClosureQueries(aspects, coverage, researcherResults) {
+export function buildGapClosureQueries(aspects, coverage, researcherResults, settings = {}) {
+  const maxQueries = Math.max(1, Math.min(8, Math.trunc(Number(settings.maxQueries)) || 8));
+  const maxQueriesPerAspect = Math.max(1, Math.min(4, Math.trunc(Number(settings.maxQueriesPerAspect)) || 4));
   const used = new Set(researcherResults.flatMap(item =>
     item.stats.coverageSearches.map(search => normalizeGapQuery(search.query))
   ));
   const chosen = new Set();
   const plan = [];
-  const maxQueries = 8;
+  const maxQueryCount = Math.max(1, Math.min(8, Math.trunc(Number(settings.maxQueries)) || 8));
   const isExplicitChecklist = aspects.length > 0 && aspects.every(aspect => /^requested_\d+$/u.test(String(aspect.id)));
 
   const pickCandidate = candidates => candidates.find(query => {
@@ -375,7 +377,7 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
     return normalized.length >= 2 && !used.has(normalized) && !chosen.has(normalized);
   });
 
-  for (let index = 0; index < aspects.length && plan.length < maxQueries; index++) {
+  for (let index = 0; index < aspects.length && plan.length < maxQueryCount; index++) {
     const aspect = aspects[index];
     const ledger = coverage[index];
     if (!ledger?.requiresFollowUp) continue;
@@ -400,14 +402,14 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
   // aspect gets alternate wording before any one aspect consumes the budget.
   if (!isExplicitChecklist) {
     let added = true;
-    while (added && plan.length < maxQueries) {
+    while (added && plan.length < maxQueryCount) {
       added = false;
-      for (let index = 0; index < aspects.length && plan.length < maxQueries; index++) {
+      for (let index = 0; index < aspects.length && plan.length < maxQueryCount; index++) {
         const aspect = aspects[index];
         const ledger = coverage[index];
         if (!ledger?.requiresFollowUp) continue;
         const aspectQueryCount = plan.filter(item => item.aspectId === aspect.id).length;
-        if (aspectQueryCount >= 4) continue;
+        if (aspectQueryCount >= maxQueriesPerAspect) continue;
         const query = pickCandidate(getGapClosureCandidates(aspect));
         const normalized = normalizeGapQuery(query);
         if (!normalized) continue;
@@ -421,7 +423,7 @@ export function buildGapClosureQueries(aspects, coverage, researcherResults) {
   // A single matching source is often an incomplete lexical match, not a
   // complete account of the discussion. Preserve an extra probe for thin
   // checklist aspects, where the user supplied explicit separate obligations.
-  for (let index = 0; isExplicitChecklist && index < aspects.length && plan.length < maxQueries; index++) {
+  for (let index = 0; isExplicitChecklist && index < aspects.length && plan.length < maxQueryCount; index++) {
     const aspect = aspects[index];
     const ledger = coverage[index];
     if (!ledger?.requiresFollowUp) continue;
@@ -2305,8 +2307,12 @@ export async function runMultiAgentResearch({
   ));
   const boundedModelRunner = (modelEnv, input, options = {}) =>
     providerBudget.run(modelRunner, modelEnv, input, options);
-  let aspects = buildResearchAspects(question);
-  let researchPlan = buildFallbackResearchPlan(question, aspects);
+  let aspects = buildResearchAspects(question).slice(0, Math.max(1, Math.min(8, Number(researchConfig.plannerMaxAspects) || 8)));
+  let researchPlan = buildFallbackResearchPlan(question, aspects, {
+    maxAspects: researchConfig.plannerMaxAspects,
+    maxSearchTerms: researchConfig.plannerMaxSearchTerms,
+    maxAcceptanceCriteria: researchConfig.plannerMaxAcceptanceCriteria,
+  });
   let plannerStats = null;
   if (enableDynamicPlanner) {
     plannerStats = createUsageStats("planner", "Планировщик");
@@ -2319,6 +2325,16 @@ export async function runMultiAgentResearch({
       deadlineAt,
       signal,
       stage: "agent-lab-multi-planner",
+      settings: {
+        maxAspects: researchConfig.plannerMaxAspects,
+        maxSearchTerms: researchConfig.plannerMaxSearchTerms,
+        maxAcceptanceCriteria: researchConfig.plannerMaxAcceptanceCriteria,
+        maxTokens: researchConfig.plannerMaxTokens,
+        requestTimeoutMs: researchConfig.plannerRequestTimeoutMs,
+        reasoningEffort: researchConfig.plannerReasoningEffort,
+        systemPromptOverride: promptConfig.plannerSystemOverride,
+        systemPromptAppend: promptConfig.plannerAppend,
+      },
     });
     researchPlan = planned.plan;
     aspects = researchPlan.aspects;
@@ -2476,6 +2492,22 @@ export async function runMultiAgentResearch({
       deadlineAt,
       signal,
       stage: "agent-lab-multi-adaptive-gap-planner",
+      settings: {
+        maxQueries: researchConfig.recoveryMaxQueries,
+        maxQueriesPerAspect: researchConfig.recoveryMaxQueriesPerAspect,
+        maxTokens: researchConfig.recoveryMaxTokens,
+        requestTimeoutMs: researchConfig.recoveryRequestTimeoutMs,
+        reasoningEffort: researchConfig.recoveryReasoningEffort,
+        maxQueryLength: researchConfig.recoveryMaxQueryLength,
+        maxPriorSearches: researchConfig.recoveryMaxPriorSearches,
+        maxResearcherReports: researchConfig.recoveryMaxResearcherReports,
+        maxEvidenceSamplesPerAspect: researchConfig.recoveryMaxEvidenceSamplesPerAspect,
+        maxEvidenceCharacters: researchConfig.recoveryMaxEvidenceCharacters,
+        maxSearchTermsPerAspect: researchConfig.recoveryMaxSearchTermsPerAspect,
+        maxCriteriaPerAspect: researchConfig.recoveryMaxCriteriaPerAspect,
+        systemPromptOverride: promptConfig.recoverySystemOverride,
+        systemPromptAppend: promptConfig.recoveryAppend,
+      },
     });
     assertResearchRequestActive(signal);
     adaptiveGapPlan = recovery.queries;
@@ -2502,10 +2534,18 @@ export async function runMultiAgentResearch({
   }
   const deterministicInitialGapPlan = researchConfig.gapClosure === false
     ? []
-    : buildGapClosureQueries(aspects, coverage, researcherResults);
+    : buildGapClosureQueries(aspects, coverage, researcherResults, {
+        maxQueries: researchConfig.gapClosureMaxQueries,
+        maxQueriesPerAspect: researchConfig.gapClosureMaxQueriesPerAspect,
+      });
   const initialGapPlan = researchConfig.gapClosure === false
     ? []
-    : mergeRecoveryQueryPlans(aspects, adaptiveGapPlan, deterministicInitialGapPlan);
+    : mergeRecoveryQueryPlans(aspects, adaptiveGapPlan, deterministicInitialGapPlan, {
+        maxQueries: Math.min(
+          Number(researchConfig.gapClosureMaxQueries) || 8,
+          Number(researchConfig.recoveryMaxQueries) || 8,
+        ),
+      });
   const gapClosure = {
     attempted: false,
     searchCalls: 0,
@@ -2740,8 +2780,16 @@ export async function runMultiAgentResearch({
     (!failedResearcherResults.length || !gapClosure.takeover.attempted);
 
   if (shouldRunDeterministicGapClosure) {
-    const deterministicGapPlan = buildGapClosureQueries(aspects, coverage, researcherResults);
-    const gapPlan = mergeRecoveryQueryPlans(aspects, adaptiveGapPlan, deterministicGapPlan);
+    const deterministicGapPlan = buildGapClosureQueries(aspects, coverage, researcherResults, {
+      maxQueries: researchConfig.gapClosureMaxQueries,
+      maxQueriesPerAspect: researchConfig.gapClosureMaxQueriesPerAspect,
+    });
+    const gapPlan = mergeRecoveryQueryPlans(aspects, adaptiveGapPlan, deterministicGapPlan, {
+      maxQueries: Math.min(
+        Number(researchConfig.gapClosureMaxQueries) || 8,
+        Number(researchConfig.recoveryMaxQueries) || 8,
+      ),
+    });
     const gapQueries = gapPlan.map(item => item.query);
     try {
       if (!gapQueries.length) throw new Error("No unique follow-up search phrases available.");
