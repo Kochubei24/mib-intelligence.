@@ -703,6 +703,16 @@ async function loadLabChat(db, chatId) {
 }
 
 function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null, promptOverrides = {}) {
+  const toolSettings = promptOverrides.toolSettings && typeof promptOverrides.toolSettings === "object"
+    ? promptOverrides.toolSettings
+    : {};
+  const searchMaxQueries = Math.max(1, Math.min(8, Math.trunc(Number(toolSettings.searchMaxQueries)) || 8));
+  const searchQueryMaxCharacters = Math.max(20, Math.min(100, Math.trunc(Number(toolSettings.searchQueryMaxCharacters)) || 100));
+  const batchContextMaxMessages = Math.max(1, Math.min(50, Math.trunc(Number(toolSettings.batchContextMaxMessages)) || 15));
+  const batchContextMessageCharacters = Math.max(50, Math.min(4_096, Math.trunc(Number(toolSettings.batchContextMessageCharacters)) || 500));
+  const singleContextMaxCharacters = Math.max(100, Math.min(4_096, Math.trunc(Number(toolSettings.singleContextMaxCharacters)) || 4_096));
+  const toolDefaultBefore = Math.max(0, Math.min(5, Math.trunc(Number(toolSettings.defaultBeforeContextMessages)) || 3));
+  const toolDefaultAfter = Math.max(0, Math.min(5, Math.trunc(Number(toolSettings.defaultAfterContextMessages)) || 3));
   const systemOverride = mode === "history" || mode === "topic"
     ? String(promptOverrides.historySystemOverride || "").trim()
     : String(promptOverrides.conversationSystemOverride || "").trim();
@@ -735,13 +745,13 @@ function makeSystemPrompt(mode, chat, topic, aspects = [], researchPlan = null, 
     base.push(
       "Это исследовательский вопрос по общей истории группы. До ответа обязательно получи успешный результат хотя бы одного инструмента общей истории.",
       "Универсальный план задачи: " + JSON.stringify(researchPlan || {}) + ". Используй searchTerms и acceptanceCriteria каждого аспекта как стартовую стратегию, но расширяй поиск по контексту и найденным пробелам. План — карта требований, а не ограничение на дополнительные находки.",
-      "Обязательная карта аспектов исследования: " + JSON.stringify(aspects) + ". В первом поиске передай ровно по одной короткой буквальной фразе на каждый аспект в том же порядке; используй массив queries. Допускается до восьми запросов. Не сливай два аспекта в одну фразу.",
+      "Обязательная карта аспектов исследования: " + JSON.stringify(aspects) + ". В первом поиске передай ровно по одной короткой буквальной фразе на каждый аспект в том же порядке; используй массив queries. Допускается до " + searchMaxQueries + " запросов, каждый длиной до " + searchQueryMaxCharacters + " символов. Не сливай два аспекта в одну фразу.",
       "При каждом вызове search_chat_messages передавай aspect_ids той же длины и порядка, что и queries; для нескольких фраз одного аспекта повторяй его ID для каждой фразы. Не передавай пустой или частичный список aspect_ids. Допустимы только точные ID из карты аспектов.",
       "Перед итогом выведи отдельный Markdown-раздел для КАЖДОГО аспекта карты в том же порядке. Заголовок строго в формате «### [aspectId] label», используя точные id и label из карты. Не объединяй пункты и не пропускай их. Для каждого раздела укажи проверенные ID и авторов либо честно обозначь отсутствие/неполноту доказательств. Внутренние маркеры [aspectId] интерфейс уберёт автоматически.",
       "Для вопроса о создании ИИ-ботов ищи не только слово «бот»: отдельно ищи конкретные запрошенные задачи или программы (например, «шанс выпадения»), названия технологий (например, LLM, DeepSeek), бухгалтерские/офисные проекты, оплату API и токенов, а также сообщения о тестировании и качестве работы. Выбирай самые информативные буквальные фразы из самого вопроса.",
       "Поиск возвращает все совпадения, если их не больше 30 на фразу; для более частых слов возвращает ранние, центральные и поздние совпадения. Не считай выборку из самых новых сообщений полной картиной обсуждения.",
-      "После широкого поиска сначала используй get_chat_message_contexts одним пакетным вызовом для проверки полных текстов до 15 ключевых найденных сообщений. Для каждого аспекта с несколькими совпадениями постарайся открыть минимум два разных сообщения; распределяй общий лимит по аспектам, чтобы один частый термин не вытеснил редкие пункты. Не ограничивайся одним сообщением на пункт, если поиск дал дополнительные ID.",
-      "Лексическое совпадение не доказывает тематическую относимость. Короткие или двусмысленные реплики, в которых ключевое слово может относиться к другой теме, обязательно открывай через get_chat_message_context с before_count=2 и after_count=2. Проверь соседние сообщения и исключай совпадения из другой беседы, даже если цитата и автор указаны без ошибок.",
+      "После широкого поиска сначала используй get_chat_message_contexts одним пакетным вызовом для проверки полных текстов до " + batchContextMaxMessages + " ключевых найденных сообщений (до " + batchContextMessageCharacters + " символов на сообщение). Для каждого аспекта с несколькими совпадениями постарайся открыть минимум два разных сообщения; распределяй общий лимит по аспектам, чтобы один частый термин не вытеснил редкие пункты. Не ограничивайся одним сообщением на пункт, если поиск дал дополнительные ID.",
+      "Лексическое совпадение не доказывает тематическую относимость. Короткие или двусмысленные реплики, в которых ключевое слово может относиться к другой теме, обязательно открывай через get_chat_message_context с before_count=" + toolDefaultBefore + " и after_count=" + toolDefaultAfter + ". Полный текст сообщения ограничен " + singleContextMaxCharacters + " символами. Проверь соседние сообщения и исключай совпадения из другой беседы, даже если цитата и автор указаны без ошибок.",
       "Если вопрос касается текущего состояния проекта, не используй короткое совпадение вроде «в боевом состоянии» без проверки соседних реплик: оно может относиться к совершенно другой теме.",
       "Если вопрос спрашивает, что сообщил разработчик или создатель, не подменяй его репликой другого участника. Проверь username автора и контекст сообщения; если роль не подтверждена напрямую, явно обозначь автора без догадки о его роли.",
       "Если вопрос спрашивает обратную связь о качестве MIB, ищи именно пользовательские оценки, вопросы и критику: «выдумывает», «дичь», «бред», «реалистичность», «работоспособность», «неправильно отвечает». Собственные ответы, саммари и рассуждения MIB о других темах не являются отзывами участников о качестве MIB. Не используй такие сообщения для заполнения раздела обратной связи.",
@@ -1141,7 +1151,7 @@ export default defineHandler(async event => {
         result = await runAgent({
           env,
           messages: [
-            { role: "system", content: makeSystemPrompt(payload.mode, chat, topic, historyAspects, historyPlan, settings.prompts || {}) },
+            { role: "system", content: makeSystemPrompt(payload.mode, chat, topic, historyAspects, historyPlan, { ...(settings.prompts || {}), toolSettings: settings.tools }) },
             { role: "user", content: payload.question },
           ],
           tools,
