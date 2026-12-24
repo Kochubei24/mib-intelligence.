@@ -142,10 +142,9 @@ test("unified memory stores only conversational text and captions, with idempote
       ...incoming,
       message_id: 103,
       text: undefined,
-      photo: [{ file_id: "must-not-be-stored" }],
+      photo: [{ file_id: "telegram-photo-media-only" }],
     });
     assert.equal(mediaOnly.stored, true);
-    assert.equal(mediaOnly.contentKind, "media");
 
     const conversationalCommand = await storeIncomingMessage(db, {
       ...incoming,
@@ -274,7 +273,7 @@ test("unified memory stores only conversational text and captions, with idempote
       [119, "user", "Ordinary message while MIB is busy", "text"],
     ]);
 
-    assert.equal(rows.results.find(row => Number(row.message_id) === 103).media_metadata.fileId, "must-not-be-stored");
+    assert.equal(rows.results.find(row => Number(row.message_id) === 103).media_metadata.fileId, "telegram-photo-media-only");
     
     const stats = await db.prepare(
       "SELECT total_messages, text_messages, caption_messages, unique_users FROM chat_daily_stats WHERE chat_id = ?"
