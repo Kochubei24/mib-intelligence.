@@ -125,8 +125,13 @@ function chooseTelegramMethod(file) {
   const mime = String(file.mimeType || "").toLowerCase();
   const name = String(file.filename || "").toLowerCase();
   if (mime === "image/gif" || name.endsWith(".gif")) return { method: "sendAnimation", field: "animation" };
-  if (mime.startsWith("image/")) return { method: "sendPhoto", field: "photo" };
-  if (mime.startsWith("video/")) return { method: "sendVideo", field: "video" };
+  if (mime === "image/jpeg" || mime === "image/png" || name.endsWith(".jpg") ||
+      name.endsWith(".jpeg") || name.endsWith(".png")) {
+    return { method: "sendPhoto", field: "photo" };
+  }
+  if (mime === "video/mp4" || name.endsWith(".mp4")) {
+    return { method: "sendVideo", field: "video" };
+  }
   if (mime === "audio/ogg" || mime === "audio/opus" || name.endsWith(".ogg") || name.endsWith(".opus")) {
     return { method: "sendVoice", field: "voice" };
   }
@@ -305,6 +310,10 @@ export default async function handler(req, res) {
     }
     if (claim.kind === "sent") {
       sendJson(res, 200, { ok: true, duplicate: true, telegramMessageId: claim.telegramMessageId });
+      return;
+    }
+    if (claim.kind === "failed") {
+      sendJson(res, 409, { ok: false, error: "previous_attempt_failed" });
       return;
     }
     if (claim.kind !== "claimed") {
