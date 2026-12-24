@@ -110,13 +110,14 @@ async function runManualPersonalityMemory(req, res) {
         {
           manual: true,
           snapshotMessageId,
-          maxModelCalls: 1,
+          maxModelCalls: 2,
+          deadlineAt: Date.now() + 26_000,
           modelRunner: (modelEnv, input, modelOptions) => runChatModel(
             { ...modelEnv, DB: db },
             input,
             {
               stage: modelOptions?.stage || "personality_memory",
-              timeoutMs: modelOptions?.timeoutMs || 20_000,
+              timeoutMs: Math.max(1, Math.min(modelOptions?.timeoutMs || 12_000, 12_000)),
             },
           ),
         },
