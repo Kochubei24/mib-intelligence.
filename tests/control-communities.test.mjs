@@ -96,6 +96,8 @@ test("reply-to message IDs accept only positive Telegram message IDs", () => {
   assert.equal(normalizeReplyToMessageId("123"), "123");
   assert.equal(normalizeReplyToMessageId(123), "123");
   assert.equal(normalizeReplyToMessageId("000123"), "000123");
+  assert.equal(normalizeReplyToMessageId("2147483647"), "2147483647");
+  assert.equal(normalizeReplyToMessageId("2147483648"), null);
   assert.equal(normalizeReplyToMessageId(null), null);
   assert.equal(normalizeReplyToMessageId(""), null);
   assert.equal(normalizeReplyToMessageId("0"), null);
