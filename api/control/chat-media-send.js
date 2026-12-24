@@ -264,8 +264,8 @@ export default async function handler(req, res) {
   }
 
   try {
-    const contentType = String(req.headers?.["content-type"] || "").toLowerCase();
-    if (!contentType.startsWith("multipart/form-data")) {
+    const contentType = String(req.headers?.["content-type"] || "");
+    if (!contentType.toLowerCase().startsWith("multipart/form-data")) {
       sendJson(res, 415, { ok: false, error: "unsupported_media_type" });
       return;
     }
