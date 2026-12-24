@@ -855,3 +855,84 @@ test("async history delivery persists report text atomically and requires the ac
     await db.close();
   }
 });
+
+
+test("incoming and outgoing media persist Telegram references and metadata without storing file bytes", {
+  skip: !databaseUrl,
+}, async () => {
+  const db = createPostgresDatabase({ DATABASE_URL: databaseUrl, DB_POOL_MAX: "2" });
+  const chatId = -9000000000876;
+  const userId = 9000000000876;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  try {
+    await initializePostgresDatabase(db);
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run();
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run();
+
+    const photo = await storeIncomingMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Media metadata test" },
+      from: { id: userId, username: "media_tester", first_name: "Media" },
+      message_id: 8701,
+      date: nowSeconds,
+      photo: [
+        { file_id: "telegram-photo-small", width: 90, height: 90, file_size: 1024 },
+        { file_id: "telegram-photo-large", file_unique_id: "photo-unique", width: 1280, height: 960, file_size: 90000 },
+      ],
+    });
+    assert.equal(photo.stored, true);
+
+    const document = await storeIncomingMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Media metadata test" },
+      from: { id: userId, username: "media_tester", first_name: "Media" },
+      message_id: 8702,
+      date: nowSeconds,
+      caption: "Here is the report",
+      document: {
+        file_id: "telegram-document",
+        file_name: "report.pdf",
+        mime_type: "application/pdf",
+        file_size: 4300,
+      },
+    });
+    assert.equal(document.stored, true);
+
+    const outgoing = await storeBotMessage(db, {
+      chat: { id: chatId, type: "supergroup", title: "Media metadata test" },
+      message_id: 8703,
+      date: nowSeconds,
+      video: { file_id: "telegram-outgoing-video", file_name: "clip.mp4", mime_type: "video/mp4", file_size: 22000 },
+    }, { persistHistory: true });
+    assert.equal(outgoing.stored, true);
+
+    const rows = await db.prepare(
+      "SELECT message_id, text, content_kind, sender_type, media_metadata FROM messages " +
+      "WHERE chat_id = ? AND message_id BETWEEN 8701 AND 8703 ORDER BY message_id"
+    ).bind(chatId).all();
+    assert.equal(rows.results.length, 3);
+
+    assert.equal(rows.results[0].text, "[Фото]");
+    assert.equal(rows.results[0].content_kind, "media");
+    assert.equal(rows.results[0].media_metadata.fileId, "telegram-photo-large");
+    assert.equal(rows.results[0].media_metadata.width, 1280);
+
+    assert.equal(rows.results[1].text, "Here is the report");
+    assert.equal(rows.results[1].content_kind, "caption");
+    assert.equal(rows.results[1].media_metadata.fileName, "report.pdf");
+
+    assert.equal(rows.results[2].text, "[Видео]");
+    assert.equal(rows.results[2].sender_type, "bot");
+    assert.equal(rows.results[2].media_metadata.fileId, "telegram-outgoing-video");
+    assert.equal(Object.keys(rows.results[0].media_metadata).some(key => /bytes|buffer|data/i.test(key)), false);
+
+    const stats = await db.prepare(
+      "SELECT total_messages, text_messages, caption_messages FROM user_daily_stats WHERE chat_id = ? AND user_id = ?"
+    ).bind(chatId, userId).first();
+    assert.equal(Number(stats.total_messages), 2);
+    assert.equal(Number(stats.text_messages), 0);
+    assert.equal(Number(stats.caption_messages), 1);
+  } finally {
+    await db.prepare("DELETE FROM chats WHERE chat_id = ?").bind(chatId).run().catch(() => {});
+    await db.prepare("DELETE FROM users WHERE user_id = ?").bind(userId).run().catch(() => {});
+    await db.close();
+  }
+});
