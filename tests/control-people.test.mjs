@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import handler from "../api/control/people.js";
+import handler from "../handlers/api/control/people.js";
 import { createControlSessionForUser } from "../src/control-auth.js";
 import { createPostgresDatabase, initializePostgresDatabase } from "../src/postgres-db.js";
 import { saveControlSession } from "../src/control-session-store.js";
@@ -10,7 +10,7 @@ import {
   normalizePeopleUserId,
   serializeParticipantDirectory,
   serializeProfileEvidence,
-} from "../api/control/people.js";
+} from "../handlers/api/control/people.js";
 
 test("participant directory serializes identifiers as strings and preserves safe profile metadata", () => {
   const result = serializeParticipantDirectory([{

@@ -10,43 +10,59 @@ export default defineConfig({
       format: "web",
     },
     "/api/webhook": {
-      handler: "./api/webhook.js",
+      handler: "./handlers/api/webhook.js",
       format: "node",
     },
     "/api/health": {
-      handler: "./api/health.js",
+      handler: "./handlers/api/health.js",
       format: "node",
     },
     "/api/control/session": {
-      handler: "./api/control/session.js",
+      handler: "./handlers/api/control/session.js",
       format: "node",
     },
     "/api/control/login": {
-      handler: "./api/control/login.js",
+      handler: "./handlers/api/control/login.js",
       format: "node",
     },
     "/api/control/callback": {
-      handler: "./api/control/callback.js",
+      handler: "./handlers/api/control/callback.js",
       format: "node",
     },
     "/api/control/communities": {
-      handler: "./api/control/communities.js",
+      handler: "./handlers/api/control/communities.js",
       format: "node",
     },
     "/api/control/people": {
-      handler: "./api/control/people.js",
+      handler: "./handlers/api/control/people.js",
       format: "node",
     },
     "/api/control/operations": {
-      handler: "./api/control/operations.js",
+      handler: "./handlers/api/control/operations.js",
       format: "node",
     },
     "/api/control/command-replies": {
-      handler: "./api/control/command-replies.js",
+      handler: "./handlers/api/control/command-replies.js",
       format: "node",
     },
     "/api/control/security": {
-      handler: "./api/control/security.js",
+      handler: "./handlers/api/control/security.js",
+      format: "node",
+    },
+    "/api/control/chat": {
+      handler: "./handlers/api/control/chat.js",
+      format: "node",
+    },
+    "/api/control/chat-media-file": {
+      handler: "./handlers/api/control/chat-media-file.js",
+      format: "node",
+    },
+    "/api/control/chat-media-send": {
+      handler: "./handlers/api/control/chat-media-send.js",
+      format: "node",
+    },
+    "/api/control/chat-reaction": {
+      handler: "./handlers/api/control/chat-reaction.js",
       format: "node",
     },
     "/api/cron/cleanup-history-jobs": {
@@ -75,6 +91,7 @@ export default defineConfig({
       "/api/control/operations": { maxDuration: 45 },
       "/api/control/command-replies": { maxDuration: 20 },
       "/api/control/security": { maxDuration: 25 },
+      "/api/control/chat-reaction": { maxDuration: 20 },
     },
   },
 });

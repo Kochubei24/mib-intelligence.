@@ -5,8 +5,9 @@ import {
   isValidControlRequestId,
   normalizeControlChatId,
   normalizeManualMessage,
+  normalizeReplyToMessageId,
   serializeAuthorizedCommunities,
-} from "../api/control/communities.js";
+} from "../handlers/api/control/communities.js";
 
 test("community serialization preserves Telegram chat IDs and exposes response pause state", () => {
   const result = serializeAuthorizedCommunities([{
@@ -102,4 +103,15 @@ test("manual message request IDs must be valid UUIDs", () => {
   assert.equal(isValidControlRequestId("550e8400-e29b-41d4-a716-446655440000"), true);
   assert.equal(isValidControlRequestId("550e8400-e29b-01d4-a716-446655440000"), false);
   assert.equal(isValidControlRequestId("not-a-uuid"), false);
+});
+
+test("Creator chat reply targets accept only positive decimal Telegram message IDs", () => {
+  assert.equal(normalizeReplyToMessageId("42"), "42");
+  assert.equal(normalizeReplyToMessageId(" 987654321 "), "987654321");
+  assert.equal(normalizeReplyToMessageId("0"), null);
+  assert.equal(normalizeReplyToMessageId("-1"), null);
+  assert.equal(normalizeReplyToMessageId("42.5"), null);
+  assert.equal(normalizeReplyToMessageId("abc"), null);
+  assert.equal(normalizeReplyToMessageId("1".repeat(21)), null);
+  assert.equal(normalizeReplyToMessageId(null), null);
 });

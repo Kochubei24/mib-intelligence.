@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
-import { verifyStoredControlSession } from "../../src/control-session-store.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../../src/control-session-store.js";
 import {
   COMMAND_REPLY_CATALOG, normalizeCommandReplyTemplate, renderCommandReplyTemplate,
-} from "../../src/command-replies.js";
-import { getDatabase } from "../../src/vercel-runtime.js";
+} from "../../../src/command-replies.js";
+import { getDatabase } from "../../../src/vercel-runtime.js";
 
 const MAX_BODY_BYTES = 8_000;
 

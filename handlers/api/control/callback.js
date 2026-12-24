@@ -3,10 +3,10 @@ import {
   CONTROL_SESSION_COOKIE,
   CONTROL_SESSION_TTL_SECONDS,
   createControlSessionForUser,
-} from "../../src/control-auth.js";
-import { verifyTelegramLoginTransaction, verifyTelegramIdToken } from "../../src/control-oidc.js";
-import { getDatabase } from "../../src/vercel-runtime.js";
-import { saveControlSession } from "../../src/control-session-store.js";
+} from "../../../src/control-auth.js";
+import { verifyTelegramLoginTransaction, verifyTelegramIdToken } from "../../../src/control-oidc.js";
+import { getDatabase } from "../../../src/vercel-runtime.js";
+import { saveControlSession } from "../../../src/control-session-store.js";
 
 const LOGIN_TRANSACTION_COOKIE = "mib_control_login";
 

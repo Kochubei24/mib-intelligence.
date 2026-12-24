@@ -120,6 +120,11 @@ try {
     throw new Error("Creator-only security API route was not registered or did not fail closed");
   }
 
+  const reactionRoute = await fetch("http://127.0.0.1:" + port + "/api/control/chat-reaction");
+  if (reactionRoute.status !== 405) {
+    throw new Error("Creator-only message reaction API route was not registered as POST-only");
+  }
+
   smokePool = new Pool({ connectionString: smokeUrl.toString(), max: 1 });
   const migrations = await smokePool.query(
     "SELECT version FROM schema_migrations ORDER BY version"
@@ -157,6 +162,8 @@ try {
     "029_history_analysis_topic_selections.sql",
     "030_gemini_request_gate.sql",
     "031_notify_creator_on_history_workflow_start_failure.sql",
+    "032_control_chat_media_metadata.sql",
+    "033_control_chat_message_reactions.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
