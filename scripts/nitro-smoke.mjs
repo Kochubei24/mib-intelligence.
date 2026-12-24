@@ -158,6 +158,7 @@ try {
     "030_gemini_request_gate.sql",
     "031_notify_creator_on_history_workflow_start_failure.sql",
     "032_control_chat_media_metadata.sql",
+    "033_control_chat_message_reactions.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
