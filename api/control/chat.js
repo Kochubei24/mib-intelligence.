@@ -64,6 +64,7 @@ function serializeMessage(row, chatId) {
     date: normalizeTimestamp(row.message_date),
     edited: row.is_edited === true,
     editedAt: normalizeTimestamp(row.edited_at),
+    botReaction: typeof row.bot_reaction_emoji === "string" ? row.bot_reaction_emoji : null,
     replyToMessageId: row.reply_to_message_id == null ? null : String(row.reply_to_message_id),
     reply: row.reply_text == null ? null : {
       messageId: String(row.reply_to_message_id),
@@ -154,7 +155,8 @@ export default async function handler(req, res) {
     const result = await db.prepare(
       "SELECT message.message_id::text AS message_id, message.user_id::text AS user_id, " +
       "message.sender_type, message.message_date, message.edited_at, message.text, " +
-      "message.content_kind, message.media_metadata, message.reply_to_message_id::text AS reply_to_message_id, " +
+      "message.content_kind, message.media_metadata, message.bot_reaction_emoji, " +
+      "message.reply_to_message_id::text AS reply_to_message_id, " +
       "message.is_edited, sender.username, sender.first_name, sender.last_name, " +
       "reply.text AS reply_text, reply.sender_type AS reply_sender_type, " +
       "reply_sender.username AS reply_username, reply_sender.first_name AS reply_first_name, " +
