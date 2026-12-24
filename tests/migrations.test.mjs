@@ -138,3 +138,15 @@ test("migration runner applies ordered migrations once under a transaction", asy
   assert.equal(statements.filter(statement => statement === "BEGIN").length, 2);
   assert.equal(statements.filter(statement => statement === "COMMIT").length, 2);
 });
+
+
+test("message reaction migration stores only the emoji and allows reaction audit events", async () => {
+  const migration = await readFile(
+    new URL("../migrations/033_control_chat_message_reactions.sql", import.meta.url),
+    "utf8",
+  );
+  assert.match(migration, /ADD COLUMN IF NOT EXISTS bot_reaction_emoji TEXT/);
+  assert.match(migration, /manual_message_reaction_set/);
+  assert.match(migration, /manual_message_reaction_cleared/);
+  assert.doesNotMatch(migration, /bytea|file_bytes|media_blob/i);
+});
