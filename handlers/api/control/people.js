@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { appendProfileRevision } from "../../src/profile-revisions.js";
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
-import { verifyStoredControlSession } from "../../src/control-session-store.js";
-import { getDatabase } from "../../src/vercel-runtime.js";
+import { appendProfileRevision } from "../../../src/profile-revisions.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../../src/control-session-store.js";
+import { getDatabase } from "../../../src/vercel-runtime.js";
 
 const PROFILE_CATEGORIES = [
   "self_reported",

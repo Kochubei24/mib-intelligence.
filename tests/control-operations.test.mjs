@@ -7,7 +7,7 @@ import {
   serializeHistoryJobs,
   serializeIncomingTasks,
   serializeQueueStatusCounts,
-} from "../api/control/operations.js";
+} from "../handlers/api/control/operations.js";
 
 test("queue counts include only recognized states and preserve large totals", () => {
   const counts = serializeQueueStatusCounts([

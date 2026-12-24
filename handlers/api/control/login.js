@@ -2,7 +2,7 @@ import {
   buildTelegramAuthorizationUrl,
   createTelegramLoginTransaction,
   signTelegramLoginTransaction,
-} from "../../src/control-oidc.js";
+} from "../../../src/control-oidc.js";
 
 const LOGIN_TRANSACTION_COOKIE = "mib_control_login";
 const LOGIN_TRANSACTION_MAX_AGE = 10 * 60;
