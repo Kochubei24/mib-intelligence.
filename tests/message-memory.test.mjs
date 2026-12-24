@@ -292,7 +292,7 @@ test("unified memory stores only conversational text and captions, with idempote
     assert.match(context, /Edited participant message/);
     assert.match(context, /Ordinary message while MIB is busy/);
     assert.match(context, /A caption, without its photo payload/);
-    assert.match(context, /\\[Фото\\]/);
+    assert.match(context, /\[Фото\]/);
     assert.match(context, /\/search latest Archero 2 update/);
     assert.match(context, /\/search this request arrived while MIB was busy/);
     assert.doesNotMatch(context, /\/ask|\/summary|\/stats/);
