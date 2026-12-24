@@ -127,7 +127,12 @@ function chooseTelegramMethod(file) {
   if (mime === "image/gif" || name.endsWith(".gif")) return { method: "sendAnimation", field: "animation" };
   if (mime.startsWith("image/")) return { method: "sendPhoto", field: "photo" };
   if (mime.startsWith("video/")) return { method: "sendVideo", field: "video" };
-  if (mime.startsWith("audio/")) return { method: "sendAudio", field: "audio" };
+  if (mime === "audio/ogg" || mime === "audio/opus" || name.endsWith(".ogg") || name.endsWith(".opus")) {
+    return { method: "sendVoice", field: "voice" };
+  }
+  if (mime === "audio/mpeg" || mime === "audio/mp4" || name.endsWith(".mp3") || name.endsWith(".m4a")) {
+    return { method: "sendAudio", field: "audio" };
+  }
   return { method: "sendDocument", field: "document" };
 }
 
