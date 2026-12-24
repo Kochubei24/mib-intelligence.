@@ -7,7 +7,7 @@ import {
   normalizeManualMessage,
   normalizeReplyToMessageId,
   serializeAuthorizedCommunities,
-} from "../api/control/communities.js";
+} from "../handlers/api/control/communities.js";
 
 test("community serialization preserves Telegram chat IDs and exposes response pause state", () => {
   const result = serializeAuthorizedCommunities([{
