@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import handler, { readQueueHealth } from "../handlers/api/control/security.js";
+import handler, { readQueueHealth } from "../api/control/security.js";
 import { createControlSessionForUser } from "../src/control-auth.js";
 import { saveControlSession, verifyStoredControlSession } from "../src/control-session-store.js";
 import { getDatabase } from "../src/vercel-runtime.js";

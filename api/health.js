@@ -1,4 +1,4 @@
-import { getDatabase } from "../../src/vercel-runtime.js";
+import { getDatabase } from "../src/vercel-runtime.js";
 
 export default async function handler(req, res) {
   if (req.method !== "GET") {

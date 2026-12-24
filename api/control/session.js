@@ -1,9 +1,9 @@
 import {
   CONTROL_SESSION_COOKIE,
   verifyControlSession,
-} from "../../../src/control-auth.js";
-import { getDatabase } from "../../../src/vercel-runtime.js";
-import { verifyStoredControlSession } from "../../../src/control-session-store.js";
+} from "../../src/control-auth.js";
+import { getDatabase } from "../../src/vercel-runtime.js";
+import { verifyStoredControlSession } from "../../src/control-session-store.js";
 
 function sendJson(res, statusCode, body) {
   res.statusCode = statusCode;

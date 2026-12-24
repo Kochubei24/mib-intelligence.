@@ -1,6 +1,6 @@
 import { waitUntil } from "@vercel/functions";
-import application from "../../src/index.js";
-import { getDatabase } from "../../src/vercel-runtime.js";
+import application from "../src/index.js";
+import { getDatabase } from "../src/vercel-runtime.js";
 
 export function toWebRequest(req) {
   const headers = new Headers();

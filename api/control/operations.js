@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../../src/control-auth.js";
-import { verifyStoredControlSession } from "../../../src/control-session-store.js";
-import { acquireProcessingLock, releaseProcessingLock } from "../../../src/processing-lock.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../src/control-session-store.js";
+import { acquireProcessingLock, releaseProcessingLock } from "../../src/processing-lock.js";
 import {
   cancelBlockedTelegramUpdateTaskFromControl,
   retryBlockedTelegramUpdateTaskFromControl,
-} from "../../../src/telegram-update-tasks.js";
-import { recoverPendingTelegramDeliveries } from "../../../src/telegram-update-recovery.js";
-import { getDatabase } from "../../../src/vercel-runtime.js";
+} from "../../src/telegram-update-tasks.js";
+import { recoverPendingTelegramDeliveries } from "../../src/telegram-update-recovery.js";
+import { getDatabase } from "../../src/vercel-runtime.js";
 
 const INCOMING_STATUSES = ["processing", "prepared", "delivering", "blocked", "completed", "failed", "ignored"];
 const HISTORY_STATUSES = ["queued", "running", "completed", "sending", "sent", "failed"];

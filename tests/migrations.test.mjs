@@ -30,7 +30,7 @@ test("text-only memory migration consolidates human and MIB messages", async () 
 test("migration assets enumerate every versioned SQL file for Nitro bundling", () => {
   assert.deepEqual(
     MIGRATION_ASSETS.map(asset => asset.version),
-    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql", "023_control_center_security_settings.sql", "024_personality_profile_revisions.sql", "025_daily_learning.sql", "026_manual_memory_learning.sql", "027_per_community_slash_commands.sql", "028_history_analysis_topic_catalog.sql", "029_history_analysis_topic_selections.sql", "030_gemini_request_gate.sql", "031_notify_creator_on_history_workflow_start_failure.sql", "032_control_chat_media_metadata.sql", "033_control_chat_message_reactions.sql"],
+    ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql", "023_control_center_security_settings.sql", "024_personality_profile_revisions.sql", "025_daily_learning.sql", "026_manual_memory_learning.sql", "027_per_community_slash_commands.sql", "028_history_analysis_topic_catalog.sql", "029_history_analysis_topic_selections.sql", "030_gemini_request_gate.sql", "031_notify_creator_on_history_workflow_start_failure.sql"],
   );
 });
 
@@ -49,7 +49,7 @@ test("migration runner applies ordered migrations once under a transaction", asy
         applied.add(params[0]);
         return { rowCount: 1, rows: [] };
       }
-      if (statement.startsWith("CREATE OR REPLACE FUNCTION enqueue_history_analysis_failure_notification") || statement.startsWith("CREATE TABLE IF NOT EXISTS mib_gemini_request_queue_slots") || statement.startsWith("-- PostgreSQL schema") || statement.startsWith("-- Unify human") || statement.startsWith("-- Per-chat lease") || statement.startsWith("CREATE TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE history_analysis_job_deliveries") || statement.startsWith("CREATE TABLE history_analysis_job_notifications") || statement.startsWith("ALTER TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE IF NOT EXISTS mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE chat_memory_state") || statement.startsWith("ALTER TABLE mib_telegram_update_receipts") || statement.startsWith("ALTER TABLE history_analysis_job_notifications") || statement.startsWith("CREATE TABLE mib_telegram_update_tasks") || statement.startsWith("ALTER TABLE mib_telegram_update_tasks") || statement.startsWith("-- Absolute processing and delivery deadlines") || statement.startsWith("-- Long-lived participant profiles") || statement.startsWith("-- Preserve delivery payloads") || statement.startsWith("ALTER TABLE authorized_chats") || statement.startsWith("CREATE TABLE IF NOT EXISTS control_audit_events") || statement.startsWith("-- Durable operational journal") || statement.startsWith("-- Creator-editable command response templates") || statement.startsWith("CREATE TABLE IF NOT EXISTS control_sessions") || statement.startsWith("CREATE TABLE IF NOT EXISTS control_global_settings") || statement.startsWith("CREATE TABLE IF NOT EXISTS participant_profile_revisions") || statement.startsWith("CREATE TABLE IF NOT EXISTS daily_learning_runs") || statement.startsWith("-- Disable automatic Gemini memory learning") || statement.startsWith("-- Per-community slash-command controls") || statement.startsWith("-- Short-lived, per-requester topic catalogs") || statement.startsWith("-- Remember the most recently selected history topic") || statement.startsWith("-- Keep only lightweight Telegram metadata") || statement.startsWith("-- Persist the single reaction selected by MIB")) {
+      if (statement.startsWith("CREATE OR REPLACE FUNCTION enqueue_history_analysis_failure_notification") || statement.startsWith("CREATE TABLE IF NOT EXISTS mib_gemini_request_queue_slots") || statement.startsWith("-- PostgreSQL schema") || statement.startsWith("-- Unify human") || statement.startsWith("-- Per-chat lease") || statement.startsWith("CREATE TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE history_analysis_job_deliveries") || statement.startsWith("CREATE TABLE history_analysis_job_notifications") || statement.startsWith("ALTER TABLE history_analysis_jobs") || statement.startsWith("CREATE TABLE IF NOT EXISTS mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE mib_ignored_telegram_updates") || statement.startsWith("ALTER TABLE chat_memory_state") || statement.startsWith("ALTER TABLE mib_telegram_update_receipts") || statement.startsWith("ALTER TABLE history_analysis_job_notifications") || statement.startsWith("CREATE TABLE mib_telegram_update_tasks") || statement.startsWith("ALTER TABLE mib_telegram_update_tasks") || statement.startsWith("-- Absolute processing and delivery deadlines") || statement.startsWith("-- Long-lived participant profiles") || statement.startsWith("-- Preserve delivery payloads") || statement.startsWith("ALTER TABLE authorized_chats") || statement.startsWith("CREATE TABLE IF NOT EXISTS control_audit_events") || statement.startsWith("-- Durable operational journal") || statement.startsWith("-- Creator-editable command response templates") || statement.startsWith("CREATE TABLE IF NOT EXISTS control_sessions") || statement.startsWith("CREATE TABLE IF NOT EXISTS control_global_settings") || statement.startsWith("CREATE TABLE IF NOT EXISTS participant_profile_revisions") || statement.startsWith("CREATE TABLE IF NOT EXISTS daily_learning_runs") || statement.startsWith("-- Disable automatic Gemini memory learning") || statement.startsWith("-- Per-community slash-command controls") || statement.startsWith("-- Short-lived, per-requester topic catalogs") || statement.startsWith("-- Remember the most recently selected history topic")) {
         migrationScripts.push(statement);
       }
       return { rowCount: 0, rows: [] };
@@ -59,8 +59,8 @@ test("migration runner applies ordered migrations once under a transaction", asy
   const db = { pool: { async connect() { return client; } } };
 
   await initializePostgresDatabase(db);
-  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql", "023_control_center_security_settings.sql", "024_personality_profile_revisions.sql", "025_daily_learning.sql", "026_manual_memory_learning.sql", "027_per_community_slash_commands.sql", "028_history_analysis_topic_catalog.sql", "029_history_analysis_topic_selections.sql", "030_gemini_request_gate.sql", "031_notify_creator_on_history_workflow_start_failure.sql", "032_control_chat_media_metadata.sql", "033_control_chat_message_reactions.sql"]);
-  assert.equal(migrationScripts.length, 33);
+  assert.deepEqual([...applied], ["001_postgres.sql", "002_text_only_memory.sql", "003_thematic_memory_worker.sql", "004_history_analysis_jobs.sql", "005_history_analysis_delivery.sql", "006_history_analysis_failure_notifications.sql", "007_history_workflow_start_retries.sql", "008_history_analysis_processing_lock.sql", "009_ignored_telegram_updates.sql", "010_telegram_update_receipts.sql", "011_pending_thematic_memory.sql", "012_telegram_response_delivery.sql", "013_history_notification_delivery.sql", "014_telegram_update_tasks.sql", "015_telegram_delivery_retry_schedule.sql", "016_history_analysis_execution_generation.sql", "017_absolute_request_deadlines.sql", "018_personality_memory.sql", "019_telegram_delivery_and_chat_migration.sql", "020_control_center_community_controls.sql", "021_control_center_operations_journal.sql", "022_command_reply_templates.sql", "023_control_center_security_settings.sql", "024_personality_profile_revisions.sql", "025_daily_learning.sql", "026_manual_memory_learning.sql", "027_per_community_slash_commands.sql", "028_history_analysis_topic_catalog.sql", "029_history_analysis_topic_selections.sql", "030_gemini_request_gate.sql", "031_notify_creator_on_history_workflow_start_failure.sql"]);
+  assert.equal(migrationScripts.length, 31);
   const journalMigration = await readFile(new URL("../migrations/021_control_center_operations_journal.sql", import.meta.url), "utf8");
   assert.match(journalMigration, /CREATE TABLE mib_operation_events/);
   assert.match(journalMigration, /CREATE TRIGGER trg_log_mib_telegram_update_event/);
@@ -137,33 +137,4 @@ test("migration runner applies ordered migrations once under a transaction", asy
   assert.equal(migrationScripts.length, appliedScriptCount, "already applied migrations must not execute again");
   assert.equal(statements.filter(statement => statement === "BEGIN").length, 2);
   assert.equal(statements.filter(statement => statement === "COMMIT").length, 2);
-});
-
-
-test("message reaction migration stores only the emoji and allows reaction audit events", async () => {
-  const migration = await readFile(
-    new URL("../migrations/033_control_chat_message_reactions.sql", import.meta.url),
-    "utf8",
-  );
-  assert.match(migration, /ADD COLUMN IF NOT EXISTS bot_reaction_emoji TEXT/);
-  assert.match(migration, /manual_message_reaction_set/);
-  assert.match(migration, /manual_message_reaction_cleared/);
-  for (const existingAction of [
-    "community_responses_paused",
-    "community_slash_commands_enabled",
-    "community_slash_commands_disabled",
-    "manual_message_sent",
-    "manual_message_failed",
-    "manual_message_uncertain",
-    "telegram_delivery_retried",
-    "telegram_delivery_cancelled",
-    "command_reply_updated",
-    "control_session_revoked",
-    "control_sessions_revoked",
-    "global_setting_updated",
-    "participant_profile_edited",
-  ]) {
-    assert.ok(migration.includes(existingAction), "preserves audit action " + existingAction);
-  }
-  assert.doesNotMatch(migration, /bytea|file_bytes|media_blob/i);
 });

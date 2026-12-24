@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../../src/control-auth.js";
-import { verifyStoredControlSession } from "../../../src/control-session-store.js";
-import { TelegramApiError, sendTelegramMessage } from "../../../src/telegram.js";
-import { getDatabase } from "../../../src/vercel-runtime.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../src/control-session-store.js";
+import { TelegramApiError, sendTelegramMessage } from "../../src/telegram.js";
+import { getDatabase } from "../../src/vercel-runtime.js";
 
 const COMMUNITY_QUERY = `
   SELECT
@@ -140,13 +140,6 @@ export function normalizeControlChatId(value) {
   } catch {
     return null;
   }
-}
-
-export function normalizeReplyToMessageId(value) {
-  if (value == null || value === "") return null;
-  const text = String(value).trim();
-  if (!/^\d{1,20}$/.test(text)) return null;
-  try { return BigInt(text) > 0n ? text : null; } catch { return null; }
 }
 
 export function normalizeManualMessage(value) {
@@ -356,19 +349,12 @@ async function handleManualMessage(db, env, session, body, res) {
   const chatId = normalizeControlChatId(body.chatId);
   const requestId = body.requestId;
   const text = normalizeManualMessage(body.text);
-  const replyToMessageId = body.replyToMessageId == null
-    ? null
-    : normalizeReplyToMessageId(body.replyToMessageId);
-  if (!chatId || !isValidControlRequestId(requestId) || !text ||
-      (body.replyToMessageId != null && !replyToMessageId)) {
+  if (!chatId || !isValidControlRequestId(requestId) || !text) {
     sendJson(res, 400, { ok: false, error: "invalid_manual_message" });
     return;
   }
 
-  const textHash = createHash("sha256")
-    .update(text, "utf8")
-    .update("\\nreply:" + String(replyToMessageId || ""))
-    .digest("hex");
+  const textHash = createHash("sha256").update(text, "utf8").digest("hex");
   const claim = await claimManualMessageRequest(db, {
     requestId,
     actorId: session.userId,
@@ -422,7 +408,7 @@ async function handleManualMessage(db, env, session, body, res) {
       env,
       chatId,
       escapeTelegramHtml(text),
-      replyToMessageId,
+      null,
       { persistHistory: true },
     );
     if (sent?.message_id == null) throw new Error("Telegram returned no message identifier");
@@ -434,11 +420,7 @@ async function handleManualMessage(db, env, session, body, res) {
       status: "sent",
       telegramMessageId: sent.message_id,
       auditAction: "manual_message_sent",
-      details: {
-        characters: text.length,
-        telegramMessageId: String(sent.message_id),
-        replyToMessageId: replyToMessageId || null,
-      },
+      details: { characters: text.length, telegramMessageId: String(sent.message_id) },
     });
     sendJson(res, 200, {
       ok: true,
