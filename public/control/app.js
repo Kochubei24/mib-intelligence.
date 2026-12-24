@@ -1950,7 +1950,9 @@
             delivery_uncertain: "Результат отправки не подтверждён. Проверь Telegram, прежде чем повторять.",
             telegram_rejected: "Telegram отклонил это вложение.",
           };
-          throw new Error(errors[result.data.error] || "Не удалось отправить вложение.");
+          const error = new Error(errors[result.data.error] || "Не удалось отправить вложение.");
+          error.code = result.data.error || "media_send_failed";
+          throw error;
         }
         fileInput.value = "";
         const selected = document.getElementById("chat-file-selected");
@@ -1973,6 +1975,9 @@
       const timeline = document.getElementById("chat-timeline");
       if (timeline) timeline.scrollTop = timeline.scrollHeight;
     } catch (error) {
+      if (error.code === "telegram_rejected" || error.code === "previous_attempt_failed") {
+        try { window.sessionStorage.removeItem(storageKey); } catch {}
+      }
       if (feedback) feedback.textContent = error.message || "Ошибка отправки.";
     } finally {
       button.disabled = false;
