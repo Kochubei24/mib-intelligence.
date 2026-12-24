@@ -115,6 +115,11 @@ try {
     throw new Error("Creator-only command replies API route was not registered or did not fail closed");
   }
 
+  const chatRoute = await fetch("http://127.0.0.1:" + port + "/api/control/chat?chatId=-1001234567890");
+  if (![401, 503].includes(chatRoute.status)) {
+    throw new Error("Creator-only chat API route was not registered or did not fail closed");
+  }
+
   const securityRoute = await fetch("http://127.0.0.1:" + port + "/api/control/security");
   if (![401, 503].includes(securityRoute.status)) {
     throw new Error("Creator-only security API route was not registered or did not fail closed");
@@ -157,9 +162,19 @@ try {
     "029_history_analysis_topic_selections.sql",
     "030_gemini_request_gate.sql",
     "031_notify_creator_on_history_workflow_start_failure.sql",
+    "032_control_chat_media_metadata.sql",
+    "033_control_chat_message_reactions.sql",
   ];
   if (JSON.stringify(versions) !== JSON.stringify(expected)) {
     throw new Error("Nitro preview did not apply the complete versioned migration set");
+  }
+
+  const chatMessageColumns = await smokePool.query(
+    "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'messages' " +
+    "AND column_name IN ('media_metadata', 'bot_reaction_emoji')"
+  );
+  if (chatMessageColumns.rows.length !== 2) {
+    throw new Error("Creator chat media metadata and reaction columns were not fully applied");
   }
 
   const controlSchema = await smokePool.query(

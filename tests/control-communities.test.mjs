@@ -5,6 +5,7 @@ import {
   isValidControlRequestId,
   normalizeControlChatId,
   normalizeManualMessage,
+  normalizeReplyToMessageId,
   serializeAuthorizedCommunities,
 } from "../api/control/communities.js";
 
@@ -89,6 +90,21 @@ test("manual message normalization trims whitespace and rejects empty, oversized
   assert.equal(normalizeManualMessage("x".repeat(3501)), null);
   assert.equal(normalizeManualMessage("😀".repeat(1750)), "😀".repeat(1750));
   assert.equal(normalizeManualMessage("😀".repeat(1751)), null);
+});
+
+test("reply-to message IDs accept only positive Telegram message IDs", () => {
+  assert.equal(normalizeReplyToMessageId("123"), "123");
+  assert.equal(normalizeReplyToMessageId(123), "123");
+  assert.equal(normalizeReplyToMessageId("000123"), "000123");
+  assert.equal(normalizeReplyToMessageId("2147483647"), "2147483647");
+  assert.equal(normalizeReplyToMessageId("2147483648"), null);
+  assert.equal(normalizeReplyToMessageId(null), null);
+  assert.equal(normalizeReplyToMessageId(""), null);
+  assert.equal(normalizeReplyToMessageId("0"), null);
+  assert.equal(normalizeReplyToMessageId("-1"), null);
+  assert.equal(normalizeReplyToMessageId("1.5"), null);
+  assert.equal(normalizeReplyToMessageId("x".repeat(10)), null);
+  assert.equal(normalizeReplyToMessageId("1".repeat(21)), null);
 });
 
 test("manual message text is escaped before Telegram HTML delivery", () => {
