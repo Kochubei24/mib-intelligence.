@@ -142,7 +142,7 @@ export function normalizeControlChatId(value) {
   }
 }
 
-function normalizeReplyToMessageId(value) {
+export function normalizeReplyToMessageId(value) {
   if (value == null || value === "") return null;
   const text = String(value).trim();
   if (!/^\d{1,20}$/.test(text)) return null;
