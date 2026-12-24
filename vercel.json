@@ -60,5 +60,10 @@
         }
       ]
     }
-  ]
+  ],
+  "functions": {
+    "api/manual-personality-memory.js": {
+      "maxDuration": 60
+    }
+  }
 }
