@@ -145,7 +145,7 @@ export function normalizeControlChatId(value) {
 function normalizeReplyToMessageId(value) {
   if (value == null || value === "") return null;
   const text = String(value).trim();
-  if (!/^\\d{1,20}$/.test(text)) return null;
+  if (!/^\d{1,20}$/.test(text)) return null;
   try { return BigInt(text) > 0n ? text : null; } catch { return null; }
 }
 
