@@ -1,4 +1,5 @@
 import { advanceTelegramUpdateDeliveryInTransaction } from "./telegram-update-tasks.js";
+import { extractTelegramMediaMetadata, buildMediaPlaceholder } from "./message-media.js";
 
 const RETENTION_HIGH_WATER = 27000;
 const RETENTION_TARGET = 25000;
@@ -143,18 +144,22 @@ async function updateParticipantStats(tx, { chatId, userId, messageDate, content
 async function adjustContentKindStats(tx, { chatId, userId, messageDate, oldKind, newKind }) {
   if (oldKind === newKind || !userId) return;
   const statDate = messageDate.toISOString().slice(0, 10);
-  const oldColumn = oldKind === "text" ? "text_messages" : "caption_messages";
-  const newColumn = newKind === "text" ? "text_messages" : "caption_messages";
-  const update = "UPDATE ";
+  const oldText = oldKind === "text" ? 1 : 0;
+  const oldCaption = oldKind === "caption" ? 1 : 0;
+  const newText = newKind === "text" ? 1 : 0;
+  const newCaption = newKind === "caption" ? 1 : 0;
   await tx.prepare(
-    update + "user_daily_stats SET " + oldColumn + " = GREATEST(0, " + oldColumn + " - 1), " +
-    newColumn + " = " + newColumn + " + 1, updated_at = NOW() " +
+    "UPDATE user_daily_stats SET " +
+    "text_messages = GREATEST(0, text_messages - ?) + ?, " +
+    "caption_messages = GREATEST(0, caption_messages - ?) + ?, updated_at = NOW() " +
     "WHERE chat_id = ? AND user_id = ? AND stat_date = ?"
-  ).bind(chatId, userId, statDate).run();
+  ).bind(oldText, newText, oldCaption, newCaption, chatId, userId, statDate).run();
   await tx.prepare(
-    update + "chat_daily_stats SET " + oldColumn + " = GREATEST(0, " + oldColumn + " - 1), " +
-    newColumn + " = " + newColumn + " + 1, updated_at = NOW() WHERE chat_id = ? AND stat_date = ?"
-  ).bind(chatId, statDate).run();
+    "UPDATE chat_daily_stats SET " +
+    "text_messages = GREATEST(0, text_messages - ?) + ?, " +
+    "caption_messages = GREATEST(0, caption_messages - ?) + ?, updated_at = NOW() " +
+    "WHERE chat_id = ? AND stat_date = ?"
+  ).bind(oldText, newText, oldCaption, newCaption, chatId, statDate).run();
 }
 
 async function enforceRetention(tx, chatId, { force = false } = {}) {
@@ -320,7 +325,7 @@ async function persistMessage(db, input, {
   telegramTaskDelivery = null,
   deferRetention = false,
 } = {}) {
-  const { chat, messageId, user, text, contentKind, messageDate, editedAt,
+  const { chat, messageId, user, text, contentKind, mediaMetadata, messageDate, editedAt,
     replyToMessageId, senderType, isEdited } = input;
   if (!chat?.id || !Number.isFinite(Number(messageId)) || !text || !contentKind) {
     return { stored: false, reason: "no_text" };
@@ -378,9 +383,10 @@ async function persistMessage(db, input, {
         ).bind(chat.id, messageId).run();
       }
       await tx.prepare(
-        "UPDATE messages SET edited_at = ?, text = ?, content_kind = ?, " +
+        "UPDATE messages SET edited_at = ?, text = ?, content_kind = ?, media_metadata = ?::jsonb, " +
         "reply_to_message_id = ?, is_edited = TRUE WHERE chat_id = ? AND message_id = ?"
-      ).bind(editedAt || now, text, contentKind, replyToMessageId, chat.id, messageId).run();
+      ).bind(editedAt || now, text, contentKind, mediaMetadata ? JSON.stringify(mediaMetadata) : null,
+        replyToMessageId, chat.id, messageId).run();
       await invalidateParticipantProfileEvidence(tx, chat.id, messageId);
       await adjustContentKindStats(tx, {
         chatId: chat.id,
@@ -397,10 +403,12 @@ async function persistMessage(db, input, {
 
     const inserted = await tx.prepare(
       "INSERT INTO messages (chat_id, message_id, user_id, sender_type, message_date, edited_at, " +
-      "text, content_kind, reply_to_message_id, is_edited) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "text, content_kind, media_metadata, reply_to_message_id, is_edited) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?) " +
       "ON CONFLICT(chat_id, message_id) DO NOTHING RETURNING message_id"
     ).bind(chat.id, messageId, senderType === "user" ? user?.id ?? null : null,
-      senderType, messageDate, editedAt, text, contentKind, replyToMessageId, Boolean(isEdited)).first();
+      senderType, messageDate, editedAt, text, contentKind,
+      mediaMetadata ? JSON.stringify(mediaMetadata) : null, replyToMessageId, Boolean(isEdited)).first();
 
     // RETURNING makes first-insert detection explicit and keeps duplicate updates idempotent.
     const wasInserted = Boolean(inserted);
@@ -441,7 +449,10 @@ async function persistMessage(db, input, {
 }
 
 export async function storeIncomingMessage(db, message, isEdited = false, { ignoreSlashCommand = false } = {}) {
-  const text = textValue(message?.text) || textValue(message?.caption);
+  const mediaMetadata = extractTelegramMediaMetadata(message);
+  const messageText = textValue(message?.text);
+  const caption = textValue(message?.caption);
+  const text = messageText || caption || buildMediaPlaceholder(mediaMetadata);
   const isSearchCommand = /^\/search(?:@[a-zA-Z0-9_]+)?(?:\s|$)/i.test((text || "").trim());
   if (ignoreSlashCommand && /^\s*\//.test(text || "") && !isSearchCommand) {
     return { stored: false, reason: "command_ignored_while_busy" };
@@ -450,12 +461,12 @@ export async function storeIncomingMessage(db, message, isEdited = false, { igno
     if (isEdited) return removeEditedMessage(db, message);
     return { stored: false, reason: "not_conversational_text" };
   }
-  const contentKind = textValue(message?.text) ? "text" : "caption";
+  const contentKind = messageText ? "text" : caption ? "caption" : "media";
   const messageDate = telegramDate(message.date);
   const editedAt = isEdited && message.edit_date ? telegramDate(message.edit_date) : null;
   return persistMessage(db, {
     chat: message.chat, messageId: message.message_id, user: message.from, text,
-    contentKind, messageDate, editedAt,
+    contentKind, mediaMetadata, messageDate, editedAt,
     replyToMessageId: message.reply_to_message?.message_id ?? null,
     senderType: "user", isEdited,
   });
@@ -486,14 +497,18 @@ export async function storeBotMessage(db, sentMessage, options = {}) {
     }
     return { stored: false, reason: "history_persistence_disabled" };
   }
-  const text = textValue(sentMessage?.text);
+  const mediaMetadata = extractTelegramMediaMetadata(sentMessage);
+  const messageText = textValue(sentMessage?.text);
+  const caption = textValue(sentMessage?.caption);
+  const text = messageText || caption || buildMediaPlaceholder(mediaMetadata);
   if (!text) return { stored: false, reason: "no_text" };
   return persistMessage(db, {
     chat: sentMessage.chat,
     messageId: sentMessage.message_id,
     user: null,
     text,
-    contentKind: "text",
+    contentKind: messageText ? "text" : caption ? "caption" : "media",
+    mediaMetadata,
     messageDate: telegramDate(sentMessage.date || Math.floor(Date.now() / 1000)),
     editedAt: null,
     replyToMessageId: sentMessage.reply_to_message?.message_id ?? null,

@@ -33,6 +33,7 @@ export default defineConfig({
       handler: "./api/control/communities.js",
       format: "node",
     },
+    "/api/control/chat": { handler: "./api/control/chat.js", format: "node" },
     "/api/control/people": {
       handler: "./api/control/people.js",
       format: "node",
@@ -71,6 +72,7 @@ export default defineConfig({
       "/api/control/login": { maxDuration: 10 },
       "/api/control/callback": { maxDuration: 30 },
       "/api/control/communities": { maxDuration: 45 },
+      "/api/control/chat": { maxDuration: 60 },
       "/api/control/people": { maxDuration: 20 },
       "/api/control/operations": { maxDuration: 45 },
       "/api/control/command-replies": { maxDuration: 20 },

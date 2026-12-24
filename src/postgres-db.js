@@ -35,6 +35,8 @@ export const MIGRATION_ASSETS = [
   { version: "029_history_analysis_topic_selections.sql", url: new URL("../migrations/029_history_analysis_topic_selections.sql", import.meta.url) },
   { version: "030_gemini_request_gate.sql", url: new URL("../migrations/030_gemini_request_gate.sql", import.meta.url) },
   { version: "031_notify_creator_on_history_workflow_start_failure.sql", url: new URL("../migrations/031_notify_creator_on_history_workflow_start_failure.sql", import.meta.url) },
+  { version: "032_control_chat_media_metadata.sql", url: new URL("../migrations/032_control_chat_media_metadata.sql", import.meta.url) },
+  { version: "033_control_chat_message_reactions.sql", url: new URL("../migrations/033_control_chat_message_reactions.sql", import.meta.url) },
 ];
 
 export function toPostgresSql(sql) {
