@@ -144,7 +144,8 @@ test("unified memory stores only conversational text and captions, with idempote
       text: undefined,
       photo: [{ file_id: "must-not-be-stored" }],
     });
-    assert.equal(mediaOnly.stored, false);
+    assert.equal(mediaOnly.stored, true);
+    assert.equal(mediaOnly.contentKind, "media");
 
     const conversationalCommand = await storeIncomingMessage(db, {
       ...incoming,
@@ -259,11 +260,12 @@ test("unified memory stores only conversational text and captions, with idempote
     assert.equal(await hasStoredBotReply(db, chatId, 102), true);
 
     const rows = await db.prepare(
-      "SELECT message_id, sender_type, text, content_kind FROM messages WHERE chat_id = ? ORDER BY message_id"
+      "SELECT message_id, sender_type, text, content_kind, media_metadata FROM messages WHERE chat_id = ? ORDER BY message_id"
     ).bind(chatId).all();
     assert.deepEqual(rows.results.map(row => [Number(row.message_id), row.sender_type, row.text, row.content_kind]), [
       [101, "user", "Edited participant message", "text"],
       [102, "user", "A caption, without its photo payload", "caption"],
+      [103, "user", "[Фото]", "media"],
       [107, "user", "/search latest Archero 2 update", "text"],
       [109, "bot", "MIB reply", "text"],
       [111, "bot", "Search result with sources", "text"],
@@ -272,10 +274,12 @@ test("unified memory stores only conversational text and captions, with idempote
       [119, "user", "Ordinary message while MIB is busy", "text"],
     ]);
 
+    assert.equal(rows.results.find(row => Number(row.message_id) === 103).media_metadata.fileId, "must-not-be-stored");
+    
     const stats = await db.prepare(
       "SELECT total_messages, text_messages, caption_messages, unique_users FROM chat_daily_stats WHERE chat_id = ?"
     ).bind(chatId).first();
-    assert.equal(Number(stats.total_messages), 5);
+    assert.equal(Number(stats.total_messages), 6);
     assert.equal(Number(stats.text_messages), 4);
     assert.equal(Number(stats.caption_messages), 1);
     assert.equal(Number(stats.unique_users), 1);
@@ -283,12 +287,13 @@ test("unified memory stores only conversational text and captions, with idempote
     const userStats = await db.prepare(
       "SELECT total_messages FROM user_daily_stats WHERE chat_id = ? AND user_id = ?"
     ).bind(chatId, userId).first();
-    assert.equal(Number(userStats.total_messages), 5);
+    assert.equal(Number(userStats.total_messages), 6);
 
     const context = await getRecentDialogueContext(db, chatId, 999, 50);
     assert.match(context, /Edited participant message/);
     assert.match(context, /Ordinary message while MIB is busy/);
     assert.match(context, /A caption, without its photo payload/);
+    assert.match(context, /\\[Фото\\]/);
     assert.match(context, /\/search latest Archero 2 update/);
     assert.match(context, /\/search this request arrived while MIB was busy/);
     assert.doesNotMatch(context, /\/ask|\/summary|\/stats/);
