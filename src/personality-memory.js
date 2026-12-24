@@ -272,26 +272,55 @@ function createModelBudget(options = {}) {
 }
 
 async function callPersonalityModel(env, payload, modelRunner, modelBudget) {
-  if (modelBudget.calls >= modelBudget.maxCalls) {
-    throw new Error("Personality memory model-call budget exhausted");
+  const invoke = async (messages, stage) => {
+    if (modelBudget.calls >= modelBudget.maxCalls) {
+      throw new Error("Personality memory model-call budget exhausted");
+    }
+    let timeoutMs = MODEL_TIMEOUT_MS;
+    if (modelBudget.deadlineAt != null) {
+      const remaining = modelBudget.deadlineAt - Date.now();
+      if (remaining <= 0) throw new Error("Personality memory deadline expired");
+      timeoutMs = Math.max(1, Math.min(timeoutMs, remaining));
+    }
+    modelBudget.calls++;
+    const result = await modelRunner(env, {
+      messages,
+      max_tokens: 3200,
+      temperature: 0.1,
+    }, { stage, timeoutMs });
+    const text = extractModelText(result);
+    if (!text || typeof text !== "string") {
+      throw new Error("Personality memory model returned no text");
+    }
+    return text;
+  };
+
+  const messages = buildPersonalityPrompt(payload);
+  const firstResponse = await invoke(messages, "personality_memory");
+  try {
+    return parseJsonObject(firstResponse);
+  } catch (firstError) {
+    if (modelBudget.calls >= modelBudget.maxCalls) throw firstError;
+
+    // Gemini occasionally returns a short natural-language completion instead
+    // of the required JSON object. Retry once with the same evidence and full
+    // system contract, explicitly correcting only the output format.
+    const repairedResponse = await invoke([
+      ...messages,
+      {
+        role: "user",
+        content: [
+          "Предыдущая генерация не соответствовала машинному формату и не может быть сохранена.",
+          "Повтори анализ тех же сообщений, соблюдая исходную системную инструкцию.",
+          "Верни только один корректный JSON-объект строго по указанной схеме.",
+          "Не добавляй Markdown, пояснений или текста до/после JSON.",
+          "Если подтверждённых новых наблюдений нет, верни корректные пустые массивы.",
+          "Не выдумывай факты и не меняй правила доказательств.",
+        ].join(" "),
+      },
+    ], "personality_memory_json_repair");
+    return parseJsonObject(repairedResponse);
   }
-  let timeoutMs = MODEL_TIMEOUT_MS;
-  if (modelBudget.deadlineAt != null) {
-    const remaining = modelBudget.deadlineAt - Date.now();
-    if (remaining <= 0) throw new Error("Personality memory deadline expired");
-    timeoutMs = Math.max(1, Math.min(timeoutMs, remaining));
-  }
-  modelBudget.calls++;
-  const result = await modelRunner(env, {
-    messages: buildPersonalityPrompt(payload),
-    max_tokens: 3200,
-    temperature: 0.1,
-  }, { stage: "personality_memory", timeoutMs });
-  const text = extractModelText(result);
-  if (!text || typeof text !== "string") {
-    throw new Error("Personality memory model returned no text");
-  }
-  return parseJsonObject(text);
 }
 
 function buildPersonalityPrompt(payload) {
