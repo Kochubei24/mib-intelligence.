@@ -33,7 +33,7 @@ export default defineConfig({
       handler: "./api/control/communities.js",
       format: "node",
     },
-    "/api/control/chat": { handler: "./api/control/chat.js", format: "node" },
+    "/api/control/chat": { handler: "./handlers/api/control/chat.js", format: "node" },
     "/api/control/people": {
       handler: "./api/control/people.js",
       format: "node",

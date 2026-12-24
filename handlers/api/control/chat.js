@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
-import { verifyStoredControlSession } from "../../src/control-session-store.js";
-import { getDatabase } from "../../src/vercel-runtime.js";
-import { storeBotMessage } from "../../src/message-memory.js";
-import { normalizeStoredMediaMetadata } from "../../src/message-media.js";
-import { normalizeCreatorReaction } from "../../src/message-reactions.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../../src/control-session-store.js";
+import { getDatabase } from "../../../src/vercel-runtime.js";
+import { storeBotMessage } from "../../../src/message-memory.js";
+import { normalizeStoredMediaMetadata } from "../../../src/message-media.js";
+import { normalizeCreatorReaction } from "../../../src/message-reactions.js";
 
 export const config = { api: { bodyParser: false } };
 
