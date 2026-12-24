@@ -1403,3 +1403,22 @@ a { color: inherit; text-decoration: none; }
  .chat-composer-row textarea{min-height:40px;padding:10px}
  .chat-composer-bottom{font-size:7px;flex-wrap:wrap}
 }
+
+
+/* MIB reactions in Creator chat */
+.chat-reaction-controls{position:relative;display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:7px}
+.chat-reaction-toggle,.chat-reaction-current{min-height:25px;display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:3px 8px;border:1px solid rgba(126,158,173,.2);border-radius:999px;color:#9cb8bd;background:rgba(6,14,19,.45);font:inherit;font-size:13px;cursor:pointer}
+.chat-reaction-toggle{width:29px;height:25px;padding:0;color:#83aaa7;font-size:17px}
+.chat-reaction-toggle:hover,.chat-reaction-current:hover{border-color:rgba(112,226,220,.42);background:rgba(44,100,95,.2)}
+.chat-reaction-current{border-color:rgba(112,226,220,.36);color:#e1f5ed;background:rgba(55,126,112,.22)}
+.chat-reaction-current small{color:#8ab7aa;font-size:7px;font-weight:750;letter-spacing:.06em}
+.chat-reaction-controls button:disabled{opacity:.45;cursor:wait}
+.chat-reaction-picker{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:4px;max-width:100%;padding:5px;border:1px solid rgba(126,158,173,.2);border-radius:10px;background:rgba(6,13,18,.98);box-shadow:0 8px 22px rgba(0,0,0,.3)}
+.chat-reaction-picker.is-hidden{display:none}
+.chat-reaction-option{width:31px;height:31px;display:grid;place-items:center;border:1px solid transparent;border-radius:8px;color:#e5eeee;background:transparent;font:inherit;font-size:18px;cursor:pointer}
+.chat-reaction-option:hover{border-color:rgba(112,226,220,.3);background:rgba(70,145,132,.17)}
+@media(max-width:760px){
+ .chat-reaction-controls{gap:5px}
+ .chat-reaction-picker{gap:3px;padding:4px}
+ .chat-reaction-option{width:30px;height:30px}
+}
