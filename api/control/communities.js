@@ -150,6 +150,13 @@ export function normalizeManualMessage(value) {
   return text;
 }
 
+export function normalizeReplyToMessageId(value) {
+  if (value == null || value === "") return null;
+  const text = String(value).trim();
+  if (!/^\\d{1,20}$/.test(text)) return null;
+  try { return BigInt(text) > 0n ? text : null; } catch { return null; }
+}
+
 export function escapeTelegramHtml(value) {
   return String(value).replace(/[&<>"']/g, character => ({
     "&": "&amp;",
@@ -349,12 +356,19 @@ async function handleManualMessage(db, env, session, body, res) {
   const chatId = normalizeControlChatId(body.chatId);
   const requestId = body.requestId;
   const text = normalizeManualMessage(body.text);
-  if (!chatId || !isValidControlRequestId(requestId) || !text) {
+  const replyToMessageId = body.replyToMessageId == null
+    ? null
+    : normalizeReplyToMessageId(body.replyToMessageId);
+  if (!chatId || !isValidControlRequestId(requestId) || !text ||
+      (body.replyToMessageId != null && !replyToMessageId)) {
     sendJson(res, 400, { ok: false, error: "invalid_manual_message" });
     return;
   }
 
-  const textHash = createHash("sha256").update(text, "utf8").digest("hex");
+  const textHash = createHash("sha256")
+    .update(text, "utf8")
+    .update("\\nreply:" + String(replyToMessageId || ""))
+    .digest("hex");
   const claim = await claimManualMessageRequest(db, {
     requestId,
     actorId: session.userId,
@@ -408,7 +422,7 @@ async function handleManualMessage(db, env, session, body, res) {
       env,
       chatId,
       escapeTelegramHtml(text),
-      null,
+      replyToMessageId,
       { persistHistory: true },
     );
     if (sent?.message_id == null) throw new Error("Telegram returned no message identifier");
@@ -420,7 +434,11 @@ async function handleManualMessage(db, env, session, body, res) {
       status: "sent",
       telegramMessageId: sent.message_id,
       auditAction: "manual_message_sent",
-      details: { characters: text.length, telegramMessageId: String(sent.message_id) },
+      details: {
+        characters: text.length,
+        telegramMessageId: String(sent.message_id),
+        replyToMessageId: replyToMessageId || null,
+      },
     });
     sendJson(res, 200, {
       ok: true,
