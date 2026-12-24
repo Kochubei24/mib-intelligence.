@@ -62,7 +62,7 @@
     }
   ],
   "functions": {
-    "api/manual-personality-memory.js": {
+    "api/webhook.js": {
       "maxDuration": 60
     }
   }
