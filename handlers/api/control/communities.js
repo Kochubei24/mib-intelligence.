@@ -419,7 +419,7 @@ async function handleManualMessage(db, env, session, body, res) {
     // The manual action intentionally ignores responses_paused. Only automatic
     // webhook replies are paused; this Creator action remains available.
     const sent = await sendTelegramMessage(
-      env,
+      { ...env, DB: db },
       chatId,
       escapeTelegramHtml(text),
       replyToMessageId ? Number(replyToMessageId) : null,
@@ -446,6 +446,7 @@ async function handleManualMessage(db, env, session, body, res) {
       telegramMessageId: String(sent.message_id),
     });
   } catch (error) {
+    console.error("[MIB] Creator manual message send or history persistence failed:", error);
     const rejected = error instanceof TelegramApiError;
     const status = rejected ? "failed" : "uncertain";
     const errorCode = rejected
