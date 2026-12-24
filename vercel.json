@@ -4,7 +4,8 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
-      "feat/**": false
+      "feat/**": false,
+      "maintenance/**": false
     }
   },
   "rewrites": [
@@ -60,10 +61,5 @@
         }
       ]
     }
-  ],
-  "functions": {
-    "api/webhook.js": {
-      "maxDuration": 60
-    }
-  }
+  ]
 }
