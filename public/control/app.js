@@ -1902,7 +1902,21 @@
       if (feedback) feedback.textContent = "Не удалось создать ID отправки. Обнови страницу.";
       return;
     }
-    const requestId = window.crypto.randomUUID();
+    const replyToMessageId = chatReplyTarget?.messageId || "";
+    const fingerprint = JSON.stringify({
+      text,
+      fileName: file?.name || "",
+      fileSize: file?.size || 0,
+      fileModified: file?.lastModified || 0,
+      replyToMessageId,
+    });
+    const storageKey = "mib-control-chat-request:" + chatId;
+    let storedAttempt = null;
+    try { storedAttempt = JSON.parse(window.sessionStorage.getItem(storageKey) || "null"); } catch {}
+    const requestId = storedAttempt?.fingerprint === fingerprint && storedAttempt?.requestId
+      ? storedAttempt.requestId
+      : window.crypto.randomUUID();
+    try { window.sessionStorage.setItem(storageKey, JSON.stringify({ requestId, fingerprint })); } catch {}
     button.disabled = true;
     if (feedback) feedback.textContent = file ? "Передаём вложение в Telegram…" : "Отправляем сообщение в Telegram…";
     try {
@@ -1911,7 +1925,7 @@
         body.set("chatId", chatId);
         body.set("requestId", requestId);
         body.set("caption", text);
-        if (chatReplyTarget) body.set("replyToMessageId", chatReplyTarget.messageId);
+        if (replyToMessageId) body.set("replyToMessageId", replyToMessageId);
         body.set("file", file, file.name);
         const response = await fetch("/api/control/chat-media-send", {
           method: "POST",
@@ -1942,9 +1956,10 @@
           chatId,
           requestId,
           text,
-          replyToMessageId: chatReplyTarget?.messageId || null,
+          replyToMessageId: replyToMessageId || null,
         });
       }
+      try { window.sessionStorage.removeItem(storageKey); } catch {}
       if (textarea) textarea.value = "";
       chatReplyTarget = null;
       document.getElementById("chat-reply-banner")?.classList.add("is-hidden");
