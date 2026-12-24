@@ -120,6 +120,11 @@ try {
     throw new Error("Creator-only security API route was not registered or did not fail closed");
   }
 
+  const reactionRoute = await fetch("http://127.0.0.1:" + port + "/api/control/chat-reaction");
+  if (reactionRoute.status !== 405) {
+    throw new Error("Creator-only message reaction API route was not registered as POST-only");
+  }
+
   smokePool = new Pool({ connectionString: smokeUrl.toString(), max: 1 });
   const migrations = await smokePool.query(
     "SELECT version FROM schema_migrations ORDER BY version"
