@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
-import { verifyStoredControlSession } from "../../src/control-session-store.js";
-import { TelegramApiError, sendTelegramMessage } from "../../src/telegram.js";
-import { getDatabase } from "../../src/vercel-runtime.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../../src/control-session-store.js";
+import { TelegramApiError, sendTelegramMessage } from "../../../src/telegram.js";
+import { getDatabase } from "../../../src/vercel-runtime.js";
 
 const COMMUNITY_QUERY = `
   SELECT

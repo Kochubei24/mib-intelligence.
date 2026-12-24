@@ -1,8 +1,8 @@
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
-import { checkGeminiConnection } from "../../src/ai-runtime.js";
-import { getGlobalSetting, GLOBAL_SETTING_CATALOG, validateGlobalSetting } from "../../src/global-settings.js";
-import { isControlSessionId, listActiveControlSessions, verifyStoredControlSession } from "../../src/control-session-store.js";
-import { getDatabase } from "../../src/vercel-runtime.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../../src/control-auth.js";
+import { checkGeminiConnection } from "../../../src/ai-runtime.js";
+import { getGlobalSetting, GLOBAL_SETTING_CATALOG, validateGlobalSetting } from "../../../src/global-settings.js";
+import { isControlSessionId, listActiveControlSessions, verifyStoredControlSession } from "../../../src/control-session-store.js";
+import { getDatabase } from "../../../src/vercel-runtime.js";
 
 const MAX_BODY_BYTES = 8_000;
 

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
-import { verifyStoredControlSession } from "../../src/control-session-store.js";
-import { getDatabase } from "../../src/vercel-runtime.js";
-import { storeBotMessage } from "../../src/message-memory.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../../src/control-session-store.js";
+import { getDatabase } from "../../../src/vercel-runtime.js";
+import { storeBotMessage } from "../../../src/message-memory.js";
 
 export const config = { api: { bodyParser: false } };
 

@@ -1,8 +1,8 @@
 import { Readable } from "node:stream";
-import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../src/control-auth.js";
-import { verifyStoredControlSession } from "../../src/control-session-store.js";
-import { getDatabase } from "../../src/vercel-runtime.js";
-import { normalizeStoredMediaMetadata } from "../../src/message-media.js";
+import { CONTROL_SESSION_COOKIE, verifyControlSession } from "../../../src/control-auth.js";
+import { verifyStoredControlSession } from "../../../src/control-session-store.js";
+import { getDatabase } from "../../../src/vercel-runtime.js";
+import { normalizeStoredMediaMetadata } from "../../../src/message-media.js";
 
 function sendJson(res, statusCode, body) {
   res.statusCode = statusCode;
