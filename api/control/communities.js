@@ -153,8 +153,8 @@ export function normalizeManualMessage(value) {
 export function normalizeReplyToMessageId(value) {
   if (value == null || value === "") return null;
   const text = String(value).trim();
-  if (!/^\\d{1,20}$/.test(text)) return null;
-  try { return BigInt(text) > 0n ? text : null; } catch { return null; }
+  if (!/^\d{1,10}$/.test(text)) return null;
+  try { const id = BigInt(text); return id > 0n && id <= 2_147_483_647n ? text : null; } catch { return null; }
 }
 
 export function escapeTelegramHtml(value) {
@@ -367,7 +367,7 @@ async function handleManualMessage(db, env, session, body, res) {
 
   const textHash = createHash("sha256")
     .update(text, "utf8")
-    .update("\\nreply:" + String(replyToMessageId || ""))
+    .update("\nreply:" + String(replyToMessageId || ""))
     .digest("hex");
   const claim = await claimManualMessageRequest(db, {
     requestId,
@@ -422,7 +422,7 @@ async function handleManualMessage(db, env, session, body, res) {
       env,
       chatId,
       escapeTelegramHtml(text),
-      replyToMessageId,
+      replyToMessageId ? Number(replyToMessageId) : null,
       { persistHistory: true },
     );
     if (sent?.message_id == null) throw new Error("Telegram returned no message identifier");
