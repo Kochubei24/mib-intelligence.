@@ -81,7 +81,7 @@ async function runManualPersonalityMemory(req, res) {
   }
 
   const snapshotMessageId = String(process.env.PERSONALITY_MEMORY_SNAPSHOT_ID || "");
-  if (!/^\\d{1,20}$/.test(snapshotMessageId)) {
+  if (!/^\d{1,20}$/.test(snapshotMessageId)) {
     return sendJson(res, 503, { ok: false, error: "snapshot_not_configured" });
   }
 
