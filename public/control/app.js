@@ -1744,9 +1744,8 @@
   function renderChatMessage(message) {
     const own = message.senderType === "bot";
     const reply = message.reply
-      ? '<button class="chat-reply-preview" type="button" data-chat-jump-id="' +
-        escapeHtml(message.reply.messageId) + '"><b>' + escapeHtml(message.reply.author) +
-        '</b><span>' + escapeHtml(message.reply.text).slice(0, 180) + '</span></button>'
+      ? '<div class="chat-reply-preview"><b>' + escapeHtml(message.reply.author) +
+        '</b><span>' + escapeHtml(message.reply.text).slice(0, 180) + '</span></div>'
       : message.replyToMessageId
         ? '<div class="chat-reply-missing">Ответ на сообщение #' + escapeHtml(message.replyToMessageId) + '</div>'
         : "";
@@ -1869,6 +1868,12 @@
       if (!chatHasMore) pageContent.querySelector(".chat-load-older")?.remove();
       else if (!pageContent.querySelector(".chat-load-older") && timeline) {
         timeline.insertAdjacentHTML("afterbegin", olderMarkup);
+      } else {
+        const currentButton = pageContent.querySelector(".chat-load-older");
+        if (currentButton) {
+          currentButton.disabled = false;
+          currentButton.textContent = "Загрузить предыдущие сообщения";
+        }
       }
       if (timeline) timeline.scrollTop += timeline.scrollHeight - oldHeight;
     } catch (error) {
@@ -2243,12 +2248,6 @@
         );
         return;
       }
-      const replyPreview = target.closest("[data-chat-jump-id]");
-      if (replyPreview) {
-        document.getElementById("chat-message-" + replyPreview.dataset.chatJumpId)?.scrollIntoView({ behavior: "smooth", block: "center" });
-        return;
-      }
-
       const groupCard = target.closest("[data-community-id]");
       if (groupCard) {
         renderCommunityDetails(groupCard.dataset.communityId || "");
