@@ -148,5 +148,22 @@ test("message reaction migration stores only the emoji and allows reaction audit
   assert.match(migration, /ADD COLUMN IF NOT EXISTS bot_reaction_emoji TEXT/);
   assert.match(migration, /manual_message_reaction_set/);
   assert.match(migration, /manual_message_reaction_cleared/);
+  for (const existingAction of [
+    "community_responses_paused",
+    "community_slash_commands_enabled",
+    "community_slash_commands_disabled",
+    "manual_message_sent",
+    "manual_message_failed",
+    "manual_message_uncertain",
+    "telegram_delivery_retried",
+    "telegram_delivery_cancelled",
+    "command_reply_updated",
+    "control_session_revoked",
+    "control_sessions_revoked",
+    "global_setting_updated",
+    "participant_profile_edited",
+  ]) {
+    assert.ok(migration.includes(existingAction), "preserves audit action " + existingAction);
+  }
   assert.doesNotMatch(migration, /bytea|file_bytes|media_blob/i);
 });
