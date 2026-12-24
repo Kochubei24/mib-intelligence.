@@ -260,6 +260,7 @@
           '<button class="community-action-button ' + (paused ? "is-resume" : "is-pause") +
           '" type="button" data-action="toggle-pause" data-chat-id="' + escapeHtml(group.chatId) + '" data-paused="' + (paused ? "true" : "false") + '" aria-pressed="' + (paused ? "true" : "false") + '">' +
           (paused ? "Возобновить ответы" : "Приостановить ответы") + '</button>' +
+          '<div id="response-pause-feedback" class="control-feedback" role="status" aria-live="polite"></div>' +
           '<p class="community-control-note">Даже на паузе MIB продолжает сохранять новые сообщения и обновлять «Память о личностях». Автоматические ответы на новые сообщения не создаются. Уже начатый запрос может завершиться.</p>' +
         '</section>' +
         '<div class="community-detail-divider"></div>' +
@@ -999,6 +1000,10 @@
     if (!response.ok || result.data.ok !== true) {
       const messages = {
         community_not_found: "Это сообщество больше не находится в списке разрешённых.",
+        invalid_pause_request: "Не удалось распознать настройку автоматических ответов. Обнови страницу.",
+        database_unavailable: "База MIB временно недоступна. Настройка не подтверждена.",
+        control_action_unavailable: "Сервер не смог подтвердить действие. Состояние сообщества обновлено; проверь переключатель и повтори попытку.",
+        forbidden: "Сервер отклонил действие из-за проверки источника запроса. Перезагрузи панель и войди снова.",
         request_in_progress: "Эта попытка ещё обрабатывается. Нажми «Отправить» ещё раз, чтобы проверить её состояние — повторная отправка не начнётся.",
         community_busy: "В этом сообществе уже выполняется другая ручная отправка. Дождись её подтверждения и затем повтори свою попытку.",
         delivery_uncertain: "Не удалось подтвердить результат. Telegram мог принять сообщение. Сначала проверь группу, прежде чем создавать новую попытку.",
@@ -1019,11 +1024,30 @@
   async function toggleCommunityPause(button) {
     const chatId = button.dataset.chatId || "";
     const group = communityCache.find(item => item.chatId === chatId);
-    if (!group) return;
+    const feedback = document.getElementById("response-pause-feedback");
+    if (!group) {
+      if (feedback) feedback.textContent = "Обновляю сведения о сообществе…";
+      try {
+        const latest = await loadCommunities();
+        if (latest !== null) {
+          communityCache = latest;
+          renderCommunityDetails(chatId);
+        }
+      } catch (error) {
+        const currentFeedback = document.getElementById("response-pause-feedback");
+        if (currentFeedback) currentFeedback.textContent = error.message || "Не удалось обновить сообщество.";
+      }
+      return;
+    }
+
     const nextPaused = group.responsesPaused !== true;
     button.disabled = true;
-    const feedback = document.getElementById("manual-message-feedback");
-    if (feedback) feedback.textContent = nextPaused ? "Приостанавливаем автоматические ответы…" : "Возобновляем автоматические ответы…";
+    button.setAttribute("aria-busy", "true");
+    button.textContent = nextPaused ? "Приостанавливаем…" : "Возобновляем…";
+    if (feedback) feedback.textContent = nextPaused
+      ? "Приостанавливаем автоматические ответы…"
+      : "Возобновляем автоматические ответы…";
+
     try {
       const result = await postCommunityAction({
         action: "set_response_pause",
@@ -1032,21 +1056,37 @@
       });
       group.responsesPaused = result.responsesPaused === true;
       renderCommunityDetails(chatId);
-    } catch (error) {
-      if (error.code === "network_error") {
-        try {
-          const latest = await loadCommunities();
-          if (latest !== null) {
-            communityCache = latest;
-            renderCommunityDetails(chatId);
-            const refreshedFeedback = document.getElementById("manual-message-feedback");
-            if (refreshedFeedback) refreshedFeedback.textContent = "Связь оборвалась во время изменения. Показано фактическое состояние из базы.";
-            return;
-          }
-        } catch {}
+      const currentFeedback = document.getElementById("response-pause-feedback");
+      if (currentFeedback) {
+        currentFeedback.textContent = group.responsesPaused
+          ? "Автоматические ответы приостановлены."
+          : "Автоматические ответы возобновлены.";
       }
-      if (feedback) feedback.textContent = error.message;
-      button.disabled = false;
+    } catch (error) {
+      // Always reload after a failed acknowledgement. A write may have completed
+      // even when the browser did not receive its response.
+      let actualPaused = null;
+      try {
+        const latest = await loadCommunities();
+        if (latest !== null) {
+          communityCache = latest;
+          const latestGroup = latest.find(item => item.chatId === chatId);
+          actualPaused = latestGroup ? latestGroup.responsesPaused === true : null;
+          renderCommunityDetails(chatId);
+        }
+      } catch {}
+
+      const currentFeedback = document.getElementById("response-pause-feedback");
+      if (currentFeedback) {
+        currentFeedback.textContent = actualPaused === nextPaused
+          ? "Изменение подтверждено по текущему состоянию сообщества."
+          : (error.message || "Не удалось изменить настройку ответов.");
+      }
+      const currentButton = pageContent.querySelector('[data-action="toggle-pause"]');
+      if (currentButton) {
+        currentButton.disabled = false;
+        currentButton.removeAttribute("aria-busy");
+      }
     }
   }
 
