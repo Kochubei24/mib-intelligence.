@@ -157,6 +157,8 @@
   let chatPollTimer = null;
   let chatPollBusy = false;
   let chatReplyTarget = null;
+  const chatReactionPending = new Set();
+  const CHAT_REACTION_EMOJIS = ["👍", "❤️", "🔥", "😂", "😮", "😢", "👏", "🎉", "🤔", "👀", "💯", "🤝"];
   let chatPageVersion = 0;
 
 
@@ -1751,21 +1753,42 @@
         : "";
     const media = renderChatMedia(message.media);
     const edited = message.edited ? '<i>изменено</i>' : "";
+    const messageId = escapeHtml(message.messageId);
+    const placeholderTexts = new Set([
+      "[Фото]", "[Видео]", "[GIF]", "[Аудио]", "[Голосовое сообщение]",
+      "[Видеосообщение]", "[Файл]", "[Стикер]",
+    ]);
+    const displayText = message.text && !(message.media && placeholderTexts.has(message.text))
+      ? '<div class="chat-message-text">' + escapeHtml(message.text) + '</div>'
+      : "";
+    const reactionPicker = CHAT_REACTION_EMOJIS.map(emoji =>
+      '<button class="chat-reaction-option" type="button" data-chat-reaction-emoji="' +
+      escapeHtml(emoji) + '" data-chat-reaction-message-id="' + messageId +
+      '" aria-label="Поставить реакцию ' + escapeHtml(emoji) + '">' + escapeHtml(emoji) + '</button>'
+    ).join("");
+    const currentReaction = message.botReaction
+      ? '<button class="chat-reaction-current" type="button" data-chat-reaction-clear-id="' +
+        messageId + '" aria-label="Снять реакцию MIB ' + escapeHtml(message.botReaction) +
+        '" title="Нажми, чтобы снять реакцию">' + escapeHtml(message.botReaction) + '<small>MIB</small></button>'
+      : "";
+    const reactionControls = '<div class="chat-reaction-controls">' + currentReaction +
+      '<button class="chat-reaction-toggle" type="button" data-chat-reaction-toggle-id="' +
+      messageId + '" aria-expanded="false" aria-label="Поставить реакцию">☺</button>' +
+      '<div class="chat-reaction-picker is-hidden" data-chat-reaction-picker-id="' + messageId +
+      '">' + reactionPicker + '</div></div>';
     return '<article class="chat-message ' + (own ? "is-mib" : "is-user") +
-      '" id="chat-message-' + escapeHtml(message.messageId) + '" data-chat-message-id="' +
-      escapeHtml(message.messageId) + '">' +
+      '" id="chat-message-' + messageId + '" data-chat-message-id="' + messageId + '">' +
       '<div class="chat-message-bubble">' +
         '<div class="chat-message-meta"><b>' + escapeHtml(message.author) + '</b><time>' +
           escapeHtml(formatChatTime(message.date)) + '</time></div>' +
         reply +
         (media ? '<div class="chat-message-media">' + media + '</div>' : "") +
-        (message.text && !(message.media && /^\\[(Фото|Видео|GIF|Аудио|Голосовое сообщение|Видеосообщение|Файл|Стикер)\\]$/.test(message.text))
-          ? '<div class="chat-message-text">' + escapeHtml(message.text) + '</div>'
-          : "") +
+        displayText +
         '<div class="chat-message-actions"><span>' + edited + '</span>' +
-          '<button type="button" data-chat-reply-id="' + escapeHtml(message.messageId) +
+          '<button type="button" data-chat-reply-id="' + messageId +
           '" data-chat-reply-author="' + escapeHtml(message.author) + '" data-chat-reply-text="' +
           escapeHtml(message.text).slice(0, 240) + '">Ответить</button></div>' +
+        reactionControls +
       '</div></article>';
   }
 
@@ -1889,6 +1912,55 @@
     document.getElementById("chat-reply-text").textContent = chatReplyTarget.text.slice(0, 180) || "Вложение";
     banner.classList.remove("is-hidden");
     document.querySelector('#creator-chat-form textarea[name="text"]')?.focus();
+  }
+
+  async function setChatMessageReaction(messageId, emoji) {
+    const id = String(messageId || "");
+    if (!id || chatReactionPending.has(id)) return;
+    const article = document.getElementById("chat-message-" + id);
+    if (!article) return;
+    chatReactionPending.add(id);
+    article.querySelectorAll(".chat-reaction-controls button").forEach(button => { button.disabled = true; });
+    const feedback = document.getElementById("chat-composer-feedback");
+    try {
+      const response = await fetch("/api/control/chat-reaction", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ chatId: chatActiveId, messageId: id, emoji }),
+      });
+      const result = await readResponse(response);
+      if (response.status === 401) {
+        showLogin("Сеанс завершён", "Войди через Telegram, чтобы снова открыть личный пульт.");
+        return;
+      }
+      if (!response.ok || result.data.ok !== true) {
+        const errors = {
+          message_not_found: "Сообщение больше не найдено в сохранённой истории.",
+          reaction_not_available: "Эта реакция не разрешена в настройках выбранного Telegram-чата.",
+          message_cannot_be_reacted: "Telegram не разрешает ставить реакцию на это сообщение.",
+          reaction_delivery_uncertain: "Telegram не подтвердил результат. Обнови чат перед повторной попыткой.",
+          reaction_persistence_unavailable: "Telegram мог принять реакцию, но не удалось обновить локальную историю.",
+        };
+        throw new Error(errors[result.data.error] || "Не удалось изменить реакцию.");
+      }
+      const message = chatMessages.find(item => item.messageId === id);
+      if (message) {
+        message.botReaction = result.data.reaction || null;
+        const currentArticle = document.getElementById("chat-message-" + id);
+        if (currentArticle) currentArticle.outerHTML = renderChatMessage(message);
+      }
+      if (feedback) feedback.textContent = emoji
+        ? "MIB поставил реакцию " + emoji + "."
+        : "Реакция MIB снята.";
+    } catch (error) {
+      if (feedback) feedback.textContent = error.message || "Не удалось изменить реакцию.";
+      const currentArticle = document.getElementById("chat-message-" + id);
+      currentArticle?.querySelectorAll(".chat-reaction-controls button").forEach(button => { button.disabled = false; });
+    } finally {
+      chatReactionPending.delete(id);
+    }
   }
 
   async function sendCreatorChatMessage(form) {
@@ -2236,6 +2308,31 @@
         const userId = personCard.dataset.personId || "";
         const chatId = peopleChatId;
         void openPersonMemory(chatId, userId);
+        return;
+      }
+
+      const reactionOption = target.closest("[data-chat-reaction-emoji]");
+      if (reactionOption) {
+        void setChatMessageReaction(
+          reactionOption.dataset.chatReactionMessageId,
+          reactionOption.dataset.chatReactionEmoji,
+        );
+        return;
+      }
+      const reactionClear = target.closest("[data-chat-reaction-clear-id]");
+      if (reactionClear) {
+        void setChatMessageReaction(reactionClear.dataset.chatReactionClearId, null);
+        return;
+      }
+      const reactionToggle = target.closest("[data-chat-reaction-toggle-id]");
+      if (reactionToggle) {
+        const messageId = reactionToggle.dataset.chatReactionToggleId || "";
+        const article = document.getElementById("chat-message-" + messageId);
+        const picker = article?.querySelector("[data-chat-reaction-picker-id]");
+        if (picker) {
+          const open = picker.classList.toggle("is-hidden") === false;
+          reactionToggle.setAttribute("aria-expanded", String(open));
+        }
         return;
       }
 
