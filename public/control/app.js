@@ -1818,7 +1818,7 @@
   }
 
   async function pollChatMessages(chatVersion) {
-    if (chatPollBusy || chatVersion !== chatPageVersion || !chatActiveId || !chatMessages.length) return;
+    if (chatPollBusy || chatVersion !== chatPageVersion || !chatActiveId) return;
     chatPollBusy = true;
     try {
       const latest = chatMessages[chatMessages.length - 1]?.messageId;
@@ -1833,7 +1833,14 @@
       const fresh = result.messages.filter(item => !known.has(item.messageId));
       if (!fresh.length) return;
       chatMessages.push(...fresh);
-      list.insertAdjacentHTML("beforeend", fresh.map(renderChatMessage).join(""));
+      if (list) {
+        list.insertAdjacentHTML("beforeend", fresh.map(renderChatMessage).join(""));
+      } else {
+        const empty = timeline.querySelector(".chat-empty-history");
+        if (empty) empty.remove();
+        timeline.insertAdjacentHTML("beforeend",
+          '<div class="chat-message-list" id="chat-message-list">' + fresh.map(renderChatMessage).join("") + "</div>");
+      }
       if (nearBottom) timeline.scrollTop = timeline.scrollHeight;
     } catch (error) {
       const feedback = document.getElementById("chat-composer-feedback");
