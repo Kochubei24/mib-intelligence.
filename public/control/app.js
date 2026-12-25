@@ -300,6 +300,46 @@
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
+    bindCommunityControlHandlers();
+  }
+
+  function bindDirectControlHandler(element, eventName, handler) {
+    if (!element || !element.dataset || typeof element.addEventListener !== "function") return false;
+    const marker = "mib" + eventName.charAt(0).toUpperCase() + eventName.slice(1) + "Bound";
+    if (element.dataset[marker] === "true") return true;
+    element.dataset[marker] = "true";
+    element.addEventListener(eventName, event => {
+      if (eventName === "submit") event.preventDefault();
+      event.stopPropagation();
+      void handler(element);
+    });
+    return true;
+  }
+
+  function bindCommunityControlHandlers() {
+    bindDirectControlHandler(
+      pageContent.querySelector('[data-action="toggle-pause"]'),
+      "click",
+      toggleCommunityPause,
+    );
+    bindDirectControlHandler(
+      pageContent.querySelector('[data-action="toggle-slash-commands"]'),
+      "click",
+      toggleCommunitySlashCommands,
+    );
+    bindDirectControlHandler(
+      pageContent.querySelector("#manual-message-form"),
+      "submit",
+      sendManualMessage,
+    );
+  }
+
+  function bindCreatorChatComposer() {
+    bindDirectControlHandler(
+      pageContent.querySelector("#creator-chat-form"),
+      "submit",
+      sendCreatorChatMessage,
+    );
   }
 
   async function loadCommunities() {
@@ -1867,6 +1907,7 @@
             '<div class="chat-composer-bottom"><span id="chat-composer-feedback">Сообщения отправляются от имени MIB.</span>' +
               '<span id="chat-file-selected"></span><span>Файл до 3,8 МБ</span></div>' +
           '</form></section>';
+        bindCreatorChatComposer();
         const timeline = document.getElementById("chat-timeline");
         timeline.scrollTop = timeline.scrollHeight;
         stopChatPolling();
