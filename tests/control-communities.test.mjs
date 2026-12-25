@@ -6,6 +6,7 @@ import {
   normalizeControlChatId,
   normalizeManualMessage,
   normalizeReplyToMessageId,
+  readBody,
   serializeAuthorizedCommunities,
 } from "../handlers/api/control/communities.js";
 
@@ -118,4 +119,35 @@ test("manual message request IDs must be valid UUIDs", () => {
   assert.equal(isValidControlRequestId("550e8400-e29b-41d4-a716-446655440000"), true);
   assert.equal(isValidControlRequestId("550e8400-e29b-01d4-a716-446655440000"), false);
   assert.equal(isValidControlRequestId("not-a-uuid"), false);
+});
+
+
+test("community action body parsing reads JSON from an unparsed Node request stream", async () => {
+  const raw = JSON.stringify({ action: "set_response_pause", chatId: "-100123", paused: false });
+  const req = {
+    headers: { "content-length": String(Buffer.byteLength(raw)) },
+    async *[Symbol.asyncIterator]() {
+      yield Buffer.from(raw.slice(0, 13), "utf8");
+      yield Buffer.from(raw.slice(13), "utf8");
+    },
+  };
+
+  assert.deepEqual(await readBody(req), {
+    action: "set_response_pause",
+    chatId: "-100123",
+    paused: false,
+  });
+});
+
+test("community action body parsing preserves framework-parsed JSON and rejects oversized streams", async () => {
+  const parsed = { action: "set_slash_commands_enabled", chatId: "-100123", enabled: true };
+  assert.deepEqual(await readBody({ headers: {}, body: parsed }), parsed);
+
+  const oversized = {
+    headers: {},
+    async *[Symbol.asyncIterator]() {
+      yield Buffer.alloc(24_001, 0x20);
+    },
+  };
+  assert.equal(await readBody(oversized), null);
 });

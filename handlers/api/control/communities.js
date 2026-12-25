@@ -72,16 +72,43 @@ function isSameOrigin(req) {
   }
 }
 
-function readBody(req) {
+export async function readBody(req) {
   const contentLength = Number(req.headers?.["content-length"]);
   if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) return null;
-  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) {
-    const encoded = JSON.stringify(req.body);
-    return Buffer.byteLength(encoded, "utf8") <= MAX_REQUEST_BYTES ? req.body : null;
+
+  if (req.body != null) {
+    if (typeof req.body === "object" && !Buffer.isBuffer(req.body)) {
+      const encoded = JSON.stringify(req.body);
+      return Buffer.byteLength(encoded, "utf8") <= MAX_REQUEST_BYTES ? req.body : null;
+    }
+    if (Buffer.isBuffer(req.body) || typeof req.body === "string") {
+      const raw = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : req.body;
+      if (Buffer.byteLength(raw, "utf8") > MAX_REQUEST_BYTES) return null;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
 
-  const raw = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : req.body;
-  if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") > MAX_REQUEST_BYTES) return null;
+  // Nitro's Node route may expose the incoming request as a stream without
+  // pre-populating req.body. Read that stream just as the chat route does.
+  const chunks = [];
+  let totalBytes = 0;
+  try {
+    for await (const chunk of req) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buffer.length;
+      if (totalBytes > MAX_REQUEST_BYTES) return null;
+      chunks.push(buffer);
+    }
+  } catch {
+    return null;
+  }
+
+  const raw = Buffer.concat(chunks, totalBytes).toString("utf8");
   try {
     return JSON.parse(raw);
   } catch {
@@ -529,7 +556,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const body = readBody(req);
+    const body = await readBody(req);
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       sendJson(res, 400, { ok: false, error: "invalid_request" });
       return;
